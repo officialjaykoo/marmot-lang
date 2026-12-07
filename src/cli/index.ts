@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
+import { runBuildCommand } from "./commands/build.ts";
 import { runPromptCommand } from "./commands/prompt.ts";
+import { runTestCommand } from "./commands/test.ts";
 import { runVerifyCommand } from "./commands/verify.ts";
 
 export const MMX_VERSION = "0.1.0";
@@ -42,6 +44,27 @@ export function createProgram(): Command {
         bundleOpts.errorLog = opts.errorLog;
       }
       const code = await runPromptCommand(bundleOpts);
+      process.exitCode = code;
+    });
+
+  program
+    .command("build")
+    .description("Verify and deterministically transpile MMX-IR to generated/ TypeScript")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--scope <target>", "Target endpoint ID or relative IR file path")
+    .option("--frozen-lockfile", "Fail with exit code 5 if mmx.lock.json drifts", false)
+    .action(async (dir: string, opts: { scope?: string; frozenLockfile?: boolean }) => {
+      const code = await runBuildCommand(dir, opts);
+      process.exitCode = code;
+    });
+
+  program
+    .command("test")
+    .description("Run generated contract tests (SQLite by default, or --pg for PostgreSQL)")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--pg", "Run tests against PostgreSQL", false)
+    .action(async (dir: string, opts: { pg?: boolean }) => {
+      const code = await runTestCommand(dir, opts);
       process.exitCode = code;
     });
 
