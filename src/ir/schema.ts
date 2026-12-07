@@ -1,0 +1,520 @@
+import { z } from "zod";
+
+export const SCHEMA_VERSION = "0.1" as const;
+
+export const NODE_ID_REGEX = /^[a-z][a-z0-9_]{1,48}$/;
+export const ENV_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,63}$/;
+export const ERROR_CODE_REGEX = /^[A-Z][A-Z0-9_]{1,63}$/;
+export const COLUMN_NAME_REGEX = /^[a-z][a-z0-9_]{0,63}$/;
+export const DECIMAL_LITERAL_REGEX = /^-?\d+(\.\d+)?$/;
+
+export const NodeIdSchema = z.string().regex(NODE_ID_REGEX, {
+  message: "ID must match ^[a-z][a-z0-9_]{1,48}$",
+});
+
+export const EnvRefSchema = z
+  .object({
+    $env: z.string().regex(ENV_KEY_REGEX, {
+      message: "Environment variable name must match ^[A-Z][A-Z0-9_]{0,63}$",
+    }),
+  })
+  .strict();
+
+export type EnvRef = z.infer<typeof EnvRefSchema>;
+
+export const DecimalLiteralSchema = z.string().regex(DECIMAL_LITERAL_REGEX, {
+  message: "Decimal boundary literal must be a numeric string",
+});
+
+export const StringTypeSchema = z
+  .object({
+    type: z.literal("string"),
+    min: z.number().int().nonnegative().optional(),
+    max: z.number().int().positive().optional(),
+    pattern: z.string().min(1).optional(),
+    nullable: z.boolean().optional(),
+    default: z.string().optional(),
+    pk: z.boolean().optional(),
+    unique: z.boolean().optional(),
+  })
+  .strict();
+
+export const IntTypeSchema = z
+  .object({
+    type: z.literal("int"),
+    min: z.number().int().optional(),
+    max: z.number().int().optional(),
+    nullable: z.boolean().optional(),
+    default: z.number().int().optional(),
+    pk: z.boolean().optional(),
+    unique: z.boolean().optional(),
+  })
+  .strict();
+
+export const BigIntTypeSchema = z
+  .object({
+    type: z.literal("bigint"),
+    nullable: z.boolean().optional(),
+    default: z
+      .string()
+      .regex(/^-?\d+$/)
+      .optional(),
+    pk: z.boolean().optional(),
+    unique: z.boolean().optional(),
+  })
+  .strict();
+
+export const DecimalTypeSchema = z
+  .object({
+    type: z.literal("decimal"),
+    precision: z.number().int().min(1).max(38).optional(),
+    scale: z.number().int().min(0).max(18).optional(),
+    gt: DecimalLiteralSchema.optional(),
+    gte: DecimalLiteralSchema.optional(),
+    lt: DecimalLiteralSchema.optional(),
+    lte: DecimalLiteralSchema.optional(),
+    nullable: z.boolean().optional(),
+    default: DecimalLiteralSchema.optional(),
+  })
+  .strict();
+
+export const BooleanTypeSchema = z
+  .object({
+    type: z.literal("boolean"),
+    nullable: z.boolean().optional(),
+    default: z.boolean().optional(),
+  })
+  .strict();
+
+export const UuidTypeSchema = z
+  .object({
+    type: z.literal("uuid"),
+    nullable: z.boolean().optional(),
+    pk: z.boolean().optional(),
+    unique: z.boolean().optional(),
+    default: z.string().min(1).optional(),
+  })
+  .strict();
+
+export const TimestampTypeSchema = z
+  .object({
+    type: z.literal("timestamp"),
+    nullable: z.boolean().optional(),
+    default: z.string().min(1).optional(),
+  })
+  .strict();
+
+export const EnumTypeSchema = z
+  .object({
+    type: z.literal("enum"),
+    values: z.array(z.string().min(1)).min(1),
+    nullable: z.boolean().optional(),
+    default: z.string().min(1).optional(),
+  })
+  .strict();
+
+export const PrimitiveTypeRefSchema = z.union([
+  StringTypeSchema,
+  IntTypeSchema,
+  BigIntTypeSchema,
+  DecimalTypeSchema,
+  BooleanTypeSchema,
+  UuidTypeSchema,
+  TimestampTypeSchema,
+  EnumTypeSchema,
+]);
+
+export const LeafObjectSchema = z.record(z.string().min(1), PrimitiveTypeRefSchema);
+
+export const LeafJsonTypeSchema = z
+  .object({
+    type: z.literal("json"),
+    schema: LeafObjectSchema.optional(),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+export const Level1TypeRefSchema = z.union([PrimitiveTypeRefSchema, LeafJsonTypeSchema]);
+
+export const Level1ArrayTypeSchema = z
+  .object({
+    type: z.literal("array"),
+    items: Level1TypeRefSchema,
+    min: z.number().int().nonnegative().optional(),
+    max: z.number().int().positive().optional(),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+export const Level2TypeRefSchema = z.union([
+  PrimitiveTypeRefSchema,
+  LeafJsonTypeSchema,
+  Level1ArrayTypeSchema,
+]);
+
+export const ObjectSchema = z.record(z.string().min(1), Level2TypeRefSchema);
+
+export const JsonTypeSchema = z
+  .object({
+    type: z.literal("json"),
+    schema: ObjectSchema.optional(),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+export const ArrayTypeSchema = z
+  .object({
+    type: z.literal("array"),
+    items: Level2TypeRefSchema,
+    min: z.number().int().nonnegative().optional(),
+    max: z.number().int().positive().optional(),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+export const TypeRefSchema = z.union([PrimitiveTypeRefSchema, JsonTypeSchema, ArrayTypeSchema]);
+
+export type TypeRef = z.infer<typeof TypeRefSchema>;
+export type ObjectTypeMap = z.infer<typeof ObjectSchema>;
+
+export const EnvVarDeclSchema = z
+  .object({
+    name: z.string().regex(ENV_KEY_REGEX),
+    type: z.enum(["string", "int", "boolean"]),
+    required: z.boolean().optional(),
+    default: z.union([z.string(), z.number().int(), z.boolean()]).optional(),
+  })
+  .strict();
+
+export const CapabilitySchema = z
+  .object({
+    id: NodeIdSchema,
+    type: z.enum(["postgres", "sqlite", "http", "queue"]),
+    url: EnvRefSchema,
+    timeout_ms: z.number().int().positive().optional(),
+    api_key: EnvRefSchema.optional(),
+    secret: EnvRefSchema.optional(),
+    headers: z.record(z.string().min(1), z.union([EnvRefSchema, z.string()])).optional(),
+  })
+  .strict();
+
+export const DomainErrorSchema = z
+  .object({
+    code: z.string().regex(ERROR_CODE_REGEX),
+    http_status: z.number().int().min(400).max(599),
+    message: z.string().min(1),
+  })
+  .strict();
+
+export const TableIndexSchema = z
+  .object({
+    name: z.string().min(1),
+    columns: z.array(z.string().regex(COLUMN_NAME_REGEX)).min(1),
+    unique: z.boolean().optional(),
+  })
+  .strict();
+
+export const TableSchema = z
+  .object({
+    id: NodeIdSchema,
+    columns: z.record(z.string().regex(COLUMN_NAME_REGEX), TypeRefSchema),
+    indexes: z.array(TableIndexSchema).optional(),
+  })
+  .strict();
+
+export const ModelSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("model"),
+    id: NodeIdSchema.optional(),
+    domain: NodeIdSchema,
+    uses: z.array(z.string().min(1)).optional(),
+    env: z.array(EnvVarDeclSchema).optional(),
+    capabilities: z.array(CapabilitySchema).optional(),
+    errors: z.array(DomainErrorSchema).optional(),
+    tables: z.array(TableSchema).optional(),
+  })
+  .strict();
+
+export type ModelDocument = z.infer<typeof ModelSchema>;
+
+export const ExprStringSchema = z.string().min(1);
+
+export const GuardStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("guard"),
+    condition: ExprStringSchema,
+    error: z.string().regex(ERROR_CODE_REGEX),
+  })
+  .strict();
+
+export const DbGetStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("db_get"),
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    lock: z.literal("for_update").optional(),
+    not_found_error: z.string().regex(ERROR_CODE_REGEX).optional(),
+  })
+  .strict();
+
+export const DbQueryStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("db_query"),
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema).optional(),
+    order_by: z
+      .object({
+        column: z.string().regex(COLUMN_NAME_REGEX),
+        direction: z.enum(["asc", "desc"]),
+      })
+      .strict()
+      .optional(),
+    limit: z.union([z.number().int().positive(), ExprStringSchema]).optional(),
+    cursor: z
+      .object({
+        column: z.string().regex(COLUMN_NAME_REGEX),
+        value: ExprStringSchema,
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const DbInsertStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("db_insert"),
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    values: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    on_conflict: z.enum(["error", "do_nothing"]).optional(),
+  })
+  .strict();
+
+export const DbUpdateStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("db_update"),
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    set: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+  })
+  .strict();
+
+export const RetryPolicySchema = z
+  .object({
+    max_attempts: z.number().int().min(1).max(20),
+    backoff: z.literal("exponential"),
+    base_ms: z.number().int().positive(),
+    retry_on_5xx_only: z.boolean().optional(),
+  })
+  .strict();
+
+export const HttpCallStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("http_call"),
+    capability: NodeIdSchema,
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+    path: z.string().min(1),
+    timeout_ms: z.number().int().positive(),
+    retry: RetryPolicySchema.optional(),
+    headers: z.record(z.string().min(1), z.union([EnvRefSchema, ExprStringSchema])).optional(),
+    query: z.record(z.string().min(1), ExprStringSchema).optional(),
+    body: z.record(z.string().min(1), ExprStringSchema).optional(),
+    response_schema: ObjectSchema,
+    fallback: z
+      .record(z.string().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+      .optional(),
+  })
+  .strict();
+
+export const CustomCallReturnTypeSchema = z.union([
+  z.enum(["string", "int", "bigint", "decimal", "boolean", "uuid", "timestamp", "json"]),
+  TypeRefSchema,
+]);
+
+export const CustomCallStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("custom_call"),
+    module: NodeIdSchema,
+    fn: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+    args: z.record(z.string().min(1), ExprStringSchema),
+    returns: CustomCallReturnTypeSchema,
+  })
+  .strict();
+
+export const ReturnStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("return"),
+    status: z.number().int().min(100).max(599),
+    body: z.record(z.string().min(1), ExprStringSchema),
+  })
+  .strict();
+
+export const LeafStepSchema = z.discriminatedUnion("op", [
+  GuardStepSchema,
+  DbGetStepSchema,
+  DbQueryStepSchema,
+  DbInsertStepSchema,
+  DbUpdateStepSchema,
+  HttpCallStepSchema,
+  CustomCallStepSchema,
+  ReturnStepSchema,
+]);
+
+export type LeafStep = z.infer<typeof LeafStepSchema>;
+
+export const TransactionStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("transaction"),
+    capability: NodeIdSchema,
+    isolation: z.enum(["read_committed", "serializable"]).optional(),
+    steps: z.array(LeafStepSchema).min(1),
+  })
+  .strict();
+
+export const ParallelStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("parallel"),
+    max_concurrency: z.number().int().min(1).max(100),
+    mode: z.enum(["fail_fast", "all_settled"]),
+    branches: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,48}$/), LeafStepSchema),
+  })
+  .strict();
+
+export const TopLevelStepSchema = z.discriminatedUnion("op", [
+  GuardStepSchema,
+  DbGetStepSchema,
+  DbQueryStepSchema,
+  DbInsertStepSchema,
+  DbUpdateStepSchema,
+  HttpCallStepSchema,
+  CustomCallStepSchema,
+  TransactionStepSchema,
+  ParallelStepSchema,
+  ReturnStepSchema,
+]);
+
+export type TopLevelStep = z.infer<typeof TopLevelStepSchema>;
+
+export const EndpointTestSchema = z
+  .object({
+    id: NodeIdSchema,
+    seed: z
+      .record(
+        NodeIdSchema,
+        z.array(
+          z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+        ),
+      )
+      .optional(),
+    request: z
+      .object({
+        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
+        path: z.string().min(1).optional(),
+        headers: z.record(z.string().min(1), z.string()).optional(),
+        params: z.record(z.string().min(1), z.string()).optional(),
+        query: z.record(z.string().min(1), z.string()).optional(),
+        body: z.record(z.string().min(1), z.unknown()).optional(),
+      })
+      .strict(),
+    expect: z
+      .object({
+        status: z.number().int().min(100).max(599),
+        body_match: z.record(z.string().min(1), z.unknown()).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const EndpointSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("endpoint"),
+    id: NodeIdSchema,
+    uses: z.array(z.string().min(1)).optional(),
+    route: z
+      .object({
+        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+        path: z.string().regex(/^\/.*$/),
+      })
+      .strict(),
+    auth: z
+      .object({
+        required: z.boolean(),
+        roles: z.array(z.string().min(1)).optional(),
+      })
+      .strict()
+      .optional(),
+    idempotency: z
+      .object({
+        header: z.string().min(1),
+        capability: NodeIdSchema,
+        table: NodeIdSchema,
+        ttl_seconds: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+    input: z
+      .object({
+        params: ObjectSchema.optional(),
+        query: ObjectSchema.optional(),
+        headers: ObjectSchema.optional(),
+        body: ObjectSchema.optional(),
+      })
+      .strict()
+      .optional(),
+    output: z.record(z.string().regex(/^[1-5][0-9]{2}$/), ObjectSchema),
+    steps: z.array(TopLevelStepSchema).min(1),
+    tests: z.array(EndpointTestSchema).optional(),
+  })
+  .strict();
+
+export type EndpointDocument = z.infer<typeof EndpointSchema>;
+
+export const JobSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("job"),
+    id: NodeIdSchema,
+    uses: z.array(z.string().min(1)).optional(),
+    trigger: z.enum(["cron", "queue", "cli_batch"]),
+    schedule: z.string().min(1).optional(),
+    source: z
+      .object({
+        type: z.enum(["csv_stream", "json_stream", "db_cursor"]),
+        schema: ObjectSchema,
+        path: z.union([EnvRefSchema, z.string().min(1)]).optional(),
+      })
+      .strict(),
+    concurrency: z.number().int().min(1).max(100),
+    retry: RetryPolicySchema,
+    dlq: z.union([
+      z.object({ table: NodeIdSchema }).strict(),
+      z.object({ file_path: z.string().min(1) }).strict(),
+    ]),
+    steps: z.array(TopLevelStepSchema).min(1),
+  })
+  .strict();
+
+export type JobDocument = z.infer<typeof JobSchema>;
+
+export const MmxDocumentSchema = z.discriminatedUnion("kind", [
+  ModelSchema,
+  EndpointSchema,
+  JobSchema,
+]);
+
+export type MmxDocument = z.infer<typeof MmxDocumentSchema>;

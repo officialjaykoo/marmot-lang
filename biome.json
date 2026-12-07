@@ -4,7 +4,7 @@
     "enabled": true
   },
   "files": {
-    "ignore": ["node_modules/**", "dist/**", ".mmx-tmp/**", "*.docx"]
+    "ignore": ["node_modules/**", "dist/**", ".mmx-tmp/**", "*.docx", "schemas/**"]
   },
   "formatter": {
     "enabled": true,
