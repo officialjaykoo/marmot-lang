@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+# Keep specification source documents out of code commits unless explicitly added
+*.docx
+# Temporary generated verification workspaces
+.mmx-tmp/
+benchmarks/results/*.tmp.json

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "organizeImports": {
+    "enabled": true
+  },
+  "files": {
+    "ignore": ["node_modules/**", "dist/**", ".mmx-tmp/**", "*.docx"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "suspicious": {
+        "noExplicitAny": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "include": ["custom/**/*.ts", "benchmarks/**/custom/**/*.ts", "generated/**/custom/**/*.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noExplicitAny": "error"
+          },
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": ["fetch", "process", "Bun"]
+              }
+            }
+          },
+          "nursery": {
+            "noProcessEnv": "error",
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "fs": "Escape hatch custom/ modules cannot perform filesystem I/O.",
+                  "node:fs": "Escape hatch custom/ modules cannot perform filesystem I/O.",
+                  "node:fs/promises": "Escape hatch custom/ modules cannot perform filesystem I/O.",
+                  "node:http": "Escape hatch custom/ modules cannot perform network I/O.",
+                  "node:https": "Escape hatch custom/ modules cannot perform network I/O.",
+                  "node:net": "Escape hatch custom/ modules cannot perform network I/O.",
+                  "drizzle-orm": "Escape hatch custom/ modules cannot access the database directly.",
+                  "../generated/db/schema.ts": "Escape hatch custom/ modules cannot import generated DB schemas.",
+                  "../generated/db/index.ts": "Escape hatch custom/ modules cannot import generated DB clients."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "marmot-lang",
+  "version": "0.1.0",
+  "description": "MarmotLang (mmx): Declarative semantic MMX-IR and deterministic TypeScript transpiler",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mmx": "./src/cli/index.ts"
+  },
+  "scripts": {
+    "mmx": "bun run src/cli/index.ts",
+    "schema:export": "bun run scripts/export-schema.ts",
+    "typecheck": "bunx tsc --noEmit",
+    "lint": "bunx biome check .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "decimal.js": "^10.5.0",
+    "drizzle-orm": "^0.41.0",
+    "hono": "^4.7.0",
+    "zod": "^3.24.2",
+    "zod-to-json-schema": "^3.24.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/bun": "^1.2.5",
+    "typescript": "^5.8.2"
+  }
+}
