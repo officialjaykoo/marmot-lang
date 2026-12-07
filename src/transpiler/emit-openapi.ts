@@ -150,14 +150,25 @@ export function buildOpenApiDocument(
     }
 
     const responses: Record<string, unknown> = {};
+    const lastStep = ep.doc.steps[ep.doc.steps.length - 1];
+    const retContentType =
+      lastStep?.op === "return" && lastStep.content_type
+        ? lastStep.content_type
+        : "application/json";
+    const isBinaryRet = lastStep?.op === "return" && lastStep.body_base64 !== undefined;
+    const isRawTextRet = lastStep?.op === "return" && lastStep.raw_body !== undefined;
     for (const [status, schemaMap] of Object.entries(ep.doc.output).sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
       responses[status] = {
         description: `HTTP ${status} response`,
         content: {
-          "application/json": {
-            schema: objectMapToOpenApiSchema(schemaMap),
+          [retContentType]: {
+            schema: isBinaryRet
+              ? { type: "string", format: "binary" }
+              : isRawTextRet
+                ? { type: "string" }
+                : objectMapToOpenApiSchema(schemaMap),
           },
         },
       };

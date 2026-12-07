@@ -1,0 +1,92 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "create_and_render_pixel",
+  "uses": ["ir/models/pixel_studio.mmx.json"],
+  "route": { "method": "POST", "path": "/api/documents" },
+  "input": {
+    "body": {
+      "prompt": { "type": "string", "min": 1, "max": 500 },
+      "width": { "type": "int", "min": 4, "max": 64, "nullable": true },
+      "height": { "type": "int", "min": 4, "max": 64, "nullable": true },
+      "palette_name": { "type": "string", "min": 1, "nullable": true }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "width": { "type": "int" },
+      "height": { "type": "int" },
+      "pqs_overall": { "type": "int" },
+      "layers": { "type": "array", "items": { "type": "json" } },
+      "history": { "type": "array", "items": { "type": "json" } }
+    }
+  },
+  "steps": [
+    {
+      "id": "render_sprite",
+      "op": "custom_call",
+      "module": "pixel_core",
+      "fn": "renderSpriteDocument",
+      "args": {
+        "prompt": "input.body.prompt",
+        "width": "input.body.width ?? 16",
+        "height": "input.body.height ?? 16",
+        "palette_name": "input.body.palette_name ?? 'k-flower'"
+      },
+      "returns": {
+        "type": "json",
+        "schema": {
+          "width": { "type": "int" },
+          "height": { "type": "int" },
+          "pqs_overall": { "type": "int" },
+          "layers": { "type": "array", "items": { "type": "json" } },
+          "history": { "type": "array", "items": { "type": "json" } },
+          "png_base64": { "type": "string" },
+          "ascii_preview": { "type": "string" }
+        }
+      }
+    },
+    {
+      "id": "save_doc",
+      "op": "db_insert",
+      "capability": "main_db",
+      "table": "pixel_documents",
+      "values": {
+        "prompt": "input.body.prompt",
+        "width": "steps.render_sprite.width",
+        "height": "steps.render_sprite.height",
+        "pqs_overall": "steps.render_sprite.pqs_overall",
+        "layers": "steps.render_sprite.layers",
+        "history": "steps.render_sprite.history",
+        "png_base64": "steps.render_sprite.png_base64",
+        "ascii_preview": "steps.render_sprite.ascii_preview"
+      }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 201,
+      "body": {
+        "id": "steps.save_doc.id",
+        "width": "steps.save_doc.width",
+        "height": "steps.save_doc.height",
+        "pqs_overall": "steps.save_doc.pqs_overall",
+        "layers": "steps.save_doc.layers",
+        "history": "steps.save_doc.history"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_create_with_optional_body_omitted",
+      "request": {
+        "body": { "prompt": "pixel knight" }
+      },
+      "expect": {
+        "status": 201,
+        "body_match": { "width": 16, "height": 16, "pqs_overall": 88 }
+      }
+    }
+  ]
+}

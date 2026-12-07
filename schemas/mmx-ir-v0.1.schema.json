@@ -899,13 +899,31 @@
               "propertyNames": {
                 "minLength": 1
               }
+            },
+            "raw_body": {
+              "$ref": "#/definitions/Expr"
+            },
+            "body_base64": {
+              "$ref": "#/definitions/Expr"
+            },
+            "content_type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/Expr"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
             }
           },
           "required": [
             "id",
             "op",
-            "status",
-            "body"
+            "status"
           ],
           "additionalProperties": false
         }

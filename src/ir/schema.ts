@@ -385,7 +385,11 @@ export const ReturnStepSchema = z
     id: NodeIdSchema,
     op: z.literal("return"),
     status: z.number().int().min(100).max(599),
-    body: z.record(z.string().min(1), ExprStringSchema),
+    body: z.record(z.string().min(1), ExprStringSchema).optional(),
+    raw_body: ExprStringSchema.optional(),
+    body_base64: ExprStringSchema.optional(),
+    content_type: z.string().min(1).optional(),
+    headers: z.record(z.string().min(1), ExprStringSchema).optional(),
   })
   .strict();
 

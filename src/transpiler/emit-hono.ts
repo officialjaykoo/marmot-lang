@@ -880,7 +880,35 @@ export function emitLeafStepCode(
     }
 
     case "return": {
-      const bodyProps = Object.entries(step.body)
+      if (step.body_base64 !== undefined || step.raw_body !== undefined) {
+        const hdrMap: Record<string, string> = {};
+        for (const [hk, hv] of Object.entries(step.headers ?? {}).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          hdrMap[hk] = `String(${compileExpr(hv, envPrefix)})`;
+        }
+        const defaultContentType =
+          step.content_type ??
+          (step.body_base64 !== undefined
+            ? "application/octet-stream"
+            : "text/plain; charset=utf-8");
+        if (!Object.keys(hdrMap).some((k) => k.toLowerCase() === "content-type")) {
+          hdrMap["Content-Type"] = JSON.stringify(defaultContentType);
+        }
+        const hdrProps = Object.entries(hdrMap)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${JSON.stringify(k)}: ${v}`)
+          .join(", ");
+        const payloadExpr =
+          step.body_base64 !== undefined
+            ? `new Uint8Array(Buffer.from(String(${compileExpr(step.body_base64, envPrefix)}), "base64"))`
+            : `String(${compileExpr(step.raw_body ?? "''", envPrefix)})`;
+        lines.push(
+          `${innerIndent}return new Response(${payloadExpr}, { status: ${step.status}, headers: { ${hdrProps} } });`,
+        );
+        break;
+      }
+      const bodyProps = Object.entries(step.body ?? {})
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => `${JSON.stringify(k)}: ${compileExpr(v, envPrefix)}`)
         .join(", ");
@@ -1377,7 +1405,12 @@ export function emitEndpointFile(
     }
 
     if (step.op === "return") {
-      const bodyJson = JSON.stringify(step.body);
+      const bodyJson = JSON.stringify({
+        body: step.body,
+        raw_body: step.raw_body,
+        body_base64: step.body_base64,
+        headers: step.headers,
+      });
       for (const decl of stepDecls) {
         const refPat = new RegExp(`\\bsteps\\.${decl.id}\\b`);
         if (decl.kind !== "array" && refPat.test(bodyJson)) {
@@ -1450,8 +1483,8 @@ export function emitEndpointFile(
       );
     } else {
       const retStmt = endpoint.idempotency
-        ? "return _res;"
-        : "return Response.json(_res.body, { status: _res.status });";
+        ? "return _res instanceof Response ? { status: _res.status, body: {} } : _res;"
+        : "return _res instanceof Response ? _res : Response.json(_res.body, { status: _res.status });";
       lines.push(`${wrapIndent}const _res = ${runExpr};`, `${wrapIndent}${retStmt}`);
     }
     if (endpoint.idempotency) {
@@ -1485,6 +1518,7 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     'import { existsSync } from "node:fs";',
     'import { resolve } from "node:path";',
     'import { Hono } from "hono";',
+    'import { cors } from "hono/cors";',
     'import { type AppDatabase, createSqliteDatabase } from "./db/client.ts";',
     'import { type AppEnv, loadEnv } from "./env.ts";',
     'import { MmxDomainError, MmxUpstreamError } from "./errors.ts";',
@@ -1502,6 +1536,7 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     "  readonly env?: AppEnv;",
     "  readonly fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;",
     "  readonly publicDir?: string;",
+    "  readonly corsOrigin?: string;",
     "}",
     "",
     "export interface CreatedApp {",
@@ -1515,6 +1550,10 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     '  const db = options.db ?? createSqliteDatabase(":memory:");',
     "  const fetchImpl = options.fetchImpl ?? fetch;",
     "  const app = new Hono();",
+    "",
+    "  if (options.corsOrigin !== undefined) {",
+    '    app.use("*", cors({ origin: options.corsOrigin }));',
+    "  }",
     "",
     "  app.onError((err) => {",
     "    if (err instanceof MmxDomainError) {",
@@ -1600,9 +1639,10 @@ export function emitServerFile(): EmittedFile {
       '  const dbFile = dbUrl.startsWith("sqlite://") ? dbUrl.slice("sqlite://".length) : ":memory:";',
       '  const db = createSqliteDatabase(dbFile || ":memory:");',
       '  const maybePublic = resolve(import.meta.dir, "../public");',
+      '  const corsOrigin = Bun.env.CORS_ORIGIN ?? "*";',
       "  const appOpts: Parameters<typeof createApp>[0] = existsSync(maybePublic)",
-      "    ? { db, env, publicDir: maybePublic }",
-      "    : { db, env };",
+      "    ? { db, env, publicDir: maybePublic, corsOrigin }",
+      "    : { db, env, corsOrigin };",
       "  const { app } = createApp(appOpts);",
       '  const rawPort = Bun.env.PORT ?? "3000";',
       "  const parsedPort = Number.parseInt(rawPort, 10);",

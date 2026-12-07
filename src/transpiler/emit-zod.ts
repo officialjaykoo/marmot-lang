@@ -293,7 +293,7 @@ export function emitEndpointValidatorFile(
     `export const paramsSchema = ${endpoint.input?.params ? objectMapToZodCode(endpoint.input.params) : "z.object({})"};`,
     `export const querySchema = ${endpoint.input?.query ? objectMapToZodCode(endpoint.input.query, { coerceStrings: true, optionalIfNullable: true }) : "z.object({})"};`,
     `export const headersSchema = ${endpoint.input?.headers ? objectMapToZodCode(endpoint.input.headers, { optionalIfNullable: true }) : "z.object({})"};`,
-    `export const bodySchema = ${endpoint.input?.body ? objectMapToZodCode(endpoint.input.body) : "z.object({})"};`,
+    `export const bodySchema = ${endpoint.input?.body ? objectMapToZodCode(endpoint.input.body, { optionalIfNullable: true }) : "z.object({})"};`,
     "",
     "export type InputParams = z.infer<typeof paramsSchema>;",
     "export type InputQuery = z.infer<typeof querySchema>;",

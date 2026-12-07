@@ -44,7 +44,7 @@ All step IDs must match `^[a-z][a-z0-9_]{1,48}$` and be unique within the file.
 5. **`db_update`**: Updates columns (`set`) on `table` matching multi-column `where` predicates; optional `conflict_error` emits a domain error (e.g., `409 VERSION_CONFLICT` for optimistic CAS updates) instead of `500` when zero rows match.
 6. **`http_call`**: Calls external `http` capability (`method`, `path`, `timeout_ms`, optional `retry`, `headers`, `query`, `body`, `response_schema`, `fallback`).
 7. **`custom_call`**: Invokes pure Escape Hatch function exported from `custom/<module>.ts` (`args`, explicit `returns` type including nested `json` object `schema` accessible via `steps.<id>.<field>`).
-8. **`return`**: Ends endpoint pipeline (`status`, `body`). Every endpoint must end with `return` (`MMX-E015`).
+8. **`return`**: Ends endpoint pipeline with JSON `body`, raw text `raw_body`, or Base64-decoded binary `body_base64` (plus optional `content_type` and `headers`). JSON `input.body` fields marked `nullable: true` are optional in requests. Every endpoint must end with `return` (`MMX-E015`).
 
 Optional `when` guard expression is supported on leaf steps (except `return`).
 

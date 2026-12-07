@@ -60,7 +60,7 @@ Verifies IR, checks lockfile consistency, deterministically transpiles TypeScrip
 
 ### `mmx dev [dir]`
 
-Builds (unless `--no-build`) and serves the generated Hono application locally via `Bun.serve`, exposing all routes, `GET /openapi.json`, and static assets (including `.html`, `.js`, `.css`, `.wasm` with `application/wasm`) from `public/` if present.
+Builds (unless `--no-build`) and serves the generated Hono application locally via `Bun.serve`, exposing all routes, CORS headers (`CORS_ORIGIN`, defaulting to `*`), `GET /openapi.json`, and static assets (including `.html`, `.js`, `.css`, `.wasm` with `application/wasm`) from `public/` if present.
 
 - **Options**:
   - `--port <port>`: Port number (defaults to `PORT` env var or `3000`)

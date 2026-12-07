@@ -1,0 +1,27 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "pixel_studio",
+  "env": [{ "name": "DATABASE_URL", "type": "string", "required": true }],
+  "capabilities": [{ "id": "main_db", "type": "postgres", "url": { "$env": "DATABASE_URL" } }],
+  "errors": [
+    { "code": "DOCUMENT_NOT_FOUND", "http_status": 404, "message": "Pixel document not found" }
+  ],
+  "tables": [
+    {
+      "id": "pixel_documents",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "prompt": { "type": "string", "nullable": false },
+        "width": { "type": "int", "nullable": false },
+        "height": { "type": "int", "nullable": false },
+        "pqs_overall": { "type": "int", "nullable": false },
+        "layers": { "type": "array", "items": { "type": "json" }, "nullable": false },
+        "history": { "type": "array", "items": { "type": "json" }, "nullable": false },
+        "png_base64": { "type": "string", "nullable": false },
+        "ascii_preview": { "type": "string", "nullable": false },
+        "created_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      }
+    }
+  ]
+}

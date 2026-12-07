@@ -973,27 +973,54 @@ function verifyLeafStep(
     }
 
     case "return": {
-      const expectedOutput = endpointOutputs?.[String(step.status)];
-      for (const [fieldName, expr] of Object.entries(step.body)) {
-        const expectedType = expectedOutput?.[fieldName];
-        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, expectedType);
+      if (
+        step.body === undefined &&
+        step.raw_body === undefined &&
+        step.body_base64 === undefined
+      ) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E001",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Return step '${step.id}' must specify 'body', 'raw_body', or 'body_base64'.`,
+          }),
+        );
+        return null;
       }
-      if (expectedOutput) {
-        for (const expectedKey of Object.keys(expectedOutput)) {
-          if (!(expectedKey in step.body)) {
-            diagnostics.push(
-              createDiagnostic({
-                code: "MMX-E004",
-                severity: "ERROR",
-                file: fileRelPath,
-                node_id: step.id,
-                message: `Return step '${step.id}' is missing declared output field '${expectedKey}' for status ${step.status}.`,
-                expected: Object.keys(expectedOutput),
-                actual: Object.keys(step.body),
-              }),
-            );
+      if (step.body) {
+        const expectedOutput = endpointOutputs?.[String(step.status)];
+        for (const [fieldName, expr] of Object.entries(step.body)) {
+          const expectedType = expectedOutput?.[fieldName];
+          checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, expectedType);
+        }
+        if (expectedOutput) {
+          for (const expectedKey of Object.keys(expectedOutput)) {
+            if (!(expectedKey in step.body)) {
+              diagnostics.push(
+                createDiagnostic({
+                  code: "MMX-E004",
+                  severity: "ERROR",
+                  file: fileRelPath,
+                  node_id: step.id,
+                  message: `Return step '${step.id}' is missing declared output field '${expectedKey}' for status ${step.status}.`,
+                  expected: Object.keys(expectedOutput),
+                  actual: Object.keys(step.body),
+                }),
+              );
+            }
           }
         }
+      }
+      if (step.raw_body !== undefined) {
+        checkExprField(fileRelPath, step.id, step.raw_body, inputEnv, stepEnv, diagnostics);
+      }
+      if (step.body_base64 !== undefined) {
+        checkExprField(fileRelPath, step.id, step.body_base64, inputEnv, stepEnv, diagnostics);
+      }
+      for (const expr of Object.values(step.headers ?? {})) {
+        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
       }
       return null;
     }

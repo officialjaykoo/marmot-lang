@@ -1,0 +1,42 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "export_pixel_png",
+  "uses": ["ir/models/pixel_studio.mmx.json"],
+  "route": { "method": "GET", "path": "/api/documents/:id/export.png" },
+  "input": {
+    "params": { "id": { "type": "uuid" } }
+  },
+  "output": {
+    "200": {}
+  },
+  "steps": [
+    {
+      "id": "get_doc",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "pixel_documents",
+      "where": { "id": "input.params.id" },
+      "not_found_error": "DOCUMENT_NOT_FOUND"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 200,
+      "body_base64": "steps.get_doc.png_base64",
+      "content_type": "image/png",
+      "headers": {
+        "content-disposition": "'inline; filename=\"sprite.png\"'"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_missing_doc_returns_404",
+      "request": {
+        "params": { "id": "99999999-9999-4999-8999-999999999999" }
+      },
+      "expect": { "status": 404 }
+    }
+  ]
+}
