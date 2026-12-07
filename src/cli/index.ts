@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
+import { runPromptCommand } from "./commands/prompt.ts";
+import { runVerifyCommand } from "./commands/verify.ts";
 
 export const MMX_VERSION = "0.1.0";
 
@@ -11,6 +13,37 @@ export function createProgram(): Command {
       "MarmotLang (MMX-IR) offline static verifier and deterministic TypeScript transpiler",
     )
     .version(MMX_VERSION, "-v, --version", "output the current version");
+
+  program
+    .command("verify")
+    .description("Run L3 static semantic verification and dependency impact analysis")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--changed", "Analyze git-changed files for impact analysis", false)
+    .option("--format <format>", "Output format (text | json)", "text")
+    .action(async (dir: string, opts: { changed?: boolean; format?: string }) => {
+      const code = await runVerifyCommand(dir, opts);
+      process.exitCode = code;
+    });
+
+  program
+    .command("prompt")
+    .description("Bundle minimal JSON Schema and compressed model summary to stdout")
+    .requiredOption("--scope <file>", "Target .mmx.json file relative to project root")
+    .option("--project <dir>", "Project root directory", ".")
+    .option("--error-log <file>", "Optional previous verify/test JSON diagnostic file")
+    .action(async (opts: { scope: string; project?: string; errorLog?: string }) => {
+      const bundleOpts: { scope: string; projectDir?: string; errorLog?: string } = {
+        scope: opts.scope,
+      };
+      if (opts.project !== undefined) {
+        bundleOpts.projectDir = opts.project;
+      }
+      if (opts.errorLog !== undefined) {
+        bundleOpts.errorLog = opts.errorLog;
+      }
+      const code = await runPromptCommand(bundleOpts);
+      process.exitCode = code;
+    });
 
   return program;
 }

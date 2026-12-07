@@ -1,0 +1,1107 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { extractTemplateInterpolations, validateExpr } from "../../ir/expr-guard.ts";
+import type { LoadedMmxFile, LoadedMmxProject } from "../../ir/loader.ts";
+import type {
+  EndpointDocument,
+  JobDocument,
+  LeafStep,
+  ModelDocument,
+  ObjectTypeMap,
+  TopLevelStep,
+  TypeRef,
+} from "../../ir/schema.ts";
+import { type LinkedSymbols, collectLinkedSymbols } from "../dep-graph.ts";
+import { type MmxDiagnostic, createDiagnostic } from "../diagnostics.ts";
+
+type ScalarKind =
+  | "string"
+  | "int"
+  | "bigint"
+  | "decimal"
+  | "boolean"
+  | "uuid"
+  | "timestamp"
+  | "enum"
+  | "json"
+  | "array"
+  | "float_literal"
+  | "null"
+  | "unknown";
+
+interface FieldTypeInfo {
+  kind: ScalarKind;
+  nullable: boolean;
+  nested?: Map<string, FieldTypeInfo>;
+}
+
+type StepValueType =
+  | { tag: "scalar"; info: FieldTypeInfo }
+  | { tag: "record"; fields: Map<string, FieldTypeInfo> }
+  | {
+      tag: "parallel";
+      branches: Map<
+        string,
+        {
+          data: FieldTypeInfo;
+          fields: Map<string, FieldTypeInfo>;
+        }
+      >;
+    };
+
+function typeRefToFieldInfo(typeRef: TypeRef): FieldTypeInfo {
+  const nullable = Boolean(typeRef.nullable);
+  if (typeRef.type === "json") {
+    const nested = new Map<string, FieldTypeInfo>();
+    if (typeRef.schema) {
+      for (const [k, v] of Object.entries(typeRef.schema)) {
+        nested.set(k, typeRefToFieldInfo(v));
+      }
+    }
+    return { kind: "json", nullable, nested };
+  }
+  return { kind: typeRef.type, nullable };
+}
+
+function objectMapToFields(obj?: ObjectTypeMap): Map<string, FieldTypeInfo> {
+  const map = new Map<string, FieldTypeInfo>();
+  if (!obj) {
+    return map;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    map.set(k, typeRefToFieldInfo(v));
+  }
+  return map;
+}
+
+function stripQuotedStrings(expr: string): string {
+  return expr.replace(/'([^'\\]|\\.)*'|"([^"\\]|\\.)*"|`([^`\\]|\\.)*`/g, "''");
+}
+
+function containsRawArithmeticOutsideDec(expr: string): boolean {
+  const withoutStrings = stripQuotedStrings(expr);
+  // Remove dec.add(...), dec.sub(...), etc. contents? Actually inside dec.add(a, b), raw + - * / is still invalid!
+  // Check binary +, -, *, / (ignore unary negative like -1 at start or after '(' or ',')
+  const cleaned = withoutStrings.replace(/===|!==|==|!=|>=|<=|=>|\?\?|&&|\|\|/g, " ");
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (ch === "+" || ch === "*" || ch === "/") {
+      return true;
+    }
+    if (ch === "-") {
+      // Allow unary minus only if preceded by start, whitespace+operator, '(', ',', '['
+      const before = cleaned.slice(0, i).trimEnd();
+      const last = before[before.length - 1];
+      if (last !== undefined && /[A-Za-z0-9_)\]]/.test(last)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function containsFloatLiteral(expr: string): boolean {
+  const withoutStrings = stripQuotedStrings(expr);
+  // Match numeric float literals not preceded by '.' or letter/underscore (avoid steps.foo.0)
+  return /(^|[^A-Za-z0-9_.])\d+\.\d+\b/.test(withoutStrings);
+}
+
+interface InputEnv {
+  params: Map<string, FieldTypeInfo>;
+  query: Map<string, FieldTypeInfo>;
+  headers: Map<string, FieldTypeInfo>;
+  body: Map<string, FieldTypeInfo>;
+  jobRow?: Map<string, FieldTypeInfo>;
+}
+
+interface InferResult {
+  info: FieldTypeInfo;
+  hasDecimalOperand: boolean;
+  missingRef?: string;
+}
+
+function resolvePathInfo(
+  pathExpr: string,
+  inputEnv: InputEnv,
+  stepEnv: Map<string, StepValueType>,
+): { found: boolean; info: FieldTypeInfo; label: string } {
+  const parts = pathExpr.split(".");
+  const root = parts[0];
+
+  if (root === "input") {
+    if (inputEnv.jobRow && parts.length === 2) {
+      const col = parts[1];
+      const field = col ? inputEnv.jobRow.get(col) : undefined;
+      if (!field) {
+        return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+      }
+      return { found: true, info: field, label: pathExpr };
+    }
+
+    const section = parts[1];
+    const fieldName = parts[2];
+    const sectionMap =
+      section === "params"
+        ? inputEnv.params
+        : section === "query"
+          ? inputEnv.query
+          : section === "headers"
+            ? inputEnv.headers
+            : section === "body"
+              ? inputEnv.body
+              : undefined;
+    if (!sectionMap || !fieldName) {
+      return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+    const field = sectionMap.get(fieldName);
+    if (!field) {
+      return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+    let current = field;
+    for (let i = 3; i < parts.length; i += 1) {
+      const sub = parts[i];
+      if (!sub || !current.nested) {
+        return {
+          found: current.kind === "json",
+          info: { kind: "unknown", nullable: current.nullable },
+          label: pathExpr,
+        };
+      }
+      const next = current.nested.get(sub);
+      if (!next) {
+        return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+      }
+      current = next;
+    }
+    return { found: true, info: current, label: pathExpr };
+  }
+
+  if (root === "steps") {
+    const stepId = parts[1];
+    if (!stepId) {
+      return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+    const stepVal = stepEnv.get(stepId);
+    if (!stepVal) {
+      return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+
+    if (parts.length === 2) {
+      if (stepVal.tag === "scalar") {
+        return { found: true, info: stepVal.info, label: pathExpr };
+      }
+      return { found: true, info: { kind: "json", nullable: false }, label: pathExpr };
+    }
+
+    if (stepVal.tag === "record") {
+      const col = parts[2];
+      const field = col ? stepVal.fields.get(col) : undefined;
+      if (!field) {
+        return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+      }
+      return { found: true, info: field, label: pathExpr };
+    }
+
+    if (stepVal.tag === "parallel") {
+      const branchName = parts[2];
+      const branch = branchName ? stepVal.branches.get(branchName) : undefined;
+      if (!branch) {
+        return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+      }
+      const member = parts[3];
+      if (!member) {
+        return { found: true, info: { kind: "json", nullable: false }, label: pathExpr };
+      }
+      if (member === "used_fallback" || member === "ok") {
+        return { found: true, info: { kind: "boolean", nullable: false }, label: pathExpr };
+      }
+      if (member === "data") {
+        if (parts.length === 4) {
+          return { found: true, info: branch.data, label: pathExpr };
+        }
+        const subField = parts[4];
+        const resolved = subField ? branch.fields.get(subField) : undefined;
+        if (!resolved) {
+          return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+        }
+        return { found: true, info: resolved, label: pathExpr };
+      }
+      return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+  }
+
+  return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+}
+
+function inferExprType(
+  rawExpr: string,
+  inputEnv: InputEnv,
+  stepEnv: Map<string, StepValueType>,
+): InferResult {
+  const expr = rawExpr.trim();
+  const withoutStrings = stripQuotedStrings(expr);
+
+  // Validate all input.* and steps.* references in the expression
+  const refRegex = /\b(?:input|steps)\.[A-Za-z0-9_.]+\b/g;
+  let refMatch: RegExpExecArray | null = refRegex.exec(withoutStrings);
+  let hasDecimalOperand = false;
+  while (refMatch !== null) {
+    const pathRef = refMatch[0];
+    // Strip array method suffixes like .length / .map / .filter if present
+    const cleanedPath = pathRef.replace(
+      /\.(length|map|filter|reduce|some|every|find|includes)$/,
+      "",
+    );
+    const resolved = resolvePathInfo(cleanedPath, inputEnv, stepEnv);
+    if (!resolved.found) {
+      return {
+        info: { kind: "unknown", nullable: false },
+        hasDecimalOperand,
+        missingRef: cleanedPath,
+      };
+    }
+    if (resolved.info.kind === "decimal") {
+      hasDecimalOperand = true;
+    }
+    refMatch = refRegex.exec(withoutStrings);
+  }
+
+  if (expr === "true" || expr === "false") {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (expr === "null") {
+    return { info: { kind: "null", nullable: true }, hasDecimalOperand };
+  }
+  if (/^-?\d+$/.test(expr)) {
+    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
+  }
+  if (/^-?\d+\.\d+$/.test(expr)) {
+    return { info: { kind: "float_literal", nullable: false }, hasDecimalOperand: true };
+  }
+  if (/^(['"]).*\1$/.test(expr)) {
+    const inner = expr.slice(1, -1);
+    if (/^-?\d+\.\d+$/.test(inner)) {
+      return { info: { kind: "decimal", nullable: false }, hasDecimalOperand: true };
+    }
+    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
+  }
+  if (/^dec\.(add|sub|mul|div)\(/.test(expr)) {
+    return { info: { kind: "decimal", nullable: true }, hasDecimalOperand: true };
+  }
+  if (/^dec\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand: true };
+  }
+  if (/(===|!==|>=|<=|>|<|&&|\|\||^!)/.test(withoutStrings)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^(input|steps)\.[A-Za-z0-9_.]+$/.test(expr)) {
+    const resolved = resolvePathInfo(expr, inputEnv, stepEnv);
+    return { info: resolved.info, hasDecimalOperand };
+  }
+
+  return { info: { kind: "unknown", nullable: false }, hasDecimalOperand };
+}
+
+function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
+  if (actual.kind === "unknown") {
+    return true;
+  }
+  if (actual.kind === "null") {
+    return Boolean(expected.nullable);
+  }
+  if (actual.kind === "float_literal") {
+    // float literal is caught specifically by MMX-E011 for decimal; incompatible with int/uuid/etc.
+    return false;
+  }
+
+  switch (expected.type) {
+    case "decimal":
+      return actual.kind === "decimal";
+    case "int":
+      return actual.kind === "int";
+    case "bigint":
+      return actual.kind === "bigint" || actual.kind === "int";
+    case "boolean":
+      return actual.kind === "boolean";
+    case "uuid":
+      return actual.kind === "uuid" || actual.kind === "string";
+    case "string":
+      return actual.kind === "string" || actual.kind === "uuid" || actual.kind === "enum";
+    case "enum":
+      return actual.kind === "enum" || actual.kind === "string";
+    case "timestamp":
+      return actual.kind === "timestamp" || actual.kind === "string";
+    case "json":
+      return actual.kind === "json";
+    case "array":
+      return actual.kind === "array";
+  }
+}
+
+function verifyCustomEscapeHatch(
+  rootDir: string,
+  fileRelPath: string,
+  stepId: string,
+  moduleName: string,
+  fnName: string,
+  diagnostics: MmxDiagnostic[],
+): void {
+  const customFilePath = resolve(rootDir, "custom", `${moduleName}.ts`);
+  if (!existsSync(customFilePath)) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E012",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Escape hatch module 'custom/${moduleName}.ts' does not exist.`,
+        expected: `custom/${moduleName}.ts exporting ${fnName}`,
+        actual: "missing file",
+      }),
+    );
+    return;
+  }
+  const source = readFileSync(customFilePath, "utf8");
+  const fnPattern = new RegExp(
+    `export\\s+(?:async\\s+)?function\\s+${fnName}\\b|export\\s+(?:const|let)\\s+${fnName}\\b|export\\s*\\{[^}]*\\b${fnName}\\b[^}]*\\}`,
+  );
+  if (!fnPattern.test(source)) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E012",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Exported function '${fnName}' not found in 'custom/${moduleName}.ts'.`,
+        expected: `export function ${fnName}`,
+        actual: "missing export",
+      }),
+    );
+  }
+}
+
+function checkExprField(
+  fileRelPath: string,
+  stepId: string,
+  expr: string,
+  inputEnv: InputEnv,
+  stepEnv: Map<string, StepValueType>,
+  diagnostics: MmxDiagnostic[],
+  targetType?: TypeRef,
+): InferResult {
+  const guard = validateExpr(expr);
+  if (!guard.ok) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E007",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: guard.reason ?? "Forbidden expression syntax",
+        actual: expr,
+      }),
+    );
+    return { info: { kind: "unknown", nullable: false }, hasDecimalOperand: false };
+  }
+
+  const inferred = inferExprType(expr, inputEnv, stepEnv);
+  if (inferred.missingRef) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E004",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Unresolved reference '${inferred.missingRef}' in expression '${expr}'.`,
+        actual: inferred.missingRef,
+      }),
+    );
+    return inferred;
+  }
+
+  const involvesDecimal = inferred.hasDecimalOperand || targetType?.type === "decimal";
+  if (
+    involvesDecimal &&
+    (containsRawArithmeticOutsideDec(expr) ||
+      (targetType?.type === "decimal" && containsFloatLiteral(expr)))
+  ) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E011",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Floating-point arithmetic or literal is forbidden on decimal fields in '${expr}'. Use dec.add/sub/mul/div/gte/gt helpers.`,
+        actual: expr,
+      }),
+    );
+    return inferred;
+  }
+
+  if (targetType && !isTypeCompatible(targetType, inferred.info)) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E004",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Type mismatch: expected '${targetType.type}', got '${inferred.info.kind}' from '${expr}'.`,
+        expected: targetType.type,
+        actual: inferred.info.kind,
+      }),
+    );
+  }
+
+  return inferred;
+}
+
+function checkModelEnvDeclarations(
+  file: LoadedMmxFile,
+  model: ModelDocument,
+  diagnostics: MmxDiagnostic[],
+): void {
+  const declaredEnv = new Set((model.env ?? []).map((e) => e.name));
+
+  for (const cap of model.capabilities ?? []) {
+    if (!declaredEnv.has(cap.url.$env)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E006",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: cap.id,
+          message: `Undeclared environment variable '${cap.url.$env}' referenced in capability '${cap.id}.url'.`,
+          expected: [...declaredEnv],
+          actual: cap.url.$env,
+        }),
+      );
+    }
+    if (cap.api_key && !declaredEnv.has(cap.api_key.$env)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E006",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: cap.id,
+          message: `Undeclared environment variable '${cap.api_key.$env}' referenced in capability '${cap.id}.api_key'.`,
+          expected: [...declaredEnv],
+          actual: cap.api_key.$env,
+        }),
+      );
+    }
+    if (cap.secret && !declaredEnv.has(cap.secret.$env)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E006",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: cap.id,
+          message: `Undeclared environment variable '${cap.secret.$env}' referenced in capability '${cap.id}.secret'.`,
+          expected: [...declaredEnv],
+          actual: cap.secret.$env,
+        }),
+      );
+    }
+  }
+}
+
+function verifyLeafStep(
+  rootDir: string,
+  fileRelPath: string,
+  step: LeafStep,
+  inTransaction: boolean,
+  symbols: LinkedSymbols,
+  inputEnv: InputEnv,
+  stepEnv: Map<string, StepValueType>,
+  endpointOutputs: EndpointDocument["output"] | undefined,
+  diagnostics: MmxDiagnostic[],
+): StepValueType | null {
+  switch (step.op) {
+    case "guard": {
+      if (!symbols.errors.has(step.error)) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Error code '${step.error}' is not defined in linked models.`,
+            expected: [...symbols.errors.keys()],
+            actual: step.error,
+          }),
+        );
+      }
+      checkExprField(fileRelPath, step.id, step.condition, inputEnv, stepEnv, diagnostics);
+      return { tag: "scalar", info: { kind: "boolean", nullable: false } };
+    }
+
+    case "db_get":
+    case "db_query":
+    case "db_insert":
+    case "db_update": {
+      const cap = symbols.capabilities.get(step.capability);
+      if (!cap) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Capability '${step.capability}' is not defined in linked models.`,
+            expected: [...symbols.capabilities.keys()],
+            actual: step.capability,
+          }),
+        );
+      }
+      const table = symbols.tables.get(step.table);
+      if (!table) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Table '${step.table}' is not defined in linked models.`,
+            expected: [...symbols.tables.keys()],
+            actual: step.table,
+          }),
+        );
+        return null;
+      }
+
+      if (step.op === "db_get") {
+        if (step.lock === "for_update" && !inTransaction) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E010",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Row lock 'for_update' on step '${step.id}' cannot be used outside a transaction block.`,
+            }),
+          );
+        }
+        if (step.not_found_error && !symbols.errors.has(step.not_found_error)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Error code '${step.not_found_error}' is not defined in linked models.`,
+              expected: [...symbols.errors.keys()],
+              actual: step.not_found_error,
+            }),
+          );
+        }
+        for (const [col, expr] of Object.entries(step.where)) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+      } else if (step.op === "db_query") {
+        for (const [col, expr] of Object.entries(step.where ?? {})) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+        if (step.order_by && !table.columns[step.order_by.column]) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Column '${step.order_by.column}' does not exist on table '${table.id}'.`,
+              expected: Object.keys(table.columns),
+              actual: step.order_by.column,
+            }),
+          );
+        }
+        if (typeof step.limit === "string") {
+          checkExprField(fileRelPath, step.id, step.limit, inputEnv, stepEnv, diagnostics);
+        }
+        if (step.cursor) {
+          const colDef = table.columns[step.cursor.column];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Cursor column '${step.cursor.column}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: step.cursor.column,
+              }),
+            );
+          } else {
+            checkExprField(
+              fileRelPath,
+              step.id,
+              step.cursor.value,
+              inputEnv,
+              stepEnv,
+              diagnostics,
+              colDef,
+            );
+          }
+        }
+        return { tag: "scalar", info: { kind: "array", nullable: false } };
+      } else if (step.op === "db_insert") {
+        for (const [col, expr] of Object.entries(step.values)) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+      } else if (step.op === "db_update") {
+        for (const [col, expr] of Object.entries(step.where)) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+        for (const [col, expr] of Object.entries(step.set)) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+      }
+
+      const fields = new Map<string, FieldTypeInfo>();
+      for (const [colName, colType] of Object.entries(table.columns)) {
+        fields.set(colName, typeRefToFieldInfo(colType));
+      }
+      return { tag: "record", fields };
+    }
+
+    case "http_call": {
+      if (inTransaction) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E009",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `External http_call '${step.id}' cannot be placed inside a database transaction block.`,
+          }),
+        );
+      }
+      const cap = symbols.capabilities.get(step.capability);
+      if (!cap) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Capability '${step.capability}' is not defined in linked models.`,
+            expected: [...symbols.capabilities.keys()],
+            actual: step.capability,
+          }),
+        );
+      }
+      for (const interpExpr of extractTemplateInterpolations(step.path)) {
+        checkExprField(fileRelPath, step.id, interpExpr, inputEnv, stepEnv, diagnostics);
+      }
+      for (const expr of Object.values(step.query ?? {})) {
+        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
+      }
+      for (const expr of Object.values(step.body ?? {})) {
+        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
+      }
+      for (const hdr of Object.values(step.headers ?? {})) {
+        if (typeof hdr === "object" && "$env" in hdr && !symbols.envVars.has(hdr.$env)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E006",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Undeclared environment variable '${hdr.$env}' in http_call '${step.id}'.`,
+              expected: [...symbols.envVars.keys()],
+              actual: hdr.$env,
+            }),
+          );
+        }
+      }
+
+      const fields = objectMapToFields(step.response_schema);
+      if (step.fallback) {
+        for (const [fk, fv] of Object.entries(step.fallback)) {
+          const existing = fields.get(fk);
+          if (existing && fv === null) {
+            fields.set(fk, { ...existing, nullable: true });
+          }
+        }
+      }
+      return { tag: "record", fields };
+    }
+
+    case "custom_call": {
+      verifyCustomEscapeHatch(rootDir, fileRelPath, step.id, step.module, step.fn, diagnostics);
+      for (const expr of Object.values(step.args)) {
+        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
+      }
+      if (typeof step.returns === "string") {
+        return { tag: "scalar", info: { kind: step.returns, nullable: false } };
+      }
+      return { tag: "scalar", info: typeRefToFieldInfo(step.returns) };
+    }
+
+    case "return": {
+      const expectedOutput = endpointOutputs?.[String(step.status)];
+      for (const [fieldName, expr] of Object.entries(step.body)) {
+        const expectedType = expectedOutput?.[fieldName];
+        checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, expectedType);
+      }
+      if (expectedOutput) {
+        for (const expectedKey of Object.keys(expectedOutput)) {
+          if (!(expectedKey in step.body)) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E004",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Return step '${step.id}' is missing declared output field '${expectedKey}' for status ${step.status}.`,
+                expected: Object.keys(expectedOutput),
+                actual: Object.keys(step.body),
+              }),
+            );
+          }
+        }
+      }
+      return null;
+    }
+  }
+}
+
+function verifyStepList(
+  rootDir: string,
+  fileRelPath: string,
+  steps: TopLevelStep[],
+  symbols: LinkedSymbols,
+  inputEnv: InputEnv,
+  endpointOutputs: EndpointDocument["output"] | undefined,
+  diagnostics: MmxDiagnostic[],
+): void {
+  const stepEnv = new Map<string, StepValueType>();
+
+  for (const step of steps) {
+    if (step.op === "transaction") {
+      const cap = symbols.capabilities.get(step.capability);
+      if (!cap) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Transaction capability '${step.capability}' is not defined in linked models.`,
+            expected: [...symbols.capabilities.keys()],
+            actual: step.capability,
+          }),
+        );
+      }
+
+      const locksByTable = new Map<string, string[]>();
+      for (const inner of step.steps) {
+        if (inner.op === "db_get" && inner.lock === "for_update") {
+          const list = locksByTable.get(inner.table) ?? [];
+          list.push(inner.id);
+          locksByTable.set(inner.table, list);
+        }
+        const produced = verifyLeafStep(
+          rootDir,
+          fileRelPath,
+          inner,
+          true,
+          symbols,
+          inputEnv,
+          stepEnv,
+          endpointOutputs,
+          diagnostics,
+        );
+        if (produced) {
+          stepEnv.set(inner.id, produced);
+        }
+      }
+
+      for (const [tableName, stepIds] of locksByTable.entries()) {
+        if (stepIds.length >= 2) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E014",
+              severity: "WARN",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Multiple 'for_update' row locks on table '${tableName}' (${stepIds.join(", ")}) inside transaction '${step.id}'. Transpiler will apply canonical PK lock ordering to avoid deadlocks.`,
+            }),
+          );
+        }
+      }
+      continue;
+    }
+
+    if (step.op === "parallel") {
+      const branchesMap = new Map<
+        string,
+        { data: FieldTypeInfo; fields: Map<string, FieldTypeInfo> }
+      >();
+      for (const [branchKey, branchStep] of Object.entries(step.branches)) {
+        const produced = verifyLeafStep(
+          rootDir,
+          fileRelPath,
+          branchStep,
+          false,
+          symbols,
+          inputEnv,
+          stepEnv,
+          endpointOutputs,
+          diagnostics,
+        );
+        if (produced?.tag === "record") {
+          branchesMap.set(branchKey, {
+            data: { kind: "json", nullable: false, nested: produced.fields },
+            fields: produced.fields,
+          });
+        } else if (produced?.tag === "scalar") {
+          branchesMap.set(branchKey, {
+            data: produced.info,
+            fields: new Map(),
+          });
+        } else {
+          branchesMap.set(branchKey, {
+            data: { kind: "unknown", nullable: true },
+            fields: new Map(),
+          });
+        }
+      }
+      stepEnv.set(step.id, { tag: "parallel", branches: branchesMap });
+      continue;
+    }
+
+    const produced = verifyLeafStep(
+      rootDir,
+      fileRelPath,
+      step,
+      false,
+      symbols,
+      inputEnv,
+      stepEnv,
+      endpointOutputs,
+      diagnostics,
+    );
+    if (produced) {
+      stepEnv.set(step.id, produced);
+    }
+  }
+}
+
+function verifyEndpoint(
+  rootDir: string,
+  file: LoadedMmxFile,
+  endpoint: EndpointDocument,
+  symbols: LinkedSymbols,
+  diagnostics: MmxDiagnostic[],
+): void {
+  if (endpoint.idempotency) {
+    if (!symbols.capabilities.has(endpoint.idempotency.capability)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: endpoint.id,
+          message: `Idempotency capability '${endpoint.idempotency.capability}' is not defined in linked models.`,
+          expected: [...symbols.capabilities.keys()],
+          actual: endpoint.idempotency.capability,
+        }),
+      );
+    }
+    if (!symbols.tables.has(endpoint.idempotency.table)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: endpoint.id,
+          message: `Idempotency table '${endpoint.idempotency.table}' is not defined in linked models.`,
+          expected: [...symbols.tables.keys()],
+          actual: endpoint.idempotency.table,
+        }),
+      );
+    }
+  }
+
+  const lastStep = endpoint.steps[endpoint.steps.length - 1];
+  if (!lastStep || lastStep.op !== "return") {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E015",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: endpoint.id,
+        message: `Endpoint '${endpoint.id}' must end with a 'return' step.`,
+        expected: "return",
+        actual: lastStep?.op ?? "none",
+      }),
+    );
+  }
+
+  const inputEnv: InputEnv = {
+    params: objectMapToFields(endpoint.input?.params),
+    query: objectMapToFields(endpoint.input?.query),
+    headers: objectMapToFields(endpoint.input?.headers),
+    body: objectMapToFields(endpoint.input?.body),
+  };
+
+  verifyStepList(
+    rootDir,
+    file.relPath,
+    endpoint.steps,
+    symbols,
+    inputEnv,
+    endpoint.output,
+    diagnostics,
+  );
+}
+
+function verifyJob(
+  rootDir: string,
+  file: LoadedMmxFile,
+  job: JobDocument,
+  symbols: LinkedSymbols,
+  diagnostics: MmxDiagnostic[],
+): void {
+  if (
+    job.source.path &&
+    typeof job.source.path === "object" &&
+    "$env" in job.source.path &&
+    !symbols.envVars.has(job.source.path.$env)
+  ) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E006",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: job.id,
+        message: `Undeclared environment variable '${job.source.path.$env}' in job '${job.id}'.`,
+        expected: [...symbols.envVars.keys()],
+        actual: job.source.path.$env,
+      }),
+    );
+  }
+
+  if ("table" in job.dlq && !symbols.tables.has(job.dlq.table)) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E003",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: job.id,
+        message: `DLQ table '${job.dlq.table}' is not defined in linked models.`,
+        expected: [...symbols.tables.keys()],
+        actual: job.dlq.table,
+      }),
+    );
+  }
+
+  const inputEnv: InputEnv = {
+    params: new Map(),
+    query: new Map(),
+    headers: new Map(),
+    body: new Map(),
+    jobRow: objectMapToFields(job.source.schema),
+  };
+
+  verifyStepList(rootDir, file.relPath, job.steps, symbols, inputEnv, undefined, diagnostics);
+}
+
+export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
+  const diagnostics: MmxDiagnostic[] = [];
+
+  for (const relPath of project.orderedPaths) {
+    const file = project.files.get(relPath);
+    if (!file?.document) {
+      continue;
+    }
+
+    const symbols = collectLinkedSymbols(file, project);
+
+    if (file.document.kind === "model") {
+      checkModelEnvDeclarations(file, file.document, diagnostics);
+    } else if (file.document.kind === "endpoint") {
+      verifyEndpoint(project.rootDir, file, file.document, symbols, diagnostics);
+    } else if (file.document.kind === "job") {
+      verifyJob(project.rootDir, file, file.document, symbols, diagnostics);
+    }
+  }
+
+  return diagnostics;
+}
