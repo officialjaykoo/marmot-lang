@@ -4,9 +4,12 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   EndpointSchema,
   JobSchema,
+  LeafStepSchema,
   MmxDocumentSchema,
   ModelSchema,
+  ObjectSchema,
   SCHEMA_VERSION,
+  TypeRefSchema,
 } from "../src/ir/schema.ts";
 
 export function buildMmxJsonSchema(): Record<string, unknown> {
@@ -14,6 +17,11 @@ export function buildMmxJsonSchema(): Record<string, unknown> {
     name: "MmxDocument",
     target: "jsonSchema2019-09",
     $refStrategy: "root",
+    definitions: {
+      TypeRef: TypeRefSchema,
+      ObjectSchema,
+      LeafStep: LeafStepSchema,
+    },
   });
 
   const { $schema: _ignored, ...rest } = generated;
@@ -35,6 +43,11 @@ export function buildMinimalKindSchema(
     name: `Mmx_${kind}`,
     target: "jsonSchema2019-09",
     $refStrategy: "root",
+    definitions: {
+      TypeRef: TypeRefSchema,
+      ObjectSchema,
+      ...(kind !== "model" ? { LeafStep: LeafStepSchema } : {}),
+    },
   }) as Record<string, unknown>;
 }
 

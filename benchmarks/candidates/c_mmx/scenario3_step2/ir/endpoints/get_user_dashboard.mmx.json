@@ -1,0 +1,96 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "get_user_dashboard",
+  "uses": ["ir/models/dashboard.mmx.json"],
+  "route": { "method": "GET", "path": "/v1/dashboard/:user_id" },
+  "auth": { "required": true, "roles": ["user", "admin"] },
+  "input": {
+    "params": { "user_id": { "type": "uuid" } }
+  },
+  "output": {
+    "200": {
+      "profile": { "type": "json" },
+      "credit_score": { "type": "int", "nullable": true },
+      "unread_notifications": { "type": "int", "nullable": true },
+      "recommendations": { "type": "array", "items": { "type": "string" }, "nullable": true },
+      "partial_degraded": { "type": "boolean" }
+    }
+  },
+  "steps": [
+    {
+      "id": "fetch_all",
+      "op": "parallel",
+      "max_concurrency": 2,
+      "mode": "all_settled",
+      "branches": {
+        "profile": {
+          "id": "call_profile_api",
+          "op": "http_call",
+          "capability": "profile_service",
+          "method": "GET",
+          "path": "/users/${input.params.user_id}",
+          "timeout_ms": 1500,
+          "retry": {
+            "max_attempts": 2,
+            "backoff": "exponential",
+            "base_ms": 100,
+            "retry_on_5xx_only": true
+          },
+          "response_schema": {
+            "name": { "type": "string" },
+            "tier": { "type": "string" }
+          }
+        },
+        "credit": {
+          "id": "call_credit_api",
+          "op": "http_call",
+          "capability": "credit_service",
+          "method": "GET",
+          "path": "/score/${input.params.user_id}",
+          "timeout_ms": 800,
+          "response_schema": {
+            "score": { "type": "int" }
+          },
+          "fallback": { "score": null }
+        },
+        "notifications": {
+          "id": "call_notifications_api",
+          "op": "http_call",
+          "capability": "notification_service",
+          "method": "GET",
+          "path": "/notifications/${input.params.user_id}",
+          "timeout_ms": 800,
+          "response_schema": {
+            "unread": { "type": "int" }
+          },
+          "fallback": { "unread": null }
+        },
+        "recommendations": {
+          "id": "call_recommendations_api",
+          "op": "http_call",
+          "capability": "recommendation_service",
+          "method": "GET",
+          "path": "/recommendations/${input.params.user_id}",
+          "timeout_ms": 800,
+          "response_schema": {
+            "items": { "type": "array", "items": { "type": "string" } }
+          },
+          "fallback": { "items": null }
+        }
+      }
+    },
+    {
+      "id": "return_dashboard",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "profile": "steps.fetch_all.profile.data",
+        "credit_score": "steps.fetch_all.credit.data.score",
+        "unread_notifications": "steps.fetch_all.notifications.data.unread",
+        "recommendations": "steps.fetch_all.recommendations.data.items",
+        "partial_degraded": "steps.fetch_all.credit.used_fallback || steps.fetch_all.notifications.used_fallback || steps.fetch_all.recommendations.used_fallback"
+      }
+    }
+  ]
+}

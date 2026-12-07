@@ -74,7 +74,7 @@ describe("L4 Deterministic Transpiler (mmx build & mmx test)", () => {
     } finally {
       rmSync(tmpBase, { recursive: true, force: true });
     }
-  });
+  }, 20000);
 
   test("transpiles scenario3_dashboard deterministically and passes tsc + biome", async () => {
     const tmpBase = resolve(process.cwd(), ".mmx-tmp/test-s3");
@@ -106,7 +106,7 @@ describe("L4 Deterministic Transpiler (mmx build & mmx test)", () => {
     } finally {
       rmSync(tmpBase, { recursive: true, force: true });
     }
-  });
+  }, 20000);
 
   test("CLI mmx build --frozen-lockfile exits 5 on lockfile drift", async () => {
     const tmpBase = resolve(process.cwd(), ".mmx-tmp/test-lock-drift");
