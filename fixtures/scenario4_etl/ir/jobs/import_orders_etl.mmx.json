@@ -1,0 +1,92 @@
+{
+  "schema_version": "0.1",
+  "kind": "job",
+  "id": "import_orders_etl",
+  "uses": ["ir/models/etl.mmx.json"],
+  "trigger": "cli_batch",
+  "source": {
+    "type": "csv_stream",
+    "schema": {
+      "order_id": { "type": "uuid" },
+      "customer_id": { "type": "uuid" },
+      "amount": { "type": "decimal", "precision": 18, "scale": 2 },
+      "currency": { "type": "enum", "values": ["KRW", "USD"] },
+      "ordered_at": { "type": "timestamp" }
+    }
+  },
+  "concurrency": 4,
+  "retry": {
+    "max_attempts": 3,
+    "backoff": "exponential",
+    "base_ms": 20
+  },
+  "dlq": {
+    "file_path": "error_rows.jsonl"
+  },
+  "summary_table": {
+    "table": "etl_runs",
+    "values": {
+      "total_rows": "summary.total_rows",
+      "succeeded": "summary.succeeded",
+      "skipped": "summary.skipped",
+      "failed": "summary.failed",
+      "duration_ms": "summary.duration_ms"
+    }
+  },
+  "steps": [
+    {
+      "id": "calc_krw",
+      "op": "custom_call",
+      "module": "etl_math",
+      "fn": "convertToKrw",
+      "args": {
+        "amount": "input.amount",
+        "currency": "input.currency",
+        "rate": "env.USD_KRW_RATE"
+      },
+      "returns": "decimal"
+    },
+    {
+      "id": "upsert_tx",
+      "op": "transaction",
+      "capability": "main_db",
+      "steps": [
+        {
+          "id": "find_existing",
+          "op": "db_get",
+          "capability": "main_db",
+          "table": "orders_etl",
+          "where": { "order_id": "input.order_id" }
+        },
+        {
+          "id": "insert_order",
+          "op": "db_insert",
+          "when": "!steps.find_existing",
+          "capability": "main_db",
+          "table": "orders_etl",
+          "values": {
+            "order_id": "input.order_id",
+            "customer_id": "input.customer_id",
+            "amount": "input.amount",
+            "krw_amount": "steps.calc_krw",
+            "currency": "input.currency",
+            "ordered_at": "input.ordered_at"
+          }
+        },
+        {
+          "id": "update_higher",
+          "op": "db_update",
+          "when": "steps.find_existing !== undefined && dec.gt(input.amount, steps.find_existing.amount)",
+          "capability": "main_db",
+          "table": "orders_etl",
+          "where": { "order_id": "input.order_id" },
+          "set": {
+            "amount": "input.amount",
+            "krw_amount": "steps.calc_krw",
+            "ordered_at": "input.ordered_at"
+          }
+        }
+      ]
+    }
+  ]
+}

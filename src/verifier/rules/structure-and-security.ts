@@ -75,12 +75,13 @@ function scanPlaintextSecrets(
       const isSecretField =
         SECRET_FIELD_NAMES.has(lowerKey) || (inHeaders && SECRET_HEADER_NAMES.has(lowerKey));
       const looksLikeSecretValue = SECRET_VALUE_REGEX.test(val);
-      // Do not flag endpoint.route.path or http_call.path or model.errors.message
+      // Do not flag endpoint.route.path, http_call.path, model.errors.message, or symbolic env.<KEY> exprs
       const isExcludedContext =
         dotPath.endsWith(".route.path") ||
         dotPath.endsWith(".message") ||
         dotPath.includes(".seed.") ||
-        dotPath.includes(".tests.");
+        dotPath.includes(".tests.") ||
+        /^env\.[A-Z][A-Z0-9_]*$/.test(val.trim());
 
       if (!isExcludedContext && (isSecretField || looksLikeSecretValue)) {
         coveredPaths.add(dotPath);
@@ -212,8 +213,19 @@ function scanNodeIdsAndDuplicates(
     }
   };
 
-  if (typeof raw.domain === "string") {
-    checkId(raw.domain, "domain", "domain");
+  if (typeof raw.domain === "string" && !NODE_ID_REGEX.test(raw.domain)) {
+    coveredPaths.add("domain");
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E002",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: raw.domain,
+        message: `Invalid domain ID '${raw.domain}'. Must match ${NODE_ID_REGEX.source}.`,
+        expected: NODE_ID_REGEX.source,
+        actual: raw.domain,
+      }),
+    );
   }
   if (typeof raw.id === "string") {
     checkId(raw.id, "id", "document");

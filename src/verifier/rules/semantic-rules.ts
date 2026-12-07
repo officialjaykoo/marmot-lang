@@ -112,6 +112,9 @@ interface InputEnv {
   headers: Map<string, FieldTypeInfo>;
   body: Map<string, FieldTypeInfo>;
   jobRow?: Map<string, FieldTypeInfo>;
+  envVars?: Set<string>;
+  allowSummary?: boolean;
+  allowErrorRef?: boolean;
 }
 
 interface InferResult {
@@ -127,6 +130,43 @@ function resolvePathInfo(
 ): { found: boolean; info: FieldTypeInfo; label: string } {
   const parts = pathExpr.split(".");
   const root = parts[0];
+
+  if (root === "auth") {
+    const field = parts[1];
+    if (field === "sub" || field === "role") {
+      return { found: true, info: { kind: "string", nullable: false }, label: pathExpr };
+    }
+    return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+  }
+
+  if (root === "env") {
+    const envKey = parts[1];
+    if (envKey && inputEnv.envVars?.has(envKey)) {
+      return { found: true, info: { kind: "string", nullable: false }, label: pathExpr };
+    }
+    return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+  }
+
+  if (root === "summary" && inputEnv.allowSummary) {
+    const field = parts[1];
+    if (
+      field === "total_rows" ||
+      field === "succeeded" ||
+      field === "skipped" ||
+      field === "failed" ||
+      field === "duration_ms"
+    ) {
+      return { found: true, info: { kind: "int", nullable: false }, label: pathExpr };
+    }
+    return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+  }
+
+  if (root === "error" && inputEnv.allowErrorRef) {
+    if (parts[1] === "message") {
+      return { found: true, info: { kind: "string", nullable: false }, label: pathExpr };
+    }
+    return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+  }
 
   if (root === "input") {
     if (inputEnv.jobRow && parts.length === 2) {
@@ -150,8 +190,11 @@ function resolvePathInfo(
             : section === "body"
               ? inputEnv.body
               : undefined;
-    if (!sectionMap || !fieldName) {
+    if (!sectionMap) {
       return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+    }
+    if (!fieldName) {
+      return { found: true, info: { kind: "json", nullable: false }, label: pathExpr };
     }
     const field = sectionMap.get(fieldName);
     if (!field) {
@@ -241,8 +284,27 @@ function inferExprType(
   const expr = rawExpr.trim();
   const withoutStrings = stripQuotedStrings(expr);
 
-  // Validate all input.* and steps.* references in the expression
-  const refRegex = /\b(?:input|steps)\.[A-Za-z0-9_.]+\b/g;
+  // Validate bracketed input references like input.headers['x-webhook-signature']
+  const bracketRefRegex = /\binput\.(headers|query|params|body)\[['"]([^'"]+)['"]\]/g;
+  let bMatch: RegExpExecArray | null = bracketRefRegex.exec(expr);
+  while (bMatch !== null) {
+    const sec = bMatch[1];
+    const key = bMatch[2];
+    if (sec && key) {
+      const resolved = resolvePathInfo(`input.${sec}.${key}`, inputEnv, stepEnv);
+      if (!resolved.found) {
+        return {
+          info: { kind: "unknown", nullable: false },
+          hasDecimalOperand: false,
+          missingRef: `input.${sec}.${key}`,
+        };
+      }
+    }
+    bMatch = bracketRefRegex.exec(expr);
+  }
+
+  // Validate all input.*, steps.*, auth.*, env.*, summary.*, error.* references in the expression
+  const refRegex = /\b(?:input|steps|auth|env|summary|error)\.[A-Za-z0-9_.]+\b/g;
   let refMatch: RegExpExecArray | null = refRegex.exec(withoutStrings);
   let hasDecimalOperand = false;
   while (refMatch !== null) {
@@ -264,6 +326,13 @@ function inferExprType(
       hasDecimalOperand = true;
     }
     refMatch = refRegex.exec(withoutStrings);
+  }
+
+  if (expr === "time.nowIso()") {
+    return { info: { kind: "timestamp", nullable: false }, hasDecimalOperand };
+  }
+  if (/\.length$/.test(withoutStrings)) {
+    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
   }
 
   if (expr === "true" || expr === "false") {
@@ -290,6 +359,14 @@ function inferExprType(
   }
   if (/^dec\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
     return { info: { kind: "boolean", nullable: false }, hasDecimalOperand: true };
+  }
+  // Ternary expressions return one of their branch types, not necessarily boolean
+  if (/\?[^?]*:/.test(withoutStrings)) {
+    const colonIdx = withoutStrings.indexOf(":");
+    const qIdx = withoutStrings.indexOf("?");
+    if (qIdx >= 0 && colonIdx > qIdx) {
+      return { info: { kind: "unknown", nullable: true }, hasDecimalOperand };
+    }
   }
   if (/(===|!==|>=|<=|>|<|&&|\|\||^!)/.test(withoutStrings)) {
     return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
@@ -516,6 +593,9 @@ function verifyLeafStep(
   endpointOutputs: EndpointDocument["output"] | undefined,
   diagnostics: MmxDiagnostic[],
 ): StepValueType | null {
+  if ("when" in step && step.when !== undefined) {
+    checkExprField(fileRelPath, step.id, step.when, inputEnv, stepEnv, diagnostics);
+  }
   switch (step.op) {
     case "guard": {
       if (!symbols.errors.has(step.error)) {
@@ -613,7 +693,7 @@ function verifyLeafStep(
           }
         }
       } else if (step.op === "db_query") {
-        for (const [col, expr] of Object.entries(step.where ?? {})) {
+        for (const [col, filterVal] of Object.entries(step.where ?? {})) {
           const colDef = table.columns[col];
           if (!colDef) {
             diagnostics.push(
@@ -627,8 +707,22 @@ function verifyLeafStep(
                 actual: col,
               }),
             );
+          } else if (typeof filterVal === "string") {
+            checkExprField(fileRelPath, step.id, filterVal, inputEnv, stepEnv, diagnostics, colDef);
           } else {
-            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+            for (const expr of [
+              filterVal.eq,
+              filterVal.neq,
+              filterVal.gt,
+              filterVal.gte,
+              filterVal.lt,
+              filterVal.lte,
+              filterVal.is_null_unless,
+            ]) {
+              if (expr !== undefined) {
+                checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
+              }
+            }
           }
         }
         if (step.order_by && !table.columns[step.order_by.column]) {
@@ -1019,7 +1113,60 @@ function verifyEndpoint(
     query: objectMapToFields(endpoint.input?.query),
     headers: objectMapToFields(endpoint.input?.headers),
     body: objectMapToFields(endpoint.input?.body),
+    envVars: new Set(symbols.envVars.keys()),
   };
+
+  if (endpoint.on_failure_dlq) {
+    const dlqTbl = symbols.tables.get(endpoint.on_failure_dlq.table);
+    if (!symbols.capabilities.has(endpoint.on_failure_dlq.capability)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: endpoint.id,
+          message: `DLQ capability '${endpoint.on_failure_dlq.capability}' is not defined in linked models.`,
+          actual: endpoint.on_failure_dlq.capability,
+        }),
+      );
+    }
+    if (!dlqTbl) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: endpoint.id,
+          message: `DLQ table '${endpoint.on_failure_dlq.table}' is not defined in linked models.`,
+          actual: endpoint.on_failure_dlq.table,
+        }),
+      );
+    } else {
+      for (const [col, expr] of Object.entries(endpoint.on_failure_dlq.values)) {
+        if (!dlqTbl.columns[col]) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: file.relPath,
+              node_id: endpoint.id,
+              message: `DLQ column '${col}' does not exist on table '${dlqTbl.id}'.`,
+              actual: col,
+            }),
+          );
+        } else {
+          checkExprField(
+            file.relPath,
+            endpoint.id,
+            expr,
+            { ...inputEnv, allowErrorRef: true },
+            new Map(),
+            diagnostics,
+          );
+        }
+      }
+    }
+  }
 
   verifyStepList(
     rootDir,
@@ -1078,7 +1225,42 @@ function verifyJob(
     headers: new Map(),
     body: new Map(),
     jobRow: objectMapToFields(job.source.schema),
+    envVars: new Set(symbols.envVars.keys()),
+    allowSummary: true,
   };
+
+  if (job.summary_table) {
+    const sumTbl = symbols.tables.get(job.summary_table.table);
+    if (!sumTbl) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: job.id,
+          message: `Summary table '${job.summary_table.table}' is not defined in linked models.`,
+          actual: job.summary_table.table,
+        }),
+      );
+    } else {
+      for (const [col, expr] of Object.entries(job.summary_table.values)) {
+        if (!sumTbl.columns[col]) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: file.relPath,
+              node_id: job.id,
+              message: `Summary column '${col}' does not exist on table '${sumTbl.id}'.`,
+              actual: col,
+            }),
+          );
+        } else {
+          checkExprField(file.relPath, job.id, expr, inputEnv, new Map(), diagnostics);
+        }
+      }
+    }
+  }
 
   verifyStepList(rootDir, file.relPath, job.steps, symbols, inputEnv, undefined, diagnostics);
 }

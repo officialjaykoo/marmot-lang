@@ -244,6 +244,7 @@ export const GuardStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("guard"),
+    when: ExprStringSchema.optional(),
     condition: ExprStringSchema,
     error: z.string().regex(ERROR_CODE_REGEX),
   })
@@ -253,6 +254,7 @@ export const DbGetStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("db_get"),
+    when: ExprStringSchema.optional(),
     capability: NodeIdSchema,
     table: NodeIdSchema,
     where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
@@ -261,13 +263,34 @@ export const DbGetStepSchema = z
   })
   .strict();
 
+export const FilterOperatorSchema = z
+  .object({
+    eq: ExprStringSchema.optional(),
+    neq: ExprStringSchema.optional(),
+    gt: ExprStringSchema.optional(),
+    gte: ExprStringSchema.optional(),
+    lt: ExprStringSchema.optional(),
+    lte: ExprStringSchema.optional(),
+    is_null: z.boolean().optional(),
+    is_null_unless: ExprStringSchema.optional(),
+  })
+  .strict();
+
+export type FilterOperator = z.infer<typeof FilterOperatorSchema>;
+
 export const DbQueryStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("db_query"),
+    when: ExprStringSchema.optional(),
     capability: NodeIdSchema,
     table: NodeIdSchema,
-    where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema).optional(),
+    where: z
+      .record(
+        z.string().regex(COLUMN_NAME_REGEX),
+        z.union([ExprStringSchema, FilterOperatorSchema]),
+      )
+      .optional(),
     order_by: z
       .object({
         column: z.string().regex(COLUMN_NAME_REGEX),
@@ -290,6 +313,7 @@ export const DbInsertStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("db_insert"),
+    when: ExprStringSchema.optional(),
     capability: NodeIdSchema,
     table: NodeIdSchema,
     values: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
@@ -301,6 +325,7 @@ export const DbUpdateStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("db_update"),
+    when: ExprStringSchema.optional(),
     capability: NodeIdSchema,
     table: NodeIdSchema,
     where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
@@ -321,6 +346,7 @@ export const HttpCallStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("http_call"),
+    when: ExprStringSchema.optional(),
     capability: NodeIdSchema,
     method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
     path: z.string().min(1),
@@ -345,6 +371,7 @@ export const CustomCallStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("custom_call"),
+    when: ExprStringSchema.optional(),
     module: NodeIdSchema,
     fn: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
     args: z.record(z.string().min(1), ExprStringSchema),
@@ -428,6 +455,13 @@ export const EndpointTestSchema = z
         params: z.record(z.string().min(1), z.string()).optional(),
         query: z.record(z.string().min(1), z.string()).optional(),
         body: z.record(z.string().min(1), z.unknown()).optional(),
+        auth: z
+          .object({
+            sub: z.string().optional(),
+            role: z.string().optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict(),
     expect: z
@@ -436,6 +470,16 @@ export const EndpointTestSchema = z
         body_match: z.record(z.string().min(1), z.unknown()).optional(),
       })
       .strict(),
+  })
+  .strict();
+
+export const EndpointFailureDlqSchema = z
+  .object({
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    values: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    status: z.number().int().min(200).max(599).optional(),
+    body: z.record(z.string().min(1), ExprStringSchema).optional(),
   })
   .strict();
 
@@ -467,6 +511,8 @@ export const EndpointSchema = z
       })
       .strict()
       .optional(),
+    retry: RetryPolicySchema.optional(),
+    on_failure_dlq: EndpointFailureDlqSchema.optional(),
     input: z
       .object({
         params: ObjectSchema.optional(),
@@ -505,6 +551,13 @@ export const JobSchema = z
       z.object({ table: NodeIdSchema }).strict(),
       z.object({ file_path: z.string().min(1) }).strict(),
     ]),
+    summary_table: z
+      .object({
+        table: NodeIdSchema,
+        values: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+      })
+      .strict()
+      .optional(),
     steps: z.array(TopLevelStepSchema).min(1),
   })
   .strict();

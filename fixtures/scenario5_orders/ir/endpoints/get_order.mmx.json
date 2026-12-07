@@ -1,0 +1,138 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "get_order",
+  "uses": ["ir/models/orders.mmx.json"],
+  "route": { "method": "GET", "path": "/v1/orders/:id" },
+  "auth": { "required": true, "roles": ["user", "admin"] },
+  "input": {
+    "params": { "id": { "type": "uuid" } },
+    "query": { "include_deleted": { "type": "boolean", "nullable": true } }
+  },
+  "output": {
+    "200": {
+      "id": { "type": "uuid" },
+      "customer_id": { "type": "uuid" },
+      "status": { "type": "string" },
+      "total_amount": { "type": "decimal", "precision": 18, "scale": 2 }
+    }
+  },
+  "steps": [
+    {
+      "id": "find_order",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "orders",
+      "where": { "id": "input.params.id" },
+      "not_found_error": "ORDER_NOT_FOUND"
+    },
+    {
+      "id": "check_owner",
+      "op": "guard",
+      "condition": "auth.role === 'admin' || steps.find_order.customer_id === auth.sub",
+      "error": "FORBIDDEN_ORDER_ACCESS"
+    },
+    {
+      "id": "check_not_deleted",
+      "op": "guard",
+      "condition": "steps.find_order.deleted_at === null || (auth.role === 'admin' && input.query.include_deleted === true)",
+      "error": "ORDER_NOT_FOUND"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "id": "steps.find_order.id",
+        "customer_id": "steps.find_order.customer_id",
+        "status": "steps.find_order.status",
+        "total_amount": "steps.find_order.total_amount"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_owner_can_get_order",
+      "seed": {
+        "orders": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "status": "PENDING",
+            "total_amount": "250.00",
+            "deleted_at": null
+          }
+        ]
+      },
+      "request": {
+        "params": { "id": "11111111-1111-4111-8111-111111111111" },
+        "auth": { "sub": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "role": "user" }
+      },
+      "expect": {
+        "status": 200,
+        "body_match": { "status": "PENDING", "total_amount": "250.00" }
+      }
+    },
+    {
+      "id": "test_other_user_forbidden",
+      "seed": {
+        "orders": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "status": "PENDING",
+            "total_amount": "250.00",
+            "deleted_at": null
+          }
+        ]
+      },
+      "request": {
+        "params": { "id": "11111111-1111-4111-8111-111111111111" },
+        "auth": { "sub": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "role": "user" }
+      },
+      "expect": { "status": 403 }
+    },
+    {
+      "id": "test_soft_deleted_admin_visible",
+      "seed": {
+        "orders": [
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "status": "CANCELLED",
+            "total_amount": "100.00",
+            "deleted_at": "2026-12-07T00:00:00.000Z"
+          }
+        ]
+      },
+      "request": {
+        "params": { "id": "22222222-2222-4222-8222-222222222222" },
+        "query": { "include_deleted": "true" },
+        "auth": { "sub": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "role": "admin" }
+      },
+      "expect": {
+        "status": 200,
+        "body_match": { "id": "22222222-2222-4222-8222-222222222222" }
+      }
+    },
+    {
+      "id": "test_soft_deleted_returns_404_for_owner",
+      "seed": {
+        "orders": [
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "status": "CANCELLED",
+            "total_amount": "100.00",
+            "deleted_at": "2026-12-07T00:00:00.000Z"
+          }
+        ]
+      },
+      "request": {
+        "params": { "id": "22222222-2222-4222-8222-222222222222" },
+        "auth": { "sub": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "role": "user" }
+      },
+      "expect": { "status": 404 }
+    }
+  ]
+}

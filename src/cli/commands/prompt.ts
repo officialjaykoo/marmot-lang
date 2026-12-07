@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildMinimalKindSchema } from "../../../scripts/export-schema.ts";
+import { buildMinimalKindSchema } from "../../ir/json-schema.ts";
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
 import type { ModelDocument, TypeRef } from "../../ir/schema.ts";
 

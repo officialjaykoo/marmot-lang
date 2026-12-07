@@ -1,0 +1,54 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "payments",
+  "env": [
+    { "name": "DATABASE_URL", "type": "string", "required": true },
+    { "name": "WEBHOOK_SECRET", "type": "string", "required": true }
+  ],
+  "capabilities": [{ "id": "main_db", "type": "postgres", "url": { "$env": "DATABASE_URL" } }],
+  "errors": [
+    {
+      "code": "INVALID_SIGNATURE",
+      "http_status": 401,
+      "message": "Invalid webhook HMAC signature"
+    },
+    { "code": "EXPIRED_SIGNATURE", "http_status": 401, "message": "Webhook timestamp expired" },
+    { "code": "DLQ_ITEM_NOT_FOUND", "http_status": 404, "message": "Webhook DLQ record not found" },
+    { "code": "PAYMENT_NOT_FOUND", "http_status": 404, "message": "Payment record not found" }
+  ],
+  "tables": [
+    {
+      "id": "payments",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "order_id": { "type": "string", "nullable": false, "unique": true },
+        "status": { "type": "enum", "values": ["PENDING", "PAID", "FAILED"], "nullable": false },
+        "updated_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      }
+    },
+    {
+      "id": "webhook_dlq",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "event_id": { "type": "string", "nullable": false },
+        "order_id": { "type": "string", "nullable": false },
+        "action": { "type": "string", "nullable": false },
+        "error_message": { "type": "string", "nullable": false },
+        "replayed": { "type": "boolean", "nullable": false, "default": false },
+        "created_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      }
+    },
+    {
+      "id": "idempotency_keys",
+      "columns": {
+        "key": { "type": "string", "pk": true },
+        "endpoint_id": { "type": "string", "nullable": false },
+        "response_status": { "type": "int", "nullable": false },
+        "response_body": { "type": "json", "nullable": false },
+        "expires_at": { "type": "timestamp", "nullable": false },
+        "created_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      }
+    }
+  ]
+}

@@ -378,9 +378,12 @@
               "type": "string",
               "const": "guard"
             },
-            "condition": {
+            "when": {
               "type": "string",
               "minLength": 1
+            },
+            "condition": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
             },
             "error": {
               "type": "string",
@@ -405,6 +408,9 @@
               "type": "string",
               "const": "db_get"
             },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+            },
             "capability": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
             },
@@ -414,7 +420,7 @@
             "where": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -448,6 +454,9 @@
               "type": "string",
               "const": "db_query"
             },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+            },
             "capability": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
             },
@@ -457,7 +466,41 @@
             "where": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "eq": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "neq": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "gt": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "gte": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "lt": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "lte": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      },
+                      "is_null": {
+                        "type": "boolean"
+                      },
+                      "is_null_unless": {
+                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -492,7 +535,7 @@
                   "minimum": 0
                 },
                 {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
                 }
               ]
             },
@@ -504,7 +547,7 @@
                   "pattern": "^[a-z][a-z0-9_]{0,63}$"
                 },
                 "value": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
                 }
               },
               "required": [
@@ -532,6 +575,9 @@
               "type": "string",
               "const": "db_insert"
             },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+            },
             "capability": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
             },
@@ -541,7 +587,7 @@
             "values": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -574,6 +620,9 @@
               "type": "string",
               "const": "db_update"
             },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+            },
             "capability": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
             },
@@ -583,7 +632,7 @@
             "where": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -592,7 +641,7 @@
             "set": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -618,6 +667,9 @@
             "op": {
               "type": "string",
               "const": "http_call"
+            },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
             },
             "capability": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
@@ -687,7 +739,7 @@
                     "additionalProperties": false
                   },
                   {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
                   }
                 ]
               },
@@ -698,7 +750,7 @@
             "query": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "minLength": 1
@@ -707,7 +759,7 @@
             "body": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "minLength": 1
@@ -752,6 +804,9 @@
               "type": "string",
               "const": "custom_call"
             },
+            "when": {
+              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+            },
             "module": {
               "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
             },
@@ -762,7 +817,7 @@
             "args": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "minLength": 1
@@ -817,7 +872,7 @@
             "body": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/condition"
+                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
               },
               "propertyNames": {
                 "minLength": 1
@@ -1136,6 +1191,49 @@
               ],
               "additionalProperties": false
             },
+            "retry": {
+              "$ref": "#/definitions/LeafStep/anyOf/5/properties/retry"
+            },
+            "on_failure_dlq": {
+              "type": "object",
+              "properties": {
+                "capability": {
+                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                },
+                "table": {
+                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                },
+                "values": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "status": {
+                  "type": "integer",
+                  "minimum": 200,
+                  "maximum": 599
+                },
+                "body": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  },
+                  "propertyNames": {
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "capability",
+                "table",
+                "values"
+              ],
+              "additionalProperties": false
+            },
             "input": {
               "type": "object",
               "properties": {
@@ -1353,6 +1451,18 @@
                         "propertyNames": {
                           "minLength": 1
                         }
+                      },
+                      "auth": {
+                        "type": "object",
+                        "properties": {
+                          "sub": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
                       }
                     },
                     "additionalProperties": false
@@ -1499,6 +1609,28 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "summary_table": {
+              "type": "object",
+              "properties": {
+                "table": {
+                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                },
+                "values": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  },
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                }
+              },
+              "required": [
+                "table",
+                "values"
+              ],
+              "additionalProperties": false
             },
             "steps": {
               "type": "array",

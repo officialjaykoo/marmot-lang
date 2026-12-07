@@ -10,7 +10,9 @@ export interface TypecheckResult {
   rawOutput: string;
 }
 
-const TOOL_ROOT = resolve(import.meta.dir, "../..");
+const TOOL_ROOT = import.meta.dir.includes("$bunfs")
+  ? process.cwd()
+  : resolve(import.meta.dir, "../..");
 
 function collectTsFiles(dir: string, acc: string[]): void {
   if (!existsSync(dir)) {

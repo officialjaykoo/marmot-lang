@@ -1,0 +1,62 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "create_order",
+  "uses": ["ir/models/orders.mmx.json"],
+  "route": { "method": "POST", "path": "/v1/orders" },
+  "auth": { "required": true, "roles": ["user", "admin"] },
+  "input": {
+    "body": {
+      "total_amount": { "type": "decimal", "precision": 18, "scale": 2, "gt": "0" }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "customer_id": { "type": "uuid" },
+      "status": { "type": "string" },
+      "total_amount": { "type": "decimal", "precision": 18, "scale": 2 }
+    }
+  },
+  "steps": [
+    {
+      "id": "insert_order",
+      "op": "db_insert",
+      "capability": "main_db",
+      "table": "orders",
+      "values": {
+        "customer_id": "auth.sub",
+        "status": "'PENDING'",
+        "total_amount": "input.body.total_amount"
+      }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 201,
+      "body": {
+        "id": "steps.insert_order.id",
+        "customer_id": "steps.insert_order.customer_id",
+        "status": "steps.insert_order.status",
+        "total_amount": "steps.insert_order.total_amount"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_create_order",
+      "request": {
+        "auth": { "sub": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "role": "user" },
+        "body": { "total_amount": "15000.00" }
+      },
+      "expect": {
+        "status": 201,
+        "body_match": {
+          "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "status": "PENDING",
+          "total_amount": "15000.00"
+        }
+      }
+    }
+  ]
+}

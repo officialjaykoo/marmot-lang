@@ -115,10 +115,11 @@ export function emitTestFiles(
 
       lines.push(`      const reqHeaders: Record<string, string> = ${JSON.stringify(headers)};`);
       if (ep.doc.auth?.required && t.expect.status !== 401) {
-        const role = ep.doc.auth.roles?.[0] ?? "user";
+        const sub = t.request.auth?.sub ?? "test-user";
+        const role = t.request.auth?.role ?? ep.doc.auth.roles?.[0] ?? "user";
         lines.push("      if (!reqHeaders.Authorization && !reqHeaders.authorization) {");
         lines.push(
-          `        const token = await createAuthToken({ sub: "test-user", role: ${JSON.stringify(role)} }, env.AUTH_SECRET);`,
+          `        const token = await createAuthToken({ sub: ${JSON.stringify(sub)}, role: ${JSON.stringify(role)} }, env.AUTH_SECRET);`,
         );
         lines.push("        reqHeaders.Authorization = `Bearer ${token}`;");
         lines.push("      }");
@@ -142,9 +143,15 @@ export function emitTestFiles(
         for (const [k, v] of Object.entries(t.expect.body_match).sort(([a], [b]) =>
           a.localeCompare(b),
         )) {
-          lines.push(
-            `      expect(Reflect.get(rawJson, ${JSON.stringify(k)})).toEqual(${JSON.stringify(v)});`,
-          );
+          if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+            lines.push(
+              `      expect(Reflect.get(rawJson, ${JSON.stringify(k)})).toMatchObject(${JSON.stringify(v)});`,
+            );
+          } else {
+            lines.push(
+              `      expect(Reflect.get(rawJson, ${JSON.stringify(k)})).toEqual(${JSON.stringify(v)});`,
+            );
+          }
         }
       }
 

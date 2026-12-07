@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadMmxProject } from "../ir/loader.ts";
-import type { EndpointDocument, ModelDocument } from "../ir/schema.ts";
+import type { EndpointDocument, JobDocument, ModelDocument } from "../ir/schema.ts";
 import { type TypecheckResult, runTypecheckAndLint } from "../runner/typecheck.ts";
 import { formatVerifyReport } from "../verifier/diagnostics.ts";
 import { verifyProject } from "../verifier/index.ts";
@@ -13,6 +13,7 @@ import {
   emitIdempotencyMiddlewareFile,
   emitRuntimeFile,
 } from "./emit-hono.ts";
+import { emitJobFile } from "./emit-jobs.ts";
 import { emitTestFiles } from "./emit-tests.ts";
 import {
   type EmittedFile,
@@ -56,6 +57,7 @@ export async function buildProject(
   const project = await loadMmxProject(rootDir);
   const models: { relPath: string; doc: ModelDocument }[] = [];
   const endpoints: { relPath: string; doc: EndpointDocument }[] = [];
+  const jobs: { relPath: string; doc: JobDocument }[] = [];
 
   for (const relPath of project.orderedPaths) {
     const file = project.files.get(relPath);
@@ -66,6 +68,8 @@ export async function buildProject(
       models.push({ relPath, doc: file.document });
     } else if (file.document.kind === "endpoint") {
       endpoints.push({ relPath, doc: file.document });
+    } else if (file.document.kind === "job") {
+      jobs.push({ relPath, doc: file.document });
     }
   }
 
@@ -106,6 +110,9 @@ export async function buildProject(
   }
   for (const ep of targetEndpoints) {
     emitted.push(emitEndpointFile(ep.relPath, ep.doc, models));
+  }
+  for (const job of jobs) {
+    emitted.push(emitJobFile(job.relPath, job.doc, models));
   }
   emitted.push(emitAppFile(endpoints));
   emitted.push(...emitTestFiles(endpoints, models));
