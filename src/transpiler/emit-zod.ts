@@ -40,7 +40,7 @@ export function typeRefToZodCode(t: TypeRef, opts: ZodEmitOptions = {}): string 
       break;
     }
     case "bigint": {
-      base = "z.coerce.bigint()";
+      base = "z.string().regex(/^-?\\d+$/, 'Invalid bigint integer string')";
       break;
     }
     case "decimal": {

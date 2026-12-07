@@ -57,9 +57,10 @@ All 5 backend/ETL benchmark scenarios pass identically across all 4 comparison g
 
 ## Documentation
 
-- [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `dev`, `test`, exit codes `0–5`)](docs/cli-reference.md)
+- [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `dev`, `run`, `test`, exit codes `0–5`)](docs/cli-reference.md)
 - [MMX-IR v0.1 Schema & Semantics Reference](docs/mmx-ir-reference.md)
 - [AI Gateway Reference Fixture (`fixtures/scenario6_ai_gateway`)](fixtures/scenario6_ai_gateway/ir/models/ai_gateway.mmx.json)
+- [Quant Ledger Reference Fixture (`fixtures/scenario7_quant_ledger`)](fixtures/scenario7_quant_ledger/ir/models/quant_ledger.mmx.json)
 - [Offline AI Benchmark Trial Recorder (`benchmarks/record-trial.ts`)](benchmarks/record-trial.ts)
 - [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md) | [JSON](benchmarks/results/final_benchmark_report.json)
 

@@ -201,6 +201,36 @@ export function emitRuntimeFile(): EmittedFile {
     "  },",
     "};",
     "",
+    "export const bint = {",
+    "  add(a: string, b: string): string {",
+    "    return (BigInt(a) + BigInt(b)).toString();",
+    "  },",
+    "  sub(a: string, b: string): string {",
+    "    return (BigInt(a) - BigInt(b)).toString();",
+    "  },",
+    "  mul(a: string, b: string): string {",
+    "    return (BigInt(a) * BigInt(b)).toString();",
+    "  },",
+    "  div(a: string, b: string): string {",
+    "    return (BigInt(a) / BigInt(b)).toString();",
+    "  },",
+    "  gte(a: string, b: string): boolean {",
+    "    return BigInt(a) >= BigInt(b);",
+    "  },",
+    "  gt(a: string, b: string): boolean {",
+    "    return BigInt(a) > BigInt(b);",
+    "  },",
+    "  lte(a: string, b: string): boolean {",
+    "    return BigInt(a) <= BigInt(b);",
+    "  },",
+    "  lt(a: string, b: string): boolean {",
+    "    return BigInt(a) < BigInt(b);",
+    "  },",
+    "  eq(a: string, b: string): boolean {",
+    "    return BigInt(a) === BigInt(b);",
+    "  },",
+    "};",
+    "",
     "export async function runWithRetry<T>(",
     '  policy: { max_attempts: number; backoff: "exponential"; base_ms: number },',
     "  fn: () => Promise<T>,",
@@ -650,13 +680,19 @@ function emitDbQueryLines(
       }
       const varName = `_f_${step.id}_${col}_${pair.opName}`;
       lines.push(`${indent}const ${varName} = ${compileExpr(pair.expr, envPrefix)};`);
-      if (colType === "decimal" && pair.opName !== "eq" && pair.opName !== "neq") {
+      if (
+        (colType === "decimal" || colType === "bigint") &&
+        pair.opName !== "eq" &&
+        pair.opName !== "neq"
+      ) {
+        const helperObj = colType === "bigint" ? "bint" : "dec";
         postFilterChecks.push(
-          `if (${varName} !== undefined && ${varName} !== null && !dec.${pair.decOp}(_item.${col}, ${varName})) { return false; }`,
+          `if (${varName} !== undefined && ${varName} !== null && !${helperObj}.${pair.decOp}(_item.${col}, ${varName})) { return false; }`,
         );
-      } else if (colType === "decimal" && pair.opName === "neq") {
+      } else if ((colType === "decimal" || colType === "bigint") && pair.opName === "neq") {
+        const helperObj = colType === "bigint" ? "bint" : "dec";
         postFilterChecks.push(
-          `if (${varName} !== undefined && ${varName} !== null && dec.eq(_item.${col}, ${varName})) { return false; }`,
+          `if (${varName} !== undefined && ${varName} !== null && ${helperObj}.eq(_item.${col}, ${varName})) { return false; }`,
         );
       } else {
         lines.push(`${indent}if (${varName} !== undefined && ${varName} !== null) {`);
@@ -995,6 +1031,7 @@ export function emitEndpointFile(
     stepsJson.includes('"db_get"') || stepsJson.includes('"db_update"') || needsQueryOps;
   const needsRuntime =
     stepsJson.includes("dec.") ||
+    stepsJson.includes("bint.") ||
     stepsJson.includes("time.") ||
     stepsJson.includes('"parallel"') ||
     stepsJson.includes('"http_call"') ||
@@ -1036,7 +1073,7 @@ export function emitEndpointFile(
   }
   if (needsRuntime) {
     lines.push(
-      'import { dec, executeHttpCall, type FetchLike, type HttpCallResult, runWithConcurrency, runWithRetry, time } from "../runtime.ts";',
+      'import { bint, dec, executeHttpCall, type FetchLike, type HttpCallResult, runWithConcurrency, runWithRetry, time } from "../runtime.ts";',
     );
   } else {
     lines.push('import type { FetchLike } from "../runtime.ts";');

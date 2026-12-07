@@ -1,0 +1,152 @@
+{
+  "schema_version": "0.1",
+  "kind": "job",
+  "id": "ingest_executions",
+  "uses": ["ir/models/quant_ledger.mmx.json"],
+  "trigger": "cli_batch",
+  "source": {
+    "type": "csv_stream",
+    "schema": {
+      "execid": { "type": "string", "min": 1 },
+      "account": { "type": "string", "min": 1 },
+      "symbol": { "type": "string", "min": 1 },
+      "side": { "type": "enum", "values": ["BUY", "SELL"] },
+      "quantity": { "type": "bigint" },
+      "price": { "type": "decimal", "precision": 18, "scale": 2 },
+      "cost_raw": { "type": "string" },
+      "fee_raw": { "type": "string" },
+      "event_time": { "type": "timestamp" },
+      "note": { "type": "string" }
+    }
+  },
+  "concurrency": 1,
+  "retry": {
+    "max_attempts": 1,
+    "backoff": "exponential",
+    "base_ms": 10
+  },
+  "dlq": {
+    "file_path": "rejected_rows.jsonl"
+  },
+  "summary_table": {
+    "table": "ingest_runs",
+    "values": {
+      "input_sha256": "summary.input_sha256",
+      "total_rows": "summary.total_rows",
+      "succeeded": "summary.succeeded",
+      "skipped": "summary.skipped",
+      "failed": "summary.failed",
+      "duration_ms": "summary.duration_ms"
+    }
+  },
+  "steps": [
+    {
+      "id": "guard_positive_qty",
+      "op": "guard",
+      "condition": "bint.gt(input.quantity, '0')",
+      "error": "NEGATIVE_QUANTITY"
+    },
+    {
+      "id": "calc_signed",
+      "op": "custom_call",
+      "module": "ledger_rules",
+      "fn": "toSignedQty",
+      "args": { "side": "input.side", "quantity": "input.quantity" },
+      "returns": "bigint"
+    },
+    {
+      "id": "calc_pos_key",
+      "op": "custom_call",
+      "module": "ledger_rules",
+      "fn": "makeAccountSymbolKey",
+      "args": { "account": "input.account", "symbol": "input.symbol" },
+      "returns": "string"
+    },
+    {
+      "id": "ledger_tx",
+      "op": "transaction",
+      "capability": "main_db",
+      "steps": [
+        {
+          "id": "find_exec",
+          "op": "db_get",
+          "capability": "main_db",
+          "table": "executions_normalized",
+          "where": { "execid": "input.execid" }
+        },
+        {
+          "id": "guard_no_conflict",
+          "op": "guard",
+          "condition": "steps.find_exec === undefined || (steps.find_exec.symbol === input.symbol && steps.find_exec.side === input.side && bint.eq(steps.find_exec.quantity, input.quantity) && dec.eq(steps.find_exec.price, input.price))",
+          "error": "CONFLICTING_EXECUTION"
+        },
+        {
+          "id": "insert_exec",
+          "op": "db_insert",
+          "when": "!steps.find_exec",
+          "capability": "main_db",
+          "table": "executions_normalized",
+          "values": {
+            "execid": "input.execid",
+            "account": "input.account",
+            "symbol": "input.symbol",
+            "side": "input.side",
+            "quantity": "input.quantity",
+            "price": "input.price",
+            "cost_raw": "input.cost_raw",
+            "fee_raw": "input.fee_raw",
+            "event_time": "input.event_time",
+            "note": "input.note"
+          }
+        },
+        {
+          "id": "get_pos",
+          "op": "db_get",
+          "when": "!steps.find_exec",
+          "capability": "main_db",
+          "table": "account_positions",
+          "where": { "account_symbol": "steps.calc_pos_key" },
+          "lock": "for_update"
+        },
+        {
+          "id": "insert_pos",
+          "op": "db_insert",
+          "when": "!steps.find_exec && !steps.get_pos",
+          "capability": "main_db",
+          "table": "account_positions",
+          "values": {
+            "account_symbol": "steps.calc_pos_key",
+            "quantity": "steps.calc_signed"
+          }
+        },
+        {
+          "id": "update_pos",
+          "op": "db_update",
+          "when": "!steps.find_exec && steps.get_pos !== undefined",
+          "capability": "main_db",
+          "table": "account_positions",
+          "where": { "account_symbol": "steps.calc_pos_key" },
+          "set": {
+            "quantity": "bint.add(steps.get_pos.quantity, steps.calc_signed)"
+          }
+        },
+        {
+          "id": "insert_pos_event",
+          "op": "db_insert",
+          "when": "!steps.find_exec",
+          "capability": "main_db",
+          "table": "position_events",
+          "values": {
+            "execid": "input.execid",
+            "account": "input.account",
+            "symbol": "input.symbol",
+            "q_before": "steps.get_pos ? steps.get_pos.quantity : '0'",
+            "signed_qty": "steps.calc_signed",
+            "q_after": "bint.add(steps.get_pos ? steps.get_pos.quantity : '0', steps.calc_signed)",
+            "event_time": "input.event_time"
+          }
+        }
+      ]
+    }
+  ]
+}

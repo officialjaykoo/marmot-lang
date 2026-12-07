@@ -31,6 +31,7 @@ export function emitJobFile(
     stepsJson.includes('"db_insert"') ||
     stepsJson.includes('"db_update"') ||
     needsQueryOps ||
+    job.source.type === "db_cursor" ||
     "table" in job.dlq ||
     Boolean(job.summary_table);
   const needsDecimal =
@@ -38,7 +39,8 @@ export function emitJobFile(
 
   const lines: string[] = [
     GENERATED_HEADER,
-    'import { createWriteStream, existsSync } from "node:fs";',
+    'import { createHash } from "node:crypto";',
+    'import { createWriteStream, existsSync, writeFileSync } from "node:fs";',
     'import { mkdir } from "node:fs/promises";',
     'import { dirname } from "node:path";',
   ];
@@ -64,7 +66,7 @@ export function emitJobFile(
   lines.push('import { type AppEnv, loadEnv } from "../env.ts";');
   lines.push('import { domainError } from "../errors.ts";');
   lines.push(
-    'import { dec, type FetchLike, runWithConcurrency, runWithRetry, time } from "../runtime.ts";',
+    'import { bint, dec, type FetchLike, runWithConcurrency, runWithRetry, time } from "../runtime.ts";',
   );
   lines.push("");
 
@@ -78,6 +80,7 @@ export function emitJobFile(
     "  readonly env?: Record<string, string | undefined>;",
     "  readonly sourcePath?: string;",
     "  readonly dlqPath?: string;",
+    "  readonly manifestPath?: string;",
     "  readonly chunkSize?: number;",
     "  readonly fetchImpl?: FetchLike;",
     "}",
@@ -88,6 +91,7 @@ export function emitJobFile(
     "  readonly skipped: number;",
     "  readonly failed: number;",
     "  readonly duration_ms: number;",
+    "  readonly input_sha256: string;",
     "  readonly db: AppDatabase;",
     "}",
     "",
@@ -120,25 +124,29 @@ export function emitJobFile(
     "  const env = loadEnv(options.env ?? process.env);",
     '  const db = options.db ?? createSqliteDatabase(":memory:");',
     "  const deps = { db, env, fetchImpl: options.fetchImpl ?? fetch };",
-    "  const chunkSize = options.chunkSize ?? 500;",
+    `  const chunkSize = options.chunkSize ?? ${job.source.batch_size ?? 500};`,
   );
 
-  // Resolve sourcePath
-  if (job.source.path) {
-    if (typeof job.source.path === "object" && "$env" in job.source.path) {
-      lines.push(`  const sourcePath = options.sourcePath ?? deps.env.${job.source.path.$env};`);
+  // Resolve sourcePath for stream sources
+  if (job.source.type !== "db_cursor") {
+    if (job.source.path) {
+      if (typeof job.source.path === "object" && "$env" in job.source.path) {
+        lines.push(`  const sourcePath = options.sourcePath ?? deps.env.${job.source.path.$env};`);
+      } else {
+        lines.push(
+          `  const sourcePath = options.sourcePath ?? ${JSON.stringify(job.source.path)};`,
+        );
+      }
     } else {
-      lines.push(`  const sourcePath = options.sourcePath ?? ${JSON.stringify(job.source.path)};`);
+      lines.push('  const sourcePath = options.sourcePath ?? "";');
     }
-  } else {
-    lines.push('  const sourcePath = options.sourcePath ?? "";');
-  }
 
-  lines.push(
-    "  if (!sourcePath || !existsSync(sourcePath)) {",
-    "    throw new Error(`Job source file not found: ${sourcePath}`);",
-    "  }",
-  );
+    lines.push(
+      "  if (!sourcePath || !existsSync(sourcePath)) {",
+      "    throw new Error(`Job source file not found: ${sourcePath}`);",
+      "  }",
+    );
+  }
 
   if ("file_path" in job.dlq) {
     lines.push(
@@ -254,84 +262,153 @@ export function emitJobFile(
     `    await runWithConcurrency(${job.concurrency}, tasks, "all_settled");`,
     "  }",
     "",
-    "  const stream = Bun.file(sourcePath).stream();",
-    "  const decoder = new TextDecoder();",
-    '  let buffer = "";',
-    "  let headers: string[] | null = null;",
-    "  let rowNumber = 0;",
     `  let pendingChunk: { row: JobRow_${job.id}; rowNumber: number; raw: string }[] = [];`,
-    "",
-    "  async function handleLine(rawLine: string): Promise<void> {",
-    '    const trimmed = rawLine.replace(/\\r$/, "");',
-    "    if (trimmed.length === 0) {",
-    "      return;",
-    "    }",
   );
 
-  if (job.source.type === "csv_stream") {
+  if (job.source.type === "db_cursor") {
+    const srcTable = job.source.table ?? "unknown";
     lines.push(
-      "    if (!headers) {",
-      "      headers = parseCsvLine(trimmed).map((h) => h.trim());",
-      "      return;",
-      "    }",
-      "    rowNumber += 1;",
+      `  const _hasher = createHash("sha256").update(${JSON.stringify(`db_cursor:${srcTable}`)});`,
+      `  const _cursorRows = await db.orm.select().from(sqliteSchema.${srcTable});`,
+      "  for (let i = 0; i < _cursorRows.length; i += 1) {",
+      "    const _dbRow = _cursorRows[i];",
       "    totalRows += 1;",
-      "    const values = parseCsvLine(trimmed);",
-      "    const rawObj: Record<string, string> = {};",
-      "    for (let i = 0; i < headers.length; i += 1) {",
-      "      const colName = headers[i];",
-      "      if (colName) {",
-      '        rawObj[colName] = values[i] ?? "";',
-      "      }",
+      "    const _rawStr = JSON.stringify(_dbRow);",
+      `    const parsed = rowSchema_${job.id}.safeParse(_dbRow);`,
+      "    if (!parsed.success) {",
+      "      failed += 1;",
+      '      const reason = parsed.error.issues.map((iss) => `${iss.path.join(".")}: ${iss.message}`).join("; ");',
+      "      await writeDlqRecord(i + 1, _rawStr, reason);",
+      "      continue;",
       "    }",
+      "    pendingChunk.push({ row: parsed.data, rowNumber: i + 1, raw: _rawStr });",
+      "    if (pendingChunk.length >= chunkSize) {",
+      "      const toProcess = pendingChunk;",
+      "      pendingChunk = [];",
+      "      await flushChunk(toProcess);",
+      "    }",
+      "  }",
+      "  await flushChunk(pendingChunk);",
     );
   } else {
     lines.push(
-      "    rowNumber += 1;",
-      "    totalRows += 1;",
-      "    let rawObj: unknown;",
-      "    try {",
-      "      rawObj = JSON.parse(trimmed);",
-      "    } catch (err) {",
-      "      failed += 1;",
-      '      await writeDlqRecord(rowNumber, trimmed, "Invalid JSON row");',
+      '  const _hasher = createHash("sha256");',
+      "  const stream = Bun.file(sourcePath).stream();",
+      "  const decoder = new TextDecoder();",
+      '  let buffer = "";',
+      "  let headers: string[] | null = null;",
+      "  let rowNumber = 0;",
+      "",
+      "  async function handleLine(rawLine: string): Promise<void> {",
+      '    const trimmed = rawLine.replace(/\\r$/, "");',
+      "    if (trimmed.length === 0) {",
       "      return;",
       "    }",
     );
-  }
 
-  lines.push(
-    `    const parsed = rowSchema_${job.id}.safeParse(rawObj);`,
-    "    if (!parsed.success) {",
-    "      failed += 1;",
-    '      const reason = parsed.error.issues.map((iss) => `${iss.path.join(".")}: ${iss.message}`).join("; ");',
-    "      await writeDlqRecord(rowNumber, trimmed, reason);",
-    "      return;",
-    "    }",
-    "    pendingChunk.push({ row: parsed.data, rowNumber, raw: trimmed });",
-    "    if (pendingChunk.length >= chunkSize) {",
-    "      const toProcess = pendingChunk;",
-    "      pendingChunk = [];",
-    "      await flushChunk(toProcess);",
-    "    }",
-    "  }",
-    "",
-    "  for await (const byteChunk of stream) {",
-    "    buffer += decoder.decode(byteChunk, { stream: true });",
-    '    let nlIdx = buffer.indexOf("\\n");',
-    "    while (nlIdx !== -1) {",
-    "      const line = buffer.slice(0, nlIdx);",
-    "      buffer = buffer.slice(nlIdx + 1);",
-    "      await handleLine(line);",
-    '      nlIdx = buffer.indexOf("\\n");',
-    "    }",
-    "  }",
-    "  buffer += decoder.decode();",
-    "  if (buffer.length > 0) {",
-    "    await handleLine(buffer);",
-    "  }",
-    "  await flushChunk(pendingChunk);",
-  );
+    if (job.source.type === "csv_stream") {
+      lines.push(
+        "    if (!headers) {",
+        "      headers = parseCsvLine(trimmed).map((h) => h.trim());",
+        "      return;",
+        "    }",
+        "    rowNumber += 1;",
+        "    totalRows += 1;",
+        "    const values = parseCsvLine(trimmed);",
+        "    const rawObj: Record<string, string> = {};",
+        "    for (let i = 0; i < headers.length; i += 1) {",
+        "      const colName = headers[i];",
+        "      if (colName) {",
+        '        rawObj[colName] = values[i] ?? "";',
+        "      }",
+        "    }",
+      );
+    } else {
+      lines.push(
+        "    rowNumber += 1;",
+        "    totalRows += 1;",
+        "    let rawObj: unknown;",
+        "    try {",
+        "      rawObj = JSON.parse(trimmed);",
+        "    } catch {",
+        "      failed += 1;",
+        '      await writeDlqRecord(rowNumber, trimmed, "Invalid JSON row");',
+        "      return;",
+        "    }",
+      );
+    }
+
+    lines.push(
+      `    const parsed = rowSchema_${job.id}.safeParse(rawObj);`,
+      "    if (!parsed.success) {",
+      "      failed += 1;",
+      '      const reason = parsed.error.issues.map((iss) => `${iss.path.join(".")}: ${iss.message}`).join("; ");',
+      "      await writeDlqRecord(rowNumber, trimmed, reason);",
+      "      return;",
+      "    }",
+      "    pendingChunk.push({ row: parsed.data, rowNumber, raw: trimmed });",
+      "    if (pendingChunk.length >= chunkSize) {",
+      "      const toProcess = pendingChunk;",
+      "      pendingChunk = [];",
+      "      await flushChunk(toProcess);",
+      "    }",
+      "  }",
+      "",
+    );
+
+    if (job.source.type === "csv_stream") {
+      lines.push(
+        "  function extractCompleteCsvRecords(text: string): { records: string[]; rest: string } {",
+        "    const records: string[] = [];",
+        "    let inQuotes = false;",
+        "    let start = 0;",
+        "    for (let i = 0; i < text.length; i += 1) {",
+        "      const ch = text[i];",
+        "      if (ch === '\"') {",
+        "        inQuotes = !inQuotes;",
+        '      } else if (ch === "\\n" && !inQuotes) {',
+        "        records.push(text.slice(start, i));",
+        "        start = i + 1;",
+        "      }",
+        "    }",
+        "    return { records, rest: text.slice(start) };",
+        "  }",
+        "",
+        "  for await (const byteChunk of stream) {",
+        "    _hasher.update(byteChunk);",
+        "    buffer += decoder.decode(byteChunk, { stream: true });",
+        "    const split = extractCompleteCsvRecords(buffer);",
+        "    buffer = split.rest;",
+        "    for (const rec of split.records) {",
+        "      await handleLine(rec);",
+        "    }",
+        "  }",
+      );
+    } else {
+      lines.push(
+        "  for await (const byteChunk of stream) {",
+        "    _hasher.update(byteChunk);",
+        "    buffer += decoder.decode(byteChunk, { stream: true });",
+        '    let nlIdx = buffer.indexOf("\\n");',
+        "    while (nlIdx !== -1) {",
+        "      const line = buffer.slice(0, nlIdx);",
+        "      buffer = buffer.slice(nlIdx + 1);",
+        "      await handleLine(line);",
+        '      nlIdx = buffer.indexOf("\\n");',
+        "    }",
+        "  }",
+      );
+    }
+
+    lines.push(
+      "  buffer += decoder.decode();",
+      "  if (buffer.length > 0) {",
+      "    await handleLine(buffer);",
+      "  }",
+      "  await flushChunk(pendingChunk);",
+    );
+  }
+  lines.push("");
 
   if ("file_path" in job.dlq) {
     lines.push(
@@ -342,7 +419,10 @@ export function emitJobFile(
     );
   }
 
-  lines.push("  const durationMs = Math.round(performance.now() - startedAt);");
+  lines.push(
+    "  const durationMs = Math.round(performance.now() - startedAt);",
+    '  const inputSha256 = _hasher.digest("hex");',
+  );
 
   if (job.summary_table) {
     lines.push(
@@ -352,6 +432,7 @@ export function emitJobFile(
       "    skipped,",
       "    failed,",
       "    duration_ms: durationMs,",
+      "    input_sha256: inputSha256,",
       "  };",
     );
     const sumEntries = Object.entries(job.summary_table.values).sort(([a], [b]) =>
@@ -368,12 +449,21 @@ export function emitJobFile(
   }
 
   lines.push(
+    "  if (options.manifestPath) {",
+    "    await mkdir(dirname(options.manifestPath), { recursive: true });",
+    "    writeFileSync(",
+    "      options.manifestPath,",
+    `      \`\${JSON.stringify({ job_id: ${JSON.stringify(job.id)}, input_sha256: inputSha256, total_rows: totalRows, succeeded, skipped, failed, duration_ms: durationMs }, null, 2)}\\n\`,`,
+    '      "utf8",',
+    "    );",
+    "  }",
     "  return {",
     "    total_rows: totalRows,",
     "    succeeded,",
     "    skipped,",
     "    failed,",
     "    duration_ms: durationMs,",
+    "    input_sha256: inputSha256,",
     "    db,",
     "  };",
     "}",

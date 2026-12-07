@@ -1,0 +1,95 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "quant_ledger",
+  "env": [{ "name": "DATABASE_URL", "type": "string", "required": true }],
+  "capabilities": [{ "id": "main_db", "type": "postgres", "url": { "$env": "DATABASE_URL" } }],
+  "errors": [
+    {
+      "code": "CONFLICTING_EXECUTION",
+      "http_status": 409,
+      "message": "Conflicting execution fields detected for existing execid"
+    },
+    {
+      "code": "NEGATIVE_QUANTITY",
+      "http_status": 400,
+      "message": "Execution quantity must be strictly positive"
+    }
+  ],
+  "tables": [
+    {
+      "id": "executions_normalized",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "execid": { "type": "string", "nullable": false, "unique": true },
+        "account": { "type": "string", "nullable": false },
+        "symbol": { "type": "string", "nullable": false },
+        "side": { "type": "enum", "values": ["BUY", "SELL"], "nullable": false },
+        "quantity": { "type": "bigint", "nullable": false },
+        "price": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "cost_raw": { "type": "string", "nullable": false },
+        "fee_raw": { "type": "string", "nullable": false },
+        "event_time": { "type": "timestamp", "nullable": false },
+        "note": { "type": "string", "nullable": false }
+      },
+      "indexes": [
+        { "name": "idx_exec_symbol_time", "columns": ["symbol", "event_time"], "unique": false }
+      ]
+    },
+    {
+      "id": "account_positions",
+      "columns": {
+        "account_symbol": { "type": "string", "pk": true },
+        "quantity": { "type": "bigint", "nullable": false }
+      }
+    },
+    {
+      "id": "position_events",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "execid": { "type": "string", "nullable": false, "unique": true },
+        "account": { "type": "string", "nullable": false },
+        "symbol": { "type": "string", "nullable": false },
+        "q_before": { "type": "bigint", "nullable": false },
+        "signed_qty": { "type": "bigint", "nullable": false },
+        "q_after": { "type": "bigint", "nullable": false },
+        "event_time": { "type": "timestamp", "nullable": false }
+      }
+    },
+    {
+      "id": "market_bars_1m",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "symbol": { "type": "string", "nullable": false },
+        "minute_start": { "type": "timestamp", "nullable": false },
+        "minute_end": { "type": "timestamp", "nullable": false },
+        "available_at": { "type": "timestamp", "nullable": false },
+        "open": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "high": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "low": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "close": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "volume_qty": { "type": "bigint", "nullable": false }
+      },
+      "indexes": [
+        {
+          "name": "idx_bars_symbol_avail",
+          "columns": ["symbol", "available_at"],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "id": "ingest_runs",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "input_sha256": { "type": "string", "nullable": false },
+        "total_rows": { "type": "int", "nullable": false },
+        "succeeded": { "type": "int", "nullable": false },
+        "skipped": { "type": "int", "nullable": false },
+        "failed": { "type": "int", "nullable": false },
+        "duration_ms": { "type": "int", "nullable": false },
+        "created_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      }
+    }
+  ]
+}

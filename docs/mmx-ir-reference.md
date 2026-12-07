@@ -10,7 +10,7 @@ Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 
 1. **`model`** (`ir/models/*.mmx.json`): Declares `domain`, `env` variables, `capabilities` (`postgres`, `sqlite`, `http`, `queue` using `{ "$env": "KEY" }` URLs/secrets), `errors` (`code`, `http_status`, `message`), and `tables` (`columns`, optional `indexes`).
 2. **`endpoint`** (`ir/endpoints/*.mmx.json`): Declares `uses` (linked models), `route` (`method`, `path`), optional `auth` (`required`, `roles`), `idempotency`, `retry`, `on_failure_dlq`, `input` (`params`, `query`, `headers`, `body`), `output` (`"200"`, `"201"`, etc.), `steps[]`, and declarative contract `tests[]`.
-3. **`job`** (`ir/jobs/*.mmx.json`): Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table`, and `steps[]`.
+3. **`job`** (`ir/jobs/*.mmx.json`): Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor` with `table` and `batch_size`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table` (supporting `summary.input_sha256` and row counters), and `steps[]`. CSV streaming preserves RFC-4180 quoted multiline records and computes incremental SHA-256 digests (`input_sha256`).
 
 ---
 
@@ -20,7 +20,7 @@ Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 | --- | --- | --- |
 | `string` | `min`, `max`, `pattern`, `nullable`, `default`, `pk`, `unique` | Maps to Zod string + SQL TEXT |
 | `int` | `min`, `max`, `nullable`, `default`, `pk`, `unique` | Safe integer |
-| `bigint` | `nullable`, `default` (numeric string), `pk`, `unique` | Arbitrary-size integer string |
+| `bigint` | `nullable`, `default` (numeric string), `pk`, `unique` | Exact integer string (`/^-?\d+$/`) mapped to `NUMERIC(38,0)` (PG) / `TEXT` (SQLite); computed via `bint.*`, JSON-safe |
 | `decimal` | `precision` (1–38), `scale` (0–18), `gt`, `gte`, `lt`, `lte`, `nullable`, `default` | Stored as `NUMERIC` (PG) / `TEXT` (SQLite); computed via `decimal.js`, never JS `number` |
 | `boolean` | `nullable`, `default` | Boolean flag |
 | `uuid` | `pk`, `unique`, `nullable`, `default` (e.g., `"gen_random_uuid"`) | RFC UUID v4 validated |
@@ -39,7 +39,7 @@ All step IDs must match `^[a-z][a-z0-9_]{1,48}$` and be unique within the file.
 
 1. **`guard`**: Checks `condition`; throws mapped `error` (`ERROR_CODE`) on failure.
 2. **`db_get`**: Fetches a single row from `table` matching `where` (`lock: "for_update"` allowed inside `transaction`; optional `not_found_error`).
-3. **`db_query`**: Queries `table` with composite `where` expressions or `FilterOperator` (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_null`, `is_null_unless`), `order_by` (`asc` | `desc`), `cursor` pagination, and `limit`. Decimal range filters execute accurately via `decimal.js`.
+3. **`db_query`**: Queries `table` with composite `where` expressions or `FilterOperator` (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_null`, `is_null_unless`), `order_by` (`asc` | `desc`), `cursor` pagination, and `limit`. Decimal and bigint range filters execute accurately via `decimal.js` and `BigInt`.
 4. **`db_insert`**: Inserts `values` into `table` with optional `on_conflict` (`"error"` | `"do_nothing"`).
 5. **`db_update`**: Updates columns (`set`) on `table` matching `where`.
 6. **`http_call`**: Calls external `http` capability (`method`, `path`, `timeout_ms`, optional `retry`, `headers`, `query`, `body`, `response_schema`, `fallback`).
@@ -61,6 +61,7 @@ IR fields accepting expressions are single pure JS-like expressions checked by `
 - Allowed roots: `input.*`, `steps.*`, `auth.*`, `env.*`, `error.*`, `summary.*`.
 - Built-in helpers:
   - Decimal math: `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.div(a, b)`, `dec.gt(a, b)`, `dec.gte(a, b)`, `dec.lt(a, b)`, `dec.lte(a, b)`, `dec.eq(a, b)` (raw `+`, `-`, `*`, `/` or float literals on `decimal` fields trigger `MMX-E011`).
+  - BigInt math: `bint.add(a, b)`, `bint.sub(a, b)`, `bint.mul(a, b)`, `bint.div(a, b)`, `bint.gt(a, b)`, `bint.gte(a, b)`, `bint.lt(a, b)`, `bint.lte(a, b)`, `bint.eq(a, b)` (exact 64-bit+ integer arithmetic).
   - Time: `time.nowIso()`.
 - Forbidden (`MMX-E007`): statements or assignments (`;`, `{`, `}`, `=`, `+=`, `++`), loops/control keywords (`if`, `for`, `while`, `return`, `throw`), and side-effectful globals (`fetch`, `process`, `Bun`, `eval`, `Function`, `setTimeout`, etc.).
 

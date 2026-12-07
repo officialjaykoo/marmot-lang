@@ -33,7 +33,7 @@ function sqliteColumnExpr(colName: string, t: TypeRef): string {
       base = `sqliteInteger(${JSON.stringify(colName)})`;
       break;
     case "bigint":
-      base = `sqliteInteger(${JSON.stringify(colName)})`;
+      base = `sqliteText(${JSON.stringify(colName)})`;
       break;
     case "boolean":
       base = `sqliteInteger(${JSON.stringify(colName)}, { mode: "boolean" })`;
@@ -94,7 +94,7 @@ function pgColumnExpr(colName: string, t: TypeRef): string {
       base = `pgInteger(${JSON.stringify(colName)})`;
       break;
     case "bigint":
-      base = `pgBigint(${JSON.stringify(colName)}, { mode: "bigint" })`;
+      base = `pgNumeric(${JSON.stringify(colName)}, { precision: 38, scale: 0 })`;
       break;
     case "boolean":
       base = `pgBoolean(${JSON.stringify(colName)})`;
@@ -130,7 +130,7 @@ function sqlColumnType(colName: string, t: TypeRef, dialect: "sqlite" | "pg"): s
 
   if (dialect === "sqlite") {
     let sqlType = "TEXT";
-    if (t.type === "int" || t.type === "bigint" || t.type === "boolean") {
+    if (t.type === "int" || t.type === "boolean") {
       sqlType = "INTEGER";
     }
     return `  ${colName} ${sqlType}${pk}${notNull}`;
@@ -144,7 +144,7 @@ function sqlColumnType(colName: string, t: TypeRef, dialect: "sqlite" | "pg"): s
   } else if (t.type === "int") {
     sqlType = "INTEGER";
   } else if (t.type === "bigint") {
-    sqlType = "BIGINT";
+    sqlType = "NUMERIC(38, 0)";
   } else if (t.type === "boolean") {
     sqlType = "BOOLEAN";
   } else if (t.type === "timestamp") {
@@ -166,7 +166,7 @@ export function emitDrizzleFiles(models: { relPath: string; doc: ModelDocument }
 
   const schemaLines: string[] = [
     GENERATED_HEADER,
-    'import { bigint as pgBigint, boolean as pgBoolean, index as pgIndex, integer as pgInteger, jsonb as pgJsonb, numeric as pgNumeric, pgTable, text as pgText, timestamp as pgTimestamp, uniqueIndex as pgUniqueIndex, uuid as pgUuid } from "drizzle-orm/pg-core";',
+    'import { boolean as pgBoolean, index as pgIndex, integer as pgInteger, jsonb as pgJsonb, numeric as pgNumeric, pgTable, text as pgText, timestamp as pgTimestamp, uniqueIndex as pgUniqueIndex, uuid as pgUuid } from "drizzle-orm/pg-core";',
     'import { index as sqliteIndex, integer as sqliteInteger, sqliteTable, text as sqliteText, uniqueIndex as sqliteUniqueIndex } from "drizzle-orm/sqlite-core";',
     "",
   ];

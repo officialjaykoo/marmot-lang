@@ -66,6 +66,17 @@ Builds (unless `--no-build`) and serves the generated Hono application locally v
   - `--port <port>`: Port number (defaults to `PORT` env var or `3000`)
   - `--no-build`: Serve existing `generated/` artifacts without rebuilding
 
+### `mmx run <job_id> [dir]`
+
+Builds (unless `--no-build`) and executes a declared MMX-IR batch job from the CLI (`csv_stream`, `json_stream`, or `db_cursor`), printing row counts and `input_sha256` summary JSON.
+
+- **Options**:
+  - `--source <file>`: Override source CSV/JSONL file path
+  - `--dlq <file>`: Override DLQ JSONL output path
+  - `--manifest <file>`: Write SHA-256 run manifest JSON file
+  - `--db <url>`: SQLite URL (e.g., `sqlite://ledger.sqlite`)
+  - `--no-build`: Run existing generated job without rebuilding
+
 ### `mmx test [dir]`
 
 Runs generated contract and integration tests (`generated/tests`) from declared endpoint `tests[]` cases.

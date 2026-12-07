@@ -32,6 +32,7 @@ type ScalarKind =
 interface FieldTypeInfo {
   kind: ScalarKind;
   nullable: boolean;
+  isNumericStringLiteral?: boolean;
   nested?: Map<string, FieldTypeInfo>;
 }
 
@@ -157,6 +158,9 @@ function resolvePathInfo(
       field === "duration_ms"
     ) {
       return { found: true, info: { kind: "int", nullable: false }, label: pathExpr };
+    }
+    if (field === "input_sha256") {
+      return { found: true, info: { kind: "string", nullable: false }, label: pathExpr };
     }
     return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
   }
@@ -352,6 +356,12 @@ function inferExprType(
     if (/^-?\d+\.\d+$/.test(inner)) {
       return { info: { kind: "decimal", nullable: false }, hasDecimalOperand: true };
     }
+    if (/^-?\d+$/.test(inner)) {
+      return {
+        info: { kind: "string", nullable: false, isNumericStringLiteral: true },
+        hasDecimalOperand,
+      };
+    }
     return { info: { kind: "string", nullable: false }, hasDecimalOperand };
   }
   if (/^dec\.(add|sub|mul|div)\(/.test(expr)) {
@@ -359,6 +369,12 @@ function inferExprType(
   }
   if (/^dec\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
     return { info: { kind: "boolean", nullable: false }, hasDecimalOperand: true };
+  }
+  if (/^bint\.(add|sub|mul|div)\(/.test(expr)) {
+    return { info: { kind: "bigint", nullable: false }, hasDecimalOperand };
+  }
+  if (/^bint\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
   }
   // Ternary expressions return one of their branch types, not necessarily boolean
   if (/\?[^?]*:/.test(withoutStrings)) {
@@ -397,7 +413,7 @@ function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
     case "int":
       return actual.kind === "int";
     case "bigint":
-      return actual.kind === "bigint" || actual.kind === "int";
+      return actual.kind === "bigint" || Boolean(actual.isNumericStringLiteral);
     case "boolean":
       return actual.kind === "boolean";
     case "uuid":
@@ -1209,6 +1225,32 @@ function verifyJob(
         actual: job.source.path.$env,
       }),
     );
+  }
+
+  if (job.source.type === "db_cursor") {
+    if (!job.source.table) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E001",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: job.id,
+          message: `Job '${job.id}' with source.type 'db_cursor' must declare source.table.`,
+        }),
+      );
+    } else if (!symbols.tables.has(job.source.table)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: job.id,
+          message: `Job source table '${job.source.table}' is not defined in linked models.`,
+          expected: [...symbols.tables.keys()],
+          actual: job.source.table,
+        }),
+      );
+    }
   }
 
   if ("table" in job.dlq && !symbols.tables.has(job.dlq.table)) {

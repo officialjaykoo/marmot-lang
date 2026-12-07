@@ -1589,6 +1589,14 @@
                       "minLength": 1
                     }
                   ]
+                },
+                "table": {
+                  "$ref": "#/definitions/NodeId"
+                },
+                "batch_size": {
+                  "type": "integer",
+                  "exclusiveMinimum": true,
+                  "minimum": 0
                 }
               },
               "required": [

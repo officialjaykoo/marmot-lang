@@ -543,6 +543,8 @@ export const JobSchema = z
         type: z.enum(["csv_stream", "json_stream", "db_cursor"]),
         schema: ObjectSchema,
         path: z.union([EnvRefSchema, z.string().min(1)]).optional(),
+        table: NodeIdSchema.optional(),
+        batch_size: z.number().int().positive().optional(),
       })
       .strict(),
     concurrency: z.number().int().min(1).max(100),

@@ -4,6 +4,7 @@ import { runBuildCommand } from "./commands/build.ts";
 import { runDevCommand } from "./commands/dev.ts";
 import { runInitCommand } from "./commands/init.ts";
 import { runPromptCommand } from "./commands/prompt.ts";
+import { runJobCommand } from "./commands/run.ts";
 import { runTestCommand } from "./commands/test.ts";
 import { runVerifyCommand } from "./commands/verify.ts";
 
@@ -128,6 +129,55 @@ export function createProgram(): Command {
       const code = await runDevCommand(dir, devOpts);
       process.exitCode = code;
     });
+
+  program
+    .command("run")
+    .description("Build and execute a declared MMX-IR batch job from the CLI")
+    .argument("<job_id>", "Job ID (matching ir/jobs/<job_id>.mmx.json)")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--source <file>", "Override source CSV/JSONL file path")
+    .option("--dlq <file>", "Override DLQ JSONL output path")
+    .option("--manifest <file>", "Write SHA-256 run manifest JSON file")
+    .option("--db <url>", "SQLite URL (e.g. sqlite://ledger.sqlite)")
+    .option("--no-build", "Run existing generated job without rebuilding")
+    .action(
+      async (
+        jobId: string,
+        dir: string,
+        opts: {
+          source?: string;
+          dlq?: string;
+          manifest?: string;
+          db?: string;
+          build?: boolean;
+        },
+      ) => {
+        const runOpts: {
+          source?: string;
+          dlq?: string;
+          manifest?: string;
+          db?: string;
+          build?: boolean;
+        } = {};
+        if (opts.source !== undefined) {
+          runOpts.source = opts.source;
+        }
+        if (opts.dlq !== undefined) {
+          runOpts.dlq = opts.dlq;
+        }
+        if (opts.manifest !== undefined) {
+          runOpts.manifest = opts.manifest;
+        }
+        if (opts.db !== undefined) {
+          runOpts.db = opts.db;
+        }
+        if (opts.build !== undefined) {
+          runOpts.build = opts.build;
+        }
+        const code = await runJobCommand(jobId, dir, runOpts);
+        process.exitCode = code;
+      },
+    );
 
   return program;
 }
