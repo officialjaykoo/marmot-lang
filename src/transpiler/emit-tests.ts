@@ -14,6 +14,8 @@ function buildDefaultTestEnv(
     for (const e of m.doc.env ?? []) {
       if (e.name.includes("DATABASE")) {
         envObj[e.name] = "sqlite://:memory:";
+      } else if (e.default !== undefined) {
+        envObj[e.name] = String(e.default);
       } else if (e.name.includes("URL")) {
         envObj[e.name] = "http://127.0.0.1:0";
       } else if (e.type === "int") {
@@ -135,8 +137,43 @@ export function emitTestFiles(
       lines.push(`      const res = await app.request(${JSON.stringify(path)}, reqInit);`);
       lines.push(`      expect(res.status).toBe(${t.expect.status});`);
 
+      if (t.expect.headers) {
+        for (const [hk, hv] of Object.entries(t.expect.headers).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          lines.push(
+            `      expect(res.headers.get(${JSON.stringify(hk)})).toBe(${JSON.stringify(hv)});`,
+          );
+        }
+      }
+
+      const needsBodyText =
+        t.expect.text_equals !== undefined ||
+        t.expect.text_contains !== undefined ||
+        t.expect.json_equals !== undefined ||
+        t.expect.body_match !== undefined;
+
+      if (needsBodyText) {
+        lines.push("      const rawText = await res.text();");
+      }
+
+      if (t.expect.text_equals !== undefined) {
+        lines.push(`      expect(rawText).toBe(${JSON.stringify(t.expect.text_equals)});`);
+      }
+
+      if (t.expect.text_contains !== undefined) {
+        lines.push(`      expect(rawText).toContain(${JSON.stringify(t.expect.text_contains)});`);
+      }
+
+      if (t.expect.json_equals !== undefined || t.expect.body_match !== undefined) {
+        lines.push("      const rawJson: unknown = JSON.parse(rawText);");
+      }
+
+      if (t.expect.json_equals !== undefined) {
+        lines.push(`      expect(rawJson).toEqual(${JSON.stringify(t.expect.json_equals)});`);
+      }
+
       if (t.expect.body_match) {
-        lines.push("      const rawJson: unknown = await res.json();");
         lines.push('      if (typeof rawJson !== "object" || rawJson === null) {');
         lines.push('        throw new Error("Expected JSON object response body");');
         lines.push("      }");

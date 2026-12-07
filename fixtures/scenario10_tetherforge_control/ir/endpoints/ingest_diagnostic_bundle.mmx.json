@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "ingest_diagnostic_bundle",
+  "uses": ["ir/models/tetherforge_control.mmx.json"],
+  "route": {
+    "method": "POST",
+    "path": "/api/diagnostics"
+  },
+  "input": {
+    "body": {
+      "client_type": {
+        "type": "enum",
+        "values": ["pc", "mobile_client", "mobile_server"]
+      },
+      "app_version": {
+        "type": "string",
+        "min": 5,
+        "max": 32
+      },
+      "engine": {
+        "type": "string",
+        "nullable": true
+      },
+      "zip_base64": {
+        "type": "string",
+        "min": 4
+      },
+      "summary": {
+        "type": "json"
+      }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "status": { "type": "string" },
+      "bundle_sha256": { "type": "string" },
+      "created_at": { "type": "timestamp" }
+    }
+  },
+  "steps": [
+    {
+      "id": "guard_ver",
+      "op": "guard",
+      "condition": "ver.isValid(input.body.app_version)",
+      "error": "INVALID_SEMVER"
+    },
+    {
+      "id": "insert_diag",
+      "op": "db_insert",
+      "capability": "db_main",
+      "table": "diagnostic_bundles",
+      "values": {
+        "client_type": "input.body.client_type",
+        "app_version": "input.body.app_version",
+        "engine": "input.body.engine ?? 'none'",
+        "bundle_sha256": "sec.sha256Base64Hex(input.body.zip_base64)",
+        "summary_json": "input.body.summary"
+      }
+    },
+    {
+      "id": "ret_diag",
+      "op": "return",
+      "status": 201,
+      "body": {
+        "id": "steps.insert_diag.id",
+        "status": "'recorded'",
+        "bundle_sha256": "steps.insert_diag.bundle_sha256",
+        "created_at": "steps.insert_diag.created_at"
+      }
+    }
+  ]
+}

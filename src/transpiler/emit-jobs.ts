@@ -66,7 +66,7 @@ export function emitJobFile(
   lines.push('import { type AppEnv, loadEnv } from "../env.ts";');
   lines.push('import { domainError } from "../errors.ts";');
   lines.push(
-    'import { bint, dec, type FetchLike, runWithConcurrency, runWithRetry, time } from "../runtime.ts";',
+    'import { bint, dec, type FetchLike, runWithConcurrency, runWithRetry, sec, time, ver } from "../runtime.ts";',
   );
   lines.push("");
 

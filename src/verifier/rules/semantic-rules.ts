@@ -338,14 +338,15 @@ function inferExprType(
   }
 
   // Validate all input.*, steps.*, auth.*, env.*, summary.*, error.* references in the expression
+  const normalizedRefs = withoutStrings.replace(/\?\./g, ".");
   const refRegex = /\b(?:input|steps|auth|env|summary|error)\.[A-Za-z0-9_.]+\b/g;
-  let refMatch: RegExpExecArray | null = refRegex.exec(withoutStrings);
+  let refMatch: RegExpExecArray | null = refRegex.exec(normalizedRefs);
   let hasDecimalOperand = false;
   while (refMatch !== null) {
     const pathRef = refMatch[0];
-    // Strip array method suffixes like .length / .map / .filter if present
+    // Strip pure array/string method suffixes if present
     const cleanedPath = pathRef.replace(
-      /\.(length|map|filter|reduce|some|every|find|includes)$/,
+      /\.(length|map|filter|reduce|some|every|find|includes|toLowerCase|toUpperCase|trim|startsWith|endsWith|slice|join)$/,
       "",
     );
     const resolved = resolvePathInfo(cleanedPath, inputEnv, stepEnv);
@@ -359,7 +360,7 @@ function inferExprType(
     if (resolved.info.kind === "decimal") {
       hasDecimalOperand = true;
     }
-    refMatch = refRegex.exec(withoutStrings);
+    refMatch = refRegex.exec(normalizedRefs);
   }
 
   if (expr === "time.nowIso()") {
@@ -405,6 +406,18 @@ function inferExprType(
   }
   if (/^bint\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
     return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^sec\.(sha256Hex|sha256Base64Hex|hmacSha256Hex|rsaPssSign)\(/.test(expr)) {
+    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
+  }
+  if (/^sec\.(timingSafeEqual|rsaPssVerify)\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^ver\.(isValid|gte|gt|lte|lt|eq)\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^ver\.compare\(/.test(expr)) {
+    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
   }
   // Ternary expressions return one of their branch types, not necessarily boolean
   if (/\?[^?]*:/.test(withoutStrings)) {

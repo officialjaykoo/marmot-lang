@@ -167,7 +167,9 @@ export function buildOpenApiDocument(
             schema: isBinaryRet
               ? { type: "string", format: "binary" }
               : isRawTextRet
-                ? { type: "string" }
+                ? retContentType.includes("json")
+                  ? { type: ["array", "object"] }
+                  : { type: "string" }
                 : objectMapToOpenApiSchema(schemaMap),
           },
         },

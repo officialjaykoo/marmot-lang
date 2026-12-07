@@ -482,7 +482,11 @@ export const EndpointTestSchema = z
     expect: z
       .object({
         status: z.number().int().min(100).max(599),
+        headers: z.record(z.string().min(1), z.string()).optional(),
         body_match: z.record(z.string().min(1), z.unknown()).optional(),
+        json_equals: z.unknown().optional(),
+        text_equals: z.string().optional(),
+        text_contains: z.string().optional(),
       })
       .strict(),
   })

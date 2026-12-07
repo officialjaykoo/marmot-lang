@@ -1,0 +1,186 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "publish_approved_package",
+  "uses": ["ir/models/tetherforge_control.mmx.json"],
+  "route": {
+    "method": "POST",
+    "path": "/api/packages/publish"
+  },
+  "input": {
+    "headers": {
+      "x-admin-token": {
+        "type": "string",
+        "nullable": true
+      }
+    },
+    "body": {
+      "engine": {
+        "type": "enum",
+        "values": ["tun2socks", "sing-box"]
+      },
+      "architecture": {
+        "type": "enum",
+        "values": ["x64", "arm64"]
+      },
+      "version": {
+        "type": "string",
+        "min": 5,
+        "max": 32
+      },
+      "min_app_version": {
+        "type": "string",
+        "min": 5,
+        "max": 32
+      },
+      "config_schema": {
+        "type": "int",
+        "min": 1
+      },
+      "url": {
+        "type": "string",
+        "min": 8,
+        "max": 512
+      },
+      "archive_base64": {
+        "type": "string",
+        "min": 4
+      },
+      "sha256": {
+        "type": "string",
+        "min": 64,
+        "max": 64
+      },
+      "manifest_json": {
+        "type": "string",
+        "min": 2,
+        "max": 65536
+      },
+      "manifest_sig": {
+        "type": "string",
+        "min": 4,
+        "max": 4096
+      }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "engine": { "type": "enum", "values": ["tun2socks", "sing-box"] },
+      "architecture": { "type": "enum", "values": ["x64", "arm64"] },
+      "version": { "type": "string" },
+      "sha256": { "type": "string" },
+      "published_at": { "type": "timestamp" }
+    }
+  },
+  "steps": [
+    {
+      "id": "guard_admin",
+      "op": "guard",
+      "condition": "sec.timingSafeEqual(input.headers['x-admin-token'] ?? '', env.COMPAT_ADMIN_TOKEN)",
+      "error": "UNAUTHORIZED_ADMIN"
+    },
+    {
+      "id": "guard_semver",
+      "op": "guard",
+      "condition": "ver.isValid(input.body.version) && ver.isValid(input.body.min_app_version)",
+      "error": "INVALID_SEMVER"
+    },
+    {
+      "id": "guard_hash",
+      "op": "guard",
+      "condition": "sec.timingSafeEqual(sec.sha256Base64Hex(input.body.archive_base64), input.body.sha256.toLowerCase())",
+      "error": "HASH_MISMATCH"
+    },
+    {
+      "id": "guard_signature",
+      "op": "guard",
+      "condition": "sec.rsaPssVerify(input.body.manifest_json, input.body.manifest_sig, env.ENGINE_PUBLIC_PEM)",
+      "error": "SIGNATURE_INVALID"
+    },
+    {
+      "id": "insert_pkg",
+      "op": "db_insert",
+      "capability": "db_main",
+      "table": "engine_packages",
+      "values": {
+        "engine": "input.body.engine",
+        "architecture": "input.body.architecture",
+        "version": "input.body.version",
+        "min_app_version": "input.body.min_app_version",
+        "config_schema": "input.body.config_schema",
+        "url": "input.body.url",
+        "sha256": "input.body.sha256.toLowerCase()",
+        "manifest_json": "input.body.manifest_json",
+        "manifest_sig": "input.body.manifest_sig",
+        "active": "true"
+      }
+    },
+    {
+      "id": "ret_created",
+      "op": "return",
+      "status": 201,
+      "body": {
+        "id": "steps.insert_pkg.id",
+        "engine": "steps.insert_pkg.engine",
+        "architecture": "steps.insert_pkg.architecture",
+        "version": "steps.insert_pkg.version",
+        "sha256": "steps.insert_pkg.sha256",
+        "published_at": "steps.insert_pkg.published_at"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "rejects_bad_admin_token",
+      "request": {
+        "headers": {
+          "x-admin-token": "invalid"
+        },
+        "body": {
+          "engine": "tun2socks",
+          "architecture": "x64",
+          "version": "2.7.0",
+          "min_app_version": "0.3.0",
+          "config_schema": 1,
+          "url": "https://releases.tetherforge.example/packages/tun2socks-2.7.0-x64.zip",
+          "archive_base64": "AQIDBA==",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "manifest_json": "{}",
+          "manifest_sig": "AAAA"
+        }
+      },
+      "expect": {
+        "status": 401
+      }
+    },
+    {
+      "id": "rejects_hash_mismatch",
+      "request": {
+        "headers": {
+          "x-admin-token": "maintainer-secret-2026"
+        },
+        "body": {
+          "engine": "tun2socks",
+          "architecture": "x64",
+          "version": "2.7.0",
+          "min_app_version": "0.3.0",
+          "config_schema": 1,
+          "url": "https://releases.tetherforge.example/packages/tun2socks-2.7.0-x64.zip",
+          "archive_base64": "AQIDBA==",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "manifest_json": "{}",
+          "manifest_sig": "AAAA"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body_match": {
+          "error": {
+            "code": "HASH_MISMATCH"
+          }
+        }
+      }
+    }
+  ]
+}

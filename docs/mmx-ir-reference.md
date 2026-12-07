@@ -9,7 +9,7 @@
 Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 
 1. **`model`** (`ir/models/*.mmx.json`): Declares `domain`, `env` variables, `capabilities` (`postgres`, `sqlite`, `http`, `queue` using `{ "$env": "KEY" }` URLs/secrets), `errors` (`code`, `http_status`, `message`), and `tables` (`columns`, optional `indexes`).
-2. **`endpoint`** (`ir/endpoints/*.mmx.json`): Declares `uses` (linked models), `route` (`method`, `path`), optional `auth` (`required`, `roles`), `idempotency`, `retry`, `on_failure_dlq`, `input` (`params`, `query`, `headers`, `body`), `output` (`"200"`, `"201"`, etc.), `steps[]`, and declarative contract `tests[]`.
+2. **`endpoint`** (`ir/endpoints/*.mmx.json`): Declares `uses` (linked models), `route` (`method`, `path`), optional `auth` (`required`, `roles`), `idempotency`, `retry`, `on_failure_dlq`, `input` (`params`, `query`, `headers`, `body`), `output` (`"200"`, `"201"`, etc.), `steps[]`, and declarative contract `tests[]` (supporting `status`, `headers`, `body_match`, `json_equals`, `text_equals`, `text_contains`).
 3. **`job`** (`ir/jobs/*.mmx.json`): Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor` with `table` and `batch_size`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table` (supporting `summary.input_sha256` and row counters), and `steps[]`. CSV streaming preserves RFC-4180 quoted multiline records and computes incremental SHA-256 digests (`input_sha256`).
 
 ---
@@ -63,6 +63,8 @@ IR fields accepting expressions are single pure JS-like expressions checked by `
   - Decimal math: `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.div(a, b)`, `dec.gt(a, b)`, `dec.gte(a, b)`, `dec.lt(a, b)`, `dec.lte(a, b)`, `dec.eq(a, b)` (raw `+`, `-`, `*`, `/` or float literals on `decimal` fields trigger `MMX-E011`).
   - BigInt math: `bint.add(a, b)`, `bint.sub(a, b)`, `bint.mul(a, b)`, `bint.div(a, b)`, `bint.gt(a, b)`, `bint.gte(a, b)`, `bint.lt(a, b)`, `bint.lte(a, b)`, `bint.eq(a, b)` (exact 64-bit+ integer arithmetic).
   - Time: `time.nowIso()`.
+  - Crypto & Integrity (`sec.*`): `sec.sha256Hex(data)`, `sec.sha256Base64Hex(base64)`, `sec.hmacSha256Hex(secret, data)`, `sec.timingSafeEqual(a, b)`, `sec.rsaPssVerify(data, sigBase64, publicKeyPem)`, `sec.rsaPssSign(data, privateKeyPem)` (SHA-256 RSA-PSS with digest-length salt).
+  - Semantic Versions (`ver.*`): `ver.isValid(v)`, `ver.compare(a, b)`, `ver.gte(a, b)`, `ver.gt(a, b)`, `ver.lte(a, b)`, `ver.lt(a, b)`, `ver.eq(a, b)`.
 - Forbidden (`MMX-E007`): statements or assignments (`;`, `{`, `}`, `=`, `+=`, `++`), loops/control keywords (`if`, `for`, `while`, `return`, `throw`), and side-effectful globals (`fetch`, `process`, `Bun`, `eval`, `Function`, `setTimeout`, etc.).
 
 ---

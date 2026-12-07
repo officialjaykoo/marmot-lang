@@ -1153,12 +1153,28 @@
               "minimum": 100,
               "maximum": 599
             },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
             "body_match": {
               "type": "object",
               "additionalProperties": {},
               "propertyNames": {
                 "minLength": 1
               }
+            },
+            "json_equals": {},
+            "text_equals": {
+              "type": "string"
+            },
+            "text_contains": {
+              "type": "string"
             }
           },
           "required": [

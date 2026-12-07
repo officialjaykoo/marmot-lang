@@ -63,6 +63,7 @@ All 5 backend/ETL benchmark scenarios pass identically across all 4 comparison g
 - [Quant Ledger Reference Fixture (`fixtures/scenario7_quant_ledger`)](fixtures/scenario7_quant_ledger/ir/models/quant_ledger.mmx.json)
 - [Matgo Engine & Kibo Reference Fixture (`fixtures/scenario8_matgo_engine`)](fixtures/scenario8_matgo_engine/ir/models/matgo_arena.mmx.json)
 - [PixelMind Studio & Binary PNG Reference Fixture (`fixtures/scenario9_pixelmind_studio`)](fixtures/scenario9_pixelmind_studio/ir/models/pixel_studio.mmx.json)
+- [TetherForge Signed Release Control-Plane Fixture (`fixtures/scenario10_tetherforge_control`)](fixtures/scenario10_tetherforge_control/ir/models/tetherforge_control.mmx.json)
 - [Offline AI Benchmark Trial Recorder (`benchmarks/record-trial.ts`)](benchmarks/record-trial.ts)
 - [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md) | [JSON](benchmarks/results/final_benchmark_report.json)
 

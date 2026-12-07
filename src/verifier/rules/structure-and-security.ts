@@ -77,13 +77,14 @@ function scanPlaintextSecrets(
       const isSecretField =
         SECRET_FIELD_NAMES.has(lowerKey) || (inHeaders && SECRET_HEADER_NAMES.has(lowerKey));
       const looksLikeSecretValue = SECRET_VALUE_REGEX.test(val);
-      // Do not flag endpoint.route.path, http_call.path, model.errors.message, or symbolic env.<KEY> exprs
+      // Do not flag endpoint.route.path, http_call.path, model.errors.message, test fixtures, or symbolic exprs
       const isExcludedContext =
         dotPath.endsWith(".route.path") ||
         dotPath.endsWith(".message") ||
+        dotPath.startsWith("tests.") ||
         dotPath.includes(".seed.") ||
         dotPath.includes(".tests.") ||
-        /^env\.[A-Z][A-Z0-9_]*$/.test(val.trim()) ||
+        /^(input|steps|auth|env|summary|error)\.[A-Za-z0-9_.()[\]'"?]+$/.test(val.trim()) ||
         BEARER_ENV_TEMPLATE_REGEX.test(val.trim());
 
       if (!isExcludedContext && (isSecretField || looksLikeSecretValue)) {
