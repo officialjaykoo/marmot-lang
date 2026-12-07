@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
 import { runBuildCommand } from "./commands/build.ts";
+import { runDevCommand } from "./commands/dev.ts";
 import { runInitCommand } from "./commands/init.ts";
 import { runPromptCommand } from "./commands/prompt.ts";
 import { runTestCommand } from "./commands/test.ts";
@@ -48,19 +49,43 @@ export function createProgram(): Command {
     .requiredOption("--scope <file>", "Target .mmx.json file relative to project root")
     .option("--project <dir>", "Project root directory", ".")
     .option("--error-log <file>", "Optional previous verify/test JSON diagnostic file")
-    .action(async (opts: { scope: string; project?: string; errorLog?: string }) => {
-      const bundleOpts: { scope: string; projectDir?: string; errorLog?: string } = {
-        scope: opts.scope,
-      };
-      if (opts.project !== undefined) {
-        bundleOpts.projectDir = opts.project;
-      }
-      if (opts.errorLog !== undefined) {
-        bundleOpts.errorLog = opts.errorLog;
-      }
-      const code = await runPromptCommand(bundleOpts);
-      process.exitCode = code;
-    });
+    .option("--task <text>", "Optional natural-language authoring goal to append")
+    .option("--with-examples", "Include canonical Expr/decimal authoring examples", false)
+    .option("--changed", "Include git-changed file impact scope", false)
+    .action(
+      async (opts: {
+        scope: string;
+        project?: string;
+        errorLog?: string;
+        task?: string;
+        withExamples?: boolean;
+        changed?: boolean;
+      }) => {
+        const bundleOpts: {
+          scope: string;
+          projectDir?: string;
+          errorLog?: string;
+          task?: string;
+          withExamples?: boolean;
+          changed?: boolean;
+        } = {
+          scope: opts.scope,
+          withExamples: Boolean(opts.withExamples),
+          changed: Boolean(opts.changed),
+        };
+        if (opts.project !== undefined) {
+          bundleOpts.projectDir = opts.project;
+        }
+        if (opts.errorLog !== undefined) {
+          bundleOpts.errorLog = opts.errorLog;
+        }
+        if (opts.task !== undefined) {
+          bundleOpts.task = opts.task;
+        }
+        const code = await runPromptCommand(bundleOpts);
+        process.exitCode = code;
+      },
+    );
 
   program
     .command("build")
@@ -80,6 +105,27 @@ export function createProgram(): Command {
     .option("--pg", "Run tests against PostgreSQL", false)
     .action(async (dir: string, opts: { pg?: boolean }) => {
       const code = await runTestCommand(dir, opts);
+      process.exitCode = code;
+    });
+
+  program
+    .command("dev")
+    .description("Build and serve generated Hono application + /openapi.json locally")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--port <port>", "Port number (defaults to PORT env or 3000)")
+    .option("--no-build", "Serve existing generated/ artifacts without rebuilding")
+    .action(async (dir: string, opts: { port?: string; build?: boolean }) => {
+      const devOpts: { port?: number; build?: boolean } = {};
+      if (opts.port !== undefined) {
+        const parsed = Number.parseInt(opts.port, 10);
+        if (!Number.isNaN(parsed)) {
+          devOpts.port = parsed;
+        }
+      }
+      if (opts.build !== undefined) {
+        devOpts.build = opts.build;
+      }
+      const code = await runDevCommand(dir, devOpts);
       process.exitCode = code;
     });
 

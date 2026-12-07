@@ -16,20 +16,20 @@
 bun install
 bun build --compile src/cli/index.ts --outfile dist/mmx
 
-# 2. Initialize a new MarmotLang project
+# 2. Initialize a new MarmotLang project (includes AGENTS.md & .agents skill)
 mmx init my-service
 cd my-service
 
 # 3. Export a compact prompt context bundle for interactive Zero-API authoring
-mmx prompt --scope ir/endpoints/transfer_funds.mmx.json
+mmx prompt --scope ir/endpoints/transfer_funds.mmx.json --with-examples
 
 # 4. Run L3 static semantic & security verification (MMX-E001–MMX-E015)
 mmx verify
 
-# 5. Deterministically transpile MMX-IR -> generated/ TypeScript & check tsc + biome
+# 5. Deterministically transpile MMX-IR -> generated/ TypeScript & OpenAPI 3.1 + check tsc/biome
 mmx build
 
-# 6. Execute declarative contract tests (SQLite by default, --pg for PostgreSQL)
+# 6. Execute declarative contract tests (or run local server via `mmx dev`)
 mmx test
 ```
 
@@ -57,8 +57,10 @@ All 5 backend/ETL benchmark scenarios pass identically across all 4 comparison g
 
 ## Documentation
 
-- [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `test`, exit codes `0–5`)](docs/cli-reference.md)
+- [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `dev`, `test`, exit codes `0–5`)](docs/cli-reference.md)
 - [MMX-IR v0.1 Schema & Semantics Reference](docs/mmx-ir-reference.md)
+- [AI Gateway Reference Fixture (`fixtures/scenario6_ai_gateway`)](fixtures/scenario6_ai_gateway/ir/models/ai_gateway.mmx.json)
+- [Offline AI Benchmark Trial Recorder (`benchmarks/record-trial.ts`)](benchmarks/record-trial.ts)
 - [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md) | [JSON](benchmarks/results/final_benchmark_report.json)
 
 ---

@@ -27,6 +27,7 @@ Initializes a MarmotLang project workspace and strict code guardrails.
   - `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`)
   - `biome.json` (strict `noExplicitAny`, restricted I/O and `drizzle-orm` imports inside `custom/**/*.ts`)
   - `custom/sample.ts` (pure Escape Hatch helper example)
+  - `AGENTS.md` & `.agents/skills/marmot-author/SKILL.md` (offline AI coding agent guardrails & guide)
   - `mmx.lock.json`
 
 ### `mmx prompt --scope <file>`
@@ -37,6 +38,9 @@ Bundles a minimal, deduplicated JSON Schema (`model` / `endpoint` / `job` with `
   - `--scope <file>` (required): Target `.mmx.json` file relative to project root
   - `--project <dir>`: Project root directory (defaults to `.`)
   - `--error-log <file>`: Optional previous verify/test JSON diagnostic file
+  - `--task <text>`: Optional natural-language authoring goal to append
+  - `--with-examples`: Include canonical `Expr` / `dec.*` / `$env` authoring rules
+  - `--changed`: Include `git`-changed file impact scope
 
 ### `mmx verify [dir]`
 
@@ -48,11 +52,19 @@ Runs L3 static semantic, security, and dependency impact checks across all `.mmx
 
 ### `mmx build [dir]`
 
-Verifies IR, checks lockfile consistency, deterministically transpiles TypeScript sources into `generated/`, updates `mmx.lock.json`, and runs `bunx tsc --noEmit` + `bunx biome check .`.
+Verifies IR, checks lockfile consistency, deterministically transpiles TypeScript sources into `generated/` (including `generated/openapi.json`, `generated/openapi.ts`, and `generated/server.ts`), updates `mmx.lock.json`, and runs `bunx tsc --noEmit` + `bunx biome check .`.
 
 - **Options**:
   - `--scope <target>`: Transpile only the specified endpoint ID or relative IR path
   - `--frozen-lockfile`: Fail with exit code `5` if `mmx.lock.json` drifts from expected hashes or toolchain version
+
+### `mmx dev [dir]`
+
+Builds (unless `--no-build`) and serves the generated Hono application locally via `Bun.serve`, exposing all routes plus `GET /openapi.json`.
+
+- **Options**:
+  - `--port <port>`: Port number (defaults to `PORT` env var or `3000`)
+  - `--no-build`: Serve existing `generated/` artifacts without rebuilding
 
 ### `mmx test [dir]`
 

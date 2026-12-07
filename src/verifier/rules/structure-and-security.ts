@@ -18,6 +18,8 @@ const SECRET_HEADER_NAMES = new Set(["authorization", "x-api-key", "x-webhook-se
 const SECRET_VALUE_REGEX =
   /^(postgres(ql)?|mysql|mongodb(\+srv)?|redis):\/\/.+|^sk[-_][A-Za-z0-9]{6,}|^ghp_[A-Za-z0-9]{6,}|^Bearer\s+\S+/i;
 
+const BEARER_ENV_TEMPLATE_REGEX = /^['"`]?Bearer\s+\$\{env\.[A-Z][A-Z0-9_]{0,63}\}['"`]?$/i;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -81,7 +83,8 @@ function scanPlaintextSecrets(
         dotPath.endsWith(".message") ||
         dotPath.includes(".seed.") ||
         dotPath.includes(".tests.") ||
-        /^env\.[A-Z][A-Z0-9_]*$/.test(val.trim());
+        /^env\.[A-Z][A-Z0-9_]*$/.test(val.trim()) ||
+        BEARER_ENV_TEMPLATE_REGEX.test(val.trim());
 
       if (!isExcludedContext && (isSecretField || looksLikeSecretValue)) {
         coveredPaths.add(dotPath);

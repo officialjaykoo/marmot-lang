@@ -18,6 +18,7 @@ export async function runInitCommand(
   mkdirSync(resolve(targetDir, "ir/jobs"), { recursive: true });
   mkdirSync(resolve(targetDir, "custom"), { recursive: true });
   mkdirSync(resolve(targetDir, "generated"), { recursive: true });
+  mkdirSync(resolve(targetDir, ".agents/skills/marmot-author"), { recursive: true });
 
   const configPath = resolve(targetDir, "marmot.config.json");
   if (!existsSync(configPath)) {
@@ -187,6 +188,56 @@ export async function runInitCommand(
         "export function addFixedFee(args: { amount: string; fee: string }): string {",
         "  return new Decimal(args.amount).plus(new Decimal(args.fee)).toFixed(2);",
         "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+  }
+
+  const agentsMdPath = resolve(targetDir, "AGENTS.md");
+  if (!existsSync(agentsMdPath)) {
+    writeFileSync(
+      agentsMdPath,
+      [
+        `# ${projectName} — MarmotLang (mmx) Agent Guidelines`,
+        "",
+        "This project uses **MarmotLang (`mmx`)** (`MMX-IR` -> **Bun + Hono + Drizzle ORM + Zod + Biome**).",
+        "",
+        "## Standard Authoring Loop (Zero-API / Offline CLI)",
+        "1. Run `mmx prompt --scope <target.mmx.json> --with-examples` before modifying IR.",
+        "2. Edit declarative files in `ir/` or pure Escape Hatch helpers in `custom/` (never edit `generated/` directly).",
+        "3. Run `mmx verify --format json` (exits 0 on clean semantic checks `MMX-E001`–`MMX-E015`).",
+        "4. Run `mmx build` (transpiles `generated/`, generates `generated/openapi.json`, runs `tsc` + `biome`).",
+        "5. Run `mmx test` to verify contract test cases (or `mmx dev` to serve locally).",
+        "",
+        "## Hard Rules",
+        '- Never hardcode secrets or tokens; declare them in model `env[]` and reference `{ "$env": "VAR" }` or `` "`Bearer ${env.VAR}`" ``.',
+        "- Never convert `decimal` fields to JS `number` floats; use `dec.add/sub/mul/div/gte/gt/lte/lt/eq` or `decimal.js`.",
+        "- Inside `custom/`, write pure synchronous/deterministic TypeScript without `fetch`, `process`, `Bun`, `fs`, `drizzle-orm`, `any`, or `as` assertions.",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+  }
+
+  const skillPath = resolve(targetDir, ".agents/skills/marmot-author/SKILL.md");
+  if (!existsSync(skillPath)) {
+    writeFileSync(
+      skillPath,
+      [
+        "---",
+        "name: marmot-author",
+        "description: Author valid MMX-IR v0.1 models, endpoints, jobs, and pure custom/ helpers cleanly on the first attempt.",
+        "---",
+        "",
+        "# MarmotLang Authoring Guide",
+        "",
+        '- Use `schema_version: "0.1"` and snake_case IDs (`^[a-z][a-z0-9_]{1,48}$`).',
+        "- Available step ops: `guard`, `db_get`, `db_query`, `db_insert`, `db_update`, `http_call`, `custom_call`, `transaction`, `parallel`, `return`.",
+        "- Never nest `transaction` or `parallel` inside one another (`MMX-E008`), and never put `http_call` inside `transaction` (`MMX-E009`).",
+        "- Every `endpoint` must terminate with a `return` step (`MMX-E015`), and `for_update` locks belong inside `transaction` (`MMX-E010`).",
+        "- For `decimal` fields, always use `dec.add(a, b)`, `dec.sub(a, b)`, `dec.gte(a, b)`, `dec.gt(a, b)` (`MMX-E011`).",
+        "- Always finish edits by running `mmx verify`, `mmx build`, and `mmx test`.",
         "",
       ].join("\n"),
       "utf8",

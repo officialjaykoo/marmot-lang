@@ -1,0 +1,209 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "send_chat_message",
+  "uses": ["ir/models/ai_gateway.mmx.json"],
+  "route": { "method": "POST", "path": "/v1/chat/messages" },
+  "auth": { "required": true, "roles": ["user", "admin"] },
+  "input": {
+    "body": {
+      "conversation_id": { "type": "uuid" },
+      "prompt": { "type": "string", "min": 1, "max": 8000 }
+    }
+  },
+  "output": {
+    "200": {
+      "conversation_id": { "type": "uuid" },
+      "reply": { "type": "string" },
+      "total_tokens": { "type": "int" },
+      "remaining_credits": { "type": "decimal", "precision": 18, "scale": 4 }
+    }
+  },
+  "steps": [
+    {
+      "id": "get_conv",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "conversations",
+      "where": { "id": "input.body.conversation_id" },
+      "not_found_error": "CONVERSATION_NOT_FOUND"
+    },
+    {
+      "id": "check_conv_owner",
+      "op": "guard",
+      "condition": "auth.role === 'admin' || steps.get_conv.user_id === auth.sub",
+      "error": "FORBIDDEN_CONVERSATION"
+    },
+    {
+      "id": "check_wallet_pre",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "credit_wallets",
+      "where": { "user_id": "auth.sub" },
+      "not_found_error": "WALLET_NOT_FOUND"
+    },
+    {
+      "id": "guard_min_credits",
+      "op": "guard",
+      "condition": "dec.gte(steps.check_wallet_pre.balance, '0.0001')",
+      "error": "INSUFFICIENT_CREDITS"
+    },
+    {
+      "id": "call_llm",
+      "op": "http_call",
+      "capability": "llm_upstream",
+      "method": "POST",
+      "path": "/v1/completions",
+      "timeout_ms": 5000,
+      "retry": {
+        "max_attempts": 2,
+        "backoff": "exponential",
+        "base_ms": 50,
+        "retry_on_5xx_only": true
+      },
+      "headers": {
+        "authorization": "`Bearer ${env.LLM_API_KEY}`"
+      },
+      "body": {
+        "conversation_id": "input.body.conversation_id",
+        "prompt": "input.body.prompt"
+      },
+      "response_schema": {
+        "reply": { "type": "string" },
+        "total_tokens": { "type": "int" }
+      }
+    },
+    {
+      "id": "calc_cost",
+      "op": "custom_call",
+      "module": "ai_billing",
+      "fn": "calculateTokenCost",
+      "args": {
+        "total_tokens": "steps.call_llm.total_tokens"
+      },
+      "returns": "decimal"
+    },
+    {
+      "id": "billing_tx",
+      "op": "transaction",
+      "capability": "main_db",
+      "isolation": "read_committed",
+      "steps": [
+        {
+          "id": "lock_wallet",
+          "op": "db_get",
+          "capability": "main_db",
+          "table": "credit_wallets",
+          "where": { "user_id": "auth.sub" },
+          "lock": "for_update",
+          "not_found_error": "WALLET_NOT_FOUND"
+        },
+        {
+          "id": "guard_wallet_final",
+          "op": "guard",
+          "condition": "dec.gte(steps.lock_wallet.balance, steps.calc_cost)",
+          "error": "INSUFFICIENT_CREDITS"
+        },
+        {
+          "id": "debit_wallet",
+          "op": "db_update",
+          "capability": "main_db",
+          "table": "credit_wallets",
+          "where": { "user_id": "auth.sub" },
+          "set": {
+            "balance": "dec.sub(steps.lock_wallet.balance, steps.calc_cost, 4)",
+            "updated_at": "time.nowIso()"
+          }
+        },
+        {
+          "id": "save_user_msg",
+          "op": "db_insert",
+          "capability": "main_db",
+          "table": "messages",
+          "values": {
+            "conversation_id": "input.body.conversation_id",
+            "role": "'user'",
+            "content": "input.body.prompt",
+            "tokens_used": "0"
+          }
+        },
+        {
+          "id": "save_ai_msg",
+          "op": "db_insert",
+          "capability": "main_db",
+          "table": "messages",
+          "values": {
+            "conversation_id": "input.body.conversation_id",
+            "role": "'assistant'",
+            "content": "steps.call_llm.reply",
+            "tokens_used": "steps.call_llm.total_tokens"
+          }
+        },
+        {
+          "id": "save_usage",
+          "op": "db_insert",
+          "capability": "main_db",
+          "table": "usage_logs",
+          "values": {
+            "user_id": "auth.sub",
+            "conversation_id": "input.body.conversation_id",
+            "total_tokens": "steps.call_llm.total_tokens",
+            "credit_cost": "steps.calc_cost"
+          }
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "conversation_id": "input.body.conversation_id",
+        "reply": "steps.call_llm.reply",
+        "total_tokens": "steps.call_llm.total_tokens",
+        "remaining_credits": "steps.debit_wallet.balance"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_unauthenticated_chat_returns_401",
+      "request": {
+        "body": {
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "prompt": "Hello"
+        }
+      },
+      "expect": { "status": 401 }
+    },
+    {
+      "id": "test_insufficient_credits_blocks_before_llm_call",
+      "seed": {
+        "conversations": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "user_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "Empty Wallet Chat"
+          }
+        ],
+        "credit_wallets": [
+          {
+            "user_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "balance": "0.0000"
+          }
+        ]
+      },
+      "request": {
+        "auth": { "sub": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "role": "user" },
+        "body": {
+          "conversation_id": "11111111-1111-4111-8111-111111111111",
+          "prompt": "Hello"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "body_match": { "error": { "code": "INSUFFICIENT_CREDITS" } }
+      }
+    }
+  ]
+}

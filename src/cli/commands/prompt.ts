@@ -3,11 +3,19 @@ import { resolve } from "node:path";
 import { buildMinimalKindSchema } from "../../ir/json-schema.ts";
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
 import type { ModelDocument, TypeRef } from "../../ir/schema.ts";
+import {
+  buildProjectDepGraph,
+  computeImpactedEndpoints,
+  detectGitChangedFiles,
+} from "../../verifier/dep-graph.ts";
 
 export interface PromptBundleOptions {
   projectDir?: string;
   scope: string;
   errorLog?: string;
+  task?: string;
+  withExamples?: boolean;
+  changed?: boolean;
 }
 
 export interface PromptBundleResult {
@@ -113,6 +121,36 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
     JSON.stringify(minimalSchema),
     "```",
   ];
+
+  if (options.task) {
+    sections.push("", "## Authoring Task", options.task.trim());
+  }
+
+  if (options.changed) {
+    const graph = buildProjectDepGraph(project);
+    const changedFiles = detectGitChangedFiles(project.rootDir);
+    const impacted = computeImpactedEndpoints(graph, changedFiles);
+    if (changedFiles.length > 0 || impacted.length > 0) {
+      sections.push(
+        "",
+        "## Git Impact Scope",
+        `- Changed files: ${changedFiles.join(", ") || "none"}`,
+        `- Impacted endpoints: ${impacted.join(", ") || "none"}`,
+      );
+    }
+  }
+
+  if (options.withExamples) {
+    sections.push(
+      "",
+      "## Authoring Rules & Examples",
+      "- Decimal expressions: use `dec.gte(steps.wallet.balance, '0.01')` and `dec.sub(steps.wallet.balance, steps.cost, 4)` (never JS `+`/`-`/`*`/`/` on decimals).",
+      '- Secret references: declare in model `env[]`, then use `{ "$env": "KEY" }` or `` "`Bearer ${env.KEY}`" `` in `http_call.headers`.',
+      "- Containers: `transaction` and `parallel` cannot nest (`MMX-E008`), and `http_call` cannot sit inside `transaction` (`MMX-E009`).",
+      "- Escape hatch: export pure synchronous TS function in `custom/<module>.ts` (no `fetch`, `process`, `Bun`, `fs`, `drizzle-orm`, `any`, or `as`).",
+      '- Minimal endpoint tail: end `steps[]` with `{ "id": "done", "op": "return", "status": 200, "body": { ... } }`.',
+    );
+  }
 
   if (modelSummaries.length > 0) {
     sections.push("", "## Linked Model Summaries", modelSummaries.join("\n"));

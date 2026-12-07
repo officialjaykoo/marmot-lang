@@ -12,8 +12,10 @@ import {
   emitEndpointFile,
   emitIdempotencyMiddlewareFile,
   emitRuntimeFile,
+  emitServerFile,
 } from "./emit-hono.ts";
 import { emitJobFile } from "./emit-jobs.ts";
+import { emitOpenApiFiles } from "./emit-openapi.ts";
 import { emitTestFiles } from "./emit-tests.ts";
 import {
   type EmittedFile,
@@ -115,6 +117,8 @@ export async function buildProject(
     emitted.push(emitJobFile(job.relPath, job.doc, models));
   }
   emitted.push(emitAppFile(endpoints));
+  emitted.push(emitServerFile());
+  emitted.push(...emitOpenApiFiles(endpoints, models));
   emitted.push(...emitTestFiles(endpoints, models));
 
   const generatedDir = resolve(rootDir, "generated");

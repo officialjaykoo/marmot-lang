@@ -287,6 +287,7 @@ export function emitRuntimeFile(): EmittedFile {
     "    retry_on_5xx_only?: boolean;",
     "  };",
     "  headers?: Record<string, string>;",
+    "  query?: Record<string, string>;",
     "  body?: unknown;",
     "  responseSchema: z.ZodType<TResponse>;",
     "  fallback?: TFallback;",
@@ -299,17 +300,23 @@ export function emitRuntimeFile(): EmittedFile {
     "  const baseMs = opts.retry?.base_ms ?? 50;",
     '  const cleanBase = opts.baseUrl.replace(/\\/+$/, "");',
     '  const cleanPath = opts.path.startsWith("/") ? opts.path : `/${opts.path}`;',
-    "  const url = `${cleanBase}${cleanPath}`;",
+    '  const qs = opts.query ? new URLSearchParams(opts.query).toString() : "";',
+    '  const sep = cleanPath.includes("?") ? "&" : "?";',
+    "  const url = qs.length > 0 ? `${cleanBase}${cleanPath}${sep}${qs}` : `${cleanBase}${cleanPath}`;",
     "",
     "  let lastError: unknown;",
     "  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {",
     "    try {",
+    "      const reqHeaders: Record<string, string> = { ...(opts.headers ?? {}) };",
+    '      if (opts.body !== undefined && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === "content-type")) {',
+    '        reqHeaders["Content-Type"] = "application/json";',
+    "      }",
     "      const init: RequestInit = {",
     "        method: opts.method,",
     "        signal: AbortSignal.timeout(opts.timeoutMs),",
     "      };",
-    "      if (opts.headers) {",
-    "        init.headers = opts.headers;",
+    "      if (Object.keys(reqHeaders).length > 0) {",
+    "        init.headers = reqHeaders;",
     "      }",
     "      if (opts.body !== undefined) {",
     "        init.body = JSON.stringify(opts.body);",
@@ -849,6 +856,65 @@ export function emitLeafStepCode(
   return lines;
 }
 
+function compileHeaderStringExpr(raw: string, envPrefix: string): string {
+  const unwrapped =
+    raw.startsWith("`") && raw.endsWith("`") && raw.length >= 2 ? raw.slice(1, -1) : raw;
+  const interpolations = extractTemplateInterpolations(unwrapped);
+  if (interpolations.length > 0) {
+    let result = "`";
+    let lastIndex = 0;
+    const regex = /\$\{([^}]+)\}/g;
+    let match: RegExpExecArray | null = regex.exec(unwrapped);
+    while (match !== null) {
+      const rawPart = unwrapped.slice(lastIndex, match.index);
+      result += rawPart.replace(/`/g, "\\`");
+      const expr = match[1] ?? "";
+      result += `\${String(${compileExpr(expr, envPrefix)})}`;
+      lastIndex = match.index + match[0].length;
+      match = regex.exec(unwrapped);
+    }
+    result += unwrapped.slice(lastIndex).replace(/`/g, "\\`");
+    result += "`";
+    return result;
+  }
+  return `String(${compileExpr(raw, envPrefix)})`;
+}
+
+function buildOptionalHttpOptionLines(
+  step: HttpCallStep,
+  indent: string,
+  envPrefix: string,
+): string[] {
+  const extra: string[] = [];
+  if (step.headers && Object.keys(step.headers).length > 0) {
+    const hdrProps = Object.entries(step.headers)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => {
+        if (typeof v === "object" && "$env" in v) {
+          return `${JSON.stringify(k)}: String(${envPrefix}.${v.$env})`;
+        }
+        return `${JSON.stringify(k)}: ${compileHeaderStringExpr(v, envPrefix)}`;
+      })
+      .join(", ");
+    extra.push(`${indent}headers: { ${hdrProps} },`);
+  }
+  if (step.query && Object.keys(step.query).length > 0) {
+    const qProps = Object.entries(step.query)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${JSON.stringify(k)}: String(${compileExpr(v, envPrefix)})`)
+      .join(", ");
+    extra.push(`${indent}query: { ${qProps} },`);
+  }
+  if (step.body && Object.keys(step.body).length > 0) {
+    const bProps = Object.entries(step.body)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${JSON.stringify(k)}: ${compileExpr(v, envPrefix)}`)
+      .join(", ");
+    extra.push(`${indent}body: { ${bProps} },`);
+  }
+  return extra;
+}
+
 function emitHttpCallExpression(
   step: HttpCallStep,
   capToEnv: Map<string, string>,
@@ -861,17 +927,19 @@ function emitHttpCallExpression(
   const retryPart = step.retry ? `retry: ${JSON.stringify(step.retry)}, ` : "";
   const fallbackPart =
     step.fallback !== undefined ? `fallback: ${JSON.stringify(step.fallback)}, ` : "";
+  const callExpr = `${prefix}(await executeHttpCall({`;
   return [
-    `${prefix}await executeHttpCall({`,
+    callExpr,
     "  fetchImpl: deps.fetchImpl,",
     `  baseUrl: ${envPrefix}.${envKey},`,
     `  method: ${JSON.stringify(step.method)},`,
     `  path: ${pathExpr},`,
     `  timeoutMs: ${step.timeout_ms},`,
+    ...buildOptionalHttpOptionLines(step, "  ", envPrefix),
     ...(retryPart ? [`  ${retryPart.trimEnd()}`] : []),
     ...(fallbackPart ? [`  ${fallbackPart.trimEnd()}`] : []),
     `  responseSchema: ${zodResp.replace(/\n/g, "\n  ")},`,
-    "});",
+    "})).data;",
   ];
 }
 
@@ -1228,6 +1296,9 @@ export function emitEndpointFile(
           executeBodyLines.push(`${taskIndent}  method: ${JSON.stringify(bStep.method)},`);
           executeBodyLines.push(`${taskIndent}  path: ${pathExpr},`);
           executeBodyLines.push(`${taskIndent}  timeoutMs: ${bStep.timeout_ms},`);
+          executeBodyLines.push(
+            ...buildOptionalHttpOptionLines(bStep, `${taskIndent}  `, "deps.env"),
+          );
           if (bStep.retry) {
             executeBodyLines.push(`${taskIndent}  retry: ${JSON.stringify(bStep.retry)},`);
           }
@@ -1374,6 +1445,7 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     'import { type AppDatabase, createSqliteDatabase } from "./db/client.ts";',
     'import { type AppEnv, loadEnv } from "./env.ts";',
     'import { MmxDomainError, MmxUpstreamError } from "./errors.ts";',
+    'import { OPENAPI_SPEC } from "./openapi.ts";',
   ];
 
   for (const ep of sorted) {
@@ -1424,10 +1496,39 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     lines.push(`  register_${ep.doc.id}(app, deps);`);
   }
 
+  lines.push('  app.get("/openapi.json", (c) => c.json(OPENAPI_SPEC));');
   lines.push("  return { app, db, env };", "}", "");
 
   return {
     relPath: "generated/app.ts",
     content: lines.join("\n"),
+  };
+}
+
+export function emitServerFile(): EmittedFile {
+  return {
+    relPath: "generated/server.ts",
+    content: [
+      GENERATED_HEADER,
+      'import { createApp } from "./app.ts";',
+      'import { createSqliteDatabase } from "./db/client.ts";',
+      'import { loadEnv } from "./env.ts";',
+      "",
+      "if (import.meta.main) {",
+      "  const env = loadEnv();",
+      '  const dbUrl = "DATABASE_URL" in env && typeof env.DATABASE_URL === "string" ? env.DATABASE_URL : "";',
+      '  const dbFile = dbUrl.startsWith("sqlite://") ? dbUrl.slice("sqlite://".length) : ":memory:";',
+      '  const db = createSqliteDatabase(dbFile || ":memory:");',
+      "  const { app } = createApp({ db, env });",
+      '  const rawPort = Bun.env.PORT ?? "3000";',
+      "  const parsedPort = Number.parseInt(rawPort, 10);",
+      "  const server = Bun.serve({",
+      "    port: Number.isNaN(parsedPort) ? 3000 : parsedPort,",
+      "    fetch: app.fetch,",
+      "  });",
+      "  console.log(`MarmotLang server listening on http://localhost:${server.port}`);",
+      "}",
+      "",
+    ].join("\n"),
   };
 }

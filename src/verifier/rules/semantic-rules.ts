@@ -869,18 +869,24 @@ function verifyLeafStep(
         checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
       }
       for (const hdr of Object.values(step.headers ?? {})) {
-        if (typeof hdr === "object" && "$env" in hdr && !symbols.envVars.has(hdr.$env)) {
-          diagnostics.push(
-            createDiagnostic({
-              code: "MMX-E006",
-              severity: "ERROR",
-              file: fileRelPath,
-              node_id: step.id,
-              message: `Undeclared environment variable '${hdr.$env}' in http_call '${step.id}'.`,
-              expected: [...symbols.envVars.keys()],
-              actual: hdr.$env,
-            }),
-          );
+        if (typeof hdr === "object" && "$env" in hdr) {
+          if (!symbols.envVars.has(hdr.$env)) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E006",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Undeclared environment variable '${hdr.$env}' in http_call '${step.id}'.`,
+                expected: [...symbols.envVars.keys()],
+                actual: hdr.$env,
+              }),
+            );
+          }
+        } else if (typeof hdr === "string") {
+          for (const interpExpr of extractTemplateInterpolations(hdr)) {
+            checkExprField(fileRelPath, step.id, interpExpr, inputEnv, stepEnv, diagnostics);
+          }
         }
       }
 
