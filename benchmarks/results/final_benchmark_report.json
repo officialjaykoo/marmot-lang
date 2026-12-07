@@ -1,0 +1,219 @@
+{
+  "protocol": "4-Way Full Benchmark (A1 Raw TS, A2 Hono+Drizzle+Zod, B Naive JSON, C MarmotLang MMX-IR) across Scenarios 1-5",
+  "blackbox_suites": {
+    "scenario1": {
+      "exitCode": 0,
+      "passCount": 28,
+      "failCount": 0
+    },
+    "scenario2": {
+      "exitCode": 0,
+      "passCount": 12,
+      "failCount": 0
+    },
+    "scenario3": {
+      "exitCode": 0,
+      "passCount": 24,
+      "failCount": 0
+    },
+    "scenario4": {
+      "exitCode": 0,
+      "passCount": 4,
+      "failCount": 0
+    },
+    "scenario5": {
+      "exitCode": 0,
+      "passCount": 8,
+      "failCount": 0
+    },
+    "total_passed": 76,
+    "total_failed": 0,
+    "all_passed": true
+  },
+  "metrics": {
+    "M1_pass_at_1": {
+      "status": "PENDING_LLM_TRIAL"
+    },
+    "M2_avg_repair_rounds": {
+      "status": "PENDING_LLM_TRIAL"
+    },
+    "M3_human_interventions": {
+      "status": "PENDING_LLM_TRIAL"
+    },
+    "M4_regression_rate": {
+      "status": "PENDING_LLM_TRIAL"
+    },
+    "M5_blast_radius_diff_loc": {
+      "scenario1_step0_to_step1": {
+        "A2": {
+          "changedFiles": 1,
+          "addedLines": 15,
+          "removedLines": 1,
+          "totalChangedLines": 16
+        },
+        "B": {
+          "changedFiles": 1,
+          "addedLines": 3,
+          "removedLines": 3,
+          "totalChangedLines": 6
+        },
+        "C": {
+          "changedFiles": 2,
+          "addedLines": 22,
+          "removedLines": 0,
+          "totalChangedLines": 22
+        }
+      },
+      "scenario3_step0_to_step2": {
+        "A2": {
+          "changedFiles": 1,
+          "addedLines": 42,
+          "removedLines": 19,
+          "totalChangedLines": 61
+        },
+        "B": {
+          "changedFiles": 1,
+          "addedLines": 18,
+          "removedLines": 2,
+          "totalChangedLines": 20
+        },
+        "C": {
+          "changedFiles": 2,
+          "addedLines": 50,
+          "removedLines": 5,
+          "totalChangedLines": 55
+        }
+      }
+    },
+    "M6_source_and_prompt_tokens": {
+      "scenario1": {
+        "a1SourceTokens": 1965,
+        "a2SourceTokens": 1239,
+        "bSpecTokens": 67,
+        "cIrTokens": 1019,
+        "cPromptBundleTokens": 4710
+      },
+      "scenario2": {
+        "a1SourceTokens": 1646,
+        "a2SourceTokens": 1829,
+        "bSpecTokens": 108,
+        "cIrTokens": 1634,
+        "cPromptBundleTokens": 4666
+      },
+      "scenario3": {
+        "a1SourceTokens": 1249,
+        "a2SourceTokens": 808,
+        "bSpecTokens": 124,
+        "cIrTokens": 446,
+        "cPromptBundleTokens": 4056
+      },
+      "scenario4": {
+        "a1SourceTokens": 1070,
+        "a2SourceTokens": 1431,
+        "bSpecTokens": 43,
+        "cIrTokens": 616,
+        "cPromptBundleTokens": 3811
+      },
+      "scenario5": {
+        "a1SourceTokens": 1830,
+        "a2SourceTokens": 2253,
+        "bSpecTokens": 62,
+        "cIrTokens": 3557,
+        "cPromptBundleTokens": 4505
+      }
+    },
+    "M7_schema_complexity_curve": {
+      "status": "PENDING_LLM_TRIAL"
+    },
+    "M8_runtime_performance": {
+      "scenario1_transfer_ms": {
+        "A1": {
+          "p50Ms": 0.104,
+          "p95Ms": 0.166
+        },
+        "A2": {
+          "p50Ms": 0.477,
+          "p95Ms": 1.145
+        },
+        "B": {
+          "p50Ms": 0.381,
+          "p95Ms": 0.574
+        },
+        "C": {
+          "p50Ms": 0.442,
+          "p95Ms": 0.795
+        },
+        "cVsA2P95OverheadPct": -30.57
+      },
+      "scenario2_webhook_ms": {
+        "A1": {
+          "p50Ms": 0.013,
+          "p95Ms": 0.026
+        },
+        "A2": {
+          "p50Ms": 0.157,
+          "p95Ms": 0.261
+        },
+        "B": {
+          "p50Ms": 0.125,
+          "p95Ms": 0.24
+        },
+        "C": {
+          "p50Ms": 0.17,
+          "p95Ms": 0.363
+        },
+        "cVsA2P95OverheadPct": 39.08
+      },
+      "scenario3_dashboard_ms": {
+        "A1": {
+          "p50Ms": 0.079,
+          "p95Ms": 0.116
+        },
+        "A2": {
+          "p50Ms": 0.095,
+          "p95Ms": 0.142
+        },
+        "B": {
+          "p50Ms": 0.106,
+          "p95Ms": 0.162
+        },
+        "C": {
+          "p50Ms": 0.108,
+          "p95Ms": 0.199
+        },
+        "cVsA2P95OverheadPct": 40.14
+      },
+      "scenario4_10k_etl": {
+        "a1DurationMs": 69,
+        "a2DurationMs": 664,
+        "bDurationMs": 600,
+        "cDurationMs": 857,
+        "a2RowsPerSec": 15060,
+        "cRowsPerSec": 11669
+      },
+      "scenario5_orders_query_ms": {
+        "A1": {
+          "p50Ms": 0.086,
+          "p95Ms": 0.167
+        },
+        "A2": {
+          "p50Ms": 0.147,
+          "p95Ms": 0.281
+        },
+        "B": {
+          "p50Ms": 0.196,
+          "p95Ms": 0.366
+        },
+        "C": {
+          "p50Ms": 0.151,
+          "p95Ms": 0.243
+        },
+        "cVsA2P95OverheadPct": -13.52
+      }
+    }
+  },
+  "limitations": [
+    "M1-M4 and M7 require live Zero-API interactive LLM trials and remain marked PENDING_LLM_TRIAL.",
+    "PostgreSQL live container testing (--pg) was not executed because Docker is unavailable in this environment."
+  ]
+}

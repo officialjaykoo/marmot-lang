@@ -19,6 +19,7 @@ describe("mmx prompt context bundler (Zero-API)", () => {
     expect(bundle.text).toContain("Mmx_endpoint");
     expect(bundle.text).not.toContain("Mmx_job");
     expect(bundle.estimatedTokens).toBeGreaterThan(100);
+    expect(bundle.estimatedTokens).toBeLessThan(5200);
   });
 
   test("includes error-log diagnostics when provided and prints token estimate on stderr via CLI", async () => {

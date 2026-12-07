@@ -108,9 +108,9 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
   const sections: string[] = [
     `# MMX-IR v0.1 Prompt Context (scope: ${scopePosix}, kind: ${kind})`,
     "",
-    "## Minimal JSON Schema",
+    "## Minimal JSON Schema (Compact)",
     "```json",
-    JSON.stringify(minimalSchema, null, 2),
+    JSON.stringify(minimalSchema),
     "```",
   ];
 

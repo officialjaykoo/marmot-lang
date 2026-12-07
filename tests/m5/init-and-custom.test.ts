@@ -14,6 +14,8 @@ describe("Milestone 5: mmx init and custom/ isolation", () => {
       const code = await runInitCommand(dir, { name: "sample-service" });
       expect(code).toBe(0);
       expect(existsSync(resolve(dir, "marmot.config.json"))).toBe(true);
+      expect(existsSync(resolve(dir, "package.json"))).toBe(true);
+      expect(existsSync(resolve(dir, ".gitignore"))).toBe(true);
       expect(existsSync(resolve(dir, "mmx.lock.json"))).toBe(true);
       expect(existsSync(resolve(dir, "tsconfig.json"))).toBe(true);
       expect(existsSync(resolve(dir, "biome.json"))).toBe(true);

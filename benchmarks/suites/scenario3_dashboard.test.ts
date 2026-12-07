@@ -1,9 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Hono } from "hono";
+import { createA1DashboardApp } from "../baselines/a1_raw/scenario3_dashboard.ts";
 import { createA2Scenario3Step0App } from "../baselines/a2_framework/scenario3/step0_app.ts";
 import { createA2Scenario3Step2App } from "../baselines/a2_framework/scenario3/step2_app.ts";
 import { createA2Token } from "../baselines/a2_framework/shared/auth.ts";
-import { type FetchLike, type LoadedCAppFactory, buildAndLoadCApp } from "./c_runner.ts";
+import { createBNaiveDashboardApp } from "../baselines/b_naive_json/naive_runtime.ts";
+import {
+  type FetchLike,
+  type LoadedCAppFactory,
+  type RequestApp,
+  buildAndLoadCApp,
+  wrapFetchAsRequestApp,
+} from "./c_runner.ts";
 
 interface MockUpstreamBehavior {
   profileStatus?: number;
@@ -116,7 +123,7 @@ interface Scenario3Target {
     baseUrl: string,
     fetchImpl: FetchLike,
   ): Promise<{
-    app: Hono;
+    app: RequestApp;
     mintToken(role: string): Promise<string>;
     close?: () => void;
   }>;
@@ -124,7 +131,7 @@ interface Scenario3Target {
     baseUrl: string,
     fetchImpl: FetchLike,
   ): Promise<{
-    app: Hono;
+    app: RequestApp;
     mintToken(role: string): Promise<string>;
     close?: () => void;
   }>;
@@ -319,6 +326,23 @@ describe("Scenario 3 benchmark execution", () => {
     return mockClient;
   };
 
+  registerScenario3BlackboxSuite("A1: Raw TS (fetch)", getMock, () => ({
+    async createStep0App(baseUrl, fetchImpl) {
+      const a1 = createA1DashboardApp({ baseUrl, fetchImpl, mode: "step0" });
+      return {
+        app: wrapFetchAsRequestApp(a1.fetch),
+        mintToken: (role) => createA2Token({ sub: VALID_USER_ID, role }),
+      };
+    },
+    async createStep2App(baseUrl, fetchImpl) {
+      const a1 = createA1DashboardApp({ baseUrl, fetchImpl, mode: "step2" });
+      return {
+        app: wrapFetchAsRequestApp(a1.fetch),
+        mintToken: (role) => createA2Token({ sub: VALID_USER_ID, role }),
+      };
+    },
+  }));
+
   registerScenario3BlackboxSuite("A2: Opinionated TS (Hono+Drizzle+Zod)", getMock, () => ({
     async createStep0App(baseUrl, fetchImpl) {
       const { app } = createA2Scenario3Step0App({
@@ -339,6 +363,23 @@ describe("Scenario 3 benchmark execution", () => {
         recommendationServiceUrl: baseUrl,
         fetchImpl,
       });
+      return {
+        app,
+        mintToken: (role) => createA2Token({ sub: VALID_USER_ID, role }),
+      };
+    },
+  }));
+
+  registerScenario3BlackboxSuite("B: Naive JSON Spec", getMock, () => ({
+    async createStep0App(baseUrl, fetchImpl) {
+      const { app } = createBNaiveDashboardApp({ baseUrl, fetchImpl, mode: "step0" });
+      return {
+        app,
+        mintToken: (role) => createA2Token({ sub: VALID_USER_ID, role }),
+      };
+    },
+    async createStep2App(baseUrl, fetchImpl) {
+      const { app } = createBNaiveDashboardApp({ baseUrl, fetchImpl, mode: "step2" });
       return {
         app,
         mintToken: (role) => createA2Token({ sub: VALID_USER_ID, role }),

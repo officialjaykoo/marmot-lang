@@ -1,0 +1,97 @@
+# MarmotLang (`mmx`) CLI Reference (`v0.1.0`)
+
+`mmx` is an offline standalone CLI toolchain (`Zero-API / Zero-MCP`) that statically verifies `.mmx.json` IR modules and deterministically transpiles them to **Bun + Hono + Drizzle ORM + Zod + Biome** TypeScript.
+
+---
+
+## Global Options
+
+- `-v, --version`: Output current version (`0.1.0`)
+- `-h, --help`: Display command help
+
+---
+
+## Commands
+
+### `mmx init [dir]`
+
+Initializes a MarmotLang project workspace and strict code guardrails.
+
+- **Options**:
+  - `--name <name>`: Project name (defaults to directory basename)
+- **Files Created (if absent)**:
+  - `ir/models/`, `ir/endpoints/`, `ir/jobs/`, `custom/`, `generated/`
+  - `marmot.config.json` (`schema_version: "0.1"`, target stack config)
+  - `package.json` (`hono`, `drizzle-orm`, `zod`, `decimal.js`, `@biomejs/biome`, `typescript`, `@types/bun`)
+  - `.gitignore` (`node_modules/`, `dist/`, `*.db`, `*.sqlite`, `.env`, `.env.*`)
+  - `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`)
+  - `biome.json` (strict `noExplicitAny`, restricted I/O and `drizzle-orm` imports inside `custom/**/*.ts`)
+  - `custom/sample.ts` (pure Escape Hatch helper example)
+  - `mmx.lock.json`
+
+### `mmx prompt --scope <file>`
+
+Bundles a minimal, deduplicated JSON Schema (`model` / `endpoint` / `job` with `$defs`), linked model summaries, current target IR, and optional error diagnostics to `stdout` for Zero-API interactive editing. Estimated token count (`~chars/4`) is printed to `stderr`.
+
+- **Options**:
+  - `--scope <file>` (required): Target `.mmx.json` file relative to project root
+  - `--project <dir>`: Project root directory (defaults to `.`)
+  - `--error-log <file>`: Optional previous verify/test JSON diagnostic file
+
+### `mmx verify [dir]`
+
+Runs L3 static semantic, security, and dependency impact checks across all `.mmx.json` files in `[dir]`.
+
+- **Options**:
+  - `--changed`: Analyze `git`-changed files and list impacted endpoints
+  - `--format <format>`: `text` (default) or `json`
+
+### `mmx build [dir]`
+
+Verifies IR, checks lockfile consistency, deterministically transpiles TypeScript sources into `generated/`, updates `mmx.lock.json`, and runs `bunx tsc --noEmit` + `bunx biome check .`.
+
+- **Options**:
+  - `--scope <target>`: Transpile only the specified endpoint ID or relative IR path
+  - `--frozen-lockfile`: Fail with exit code `5` if `mmx.lock.json` drifts from expected hashes or toolchain version
+
+### `mmx test [dir]`
+
+Runs generated contract and integration tests (`generated/tests`) from declared endpoint `tests[]` cases.
+
+- **Options**:
+  - `--pg`: Run tests against PostgreSQL instead of in-memory SQLite (`TEST_DATABASE_URL`, `DATABASE_URL`, or Docker `postgres:16-alpine`)
+
+---
+
+## Exit Codes
+
+| Exit Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | General CLI / runtime configuration failure (e.g., missing `generated/tests` or unavailable Docker/`TEST_DATABASE_URL` under `--pg`) |
+| `2` | L3 static verification failed (`MMX-E*` errors) |
+| `3` | Transpiled TypeScript (`tsc --noEmit`) or Biome check failed during `mmx build` |
+| `4` | Generated contract/integration test failure during `mmx test` |
+| `5` | Lockfile drift detected (`mmx.lock.json` mismatch under `--frozen-lockfile`) |
+
+---
+
+## Static Diagnostic Codes (`MMX-E001` – `MMX-E015`)
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `MMX-E001` | `ERROR` | JSON parse error or top-level schema validation error (including `schema_version !== "0.1"`) |
+| `MMX-E002` | `ERROR` | Invalid identifier format (`^[a-z][a-z0-9_]{1,48}$`) or duplicate node/file ID |
+| `MMX-E003` | `ERROR` | Broken cross-file or model symbol reference (`uses` target, table, column, capability, or error code) |
+| `MMX-E004` | `ERROR` | Unresolved expression reference (`input.*`, `steps.*`, `auth.*`, `env.*`) or incompatible field/output type |
+| `MMX-E005` | `ERROR` | Plaintext secret literal (`postgres://`, `sk-...`, `Bearer ...`, etc.) outside `{ "$env": "..." }` |
+| `MMX-E006` | `ERROR` | Undeclared environment variable referenced via `$env` or `env.<NAME>` |
+| `MMX-E007` | `ERROR` | Forbidden syntax/identifier/assignment inside `Expr` expression (`eval`, `fetch`, `process`, `;`, `{`, `=`, etc.) |
+| `MMX-E008` | `ERROR` | Nested `transaction` or `parallel` container step inside another `transaction` or `parallel` block |
+| `MMX-E009` | `ERROR` | Network/external side-effect step (`http_call`) placed inside a database `transaction` block |
+| `MMX-E010` | `ERROR` | Row-level lock (`lock: "for_update"`) used outside a `transaction` block |
+| `MMX-E011` | `ERROR` | Floating-point arithmetic or literal used on a `decimal` field instead of `dec.*` helpers |
+| `MMX-E012` | `ERROR` | Missing `custom/<module>.ts` file or exported function referenced by `custom_call` |
+| `MMX-E013` | `ERROR` | Circular dependency detected across `.mmx.json` `uses` graph |
+| `MMX-E014` | `WARN` | Multiple `for_update` locks on the same table inside a transaction (canonical PK ordering is emitted automatically) |
+| `MMX-E015` | `ERROR` | Endpoint step pipeline does not terminate with a `return` step |

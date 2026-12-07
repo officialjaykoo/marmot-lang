@@ -5,6 +5,16 @@ export interface A2AuthClaims {
   readonly role: string;
 }
 
+const requestClaimsMap = new WeakMap<Request, A2AuthClaims>();
+
+export function getA2Auth(c: { req: { raw: Request } }): A2AuthClaims {
+  const claims = requestClaimsMap.get(c.req.raw);
+  if (!claims) {
+    throw new Error("Auth claims missing from request context");
+  }
+  return claims;
+}
+
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
   for (const b of bytes) {
@@ -95,6 +105,7 @@ export function a2AuthMiddleware(
     if (allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) {
       return c.json({ error: { code: "FORBIDDEN", message: "Insufficient role" } }, 403);
     }
+    requestClaimsMap.set(c.req.raw, claims);
     await next();
     return;
   };

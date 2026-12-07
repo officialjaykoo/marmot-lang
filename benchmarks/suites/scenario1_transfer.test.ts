@@ -1,16 +1,22 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import type { Hono } from "hono";
+import { createA1TransferApp } from "../baselines/a1_raw/scenario1_transfer.ts";
 import { createA2Scenario1Step0App } from "../baselines/a2_framework/scenario1/step0_app.ts";
 import { createA2Scenario1Step1App } from "../baselines/a2_framework/scenario1/step1_app.ts";
 import { createA2Token } from "../baselines/a2_framework/shared/auth.ts";
 import { a2Schema, createA2SqliteDatabase } from "../baselines/a2_framework/shared/db.ts";
-import { type LoadedCAppFactory, buildAndLoadCApp } from "./c_runner.ts";
+import { createBNaiveTransferApp } from "../baselines/b_naive_json/naive_runtime.ts";
+import {
+  type LoadedCAppFactory,
+  type RequestApp,
+  buildAndLoadCApp,
+  wrapFetchAsRequestApp,
+} from "./c_runner.ts";
 
 interface Scenario1Target {
   readonly name: string;
   createHarness(step: 0 | 1): Promise<{
-    app: Hono;
+    app: RequestApp;
     seedAccount(acc: {
       id: string;
       owner_id: string;
@@ -29,7 +35,7 @@ const OWNER_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OWNER_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 async function postTransfer(
-  app: Hono,
+  app: RequestApp,
   token: string | null,
   body: Record<string, unknown>,
   idemKey?: string,
@@ -284,12 +290,51 @@ function registerScenario1BlackboxSuite(label: string, createTarget: () => Scena
   });
 }
 
+// Run against A1 (Raw TypeScript + node:http/fetch + bun:sqlite)
+registerScenario1BlackboxSuite("A1: Raw TS (fetch + sqlite)", () => ({
+  name: "A1",
+  async createHarness(step) {
+    const a1 = createA1TransferApp(step);
+    return {
+      app: wrapFetchAsRequestApp(a1.fetch),
+      seedAccount: (acc) => a1.db.seedAccount(acc),
+      async getAccountBalance(id) {
+        return a1.db.getAccountBalance(id);
+      },
+      mintToken: (role) => createA2Token({ sub: OWNER_A, role }),
+      close: () => a1.db.close(),
+    };
+  },
+}));
+
 // Run against A2 (Opinionated Framework Baseline)
 registerScenario1BlackboxSuite("A2: Opinionated TS (Hono+Drizzle+Zod)", () => ({
   name: "A2",
   async createHarness(step) {
     const db = createA2SqliteDatabase(":memory:");
     const created = step === 0 ? createA2Scenario1Step0App(db) : createA2Scenario1Step1App(db);
+    return {
+      app: created.app,
+      seedAccount: (acc) => db.seed("accounts", [acc]),
+      async getAccountBalance(id) {
+        const rows = await db.orm
+          .select()
+          .from(a2Schema.accounts)
+          .where(eq(a2Schema.accounts.id, id));
+        return rows[0]?.balance;
+      },
+      mintToken: (role) => createA2Token({ sub: OWNER_A, role }),
+      close: () => db.close(),
+    };
+  },
+}));
+
+// Run against B (Naive JSON Spec Interpreter)
+registerScenario1BlackboxSuite("B: Naive JSON Spec", () => ({
+  name: "B",
+  async createHarness(step) {
+    const db = createA2SqliteDatabase(":memory:");
+    const created = createBNaiveTransferApp(step, db);
     return {
       app: created.app,
       seedAccount: (acc) => db.seed("accounts", [acc]),

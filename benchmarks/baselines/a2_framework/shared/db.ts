@@ -37,10 +37,76 @@ export const idempotencyKeysTable = sqliteTable("idempotency_keys", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
+export const paymentsTable = sqliteTable("payments", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  order_id: text("order_id").notNull().unique(),
+  status: text("status", { enum: ["PENDING", "PAID", "FAILED"] }).notNull(),
+  updated_at: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export const webhookDlqTable = sqliteTable("webhook_dlq", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  event_id: text("event_id").notNull(),
+  order_id: text("order_id").notNull(),
+  action: text("action").notNull(),
+  error_message: text("error_message").notNull(),
+  replayed: integer("replayed", { mode: "boolean" }).notNull().default(false),
+  created_at: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export const ordersEtlTable = sqliteTable("orders_etl", {
+  order_id: text("order_id").primaryKey(),
+  customer_id: text("customer_id").notNull(),
+  amount: text("amount").notNull(),
+  krw_amount: text("krw_amount").notNull(),
+  currency: text("currency", { enum: ["KRW", "USD"] }).notNull(),
+  ordered_at: text("ordered_at").notNull(),
+});
+
+export const etlRunsTable = sqliteTable("etl_runs", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  total_rows: integer("total_rows").notNull(),
+  succeeded: integer("succeeded").notNull(),
+  skipped: integer("skipped").notNull(),
+  failed: integer("failed").notNull(),
+  duration_ms: integer("duration_ms").notNull(),
+  created_at: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export const ordersTable = sqliteTable("orders", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  customer_id: text("customer_id").notNull(),
+  status: text("status", { enum: ["PENDING", "PAID", "SHIPPED", "CANCELLED"] }).notNull(),
+  total_amount: text("total_amount").notNull(),
+  deleted_at: text("deleted_at"),
+  created_at: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
 export const a2Schema = {
   accounts: accountsTable,
   transfers: transfersTable,
   idempotency_keys: idempotencyKeysTable,
+  payments: paymentsTable,
+  webhook_dlq: webhookDlqTable,
+  orders_etl: ordersEtlTable,
+  etl_runs: etlRunsTable,
+  orders: ordersTable,
 };
 
 export type A2OrmDb = BunSQLiteDatabase<typeof a2Schema>;
@@ -75,6 +141,46 @@ export function createA2SqliteDatabase(filename = ":memory:"): A2Database {
       response_status INTEGER NOT NULL,
       response_body TEXT NOT NULL,
       expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY NOT NULL,
+      order_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS webhook_dlq (
+      id TEXT PRIMARY KEY NOT NULL,
+      event_id TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      replayed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS orders_etl (
+      order_id TEXT PRIMARY KEY NOT NULL,
+      customer_id TEXT NOT NULL,
+      amount TEXT NOT NULL,
+      krw_amount TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      ordered_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS etl_runs (
+      id TEXT PRIMARY KEY NOT NULL,
+      total_rows INTEGER NOT NULL,
+      succeeded INTEGER NOT NULL,
+      skipped INTEGER NOT NULL,
+      failed INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY NOT NULL,
+      customer_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      total_amount TEXT NOT NULL,
+      deleted_at TEXT,
       created_at TEXT NOT NULL
     );
   `);
@@ -118,8 +224,17 @@ export function createA2SqliteDatabase(filename = ":memory:"): A2Database {
   function seed(tableName: string, rows: Record<string, unknown>[]): void {
     for (const row of rows) {
       const prepared: Record<string, unknown> = { ...row };
-      if (tableName === "accounts" && prepared.updated_at === undefined) {
+      if (
+        (tableName === "accounts" || tableName === "payments") &&
+        prepared.updated_at === undefined
+      ) {
         prepared.updated_at = new Date().toISOString();
+      }
+      if (
+        (tableName === "webhook_dlq" || tableName === "orders" || tableName === "etl_runs") &&
+        prepared.created_at === undefined
+      ) {
+        prepared.created_at = new Date().toISOString();
       }
       const cols = Object.keys(prepared);
       const placeholders = cols.map(() => "?").join(", ");

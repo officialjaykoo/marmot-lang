@@ -47,6 +47,49 @@ export async function runInitCommand(
     );
   }
 
+  const pkgPath = resolve(targetDir, "package.json");
+  if (!existsSync(pkgPath)) {
+    writeFileSync(
+      pkgPath,
+      `${JSON.stringify(
+        {
+          name: projectName,
+          version: "0.1.0",
+          license: "MIT",
+          type: "module",
+          scripts: {
+            typecheck: "bunx tsc --noEmit",
+            lint: "bunx biome check .",
+            test: "bun test",
+          },
+          dependencies: {
+            "decimal.js": "^10.6.0",
+            "drizzle-orm": "^0.41.0",
+            hono: "^4.13.23",
+            zod: "^3.25.76",
+          },
+          devDependencies: {
+            "@biomejs/biome": "^1.9.4",
+            "@types/bun": "^1.4.5",
+            typescript: "^5.9.3",
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+  }
+
+  const gitignorePath = resolve(targetDir, ".gitignore");
+  if (!existsSync(gitignorePath)) {
+    writeFileSync(
+      gitignorePath,
+      `${["node_modules/", "dist/", "*.db", "*.sqlite", ".env", ".env.*"].join("\n")}\n`,
+      "utf8",
+    );
+  }
+
   const tsconfigPath = resolve(targetDir, "tsconfig.json");
   if (!existsSync(tsconfigPath)) {
     writeFileSync(

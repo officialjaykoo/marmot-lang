@@ -1,0 +1,12 @@
+{
+  "name": "orders_crud",
+  "basePath": "/v1/orders",
+  "roles": ["user", "admin"],
+  "defaultLimit": 20,
+  "maxLimit": 100,
+  "softDelete": true,
+  "transitions": {
+    "PENDING": ["PAID", "CANCELLED"],
+    "PAID": ["SHIPPED", "CANCELLED"]
+  }
+}

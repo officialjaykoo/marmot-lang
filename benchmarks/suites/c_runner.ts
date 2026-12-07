@@ -8,6 +8,21 @@ import { buildProject } from "../../src/transpiler/index.ts";
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export interface RequestApp {
+  request(path: string, init?: RequestInit): Response | Promise<Response>;
+}
+
+export function wrapFetchAsRequestApp(fetchFn: (req: Request) => Promise<Response>): RequestApp {
+  return {
+    request(path: string, init?: RequestInit): Promise<Response> {
+      const normalized = path.startsWith("http")
+        ? path
+        : `http://local${path.startsWith("/") ? path : `/${path}`}`;
+      return fetchFn(new Request(normalized, init));
+    },
+  };
+}
+
 export interface LoadedCAppFactory {
   readonly workDir: string;
   createInstance(
@@ -15,11 +30,31 @@ export interface LoadedCAppFactory {
     fetchImpl?: FetchLike,
   ): {
     app: Hono;
+    orm: GeneratedDb["orm"];
     seed(tableName: string, rows: Record<string, unknown>[]): void;
     getAccountBalance(id: string): Promise<string | undefined>;
     close(): void;
   };
+  readonly schema: Record<string, unknown>;
   mintToken(claims: { sub: string; role: string }): Promise<string>;
+  cleanup(): void;
+}
+
+export interface LoadedCJobRunner {
+  readonly workDir: string;
+  runJob(opts: {
+    sourcePath: string;
+    dlqPath: string;
+    env: Record<string, string>;
+  }): Promise<{
+    total_rows: number;
+    succeeded: number;
+    skipped: number;
+    failed: number;
+    duration_ms: number;
+    db: GeneratedDb;
+  }>;
+  readonly schema: Record<string, unknown>;
   cleanup(): void;
 }
 
@@ -28,7 +63,7 @@ interface GeneratedDb {
     select(): {
       from(table: unknown): {
         where(cond: unknown): Promise<Record<string, unknown>[]>;
-      };
+      } & PromiseLike<Record<string, unknown>[]>;
     };
   };
   seed(tableName: string, rows: Record<string, unknown>[]): void;
@@ -134,6 +169,7 @@ export async function buildAndLoadCApp(
 
       return {
         app,
+        orm: db.orm,
         seed: (table, rows) => db.seed(table, rows),
         async getAccountBalance(id: string): Promise<string | undefined> {
           if (!isObject(schemaMod) || !isObject(schemaMod.sqliteSchema)) {
@@ -154,7 +190,90 @@ export async function buildAndLoadCApp(
         close: () => db.close(),
       };
     },
+    schema: isObject(schemaMod) && isObject(schemaMod.sqliteSchema) ? schemaMod.sqliteSchema : {},
     mintToken: (claims) => authMod.createAuthToken(claims, "mmx-dev-secret"),
+    cleanup: () => rmSync(workDir, { recursive: true, force: true }),
+  };
+}
+
+type RunJobFn = (opts: {
+  sourcePath: string;
+  dlqPath: string;
+  env: Record<string, string>;
+}) => Promise<{
+  total_rows: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  duration_ms: number;
+  db: GeneratedDb;
+}>;
+
+interface QueryableOrm {
+  select(): {
+    from(table: unknown): {
+      where(cond: unknown): Promise<Record<string, unknown>[]>;
+    } & PromiseLike<Record<string, unknown>[]>;
+  };
+}
+
+export async function queryTableRows(
+  orm: QueryableOrm,
+  schema: Record<string, unknown>,
+  tableName: string,
+  filter?: { col: string; value: string },
+): Promise<Record<string, unknown>[]> {
+  const tbl = schema[tableName];
+  if (!isObject(tbl)) {
+    return [];
+  }
+  if (!filter) {
+    return orm.select().from(tbl);
+  }
+  const colVal = tbl[filter.col];
+  if (!colVal) {
+    return [];
+  }
+  return orm
+    .select()
+    .from(tbl)
+    .where(eq(colVal as Parameters<typeof eq>[0], filter.value));
+}
+
+export async function buildAndLoadCJob(
+  sourceIrProjectDir: string,
+  tmpName: string,
+  jobId: string,
+): Promise<LoadedCJobRunner> {
+  const workDir = resolve(process.cwd(), ".mmx-tmp", tmpName);
+  rmSync(workDir, { recursive: true, force: true });
+  mkdirSync(workDir, { recursive: true });
+  cpSync(resolve(process.cwd(), sourceIrProjectDir), workDir, { recursive: true });
+
+  const buildRes = await buildProject(workDir);
+  if (buildRes.exitCode !== 0) {
+    throw new Error(
+      `Failed to build MMX-IR job project '${sourceIrProjectDir}': exitCode=${buildRes.exitCode} ${buildRes.typecheck?.rawOutput ?? buildRes.errorMessage ?? ""}`,
+    );
+  }
+
+  const jobMod: unknown = await import(
+    pathToFileURL(resolve(workDir, `generated/jobs/${jobId}.ts`)).href
+  );
+  const schemaMod: unknown = await import(
+    pathToFileURL(resolve(workDir, "generated/db/schema.ts")).href
+  );
+
+  const fnKey = `run_${jobId}`;
+  if (!isObject(jobMod) || typeof jobMod[fnKey] !== "function") {
+    throw new Error(`Generated job module missing export '${fnKey}'`);
+  }
+  const runFn = jobMod[fnKey] as RunJobFn;
+
+  return {
+    workDir,
+    runJob: (opts) => runFn(opts),
+    schema: isObject(schemaMod) && isObject(schemaMod.sqliteSchema) ? schemaMod.sqliteSchema : {},
     cleanup: () => rmSync(workDir, { recursive: true, force: true }),
   };
 }

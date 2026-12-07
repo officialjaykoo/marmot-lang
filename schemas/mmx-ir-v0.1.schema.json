@@ -4,242 +4,266 @@
   "title": "MMX-IR v0.1 Schema",
   "$ref": "#/definitions/MmxDocument",
   "definitions": {
+    "NodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,48}$"
+    },
+    "Expr": {
+      "type": "string",
+      "minLength": 1
+    },
+    "EnvRef": {
+      "type": "object",
+      "properties": {
+        "$env": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "$env"
+      ],
+      "additionalProperties": false
+    },
+    "PrimitiveType": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "string"
+            },
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "exclusiveMinimum": true,
+              "minimum": 0
+            },
+            "pattern": {
+              "type": "string",
+              "minLength": 1
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "string"
+            },
+            "pk": {
+              "type": "boolean"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "int"
+            },
+            "min": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "integer"
+            },
+            "pk": {
+              "type": "boolean"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bigint"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "string",
+              "pattern": "^-?\\d+$"
+            },
+            "pk": {
+              "type": "boolean"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "decimal"
+            },
+            "precision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 38
+            },
+            "scale": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18
+            },
+            "gt": {
+              "type": "string",
+              "pattern": "^-?\\d+(\\.\\d+)?$"
+            },
+            "gte": {
+              "$ref": "#/definitions/PrimitiveType/anyOf/3/properties/gt"
+            },
+            "lt": {
+              "$ref": "#/definitions/PrimitiveType/anyOf/3/properties/gt"
+            },
+            "lte": {
+              "$ref": "#/definitions/PrimitiveType/anyOf/3/properties/gt"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "$ref": "#/definitions/PrimitiveType/anyOf/3/properties/gt"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "pk": {
+              "type": "boolean"
+            },
+            "unique": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "timestamp"
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "enum"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "nullable": {
+              "type": "boolean"
+            },
+            "default": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "TypeRef": {
       "anyOf": [
         {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "string"
-                },
-                "min": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "max": {
-                  "type": "integer",
-                  "exclusiveMinimum": true,
-                  "minimum": 0
-                },
-                "pattern": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "string"
-                },
-                "pk": {
-                  "type": "boolean"
-                },
-                "unique": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "int"
-                },
-                "min": {
-                  "type": "integer"
-                },
-                "max": {
-                  "type": "integer"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "integer"
-                },
-                "pk": {
-                  "type": "boolean"
-                },
-                "unique": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "bigint"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "string",
-                  "pattern": "^-?\\d+$"
-                },
-                "pk": {
-                  "type": "boolean"
-                },
-                "unique": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "decimal"
-                },
-                "precision": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 38
-                },
-                "scale": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 18
-                },
-                "gt": {
-                  "type": "string",
-                  "pattern": "^-?\\d+(\\.\\d+)?$"
-                },
-                "gte": {
-                  "$ref": "#/definitions/TypeRef/anyOf/0/anyOf/3/properties/gt"
-                },
-                "lt": {
-                  "$ref": "#/definitions/TypeRef/anyOf/0/anyOf/3/properties/gt"
-                },
-                "lte": {
-                  "$ref": "#/definitions/TypeRef/anyOf/0/anyOf/3/properties/gt"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "$ref": "#/definitions/TypeRef/anyOf/0/anyOf/3/properties/gt"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "boolean"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "uuid"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "pk": {
-                  "type": "boolean"
-                },
-                "unique": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "timestamp"
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "enum"
-                },
-                "values": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "minItems": 1
-                },
-                "nullable": {
-                  "type": "boolean"
-                },
-                "default": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "type",
-                "values"
-              ],
-              "additionalProperties": false
-            }
-          ]
+          "$ref": "#/definitions/PrimitiveType"
         },
         {
           "type": "object",
@@ -270,7 +294,7 @@
             "items": {
               "anyOf": [
                 {
-                  "$ref": "#/definitions/TypeRef/anyOf/0"
+                  "$ref": "#/definitions/PrimitiveType"
                 },
                 {
                   "type": "object",
@@ -282,7 +306,7 @@
                     "schema": {
                       "type": "object",
                       "additionalProperties": {
-                        "$ref": "#/definitions/TypeRef/anyOf/0"
+                        "$ref": "#/definitions/PrimitiveType"
                       },
                       "propertyNames": {
                         "minLength": 1
@@ -307,7 +331,7 @@
                     "items": {
                       "anyOf": [
                         {
-                          "$ref": "#/definitions/TypeRef/anyOf/0"
+                          "$ref": "#/definitions/PrimitiveType"
                         },
                         {
                           "$ref": "#/definitions/TypeRef/anyOf/2/properties/items/anyOf/1"
@@ -365,25 +389,81 @@
         "minLength": 1
       }
     },
+    "FilterOperator": {
+      "type": "object",
+      "properties": {
+        "eq": {
+          "$ref": "#/definitions/Expr"
+        },
+        "neq": {
+          "$ref": "#/definitions/Expr"
+        },
+        "gt": {
+          "$ref": "#/definitions/Expr"
+        },
+        "gte": {
+          "$ref": "#/definitions/Expr"
+        },
+        "lt": {
+          "$ref": "#/definitions/Expr"
+        },
+        "lte": {
+          "$ref": "#/definitions/Expr"
+        },
+        "is_null": {
+          "type": "boolean"
+        },
+        "is_null_unless": {
+          "$ref": "#/definitions/Expr"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RetryPolicy": {
+      "type": "object",
+      "properties": {
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "backoff": {
+          "type": "string",
+          "const": "exponential"
+        },
+        "base_ms": {
+          "type": "integer",
+          "exclusiveMinimum": true,
+          "minimum": 0
+        },
+        "retry_on_5xx_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "max_attempts",
+        "backoff",
+        "base_ms"
+      ],
+      "additionalProperties": false
+    },
     "LeafStep": {
       "anyOf": [
         {
           "type": "object",
           "properties": {
             "id": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{1,48}$"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "guard"
             },
             "when": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/Expr"
             },
             "condition": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "error": {
               "type": "string",
@@ -402,25 +482,25 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "db_get"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "capability": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "table": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "where": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -448,57 +528,30 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "db_query"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "capability": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "table": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "where": {
               "type": "object",
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                    "$ref": "#/definitions/Expr"
                   },
                   {
-                    "type": "object",
-                    "properties": {
-                      "eq": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "neq": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "gt": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "gte": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "lt": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "lte": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      },
-                      "is_null": {
-                        "type": "boolean"
-                      },
-                      "is_null_unless": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
-                      }
-                    },
-                    "additionalProperties": false
+                    "$ref": "#/definitions/FilterOperator"
                   }
                 ]
               },
@@ -535,7 +588,7 @@
                   "minimum": 0
                 },
                 {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  "$ref": "#/definitions/Expr"
                 }
               ]
             },
@@ -547,7 +600,7 @@
                   "pattern": "^[a-z][a-z0-9_]{0,63}$"
                 },
                 "value": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                  "$ref": "#/definitions/Expr"
                 }
               },
               "required": [
@@ -569,25 +622,25 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "db_insert"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "capability": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "table": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "values": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -614,25 +667,25 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "db_update"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "capability": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "table": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "where": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -641,7 +694,7 @@
             "set": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -662,17 +715,17 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "http_call"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "capability": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "method": {
               "type": "string",
@@ -694,52 +747,17 @@
               "minimum": 0
             },
             "retry": {
-              "type": "object",
-              "properties": {
-                "max_attempts": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 20
-                },
-                "backoff": {
-                  "type": "string",
-                  "const": "exponential"
-                },
-                "base_ms": {
-                  "type": "integer",
-                  "exclusiveMinimum": true,
-                  "minimum": 0
-                },
-                "retry_on_5xx_only": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "max_attempts",
-                "backoff",
-                "base_ms"
-              ],
-              "additionalProperties": false
+              "$ref": "#/definitions/RetryPolicy"
             },
             "headers": {
               "type": "object",
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "type": "object",
-                    "properties": {
-                      "$env": {
-                        "type": "string",
-                        "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
-                      }
-                    },
-                    "required": [
-                      "$env"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/definitions/EnvRef"
                   },
                   {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                    "$ref": "#/definitions/Expr"
                   }
                 ]
               },
@@ -750,7 +768,7 @@
             "query": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "minLength": 1
@@ -759,7 +777,7 @@
             "body": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "minLength": 1
@@ -798,17 +816,17 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
               "const": "custom_call"
             },
             "when": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+              "$ref": "#/definitions/Expr"
             },
             "module": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "fn": {
               "type": "string",
@@ -817,7 +835,7 @@
             "args": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "minLength": 1
@@ -858,7 +876,7 @@
           "type": "object",
           "properties": {
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "op": {
               "type": "string",
@@ -872,7 +890,7 @@
             "body": {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                "$ref": "#/definitions/Expr"
               },
               "propertyNames": {
                 "minLength": 1
@@ -889,6 +907,235 @@
         }
       ]
     },
+    "TopLevelStep": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/0"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/1"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/2"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/3"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/4"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/5"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/6"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "transaction"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "isolation": {
+              "type": "string",
+              "enum": [
+                "read_committed",
+                "serializable"
+              ]
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/LeafStep"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "steps"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "parallel"
+            },
+            "max_concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "fail_fast",
+                "all_settled"
+              ]
+            },
+            "branches": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/LeafStep"
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,48}$"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "max_concurrency",
+            "mode",
+            "branches"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/7"
+        }
+      ]
+    },
+    "EndpointTest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/NodeId"
+        },
+        "seed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{1,48}$"
+          }
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "GET",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
+            "body": {
+              "type": "object",
+              "additionalProperties": {},
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
+            "auth": {
+              "type": "object",
+              "properties": {
+                "sub": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            "body_match": {
+              "type": "object",
+              "additionalProperties": {},
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "request",
+        "expect"
+      ],
+      "additionalProperties": false
+    },
     "MmxDocument": {
       "anyOf": [
         {
@@ -903,10 +1150,10 @@
               "const": "model"
             },
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "domain": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "uses": {
               "type": "array",
@@ -962,7 +1209,7 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                    "$ref": "#/definitions/NodeId"
                   },
                   "type": {
                     "type": "string",
@@ -974,7 +1221,7 @@
                     ]
                   },
                   "url": {
-                    "$ref": "#/definitions/LeafStep/anyOf/5/properties/headers/additionalProperties/anyOf/0"
+                    "$ref": "#/definitions/EnvRef"
                   },
                   "timeout_ms": {
                     "type": "integer",
@@ -982,17 +1229,17 @@
                     "minimum": 0
                   },
                   "api_key": {
-                    "$ref": "#/definitions/LeafStep/anyOf/5/properties/headers/additionalProperties/anyOf/0"
+                    "$ref": "#/definitions/EnvRef"
                   },
                   "secret": {
-                    "$ref": "#/definitions/LeafStep/anyOf/5/properties/headers/additionalProperties/anyOf/0"
+                    "$ref": "#/definitions/EnvRef"
                   },
                   "headers": {
                     "type": "object",
                     "additionalProperties": {
                       "anyOf": [
                         {
-                          "$ref": "#/definitions/LeafStep/anyOf/5/properties/headers/additionalProperties/anyOf/0"
+                          "$ref": "#/definitions/EnvRef"
                         },
                         {
                           "type": "string"
@@ -1045,7 +1292,7 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                    "$ref": "#/definitions/NodeId"
                   },
                   "columns": {
                     "type": "object",
@@ -1112,7 +1359,7 @@
               "const": "endpoint"
             },
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "uses": {
               "type": "array",
@@ -1172,10 +1419,10 @@
                   "minLength": 1
                 },
                 "capability": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                  "$ref": "#/definitions/NodeId"
                 },
                 "table": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                  "$ref": "#/definitions/NodeId"
                 },
                 "ttl_seconds": {
                   "type": "integer",
@@ -1192,21 +1439,21 @@
               "additionalProperties": false
             },
             "retry": {
-              "$ref": "#/definitions/LeafStep/anyOf/5/properties/retry"
+              "$ref": "#/definitions/RetryPolicy"
             },
             "on_failure_dlq": {
               "type": "object",
               "properties": {
                 "capability": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                  "$ref": "#/definitions/NodeId"
                 },
                 "table": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                  "$ref": "#/definitions/NodeId"
                 },
                 "values": {
                   "type": "object",
                   "additionalProperties": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                    "$ref": "#/definitions/Expr"
                   },
                   "propertyNames": {
                     "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -1220,7 +1467,7 @@
                 "body": {
                   "type": "object",
                   "additionalProperties": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                    "$ref": "#/definitions/Expr"
                   },
                   "propertyNames": {
                     "minLength": 1
@@ -1264,237 +1511,14 @@
             "steps": {
               "type": "array",
               "items": {
-                "anyOf": [
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/0"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/1"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/2"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/3"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/4"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/5"
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/6"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
-                      },
-                      "op": {
-                        "type": "string",
-                        "const": "transaction"
-                      },
-                      "capability": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
-                      },
-                      "isolation": {
-                        "type": "string",
-                        "enum": [
-                          "read_committed",
-                          "serializable"
-                        ]
-                      },
-                      "steps": {
-                        "type": "array",
-                        "items": {
-                          "$ref": "#/definitions/LeafStep"
-                        },
-                        "minItems": 1
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "op",
-                      "capability",
-                      "steps"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
-                      },
-                      "op": {
-                        "type": "string",
-                        "const": "parallel"
-                      },
-                      "max_concurrency": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100
-                      },
-                      "mode": {
-                        "type": "string",
-                        "enum": [
-                          "fail_fast",
-                          "all_settled"
-                        ]
-                      },
-                      "branches": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "$ref": "#/definitions/LeafStep"
-                        },
-                        "propertyNames": {
-                          "pattern": "^[a-z][a-z0-9_]{0,48}$"
-                        }
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "op",
-                      "max_concurrency",
-                      "mode",
-                      "branches"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "$ref": "#/definitions/LeafStep/anyOf/7"
-                  }
-                ]
+                "$ref": "#/definitions/TopLevelStep"
               },
               "minItems": 1
             },
             "tests": {
               "type": "array",
               "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
-                  },
-                  "seed": {
-                    "type": "object",
-                    "additionalProperties": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      }
-                    },
-                    "propertyNames": {
-                      "pattern": "^[a-z][a-z0-9_]{1,48}$"
-                    }
-                  },
-                  "request": {
-                    "type": "object",
-                    "properties": {
-                      "method": {
-                        "type": "string",
-                        "enum": [
-                          "GET",
-                          "POST",
-                          "PUT",
-                          "PATCH",
-                          "DELETE"
-                        ]
-                      },
-                      "path": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "headers": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "type": "string"
-                        },
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      },
-                      "params": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "type": "string"
-                        },
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      },
-                      "query": {
-                        "type": "object",
-                        "additionalProperties": {
-                          "type": "string"
-                        },
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      },
-                      "body": {
-                        "type": "object",
-                        "additionalProperties": {},
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      },
-                      "auth": {
-                        "type": "object",
-                        "properties": {
-                          "sub": {
-                            "type": "string"
-                          },
-                          "role": {
-                            "type": "string"
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "expect": {
-                    "type": "object",
-                    "properties": {
-                      "status": {
-                        "type": "integer",
-                        "minimum": 100,
-                        "maximum": 599
-                      },
-                      "body_match": {
-                        "type": "object",
-                        "additionalProperties": {},
-                        "propertyNames": {
-                          "minLength": 1
-                        }
-                      }
-                    },
-                    "required": [
-                      "status"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "id",
-                  "request",
-                  "expect"
-                ],
-                "additionalProperties": false
+                "$ref": "#/definitions/EndpointTest"
               }
             }
           },
@@ -1520,7 +1544,7 @@
               "const": "job"
             },
             "id": {
-              "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+              "$ref": "#/definitions/NodeId"
             },
             "uses": {
               "type": "array",
@@ -1558,7 +1582,7 @@
                 "path": {
                   "anyOf": [
                     {
-                      "$ref": "#/definitions/LeafStep/anyOf/5/properties/headers/additionalProperties/anyOf/0"
+                      "$ref": "#/definitions/EnvRef"
                     },
                     {
                       "type": "string",
@@ -1579,7 +1603,7 @@
               "maximum": 100
             },
             "retry": {
-              "$ref": "#/definitions/LeafStep/anyOf/5/properties/retry"
+              "$ref": "#/definitions/RetryPolicy"
             },
             "dlq": {
               "anyOf": [
@@ -1587,7 +1611,7 @@
                   "type": "object",
                   "properties": {
                     "table": {
-                      "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                      "$ref": "#/definitions/NodeId"
                     }
                   },
                   "required": [
@@ -1614,12 +1638,12 @@
               "type": "object",
               "properties": {
                 "table": {
-                  "$ref": "#/definitions/LeafStep/anyOf/0/properties/id"
+                  "$ref": "#/definitions/NodeId"
                 },
                 "values": {
                   "type": "object",
                   "additionalProperties": {
-                    "$ref": "#/definitions/LeafStep/anyOf/0/properties/when"
+                    "$ref": "#/definitions/Expr"
                   },
                   "propertyNames": {
                     "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -1635,7 +1659,7 @@
             "steps": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/MmxDocument/anyOf/1/properties/steps/items"
+                "$ref": "#/definitions/TopLevelStep"
               },
               "minItems": 1
             }

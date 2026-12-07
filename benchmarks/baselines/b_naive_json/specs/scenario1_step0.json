@@ -1,0 +1,10 @@
+{
+  "name": "transfer_step0",
+  "route": { "method": "POST", "path": "/v1/transfers", "roles": ["user", "admin"] },
+  "idempotencyHeader": "Idempotency-Key",
+  "rules": {
+    "disallowSameAccount": true,
+    "requireSameCurrency": false,
+    "maxAmount": null
+  }
+}
