@@ -840,9 +840,13 @@ export function emitLeafStepCode(
       );
       lines.push(`${innerIndent}const _row_${step.id} = _res_${step.id}[0];`);
       lines.push(`${innerIndent}if (!_row_${step.id}) {`);
-      lines.push(
-        `${innerIndent}  throw new Error(${JSON.stringify(`Update '${step.id}' matched no rows`)});`,
-      );
+      if (step.conflict_error) {
+        lines.push(`${innerIndent}  throw domainError(${JSON.stringify(step.conflict_error)});`);
+      } else {
+        lines.push(
+          `${innerIndent}  throw new Error(${JSON.stringify(`Update '${step.id}' matched no rows`)});`,
+        );
+      }
       lines.push(`${innerIndent}}`);
       lines.push(`${innerIndent}${assignPrefix}_row_${step.id};`);
       if (trackWriteFlag) {
@@ -1478,6 +1482,8 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
   const sorted = [...endpoints].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
   const lines: string[] = [
     GENERATED_HEADER,
+    'import { existsSync } from "node:fs";',
+    'import { resolve } from "node:path";',
     'import { Hono } from "hono";',
     'import { type AppDatabase, createSqliteDatabase } from "./db/client.ts";',
     'import { type AppEnv, loadEnv } from "./env.ts";',
@@ -1495,6 +1501,7 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
     "  readonly db?: AppDatabase;",
     "  readonly env?: AppEnv;",
     "  readonly fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;",
+    "  readonly publicDir?: string;",
     "}",
     "",
     "export interface CreatedApp {",
@@ -1534,6 +1541,40 @@ export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument 
   }
 
   lines.push('  app.get("/openapi.json", (c) => c.json(OPENAPI_SPEC));');
+  lines.push(
+    "  if (options.publicDir) {",
+    "    const publicRoot = resolve(options.publicDir);",
+    "    const mimeTypes: Record<string, string> = {",
+    '      html: "text/html; charset=utf-8",',
+    '      js: "application/javascript; charset=utf-8",',
+    '      mjs: "application/javascript; charset=utf-8",',
+    '      css: "text/css; charset=utf-8",',
+    '      json: "application/json; charset=utf-8",',
+    '      wasm: "application/wasm",',
+    '      svg: "image/svg+xml",',
+    '      png: "image/png",',
+    '      txt: "text/plain; charset=utf-8",',
+    "    };",
+    '    app.get("*", (c) => {',
+    "      const reqPath = new URL(c.req.url).pathname;",
+    '      if (reqPath.includes("..")) {',
+    '        return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);',
+    "      }",
+    '      const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\\/+/, "");',
+    "      const candidate = resolve(publicRoot, rel);",
+    "      const isInside = candidate === publicRoot || candidate.startsWith(`${publicRoot}/`) || candidate.startsWith(`${publicRoot}\\\\`);",
+    "      if (!isInside || !existsSync(candidate)) {",
+    '        return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);',
+    "      }",
+    '      const ext = candidate.split(".").pop()?.toLowerCase() ?? "";',
+    '      const contentType = mimeTypes[ext] ?? "application/octet-stream";',
+    "      return new Response(Bun.file(candidate), {",
+    "        status: 200,",
+    '        headers: { "Content-Type": contentType },',
+    "      });",
+    "    });",
+    "  }",
+  );
   lines.push("  return { app, db, env };", "}", "");
 
   return {
@@ -1547,6 +1588,8 @@ export function emitServerFile(): EmittedFile {
     relPath: "generated/server.ts",
     content: [
       GENERATED_HEADER,
+      'import { existsSync } from "node:fs";',
+      'import { resolve } from "node:path";',
       'import { createApp } from "./app.ts";',
       'import { createSqliteDatabase } from "./db/client.ts";',
       'import { loadEnv } from "./env.ts";',
@@ -1556,7 +1599,11 @@ export function emitServerFile(): EmittedFile {
       '  const dbUrl = "DATABASE_URL" in env && typeof env.DATABASE_URL === "string" ? env.DATABASE_URL : "";',
       '  const dbFile = dbUrl.startsWith("sqlite://") ? dbUrl.slice("sqlite://".length) : ":memory:";',
       '  const db = createSqliteDatabase(dbFile || ":memory:");',
-      "  const { app } = createApp({ db, env });",
+      '  const maybePublic = resolve(import.meta.dir, "../public");',
+      "  const appOpts: Parameters<typeof createApp>[0] = existsSync(maybePublic)",
+      "    ? { db, env, publicDir: maybePublic }",
+      "    : { db, env };",
+      "  const { app } = createApp(appOpts);",
       '  const rawPort = Bun.env.PORT ?? "3000";',
       "  const parsedPort = Number.parseInt(rawPort, 10);",
       "  const server = Bun.serve({",

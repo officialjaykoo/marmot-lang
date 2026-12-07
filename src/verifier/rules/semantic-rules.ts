@@ -240,6 +240,36 @@ function resolvePathInfo(
       return { found: true, info: { kind: "json", nullable: false }, label: pathExpr };
     }
 
+    if (stepVal.tag === "scalar") {
+      let current = stepVal.info;
+      for (let i = 2; i < parts.length; i += 1) {
+        const sub = parts[i];
+        if (!sub || !current.nested) {
+          if (current.kind === "json") {
+            return {
+              found: true,
+              info: { kind: "unknown", nullable: current.nullable },
+              label: pathExpr,
+            };
+          }
+          return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+        }
+        const next = current.nested.get(sub);
+        if (!next) {
+          if (current.kind === "json" && current.nested.size === 0) {
+            return {
+              found: true,
+              info: { kind: "unknown", nullable: current.nullable },
+              label: pathExpr,
+            };
+          }
+          return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+        }
+        current = next;
+      }
+      return { found: true, info: current, label: pathExpr };
+    }
+
     if (stepVal.tag === "record") {
       const col = parts[2];
       const field = col ? stepVal.fields.get(col) : undefined;
@@ -804,6 +834,19 @@ function verifyLeafStep(
           }
         }
       } else if (step.op === "db_update") {
+        if (step.conflict_error && !symbols.errors.has(step.conflict_error)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Error code '${step.conflict_error}' is not defined in linked models.`,
+              expected: [...symbols.errors.keys()],
+              actual: step.conflict_error,
+            }),
+          );
+        }
         for (const [col, expr] of Object.entries(step.where)) {
           const colDef = table.columns[col];
           if (!colDef) {

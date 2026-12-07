@@ -9,7 +9,7 @@ export interface DevCommandOptions {
 }
 
 interface LoadedServerModules {
-  createApp: (opts: { db: unknown; env: Record<string, unknown> }) => {
+  createApp: (opts: { db: unknown; env: Record<string, unknown>; publicDir?: string }) => {
     app: { fetch: (req: Request) => Promise<Response> | Response };
   };
   createSqliteDatabase: (filename?: string) => { close(): void };
@@ -70,7 +70,10 @@ export async function startDevServer(
   const dbUrl = typeof env.DATABASE_URL === "string" ? env.DATABASE_URL : "";
   const dbFile = dbUrl.startsWith("sqlite://") ? dbUrl.slice("sqlite://".length) : ":memory:";
   const db = typedMods.createSqliteDatabase(dbFile || ":memory:");
-  const { app } = typedMods.createApp({ db, env });
+  const publicDir = resolve(rootDir, "public");
+  const { app } = existsSync(publicDir)
+    ? typedMods.createApp({ db, env, publicDir })
+    : typedMods.createApp({ db, env });
 
   const port = options.port ?? Number.parseInt(process.env.PORT ?? "3000", 10);
   const server = Bun.serve({

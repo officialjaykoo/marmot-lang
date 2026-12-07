@@ -39,8 +39,10 @@ function sqliteColumnExpr(colName: string, t: TypeRef): string {
       base = `sqliteInteger(${JSON.stringify(colName)}, { mode: "boolean" })`;
       break;
     case "json":
-    case "array":
       base = `sqliteText(${JSON.stringify(colName)}, { mode: "json" }).$type<Record<string, unknown>>()`;
+      break;
+    case "array":
+      base = `sqliteText(${JSON.stringify(colName)}, { mode: "json" }).$type<unknown[]>()`;
       break;
   }
 
@@ -100,8 +102,10 @@ function pgColumnExpr(colName: string, t: TypeRef): string {
       base = `pgBoolean(${JSON.stringify(colName)})`;
       break;
     case "json":
-    case "array":
       base = `pgJsonb(${JSON.stringify(colName)}).$type<Record<string, unknown>>()`;
+      break;
+    case "array":
+      base = `pgJsonb(${JSON.stringify(colName)}).$type<unknown[]>()`;
       break;
   }
 

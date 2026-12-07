@@ -1,0 +1,49 @@
+{
+  "schema_version": "0.1",
+  "kind": "job",
+  "id": "ingest_kibo_eval",
+  "uses": ["ir/models/matgo_arena.mmx.json"],
+  "trigger": "cli_batch",
+  "source": {
+    "type": "json_stream",
+    "schema": {
+      "game_id": { "type": "string", "min": 1 },
+      "policy_a": { "type": "string", "min": 1 },
+      "policy_b": { "type": "string", "min": 1 },
+      "gold_delta_a": { "type": "int" },
+      "gold_delta_b": { "type": "int" },
+      "actions": { "type": "array", "items": { "type": "json" } }
+    }
+  },
+  "concurrency": 2,
+  "retry": {
+    "max_attempts": 1,
+    "backoff": "exponential",
+    "base_ms": 10
+  },
+  "dlq": {
+    "file_path": "kibo_dlq.jsonl"
+  },
+  "steps": [
+    {
+      "id": "guard_zero_sum",
+      "op": "guard",
+      "condition": "input.gold_delta_a + input.gold_delta_b === 0",
+      "error": "KIBO_INVARIANT_VIOLATION"
+    },
+    {
+      "id": "insert_kibo",
+      "op": "db_insert",
+      "capability": "main_db",
+      "table": "kibo_games",
+      "values": {
+        "game_id": "input.game_id",
+        "policy_a": "input.policy_a",
+        "policy_b": "input.policy_b",
+        "gold_delta_a": "input.gold_delta_a",
+        "gold_delta_b": "input.gold_delta_b",
+        "actions": "input.actions"
+      }
+    }
+  ]
+}

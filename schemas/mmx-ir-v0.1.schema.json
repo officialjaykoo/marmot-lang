@@ -699,6 +699,10 @@
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
               }
+            },
+            "conflict_error": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
             }
           },
           "required": [
@@ -1025,11 +1029,27 @@
             "items": {
               "type": "object",
               "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "null"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "array",
+                    "items": {}
+                  }
                 ]
               },
               "propertyNames": {

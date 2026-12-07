@@ -330,6 +330,7 @@ export const DbUpdateStepSchema = z
     table: NodeIdSchema,
     where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
     set: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    conflict_error: z.string().regex(ERROR_CODE_REGEX).optional(),
   })
   .strict();
 
@@ -443,7 +444,17 @@ export const EndpointTestSchema = z
       .record(
         NodeIdSchema,
         z.array(
-          z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+          z.record(
+            z.string().min(1),
+            z.union([
+              z.string(),
+              z.number(),
+              z.boolean(),
+              z.null(),
+              z.record(z.string(), z.unknown()),
+              z.array(z.unknown()),
+            ]),
+          ),
         ),
       )
       .optional(),
