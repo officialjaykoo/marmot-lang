@@ -1,4 +1,5 @@
 import type { LoadedMmxFile, LoadedMmxProject } from "../../core/project.ts";
+import { qualifiedName } from "../../ir/namespaces.ts";
 import { compareCodePoints } from "../../ir/ordering.ts";
 import { NODE_ID_REGEX, SCHEMA_VERSION } from "../../ir/schema.ts";
 import { type MmxDiagnostic, createDiagnostic } from "../diagnostics.ts";
@@ -316,7 +317,10 @@ function scanFnCallCycles(project: LoadedMmxProject, diagnostics: MmxDiagnostic[
     if (doc?.kind === "fn") {
       const targets = new Set<string>();
       collectFnCallTargets(doc.steps, targets);
-      fnFiles.set(doc.id, { relPath, calls: [...targets].sort(compareCodePoints) });
+      fnFiles.set(qualifiedName(relPath, doc.id), {
+        relPath,
+        calls: [...targets].sort(compareCodePoints),
+      });
     }
   }
 

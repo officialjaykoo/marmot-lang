@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type MmxDocumentKind, buildMinimalKindSchema } from "../../ir/json-schema.ts";
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
+import { namespaceOf, qualifiedName } from "../../ir/namespaces.ts";
 import { compareCodePoints } from "../../ir/ordering.ts";
 import type { FnDocument, ModelDocument, TypeRef } from "../../ir/schema.ts";
 import { buildProjectDepGraph, computeImpactedEndpoints } from "../../verifier/dep-graph.ts";
@@ -91,25 +92,34 @@ function summarizeModel(relPath: string, model: ModelDocument): string {
   return lines.join("\n");
 }
 
-function summarizeFn(fn: FnDocument): string {
+function summarizeFn({ name, doc: fn }: { name: string; doc: FnDocument }): string {
   const params = Object.entries(fn.input)
     .map(([name, def]) => `${name}: ${summarizeTypeRef(def)}`)
     .join(", ");
   const description = fn.description ? ` — ${fn.description}` : "";
-  return `- ${fn.id}(${params}) -> ${summarizeTypeRef(fn.output)}${description}`;
+  return `- ${name}(${params}) -> ${summarizeTypeRef(fn.output)}${description}`;
 }
 
 type LoadedProject = Awaited<ReturnType<typeof loadMmxProject>>;
 
 /** Fn modules the scope may `call`: every fn except the scope itself (self-calls are recursion, `MMX-E013`). */
-function callableFns(project: LoadedProject, scopePosix: string): FnDocument[] {
-  const fns: FnDocument[] = [];
+/** The fns the target may call, by qualified name; `export: false` fns only in their namespace (M15). */
+function callableFns(
+  project: LoadedProject,
+  scopePosix: string,
+): { name: string; doc: FnDocument }[] {
+  const fns: { name: string; doc: FnDocument }[] = [];
   for (const [relPath, file] of project.files.entries()) {
-    if (file.document?.kind === "fn" && relPath !== scopePosix) {
-      fns.push(file.document);
+    const doc = file.document;
+    if (doc?.kind !== "fn" || relPath === scopePosix) {
+      continue;
     }
+    if (doc.export === false && namespaceOf(relPath) !== namespaceOf(scopePosix)) {
+      continue;
+    }
+    fns.push({ name: qualifiedName(relPath, doc.id), doc });
   }
-  return fns.sort((a, b) => compareCodePoints(a.id, b.id));
+  return fns.sort((a, b) => compareCodePoints(a.name, b.name));
 }
 
 /** Ops whose prerequisites the project lacks: `fs_*` need an `fs` capability, `call` needs another `kind: "fn"` module. */
@@ -122,7 +132,7 @@ function unusableOps(project: LoadedProject, hasCallableFn: boolean): string[] {
     }
   }
   return [
-    ...(hasFsCapability ? [] : ["fs_read", "fs_write", "fs_list"]),
+    ...(hasFsCapability ? [] : ["fs_read", "fs_write", "fs_list", "fs_exists", "fs_delete"]),
     ...(hasCallableFn ? [] : ["call"]),
   ];
 }

@@ -12,6 +12,13 @@ export const NodeIdSchema = z.string().regex(NODE_ID_REGEX, {
   message: "ID must match ^[a-z][a-z0-9_]{1,48}$",
 });
 
+/** A fn or type name: a plain id, or `folder/.../id` for a document in a namespace folder (M15). */
+export const QualifiedNameSchema = z
+  .string()
+  .regex(/^(?:[a-z][a-z0-9_]{0,48}\/)*[a-z][a-z0-9_]{1,48}$/, {
+    message: "Name must be an ID or folder/ID: ^(?:[a-z][a-z0-9_]{0,48}/)*[a-z][a-z0-9_]{1,48}$",
+  });
+
 export const EnvRefSchema = z
   .object({
     $env: z.string().regex(ENV_KEY_REGEX, {
@@ -117,7 +124,7 @@ export const EnumTypeSchema = z
 export const NamedTypeRefSchema = z
   .object({
     type: z.literal("ref"),
-    name: z.string().regex(/^[a-z][a-z0-9_]{1,48}$/),
+    name: z.string().regex(/^(?:[a-z][a-z0-9_]{0,48}\/)*[a-z][a-z0-9_]{1,48}$/),
     nullable: z.boolean().optional(),
   })
   .strict();
@@ -451,7 +458,7 @@ export const MapStepSchema = z
     /** Body as one expression. Exactly one of `expr` and `fn` (M12). */
     expr: ExprStringSchema.optional(),
     /** Body as a reference to a separate `fn` document, called once per item (M12). */
-    fn: NodeIdSchema.optional(),
+    fn: QualifiedNameSchema.optional(),
     args: z.record(z.string().min(1), ExprStringSchema).optional(),
     returns: TypeRefSchema.optional(),
   })
@@ -469,7 +476,7 @@ export const ReduceStepSchema = z
     /** Body as one expression. Exactly one of `expr` and `fn` (M12). */
     expr: ExprStringSchema.optional(),
     /** Body as a reference to a separate `fn` document whose output is the next accumulator (M12). */
-    fn: NodeIdSchema.optional(),
+    fn: QualifiedNameSchema.optional(),
     args: z.record(z.string().min(1), ExprStringSchema).optional(),
     /** Checked after each item on the new accumulator; when true the remaining items are skipped (M12). */
     stop_when: ExprStringSchema.optional(),
@@ -500,7 +507,7 @@ export const CallStepSchema = z
     id: NodeIdSchema,
     op: z.literal("call"),
     when: ExprStringSchema.optional(),
-    fn: NodeIdSchema,
+    fn: QualifiedNameSchema,
     args: z.record(z.string().min(1), ExprStringSchema),
   })
   .strict();
@@ -542,6 +549,30 @@ export const FsListStepSchema = z
   })
   .strict();
 
+/** True when the path exists inside the capability root (M15). */
+export const FsExistsStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("fs_exists"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    path: ExprStringSchema,
+  })
+  .strict();
+
+/** Deletes a file, or a folder with `recursive: true`, inside the capability root (M15). */
+export const FsDeleteStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("fs_delete"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    path: ExprStringSchema,
+    recursive: z.boolean().optional(),
+    not_found_error: z.string().regex(ERROR_CODE_REGEX).optional(),
+  })
+  .strict();
+
 export const ReturnStepSchema = z
   .object({
     id: NodeIdSchema,
@@ -572,6 +603,8 @@ export const LeafStepSchema = z.discriminatedUnion("op", [
   FsReadStepSchema,
   FsWriteStepSchema,
   FsListStepSchema,
+  FsExistsStepSchema,
+  FsDeleteStepSchema,
   HttpCallStepSchema,
   CustomCallStepSchema,
   ReturnStepSchema,
@@ -614,6 +647,8 @@ export const TopLevelStepSchema = z.discriminatedUnion("op", [
   FsReadStepSchema,
   FsWriteStepSchema,
   FsListStepSchema,
+  FsExistsStepSchema,
+  FsDeleteStepSchema,
   HttpCallStepSchema,
   CustomCallStepSchema,
   TransactionStepSchema,
@@ -806,6 +841,8 @@ export const FnSchema = z
     id: NodeIdSchema,
     uses: z.array(z.string().min(1)).optional(),
     description: z.string().min(1).optional(),
+    /** `false`: only documents in the same namespace folder may call it (M15). Default `true`. */
+    export: z.boolean().optional(),
     input: ObjectSchema,
     output: TypeRefSchema,
     steps: z.array(TopLevelStepSchema).min(1),
@@ -855,6 +892,8 @@ export const CommandSchema = z
       .strict()
       .optional(),
     output: TypeRefSchema.optional(),
+    /** fs capability id -> flag name: the flag, when given, sets that capability's root (M15). */
+    fs_roots: z.record(NodeIdSchema, z.string().min(1)).optional(),
     steps: z.array(TopLevelStepSchema).min(1),
     tests: z.array(CommandTestSchema).optional(),
   })
@@ -873,6 +912,8 @@ export const TypeDocSchema = z
     kind: z.literal("type"),
     id: NodeIdSchema,
     description: z.string().min(1).optional(),
+    /** `false`: only documents in the same namespace folder may refer to it (M15). Default `true`. */
+    export: z.boolean().optional(),
     fields: ObjectSchema.optional(),
     tag: z.string().regex(COLUMN_NAME_REGEX).optional(),
     variants: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,48}$/), ObjectSchema).optional(),

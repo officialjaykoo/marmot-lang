@@ -1,4 +1,5 @@
 import { makeNodeMarker } from "../core/node-marker.ts";
+import { nameIdent, qualifiedName } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   EndpointDocument,
@@ -93,7 +94,7 @@ export function typeRefToZodCode(t: TypeRef, opts: ZodEmitOptions = {}): string 
     }
     case "ref": {
       // M13: named types live in generated/types.ts; compileProject adds the import.
-      base = `${NAMED_TYPE_PREFIX}${t.name}`;
+      base = `${NAMED_TYPE_PREFIX}${nameIdent(t.name)}`;
       break;
     }
     case "json_any": {
@@ -150,6 +151,7 @@ export const NAMED_TYPE_PREFIX = "mmxTypes.type_";
 export function emitTypesFile(types: { relPath: string; doc: TypeDocument }[]): EmittedFile {
   const lines: string[] = [GENERATED_HEADER, 'import { z } from "zod";'];
   for (const { relPath, doc } of orderTypeDocs(types).ordered) {
+    const ident = nameIdent(qualifiedName(relPath, doc.id));
     let schema: string;
     if (doc.tag !== undefined && doc.variants !== undefined) {
       const tag = doc.tag;
@@ -173,12 +175,41 @@ export function emitTypesFile(types: { relPath: string; doc: TypeDocument }[]): 
     lines.push(
       "",
       makeNodeMarker(relPath, doc.id),
-      `export const type_${doc.id} = ${schema.split(NAMED_TYPE_PREFIX).join("type_")};`,
-      `export type Type_${doc.id} = z.infer<typeof type_${doc.id}>;`,
+      `export const type_${ident} = ${schema.split(NAMED_TYPE_PREFIX).join("type_")};`,
+      `export type Type_${ident} = z.infer<typeof type_${ident}>;`,
     );
   }
   lines.push("");
   return { relPath: "generated/types.ts", content: lines.join("\n") };
+}
+
+/**
+ * generated/assets.ts (M15): the embedded text assets a project reads with `asset.text('<name>')`,
+ * LF-normalized, in name order. Only referenced assets are embedded.
+ */
+export function emitAssetsFile(assets: { name: string; text: string }[]): EmittedFile {
+  const entries = assets.map(
+    ({ name, text }) =>
+      `  ${JSON.stringify(name)}: ${JSON.stringify(text.replace(/\r\n?/g, "\n"))},`,
+  );
+  const lines = [
+    GENERATED_HEADER,
+    "const ASSET_TEXTS: Readonly<Record<string, string>> = {",
+    ...entries,
+    "};",
+    "",
+    "export const asset = {",
+    "  text(name: string): string {",
+    "    const text = Object.prototype.hasOwnProperty.call(ASSET_TEXTS, name) ? ASSET_TEXTS[name] : undefined;",
+    "    if (text === undefined) {",
+    "      throw new Error(`Unknown asset: ${name}`);",
+    "    }",
+    "    return text;",
+    "  },",
+    "};",
+    "",
+  ];
+  return { relPath: "generated/assets.ts", content: lines.join("\n") };
 }
 
 export function emitEnvFile(models: { relPath: string; doc: ModelDocument }[]): EmittedFile {

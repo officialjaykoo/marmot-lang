@@ -1,6 +1,8 @@
 import { compareCodePoints } from "../ir/ordering.ts";
 import { buildProjectDepGraph, computeImpactedEndpoints } from "../verifier/dep-graph.ts";
 import type { VerifyReport } from "../verifier/diagnostics.ts";
+import { runAssetRules } from "../verifier/rules/asset-rules.ts";
+import { runNamespaceRules } from "../verifier/rules/namespace-rules.ts";
 import { runSemanticRules } from "../verifier/rules/semantic-rules.ts";
 import { runStructureAndSecurityRules } from "../verifier/rules/structure-and-security.ts";
 import { runTypeRules } from "../verifier/rules/type-rules.ts";
@@ -19,7 +21,15 @@ export function verifyLoadedProject(
   const structuralDiagnostics = runStructureAndSecurityRules(project);
   const semanticDiagnostics = runSemanticRules(project);
   const typeDiagnostics = runTypeRules(project);
-  const diagnostics = [...structuralDiagnostics, ...semanticDiagnostics, ...typeDiagnostics];
+  const assetDiagnostics = runAssetRules(project);
+  const namespaceDiagnostics = runNamespaceRules(project);
+  const diagnostics = [
+    ...structuralDiagnostics,
+    ...semanticDiagnostics,
+    ...typeDiagnostics,
+    ...assetDiagnostics,
+    ...namespaceDiagnostics,
+  ];
 
   const impactedEndpoints =
     changedFiles.length > 0

@@ -1,4 +1,5 @@
 import { makeNodeMarker } from "../core/node-marker.ts";
+import { nameFileStem, nameIdent, qualifiedName } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   CommandDocument,
@@ -58,7 +59,9 @@ function emitSharedStepPreamble(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(`import { execute_${fnId} as fn_${fnId} } from "../fns/${fnId}.ts";`);
+    lines.push(
+      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
+    );
   }
   lines.push(
     includeOrmType
@@ -88,6 +91,7 @@ function emitSequentialBodyLines(
   returnMode: "fn" | "command",
   indent: string,
   returnSchema?: string,
+  envPrefix = "deps.env",
 ): string[] {
   const { stepDecls } = collectDeclaredSteps(steps);
   const out: string[] = [...emitStepDeclLines(stepDecls, indent)];
@@ -105,7 +109,7 @@ function emitSequentialBodyLines(
             capToEnv,
             tableColsMap,
             `${indent}  `,
-            "deps.env",
+            envPrefix,
             false,
             false,
             returnMode,
@@ -145,7 +149,7 @@ function emitSequentialBodyLines(
           capToEnv,
           tableColsMap,
           indent,
-          "deps.env",
+          envPrefix,
           false,
           false,
           returnMode,
@@ -163,7 +167,7 @@ function emitSequentialBodyLines(
         capToEnv,
         tableColsMap,
         indent,
-        "deps.env",
+        envPrefix,
         false,
         true,
         returnMode,
@@ -181,6 +185,7 @@ export function emitFnFile(
   const capToEnv = buildCapabilityUrlLookup(models);
   const tableColsMap = buildTableColumnTypesMap(models);
   const lines: string[] = [];
+  const qualified = qualifiedName(relPath, fnDoc.id);
 
   emitSharedStepPreamble(fnDoc.steps, lines, true);
 
@@ -200,7 +205,7 @@ export function emitFnFile(
     "}",
     "",
     makeNodeMarker(relPath, fnDoc.id),
-    `export async function execute_${fnDoc.id}(deps: FnDeps_${fnDoc.id}): Promise<FnOutput_${fnDoc.id}> {`,
+    `export async function execute_${nameIdent(qualified)}(deps: FnDeps_${fnDoc.id}): Promise<FnOutput_${fnDoc.id}> {`,
     `  const input = argsSchema_${fnDoc.id}.parse(deps.args);`,
     "  const dbRef = deps.orm ?? deps.db.orm;",
     ...emitSequentialBodyLines(
@@ -219,7 +224,7 @@ export function emitFnFile(
   );
 
   return {
-    relPath: `generated/fns/${fnDoc.id}.ts`,
+    relPath: `generated/fns/${nameFileStem(qualified)}.ts`,
     content: lines.join("\n"),
   };
 }
@@ -234,6 +239,14 @@ export function emitCommandFile(
   const lines: string[] = [];
 
   emitSharedStepPreamble(cmdDoc.steps, lines, false, true);
+
+  // M15: `fs_roots` lets a flag set an fs capability's root; the steps then read this env.
+  const rootOverrides = Object.entries(cmdDoc.fs_roots ?? {})
+    .map(([capId, flag]) => [capToEnv.get(capId) ?? "WORKSPACE_DIR", flag] as const)
+    .sort(([a], [b]) => compareCodePoints(a, b))
+    .map(([envKey, flag]) => `${envKey}: input.flags.${flag} ?? deps.env.${envKey}`);
+  const fsRootLines =
+    rootOverrides.length > 0 ? [`  const env = { ...deps.env, ${rootOverrides.join(", ")} };`] : [];
 
   lines.push(
     "",
@@ -267,6 +280,7 @@ export function emitCommandFile(
     "    ]);",
     "  }",
     "  const input = { args: parsedArgs.data, flags: parsedFlags.data };",
+    ...fsRootLines,
     "  try {",
     ...emitSequentialBodyLines(
       relPath,
@@ -276,6 +290,8 @@ export function emitCommandFile(
       tableColsMap,
       "command",
       "    ",
+      undefined,
+      fsRootLines.length > 0 ? "env" : "deps.env",
     ),
     "  } catch (err) {",
     "    const failure = commandFailure(err);",
@@ -403,12 +419,22 @@ export function emitCliFile(commands: { relPath: string; doc: CommandDocument }[
   };
 }
 
+/** A fn's qualified name (M15 namespace folders). */
+function fnName(f: { relPath: string; doc: FnDocument }): string {
+  return qualifiedName(f.relPath, f.doc.id);
+}
+
+/** The `fns` object key: the plain id, or a quoted `folder/id`. */
+function fnKey(name: string): string {
+  return name.includes("/") ? JSON.stringify(name) : name;
+}
+
 export function emitIndexFile(
   fns: { relPath: string; doc: FnDocument }[],
   commands: { relPath: string; doc: CommandDocument }[],
   jobs: { relPath: string; doc: JobDocument }[],
 ): EmittedFile {
-  const sortedFns = [...fns].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
+  const sortedFns = [...fns].sort((a, b) => compareCodePoints(fnName(a), fnName(b)));
   const sortedCmds = [...commands].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   const sortedJobs = [...jobs].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
 
@@ -424,7 +450,9 @@ export function emitIndexFile(
   ];
 
   for (const f of sortedFns) {
-    lines.push(`import { execute_${f.doc.id} } from "./fns/${f.doc.id}.ts";`);
+    lines.push(
+      `import { execute_${nameIdent(fnName(f))} } from "./fns/${nameFileStem(fnName(f))}.ts";`,
+    );
   }
   for (const c of sortedCmds) {
     lines.push(`import { run_${c.doc.id} } from "./commands/${c.doc.id}.ts";`);
@@ -435,7 +463,7 @@ export function emitIndexFile(
 
   lines.push("", "export const fns = {");
   for (const f of sortedFns) {
-    lines.push(`  ${f.doc.id}: execute_${f.doc.id},`);
+    lines.push(`  ${fnKey(fnName(f))}: execute_${nameIdent(fnName(f))},`);
   }
   lines.push("} as const;", "", "export const commands = {");
   for (const c of sortedCmds) {

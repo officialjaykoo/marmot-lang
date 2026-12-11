@@ -1,6 +1,7 @@
 import type { LoadedMmxFile, LoadedMmxProject } from "../../core/project.ts";
 import { extractTemplateInterpolations, validateExpr } from "../../ir/expr-guard.ts";
 import { type RpnNode, parseExpr } from "../../ir/expr-parser.ts";
+import { compareCodePoints } from "../../ir/ordering.ts";
 import type {
   CommandDocument,
   EndpointDocument,
@@ -403,6 +404,9 @@ const LIBRARY_RESULTS: ReadonlyMap<string, { info: FieldTypeInfo; decimal: boole
   add("json", ["flatten"], "array");
   add("json", ["tryParse"], "json");
   add("math", ["minInt", "maxInt", "clampInt", "absInt", "roundDivInt"], "int");
+  // M15 (G6): POSIX path strings and embedded text assets.
+  add("path", ["join", "dirname", "basename", "relative", "normalize"], "string");
+  add("asset", ["text"], "string");
   // M14 (G4/G5): strings, regular expressions, dictionaries, sets.
   add("str", ["len", "codeAt", "indexOf", "lastIndexOf", "utf8Len"], "int");
   add("str", ["charAt", "repeat", "quoteJson", "normalizeLf"], "string");
@@ -1566,7 +1570,9 @@ function verifyLeafStep(
 
     case "fs_read":
     case "fs_write":
-    case "fs_list": {
+    case "fs_list":
+    case "fs_exists":
+    case "fs_delete": {
       const cap = symbols.capabilities.get(step.capability);
       if (!cap) {
         diagnostics.push(
@@ -1613,6 +1619,30 @@ function verifyLeafStep(
         fields.set("content", { kind: "string", nullable: false });
         fields.set("size_bytes", { kind: "int", nullable: false });
         fields.set("sha256", { kind: "string", nullable: false });
+        return { tag: "record", fields };
+      }
+      if (step.op === "fs_exists") {
+        checkExprField(fileRelPath, step.id, step.path, inputEnv, stepEnv, diagnostics);
+        return { tag: "scalar", info: { kind: "boolean", nullable: false } };
+      }
+      if (step.op === "fs_delete") {
+        checkExprField(fileRelPath, step.id, step.path, inputEnv, stepEnv, diagnostics);
+        if (step.not_found_error && !symbols.errors.has(step.not_found_error)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Error code '${step.not_found_error}' is not defined in linked models.`,
+              expected: [...symbols.errors.keys()],
+              actual: step.not_found_error,
+            }),
+          );
+        }
+        const fields = new Map<string, FieldTypeInfo>();
+        fields.set("path", { kind: "string", nullable: false });
+        fields.set("deleted", { kind: "boolean", nullable: false });
         return { tag: "record", fields };
       }
       if (step.op === "fs_write") {
@@ -2157,6 +2187,39 @@ function verifyCommand(
     returnMode: "command",
     ...(cmdDoc.output ? { fnOutput: cmdDoc.output } : {}),
   };
+
+  // M15: a flag that sets the root of an fs capability.
+  for (const [capId, flagName] of Object.entries(cmdDoc.fs_roots ?? {}).sort(([a], [b]) =>
+    compareCodePoints(a, b),
+  )) {
+    const cap = symbols.capabilities.get(capId);
+    if (cap?.type !== "fs") {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E003",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: cmdDoc.id,
+          message: `fs_roots: '${capId}' is not an fs capability in linked models.`,
+          actual: capId,
+        }),
+      );
+    }
+    const flag = cmdDoc.input?.flags?.[flagName];
+    if (flag?.type !== "string") {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E004",
+          severity: "ERROR",
+          file: file.relPath,
+          node_id: cmdDoc.id,
+          message: `fs_roots: flag '${flagName}' for '${capId}' must be a declared string flag.`,
+          expected: "string",
+          actual: flag?.type ?? "undeclared",
+        }),
+      );
+    }
+  }
 
   verifyStepList(textFiles, file.relPath, cmdDoc.steps, symbols, inputEnv, undefined, diagnostics);
 }

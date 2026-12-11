@@ -124,6 +124,9 @@ marmot-lang/
 | `MMX-E013` | (M13) `type` 문서끼리의 `ref` 순환 (트리는 노드 표로 표현) |
 | `MMX-E002` | (M13) 같은 `id`의 `type` 문서가 둘 |
 | `MMX-E001` | (M14) 모델 테이블 열이 `map` |
+| `MMX-E003` | (M15) `fs_exists`·`fs_delete`가 `fs`가 아닌 capability 참조, `fs_delete.not_found_error`가 연결된 모델에 선언되지 않음, `command.fs_roots` 키가 `fs` capability가 아님, `asset.text`가 `assets/`에 없는 파일을 가리킴, `export: false`인 `fn`·`type`을 다른 이름 공간에서 참조 |
+| `MMX-E004` | (M15) `asset.text`의 인자가 문자열 리터럴 하나가 아님, `command.fs_roots` 값이 선언된 문자열 플래그가 아님 |
+| `MMX-E002` | (M15) 이름 공간 폴더 이름이 `^[a-z][a-z0-9_]{0,48}$`가 아님, 한정 이름이 같은 `fn` 또는 `type`이 둘 |
 | `MMX-E015` | `endpoint`·`fn`·`command` 모두 마지막 최상위 스텝이 `return`인지, 문서 종류별 필수 필드 포함 |
 
 ### 2.3 구조화 진단 출력 포맷 (AI 피드백 최적화)
@@ -201,7 +204,10 @@ marmot-lang/
 | `kind: "command"` (v0.4) | `commands/<id>.ts`, `cli.ts`, `tests/cmd_<id>.test.ts` | 인자·플래그 Zod 검증 + `run_<id>(deps)` → `{ exitCode, stdout, json? }`, Commander 기반 단독 CLI |
 | 라이브러리 내보내기 (v0.4) | `index.ts` | `createApp`, `fns`, `commands`, `jobs`, `createSqliteDatabase`, `loadEnv`, 표준 라이브러리 재내보내기 |
 | `op: "let"` + `type` (v0.4) | 스텝을 포함한 파일 | `const step_<id> = <Zod 스키마>.parse(<식>)` — 캐스트 없이 런타임 검증으로 타입 확정 |
-| `op: "fs_*"` (v0.4) | 스텝을 포함한 파일 + `runtime.ts` | `fsHelpers.resolveJailedPath` 기반 루트 감옥 파일 입출력 |
+| `op: "fs_*"` (v0.4) | 스텝을 포함한 파일 + `runtime.ts` | `fsHelpers.resolveJailedPath` 기반 루트 감옥 파일 입출력. M15의 `fs_exists`·`fs_delete`는 `fsHelpers.exists`·`fsHelpers.remove`를 쓴다(쓸 때만 생성) |
+| `path.*` (M15) | `runtime.ts` | 문자열만 다루는 `path` 헬퍼(항상 `/`). 호출한 프로젝트에만 생성되어 기존 생성물은 바이트 단위로 같다 |
+| `asset.text('<이름>')` (M15) | `assets.ts` + 쓰는 파일 | 식이 참조한 `assets/` 파일만 LF 정규화해 묶고 쓰는 파일이 import. 참조가 없으면 `assets.ts`를 만들지 않는다 |
+| 이름 공간 폴더 (M15) | `fns/<폴더>.<id>.ts`, `types.ts`, `index.ts` | 파일 이름은 폴더를 `.`으로 이음(`fns/text.norm.ts`), TypeScript 식별자는 `$`로 이음(`execute_text$norm`, `type_text$word`), `index.ts`의 `fns` 맵 키는 한정 이름(`"text/norm"`). 출력은 평평한 폴더 |
 
 ### 3.3 generated/ vs custom/ 물리 격리 및 린트 가드레일
 
@@ -250,7 +256,7 @@ AI에게 API 호출 없이 최소 토큰으로 정확한 컨텍스트를 전달�
   5. `--error-log` 지정 시 직전 `mmx verify` 또는 `mmx test`의 구조화 진단 블록.
   6. `--with-examples` 지정 시 작성 규칙. 마지막 단계 규칙은 대상 종류에 맞춘다(`endpoint`는 `status`, `fn`은 `value`, `command`는 `exit_code`, `job`은 `return` 없음).
 - **출력 토큰 추정치:** stderr에 추정 토큰 수를 표시하여 사용자가 프롬프트 비대화를 즉시 인지할 수 있게 한다.
-- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`, 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any`·`map`을 뺀다(M13·M14). 토큰 예산은 5,700(M12에서 `select`·`stop_when` 추가로 5,500→5,600, M14에서 모든 문서에서 쓰는 `map` 타입 추가로 5,600→5,700). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
+- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`/`fs_exists`/`fs_delete`(M15), 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any`·`map`을 뺀다(M13·M14). `Callable Fns` 목록은 한정 이름으로 적고 다른 이름 공간의 `export: false` `fn`은 뺀다(M15). 토큰 예산은 5,700(M12에서 `select`·`stop_when` 추가로 5,500→5,600, M14에서 모든 문서에서 쓰는 `map` 타입 추가로 5,600→5,700). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
 
 ## 6. CLI 종료 코드 규약 (Exit Codes)
 

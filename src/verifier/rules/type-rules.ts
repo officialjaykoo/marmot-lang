@@ -1,4 +1,5 @@
 import type { LoadedMmxProject } from "../../core/project.ts";
+import { namespaceOf, qualifiedName } from "../../ir/namespaces.ts";
 import { compareCodePoints } from "../../ir/ordering.ts";
 import type { TypeDocument, TypeRef } from "../../ir/schema.ts";
 import { collectTypeRefNames, orderTypeDocs } from "../../ir/type-docs.ts";
@@ -65,20 +66,21 @@ export function runTypeRules(project: LoadedMmxProject): MmxDiagnostic[] {
     if (doc?.kind !== "type") {
       continue;
     }
-    if (typeIds.has(doc.id)) {
+    const name = qualifiedName(relPath, doc.id);
+    if (typeIds.has(name)) {
       diagnostics.push(
         createDiagnostic({
           code: "MMX-E002",
           severity: "ERROR",
           file: relPath,
           node_id: doc.id,
-          message: `Duplicate type ID '${doc.id}'.`,
-          actual: doc.id,
+          message: `Duplicate type ID '${name}'.`,
+          actual: name,
         }),
       );
       continue;
     }
-    typeIds.add(doc.id);
+    typeIds.add(name);
     types.push({ relPath, doc });
     checkTypeShape(relPath, doc, diagnostics);
   }
@@ -130,7 +132,7 @@ export function runTypeRules(project: LoadedMmxProject): MmxDiagnostic[] {
   const { cyclic } = orderTypeDocs(types);
   const first = cyclic[0];
   if (first) {
-    const ids = cyclic.map((item) => item.doc.id);
+    const ids = cyclic.map((item) => qualifiedName(item.relPath, item.doc.id));
     diagnostics.push(
       createDiagnostic({
         code: "MMX-E013",

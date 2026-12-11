@@ -1,4 +1,5 @@
 import { makeNodeMarker } from "../core/node-marker.ts";
+import { nameFileStem, nameIdent, qualifiedName } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type { CommandDocument, EndpointDocument, FnDocument, ModelDocument } from "../ir/schema.ts";
 import type { EmittedFile } from "./emit-zod.ts";
@@ -217,6 +218,7 @@ export function emitTestFiles(
 
   const sortedFns = [...fns].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   for (const fnItem of sortedFns) {
+    const fnName = qualifiedName(fnItem.relPath, fnItem.doc.id);
     const tests = fnItem.doc.tests ?? [];
     if (tests.length === 0) {
       continue;
@@ -227,7 +229,7 @@ export function emitTestFiles(
       'import { createSqliteDatabase } from "../db/client.ts";',
       'import { loadEnv } from "../env.ts";',
       'import { MmxDomainError } from "../errors.ts";',
-      `import { execute_${fnItem.doc.id} } from "../fns/${fnItem.doc.id}.ts";`,
+      `import { execute_${nameIdent(fnName)} } from "../fns/${nameFileStem(fnName)}.ts";`,
       "",
       `describe(${JSON.stringify(`fn ${fnItem.doc.id} unit tests`)}, () => {`,
     ];
@@ -248,7 +250,7 @@ export function emitTestFiles(
         lines.push("      let caughtCode: string | undefined;");
         lines.push("      try {");
         lines.push(
-          `        await execute_${fnItem.doc.id}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
+          `        await execute_${nameIdent(fnName)}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
         );
         lines.push("      } catch (err) {");
         lines.push(
@@ -258,7 +260,7 @@ export function emitTestFiles(
         lines.push(`      expect(caughtCode).toBe(${JSON.stringify(t.expect.error_code)});`);
       } else {
         lines.push(
-          `      const out = await execute_${fnItem.doc.id}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
+          `      const out = await execute_${nameIdent(fnName)}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
         );
         if (t.expect.returns_equals !== undefined) {
           lines.push(`      expect(out).toEqual(${JSON.stringify(t.expect.returns_equals)});`);
@@ -271,7 +273,7 @@ export function emitTestFiles(
     }
     lines.push("});", "");
     files.push({
-      relPath: `generated/tests/fn_${fnItem.doc.id}.test.ts`,
+      relPath: `generated/tests/fn_${nameFileStem(fnName)}.test.ts`,
       content: lines.join("\n"),
     });
   }

@@ -1,4 +1,5 @@
 import { makeNodeMarker } from "../core/node-marker.ts";
+import { nameFileStem, nameIdent } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type { JobDocument, ModelDocument } from "../ir/schema.ts";
 import {
@@ -68,7 +69,9 @@ export function emitJobFile(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(`import { execute_${fnId} as fn_${fnId} } from "../fns/${fnId}.ts";`);
+    lines.push(
+      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
+    );
   }
   lines.push('import { type AppDatabase, createSqliteDatabase } from "../db/client.ts";');
   if (needsSchema) {

@@ -267,7 +267,7 @@
             },
             "name": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{1,48}$"
+              "pattern": "^(?:[a-z][a-z0-9_]{0,48}\\/)*[a-z][a-z0-9_]{1,48}$"
             },
             "nullable": {
               "type": "boolean"
@@ -881,7 +881,8 @@
               "$ref": "#/definitions/Expr"
             },
             "fn": {
-              "$ref": "#/definitions/NodeId"
+              "type": "string",
+              "pattern": "^(?:[a-z][a-z0-9_]{0,48}\\/)*[a-z][a-z0-9_]{1,48}$"
             },
             "args": {
               "type": "object",
@@ -932,7 +933,7 @@
               "$ref": "#/definitions/Expr"
             },
             "fn": {
-              "$ref": "#/definitions/NodeId"
+              "$ref": "#/definitions/LeafStep/anyOf/7/properties/fn"
             },
             "args": {
               "type": "object",
@@ -1018,7 +1019,7 @@
               "$ref": "#/definitions/Expr"
             },
             "fn": {
-              "$ref": "#/definitions/NodeId"
+              "$ref": "#/definitions/LeafStep/anyOf/7/properties/fn"
             },
             "args": {
               "type": "object",
@@ -1150,6 +1151,69 @@
             "id",
             "op",
             "capability"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "fs_exists"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "path": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "fs_delete"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "path": {
+              "$ref": "#/definitions/Expr"
+            },
+            "recursive": {
+              "type": "boolean"
+            },
+            "not_found_error": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "path"
           ],
           "additionalProperties": false
         },
@@ -1432,6 +1496,12 @@
           "$ref": "#/definitions/LeafStep/anyOf/15"
         },
         {
+          "$ref": "#/definitions/LeafStep/anyOf/16"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/17"
+        },
+        {
           "type": "object",
           "properties": {
             "id": {
@@ -1509,7 +1579,7 @@
           "additionalProperties": false
         },
         {
-          "$ref": "#/definitions/LeafStep/anyOf/16"
+          "$ref": "#/definitions/LeafStep/anyOf/18"
         }
       ]
     },
@@ -2244,6 +2314,9 @@
               "type": "string",
               "minLength": 1
             },
+            "export": {
+              "type": "boolean"
+            },
             "input": {
               "$ref": "#/definitions/ObjectSchema"
             },
@@ -2402,6 +2475,16 @@
             "output": {
               "$ref": "#/definitions/TypeRef"
             },
+            "fs_roots": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{1,48}$"
+              }
+            },
             "steps": {
               "type": "array",
               "items": {
@@ -2510,6 +2593,9 @@
             "description": {
               "type": "string",
               "minLength": 1
+            },
+            "export": {
+              "type": "boolean"
             },
             "fields": {
               "$ref": "#/definitions/ObjectSchema"

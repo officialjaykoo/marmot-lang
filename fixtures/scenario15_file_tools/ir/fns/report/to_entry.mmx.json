@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "to_entry",
+  "description": "Builds an entry from a relative file path",
+  "input": { "p": { "type": "string" } },
+  "output": { "type": "ref", "name": "report/entry" },
+  "steps": [
+    {
+      "id": "done",
+      "op": "return",
+      "body": { "path": "input.p", "depth": "arr.len(str.split(input.p, '/')) - 1" }
+    }
+  ],
+  "tests": [
+    {
+      "id": "nested",
+      "args": { "p": "a/b/c.txt" },
+      "expect": { "returns_equals": { "path": "a/b/c.txt", "depth": 2 } }
+    }
+  ]
+}

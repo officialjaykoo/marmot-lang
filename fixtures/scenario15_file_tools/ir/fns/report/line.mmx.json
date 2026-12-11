@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "line",
+  "description": "Formats one entry as an indented text line",
+  "input": { "e": { "type": "ref", "name": "report/entry" } },
+  "output": { "type": "string" },
+  "steps": [
+    {
+      "id": "done",
+      "op": "return",
+      "value": "str.join([str.repeat('  ', input.e.depth), path.basename(input.e.path)], '')"
+    }
+  ],
+  "tests": [
+    {
+      "id": "indents",
+      "args": { "e": { "path": "a/b/c.txt", "depth": 2 } },
+      "expect": { "returns_equals": "    c.txt" }
+    }
+  ]
+}

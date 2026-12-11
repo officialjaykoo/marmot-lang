@@ -1,5 +1,6 @@
 import { normalizePosixPath } from "../core/paths.ts";
 import type { LoadedMmxFile, LoadedMmxProject } from "../core/project.ts";
+import { qualifiedName } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type { FnDocument, ModelDocument } from "../ir/schema.ts";
 
@@ -61,9 +62,10 @@ export function collectLinkedSymbols(
   const tables = new Map<string, ModelTable>();
   const fns = new Map<string, FnDocument>();
 
-  for (const loaded of project.files.values()) {
+  for (const [relPath, loaded] of project.files) {
     if (loaded.document?.kind === "fn") {
-      fns.set(loaded.document.id, loaded.document);
+      // M15: keyed by qualified name (`folder/id` inside a namespace folder).
+      fns.set(qualifiedName(relPath, loaded.document.id), loaded.document);
     }
   }
 

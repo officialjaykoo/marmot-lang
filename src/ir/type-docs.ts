@@ -1,3 +1,4 @@
+import { qualifiedName } from "./namespaces.ts";
 import { compareCodePoints } from "./ordering.ts";
 import type { TypeDocument } from "./schema.ts";
 
@@ -42,13 +43,15 @@ export function typeDocDependencies(doc: TypeDocument): string[] {
  * broken by code-point order of the id). Types that sit on or behind a cycle are returned in
  * `cyclic` instead. Refs to unknown names are ignored here (they are MMX-E003).
  */
-export function orderTypeDocs<T extends { doc: TypeDocument }>(
+export function orderTypeDocs<T extends { relPath: string; doc: TypeDocument }>(
   items: readonly T[],
 ): { ordered: T[]; cyclic: T[] } {
+  // Keyed by qualified name (M15: `folder/id` inside a namespace folder).
   const byId = new Map<string, T>();
   for (const item of items) {
-    if (!byId.has(item.doc.id)) {
-      byId.set(item.doc.id, item);
+    const name = qualifiedName(item.relPath, item.doc.id);
+    if (!byId.has(name)) {
+      byId.set(name, item);
     }
   }
   const deps = new Map<string, string[]>();

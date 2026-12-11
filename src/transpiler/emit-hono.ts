@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { makeNodeMarker } from "../core/node-marker.ts";
 import { extractTemplateInterpolations } from "../ir/expr-guard.ts";
+import { nameFileStem, nameIdent } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   EndpointDocument,
@@ -1229,7 +1230,7 @@ function fnCallCode(
     .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
     .join(", ");
   const ormArg = dbRef === "tx" ? ", orm: tx" : dbRef !== "deps.db.orm" ? `, orm: ${dbRef}` : "";
-  return `await fn_${fnId}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } })`;
+  return `await fn_${nameIdent(fnId)}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } })`;
 }
 
 export function emitLeafStepCode(
@@ -1403,7 +1404,7 @@ export function emitLeafStepCode(
       const itemsExpr = compileExpr(step.items, envPrefix);
       if (step.fn !== undefined) {
         // M12: the body is a separate fn, called once per item (an async loop, not runMap).
-        const outType = `Awaited<ReturnType<typeof fn_${step.fn}>>`;
+        const outType = `Awaited<ReturnType<typeof fn_${nameIdent(step.fn)}>>`;
         lines.push(`${innerIndent}const _items_${step.id} = ${itemsExpr};`);
         lines.push(`${innerIndent}const _out_${step.id}: ${outType}[] = [];`);
         lines.push(
@@ -1548,6 +1549,30 @@ export function emitLeafStepCode(
       lines.push(
         `${innerIndent}${assignPrefix}fsHelpers.listFiles(${envPrefix}.${envKey}, ${pathExpr}, ${JSON.stringify(suffix)}, ${recursive});`,
       );
+      break;
+    }
+
+    case "fs_exists": {
+      const envKey = capToEnv.get(step.capability) ?? "WORKSPACE_DIR";
+      lines.push(
+        `${innerIndent}${assignPrefix}fsHelpers.exists(${envPrefix}.${envKey}, String(${compileExpr(step.path, envPrefix)}));`,
+      );
+      break;
+    }
+
+    case "fs_delete": {
+      const envKey = capToEnv.get(step.capability) ?? "WORKSPACE_DIR";
+      const recursive = Boolean(step.recursive ?? false);
+      const call = `fsHelpers.remove(${envPrefix}.${envKey}, String(${compileExpr(step.path, envPrefix)}), ${recursive})`;
+      if (step.not_found_error) {
+        lines.push(`${innerIndent}const _rm_${step.id} = ${call};`);
+        lines.push(`${innerIndent}if (!_rm_${step.id}.deleted) {`);
+        lines.push(`${innerIndent}  throw domainError(${JSON.stringify(step.not_found_error)});`);
+        lines.push(`${innerIndent}}`);
+        lines.push(`${innerIndent}${assignPrefix}_rm_${step.id};`);
+      } else {
+        lines.push(`${innerIndent}${assignPrefix}${call};`);
+      }
       break;
     }
 
@@ -1726,6 +1751,8 @@ export type StepDecl =
   | { id: string; kind: "fs_read" }
   | { id: string; kind: "fs_write" }
   | { id: string; kind: "string_array" }
+  | { id: string; kind: "fs_exists" }
+  | { id: string; kind: "fs_delete" }
   | { id: string; kind: "unknown_var" }
   | { id: string; kind: "http" };
 
@@ -1751,6 +1778,8 @@ export function collectDeclaredSteps(steps: TopLevelStep[]): { stepDecls: StepDe
       decls.push({ id: s.id, kind: s.op });
     } else if (s.op === "fs_list") {
       decls.push({ id: s.id, kind: "string_array" });
+    } else if (s.op === "fs_exists" || s.op === "fs_delete") {
+      decls.push({ id: s.id, kind: s.op });
     } else if (s.op === "let" || s.op === "map" || s.op === "reduce" || s.op === "select") {
       decls.push({ id: s.id, kind: "unknown_var" });
     } else if (s.op === "http_call") {
@@ -1785,7 +1814,7 @@ export function emitStepDeclLines(stepDecls: StepDecl[], indent: string): string
       );
     } else if (decl.kind === "fn") {
       out.push(
-        `${indent}let step_${decl.id}: Awaited<ReturnType<typeof fn_${decl.fn}>> | undefined;`,
+        `${indent}let step_${decl.id}: Awaited<ReturnType<typeof fn_${nameIdent(decl.fn)}>> | undefined;`,
       );
     } else if (decl.kind === "db_delete") {
       out.push(`${indent}let step_${decl.id}: { deleted_count: number } | undefined;`);
@@ -1793,6 +1822,10 @@ export function emitStepDeclLines(stepDecls: StepDecl[], indent: string): string
       out.push(`${indent}let step_${decl.id}: FsReadResult | undefined;`);
     } else if (decl.kind === "fs_write") {
       out.push(`${indent}let step_${decl.id}: FsWriteResult | undefined;`);
+    } else if (decl.kind === "fs_exists") {
+      out.push(`${indent}let step_${decl.id}: boolean | undefined;`);
+    } else if (decl.kind === "fs_delete") {
+      out.push(`${indent}let step_${decl.id}: { path: string; deleted: boolean } | undefined;`);
     } else if (decl.kind === "unknown_var") {
       out.push(`${indent}let step_${decl.id}: unknown;`);
     } else if (decl.kind === "http") {
@@ -1839,6 +1872,8 @@ export function emitEndpointFile(
     stepsJson.includes('"fs_read"') ||
     stepsJson.includes('"fs_write"') ||
     stepsJson.includes('"fs_list"') ||
+    stepsJson.includes('"fs_exists"') ||
+    stepsJson.includes('"fs_delete"') ||
     stepsJson.includes('"parallel"') ||
     stepsJson.includes('"http_call"') ||
     needsQueryOps ||
@@ -1868,7 +1903,9 @@ export function emitEndpointFile(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(`import { execute_${fnId} as fn_${fnId} } from "../fns/${fnId}.ts";`);
+    lines.push(
+      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
+    );
   }
   lines.push('import type { AppDatabase } from "../db/client.ts";');
   if (needsSchema) {

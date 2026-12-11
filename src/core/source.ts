@@ -8,7 +8,7 @@ export interface ProjectSource {
   readonly rootDir: string;
   /** IR files to compile (`.mmx.json`), as discovered by the driver. */
   readonly irPaths: readonly string[];
-  /** File texts: every IR file, every `custom/*.ts` module, and `mmx.lock.json` when present. */
+  /** File texts: every IR file, every `custom/*.ts` module, every `assets/**` file (M15), and `mmx.lock.json` when present. */
   readonly files: ReadonlyMap<string, string>;
   /** Paths known to exist: every key of `files` plus each existing `uses` target. */
   readonly existingPaths: ReadonlySet<string>;

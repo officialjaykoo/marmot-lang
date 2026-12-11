@@ -20,6 +20,9 @@
 | `ir/fns/<name>.mmx.json` (v0.4) | `"fn"` | HTTP·CLI와 무관한 강타입 재사용 함수. `endpoint`·`command`·`job`·다른 `fn`에서 `call`로 호출 |
 | `ir/commands/<name>.mmx.json` (v0.4) | `"command"` | 명령줄 프로그램: 인자(`args`)·플래그(`flags`)·종료 코드·표준출력, 계약 테스트 |
 | `ir/types/<name>.mmx.json` (M13) | `"type"` | 이름 있는 레코드 또는 태그 합 타입. 다른 문서가 `{ "type": "ref", "name": "<id>" }`로 참조 |
+| `assets/<경로>` (M15) | (문서 아님) | 읽기 전용 텍스트 자산. 하위 폴더 허용. 식 안에서 `asset.text('<경로>')`로 읽는다(3.7절) |
+
+**폴더 이름 공간 (M15, 2026-12-12, [06 문서](06-self-hosting.md) G6·G7).** `fns`·`types` 폴더 아래 하위 폴더에 둔 문서는 한정 이름을 가진다. `ir/fns/text/norm.mmx.json`의 `id`가 `norm`이면 이름은 `text/norm`이고, `ir/fns/` 바로 아래 문서는 `id` 그대로다. 폴더 이름은 `^[a-z][a-z0-9_]{0,48}$`(어기면 `MMX-E002`). `call.fn`·`map.fn`·`reduce.fn`·`{ "type": "ref", "name" }`은 항상 **전체 한정 이름**으로 쓴다(상대 조회 없음: 맨 `id`는 폴더 안을 보지 않는다). 다른 이름 공간이면 같은 `id`가 둘 있어도 되고, 한정 이름이 같은 `fn`(또는 `type`)이 둘이면 `MMX-E002` 중복이다. 규칙은 3.4절·3.7절.
 
 ### 1.2 전역 불변 규칙 (Hard Invariants)
 
@@ -58,6 +61,7 @@
 - **허용 문법:** 산술/비교/논리 연산자(`+`, `-`, `*`, `/`, `===`, `!==`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!`), 삼항 연산자(`? :`), Null 병합(`??`), 프로퍼티 접근(`input.amount`, `steps.from_acc.balance`), 배열 순수 메서드(`.map`, `.filter`, `.reduce`, `.length`), 배열 리터럴(`[a, b]`), 내장 순수 헬퍼 네임스페이스:
   - 정밀 연산: `dec.*`(Decimal), `bint.*`(BigInt)
   - 보안·버전·시간: `sec.*`(SHA-256, 상수시간 비교, 서명), `ver.*`(semver), `time.*`
+  - **경로·자산 (M15, [06 문서](06-self-hosting.md) G6):** `path.*`(join·dirname·basename·relative·normalize), `asset.text('<이름>')`. 3.7절
   - **범용 표준 라이브러리 (v0.4):** `str.*`(trim·lower·upper·split·join·replaceAll·slice·padStart·slugify 등), `arr.*`(len·first·last·unique·sortAsc·concat·flatten·range·sumInt·includes), `json.*`(stringify·parse·keys·values), `math.*`(minInt·maxInt·clampInt·absInt·roundDivInt)
 - **금지 문법 (L3 정적 검증기에서 차단):** 세미콜론(`;`), 대입 연산자(`=`, `+=`), `function`/`=>` 블록(`{}`), `new`, `await`, `import`, `require`, `process`, `globalThis`, `eval`, `Function`, `fetch`, `Bun`.
 
@@ -142,7 +146,7 @@
 
 ### 3.2 Endpoint 파일 스키마 및 공통 Step 연산자 (kind: "endpoint")
 
-Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공통으로 쓰인다. v0.3 MVP의 **10개**에 v0.4 범용 확장 **8개**를 더해 총 **18개**로 고정한다. 모든 스텝은 평탄한 목록이며, 컨테이너(`transaction`, `parallel`)만 1단계 내부 목록을 가질 수 있다.
+Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공통으로 쓰인다. v0.3 MVP의 **10개**에 v0.4 범용 확장 **8개**를 더해 총 **18개**였고, M12에서 `select` 1개, M15에서 `fs_exists`·`fs_delete` 2개를 더해 **21개**다. 모든 스텝은 평탄한 목록이며, 컨테이너(`transaction`, `parallel`)만 1단계 내부 목록을 가질 수 있다.
 
 | op 종류 | 역할 | 핵심 속성 |
 | --- | --- | --- |
@@ -165,6 +169,8 @@ Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공�
 | `fs_read` (v0.4) | 루트 폴더 안 파일 읽기 | `capability`(`fs`), `path`, `encoding?: "utf8" \| "base64"`, `not_found_error?` → `{ path, content, size_bytes, sha256 }` |
 | `fs_write` (v0.4) | 루트 폴더 안 파일 쓰기 (LF 정규화) | `capability`(`fs`), `path`, `content`, `encoding?`, `mkdirs?` → `{ path, size_bytes, sha256 }` |
 | `fs_list` (v0.4) | 루트 폴더 안 파일 목록 (정렬된 상대 경로) | `capability`(`fs`), `path?`, `suffix?`, `recursive?` → `string[]` |
+| `fs_exists` (M15) | 루트 폴더 안 경로가 있는지 확인 | `capability`(`fs`), `path` → `boolean` |
+| `fs_delete` (M15) | 루트 폴더 안 파일·폴더 삭제 | `capability`(`fs`), `path`, `recursive?: boolean`, `not_found_error?` → `{ path, deleted }` (`path`는 루트 기준 `/` 경로, `deleted`는 boolean) |
 
 `return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다.
 
@@ -184,13 +190,16 @@ ETL 배치 및 비동기 워커를 선언한다.
 - `id`, `uses?`, `description?`, `input` (ObjectSchema: 인자 이름 → TypeRef), `output` (TypeRef), `steps`, `tests?`
 - 마지막 스텝은 `return`(`value` 또는 `body`)이어야 한다 (`MMX-E015`).
 - `tests[]`: `args` + `expect.returns_equals` / `returns_match` / `error_code`, 선택 `seed`.
-- 생성물: `generated/fns/<id>.ts`의 `execute_<id>(deps)` — 입력은 Zod로 검증된다.
+- `export?: boolean`(M15, 기본 `true`): `false`이면 같은 이름 공간 폴더의 문서만 이 `fn`을 직접 참조할 수 있고, 다른 곳에서 참조하면 `MMX-E003`이다.
+- 이름 공간 폴더 안의 `fn`은 한정 이름(`text/norm`)으로 호출한다(1.1절). `uses`는 연결·영향 분석용 IR 파일 경로 목록이고 참조는 한정 이름으로 풀리므로, `fn`·`type`을 `uses`에 적는 것은 선택이다.
+- 생성물: `generated/fns/<id>.ts`의 `execute_<id>(deps)` — 입력은 Zod로 검증된다. 이름 공간 안의 `fn`은 파일 이름에 폴더를 `.`으로 잇고(`generated/fns/text.norm.ts`), TypeScript 식별자에는 `$`로 잇는다(`execute_text$norm`). `generated/index.ts`의 `fns` 맵 키는 한정 이름(`"text/norm"`)이다. 출력 폴더는 평평하게 유지된다.
 
 ### 3.5 Command 파일 스키마 (kind: "command", v0.4)
 
 - `id`, `uses?`, `cli: { name, description? }` (`name`은 케밥 케이스), `input?: { args?, flags? }`, `output?` (TypeRef), `steps`, `tests?`
 - 마지막 스텝은 `return`이며 선택적으로 `exit_code`를 준다. 표준출력은 `raw_body`(문자열 그대로) 또는 `value`/`body`(JSON)로 정해진다.
 - **실패 처리 (v0.4):** command는 예상된 실패에서 멈추지(크래시) 않는다. 모델에 선언된 도메인 에러(`guard`, `not_found_error`, 호출한 `fn` 안에서 난 에러 포함), 잘못된 입력 데이터(깨진 JSON, 타입 지정 `let`·`fn` 입력 검증 실패 → `INVALID_INPUT`), 선언된 루트 밖 파일 경로(`PATH_OUTSIDE_WORKSPACE`)는 **종료 코드 1**, 인자·플래그가 잘못되면 **종료 코드 2**(에러 코드 `INVALID_ARGUMENTS`)로 끝난다. 이때 표준출력은 비우고, 표준에러에 JSON 한 줄 `{"error":{"code":"…","message":"…"}}`을 쓴다. 선언되지 않은 예외는 버그이므로 그대로 던진다.
+- `fs_roots?`(M15): `{ "<fs capability id>": "<플래그 이름>" }`. 그 플래그가 주어지면 이번 실행에서 해당 capability의 루트(환경변수 값)를 대신한다. 키는 `fs` capability여야 하고(`MMX-E003`), 값은 선언된 문자열 플래그여야 한다(`MMX-E004`).
 - `tests[]`: `args`, `flags`, `files`(테스트용 작업 폴더에 미리 만들 파일), `expect.exit_code` + `stdout_equals` / `stdout_contains` / `json_equals` / `files_written` / `error_code`(실패 시 에러 코드).
 - 생성물: `generated/commands/<id>.ts`의 `run_<id>(deps)`, 그리고 command가 1개 이상이면 단독 CLI 진입점 `generated/cli.ts`.
 
@@ -198,12 +207,13 @@ ETL 배치 및 비동기 워커를 선언한다.
 
 - 모델의 `capabilities`에 `{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`처럼 루트 폴더를 **환경변수 참조로만** 선언한다.
 - 런타임은 빈 경로, `/`로 시작하는 경로, 드라이브 접두사(`C:`), `..` 세그먼트를 거부하고, 최종 경로가 루트 안에 있는지 검증한다 (`resolveJailedPath`).
-- `fs_*` 스텝은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `custom/` 코드의 파일 접근 금지는 그대로다.
+- `fs_*` 스텝(M15의 `fs_exists`·`fs_delete` 포함)은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `fs_delete`는 capability 루트 자체를 지우려 하면 샌드박스 오류로 거부하고, 폴더는 `recursive: true` 없이는 오류이며, 없는 경로는 `deleted: false`를 돌려준다(`not_found_error`가 있으면 그 도메인 에러를 던지고, 연결된 모델에 선언되지 않은 코드면 `MMX-E003`). 경로는 다른 `fs_*`처럼 루트 안에 갇힌다. `custom/` 코드의 파일 접근 금지는 그대로다.
 
 ### 3.7 Type 파일 스키마 (kind: "type", M13, 2026-12-12, [06 문서](06-self-hosting.md) G2)
 
 - `id`, `description?`, 그리고 둘 중 **정확히 하나**: `fields`(ObjectSchema, 레코드) 또는 `tag` + `variants`(태그 합 타입: 갈래 이름 → ObjectSchema). 어기면 `MMX-E001`.
 - 합 타입 값은 `tag` 필드에 갈래 이름을 담는다. 갈래의 필드에 `tag`와 같은 이름을 다시 선언하면 `MMX-E001`. 갈래는 1개 이상.
+- `export?: boolean`(M15, 기본 `true`): `false`이면 같은 이름 공간 폴더의 문서만 직접 참조할 수 있고 다른 곳에서는 `MMX-E003`이다. 비공개 타입의 값이 공개 `fn`을 통해 밖으로 나가는 것은 허용한다. 이름 공간 안의 타입은 한정 이름으로 `ref`하며, 생성 파일 이름·식별자 규칙은 `fn`과 같다(`type_text$word`).
 - 타입끼리 `ref`로 참조할 수 있으나 **순환은 금지**(`MMX-E013`). 트리는 번호로 가리키는 노드 표(아레나)로 표현한다. 같은 `id`의 타입이 둘이면 `MMX-E002`.
 - 생성물: 타입 문서가 하나라도 있으면 `generated/types.ts`. 각 타입은 참조하는 타입 뒤에 오고(동률은 `id` 코드포인트 순), 레코드는 `z.object`, 합 타입은 `z.discriminatedUnion(tag, [...])`(갈래 이름 순, 태그는 `z.literal`)이다. 이 스키마를 쓰는 생성 파일에는 `import * as mmxTypes from ".../types.ts";`가 마지막 import 뒤에 붙는다.
 - `fn.output`이 `ref`이면 `return` 값을 그 스키마로 검증해 돌려준다(`outputSchema_<id>.parse(...)`). 그래서 `return`의 `body`에 모든 갈래의 필드를 함께 적고 태그를 식으로 고를 수 있다. 고른 갈래에 없는 필드는 버려진다. 타입이 없는 이전 출력은 그대로다.
@@ -229,6 +239,18 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `set` | 집합은 중복 없는 **코드 포인트 순서 문자열 배열**: `of(a)`, `has`, `add`, `delete`, `union`, `intersect`, `diff` |
 
 함수 인자 자리의 화살표 함수(`(x) => ...`)는 S1.0 문법 그대로다. 템플릿 리터럴의 `${...}` 안에 쓴 `steps.<id>`·`env.<KEY>`도 이제 생성 코드에서 바르게 바뀐다(M14에서 고침. 전에는 바뀌지 않아 빌드가 실패했고, 그런 식을 쓰던 픽스처는 없었다).
+
+**경로·자산 함수 (M15, 2026-12-12, [06 문서](06-self-hosting.md) G6·G7).** 프로젝트가 호출한 것만 생성한다(`runtime.ts`의 `path`, `generated/assets.ts`). 쓰지 않는 프로젝트의 생성물은 바이트 단위로 같다.
+
+| 함수 | 결과 | 설명 |
+| --- | --- | --- |
+| `path.join(...parts)` | string | 문자열 계산만 하고 파일 시스템은 건드리지 않는다. 구분자는 항상 `/`이고 `\`는 `/`로 본다 |
+| `path.dirname(p)`, `path.basename(p)` | string | |
+| `path.relative(from, to)` | string | |
+| `path.normalize(p)` | string | |
+| `asset.text('<이름>')` | string | `<이름>`은 프로젝트 `assets/` 아래 파일 경로(하위 폴더 허용)이며 **문자열 리터럴 하나**여야 한다. 리터럴이 아니면 `MMX-E004`, 그런 파일이 없으면 `MMX-E003` |
+
+식이 참조한 자산만 `generated/assets.ts`에 묶고(`\r\n`·`\r`은 `\n`으로 바꿈), 쓰는 파일이 이를 import한다.
 
 `json.stringify`·`json.flatten`의 객체 키 순서는 JSON.parse가 만든 순서를 따른다. 단, JavaScript 객체는 정수 모양 키(`"1"`, `"20"`)를 앞으로 옮기므로 그런 키의 원래 순서는 보존되지 않는다. 원문 순서가 필요하면 토큰화(시나리오 12)로 다룬다.
 
@@ -493,6 +515,24 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `ir/fns/text_stats.mmx.json` | `str.normalizeLf`, `re.matchAll('\\p{L}+')`, `arr.sortBy`, `arr.groupBy`(→ `map` 출력 필드), `arr.enumerate`, `str.utf8Len` |
 
 검증 흐름: `mmx verify` → `mmx build` → `mmx test`(계약 테스트 5개) (`tests/m14/`).
+
+### 6.4 참조 샘플 픽스처 7: 여러 모듈로 나뉜 파일 도구 (시나리오 15, M15)
+
+`fixtures/scenario15_file_tools/`는 M15의 이름 공간 폴더·`export: false`·`fs_exists`·`fs_delete`·`path.*`·내장 텍스트 자산·`fs_roots`를 함께 쓴다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `ir/types/report/entry.mmx.json` | 타입 `report/entry`: 파일 경로와 폴더 깊이 |
+| `ir/fns/paths/inside.mmx.json` | `paths/inside`, `export: false` — `path.normalize`·`path.join`으로 상대 경로 정리 (`paths` 폴더 안에서만 호출) |
+| `ir/fns/paths/target.mmx.json` | `paths/target` — `paths/inside`를 호출해 `reports/<이름>` 경로 계산 |
+| `ir/fns/report/to_entry.mmx.json` | `report/to_entry` — 경로 문자열 → `report/entry` |
+| `ir/fns/report/line.mmx.json` | `report/line` — `report/entry` 하나를 들여쓴 줄로 (`str.repeat`, `path.basename`) |
+| `ir/fns/report/render.mmx.json` | `report/render` — `map`(`fn: "report/line"`) 뒤 `asset.text('report_header.txt')` 머리글 아래에 이어 붙임 |
+| `ir/commands/scan.mmx.json` | `fs_roots: { workspace: "root" }` — `fs_list` → `report/to_entry` → `report/render` → `paths/target` → `fs_write` → `fs_exists` |
+| `ir/commands/clean.mmx.json` | `fs_exists`로 확인한 뒤 `when`으로 `fs_delete`(`recursive: true`) |
+| `assets/report_header.txt` | 보고서 머리글 텍스트 자산 |
+
+검증 흐름: `mmx verify` → `mmx build`(두 번 빌드해 `generated/`가 바이트 단위로 같음) → `mmx test`(계약 테스트 8개) (`tests/m15/scenario15.test.ts`).
 
 ## 7. 스키마 확장 및 버전 관리 정책
 

@@ -10,6 +10,34 @@ import { compareCodePoints } from "./ordering.ts";
 export type { LoadedMmxFile, LoadedMmxProject, MissingUseRef } from "../core/project.ts";
 export { normalizePosixPath };
 
+/** Every file under assets/, in code point order of each folder's entries (work list, no recursion). */
+function collectAssetFiles(assetsDir: string, rootDir: string, acc: string[]): void {
+  if (!existsSync(assetsDir) || !statSync(assetsDir).isDirectory()) {
+    return;
+  }
+  const work = [assetsDir];
+  while (work.length > 0) {
+    const dir = work.pop();
+    if (dir === undefined) {
+      break;
+    }
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      compareCodePoints(a.name, b.name),
+    );
+    const subdirs: string[] = [];
+    for (const entry of entries) {
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        subdirs.push(full);
+      } else if (entry.isFile()) {
+        acc.push(normalizePosixPath(relative(rootDir, full)));
+      }
+    }
+    work.push(...subdirs.reverse());
+  }
+  acc.sort(compareCodePoints);
+}
+
 function collectMmxFiles(dir: string, rootDir: string, acc: string[]): void {
   if (!existsSync(dir)) {
     return;
@@ -69,6 +97,13 @@ export function readProjectSource(rootDirInput: string, targetFiles?: string[]):
         files.set(`custom/${name}`, readFileSync(abs, "utf8"));
       }
     }
+  }
+
+  // M15: embedded text assets (assets/**), read as UTF-8 text.
+  const assetFiles: string[] = [];
+  collectAssetFiles(resolve(rootDir, "assets"), rootDir, assetFiles);
+  for (const relPath of assetFiles) {
+    files.set(relPath, readFileSync(resolve(rootDir, relPath), "utf8"));
   }
 
   const lockPath = resolve(rootDir, "mmx.lock.json");

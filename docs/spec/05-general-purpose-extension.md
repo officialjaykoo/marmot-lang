@@ -138,6 +138,8 @@ HTTP 상태 코드나 라우트에 종속되지 않고 여러 `endpoint`, `comma
 | `fs_write` | `id`, `capability`, `path`, `content`, `encoding?`, `mkdirs?`, `when?` | 루트 감옥 내 결정적 LF 정규화 파일 쓰기 | `{ path, size_bytes, sha256 }` |
 | `fs_list` | `id`, `capability`, `path?`, `suffix?`, `recursive?`, `when?` | 루트 감옥 내 정렬된 POSIX 상대 경로 목록 조회 | `string[]` (`array` of `string`) |
 
+M15에서 리프 연산 `fs_exists`(`id`, `capability`, `path`, `when?` → `boolean`)와 `fs_delete`(`id`, `capability`, `path`, `recursive?`, `not_found_error?`, `when?` → `{ path, deleted }`)를 더했다. 둘 다 `fs` capability가 필요하다(`MMX-E003`). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.6절.
+
 - **`return` 스텝 확장**:
   - `endpoint`: `status` 필수 (기존 `MMX-E001` 유지), `body | raw_body | body_base64`.
   - `fn`: `value` 또는 `body` (`status` 생략 가능).
@@ -152,6 +154,8 @@ HTTP 상태 코드나 라우트에 종속되지 않고 여러 `endpoint`, `comma
 - **`str.*`**: `trim(s)`, `lower(s)`, `upper(s)`, `split(s, sep)`, `join(arr, sep)`, `replaceAll(s, find, rep)`, `startsWith(s, prefix)`, `endsWith(s, suffix)`, `includes(s, sub)`, `slice(s, start, end?)`, `padStart(s, len, ch)`, `slugify(s)`. M14에서 `len`·`charAt`·`codeAt`·`indexOf`·`lastIndexOf`·`chars`·`repeat`·`isDigit`·`isAlpha`·`isSpace`·`quoteJson`·`normalizeLf`·`utf8Len`을 더했고, `arr`에 `sortBy`·`groupBy`·`indexOf`·`flatMap`·`any`·`all`·`enumerate`·`zip`, 새 네임스페이스 `re`·`map`·`set`을 더했다(쓸 때만 생성). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
 - **`arr.*`**: `len(a)`, `first(a)`, `last(a)`, `slice(a, start, end?)`, `unique(a)`, `sortAsc(a)`, `concat(a, b)`, `flatten(a)`, `range(start, end)`, `sumInt(a)`, `includes(a, val)`
 - **`json.*`**: `stringify(v, indent?)`, `parse(text)`, `keys(obj)`, `values(obj)`. M13에서 검증 전 JSON을 살펴보는 `tryParse(text)`, `kind(v)`, `get(v, path)`, `has(v, path)`, `flatten(v)`를 더했다(프로젝트가 호출할 때만 `runtime.ts`에 생성). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
+- **`path.*`** (M15): `join(...parts)`, `dirname(p)`, `basename(p)`, `relative(from, to)`, `normalize(p)`. 문자열만 다루고 파일 시스템은 건드리지 않으며 구분자는 항상 `/`다(`\`는 `/`로 본다). 쓸 때만 생성한다.
+- **`asset.text('<이름>')`** (M15): `assets/` 아래 텍스트 파일을 빌드 때 묶어 문자열로 읽는다. 이름은 문자열 리터럴 하나여야 한다. 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
 - **`math.*`**: `minInt(a, b)`, `maxInt(a, b)`, `clampInt(v, min, max)`, `absInt(v)`, `roundDivInt(num, den)`
 
 ---

@@ -1,3 +1,4 @@
+import { ASSET_CALL } from "../ir/assets.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   CommandDocument,
@@ -28,6 +29,7 @@ import { emitTestFiles } from "../transpiler/emit-tests.ts";
 import {
   type EmittedFile,
   NAMED_TYPE_PREFIX,
+  emitAssetsFile,
   emitEndpointValidatorFile,
   emitEnvFile,
   emitErrorsFile,
@@ -39,6 +41,7 @@ import {
   usedRuntimeExtras,
 } from "../transpiler/runtime-extras.ts";
 import type { VerifyReport } from "../verifier/diagnostics.ts";
+import { referencedAssetNames } from "../verifier/rules/asset-rules.ts";
 import {
   type MmxLockfile,
   checkLockfile,
@@ -72,13 +75,39 @@ const JSON_INSPECTION_CALL = /\bjson\.(kind|get|has|flatten|tryParse)\s*\(/;
 
 const TYPES_FILE = "generated/types.ts";
 
+const ASSETS_FILE = "generated/assets.ts";
+
+/** The import specifier of generated/<name> from the generated file at relPath. */
+function generatedSpecifier(relPath: string, name: string): string {
+  const depth = relPath.split("/").length - 2;
+  return depth === 0 ? `./${name}` : `${"../".repeat(depth)}${name}`;
+}
+
 /** Adds `import * as mmxTypes` after the last import of a generated file that uses a named type. */
 function importNamedTypes(relPath: string, content: string): string {
   if (relPath === TYPES_FILE || !relPath.endsWith(".ts") || !content.includes(NAMED_TYPE_PREFIX)) {
     return content;
   }
-  const depth = relPath.split("/").length - 2;
-  const specifier = depth === 0 ? "./types.ts" : `${"../".repeat(depth)}types.ts`;
+  return addImportLine(
+    content,
+    `import * as mmxTypes from ${JSON.stringify(generatedSpecifier(relPath, "types.ts"))};`,
+  );
+}
+
+/** Adds `import { asset }` to a generated file that reads an embedded asset (M15). */
+function importAssets(relPath: string, content: string): string {
+  ASSET_CALL.lastIndex = 0;
+  if (relPath === ASSETS_FILE || !relPath.endsWith(".ts") || !ASSET_CALL.test(content)) {
+    return content;
+  }
+  return addImportLine(
+    content,
+    `import { asset } from ${JSON.stringify(generatedSpecifier(relPath, "assets.ts"))};`,
+  );
+}
+
+/** Inserts an import line after the last `import ` line. */
+function addImportLine(content: string, importLine: string): string {
   const lines = content.split("\n");
   let lastImport = -1;
   for (let i = 0; i < lines.length; i += 1) {
@@ -86,7 +115,7 @@ function importNamedTypes(relPath: string, content: string): string {
       lastImport = i;
     }
   }
-  lines.splice(lastImport + 1, 0, `import * as mmxTypes from ${JSON.stringify(specifier)};`);
+  lines.splice(lastImport + 1, 0, importLine);
   return lines.join("\n");
 }
 
@@ -194,6 +223,14 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   if (types.length > 0) {
     emitted.push(emitTypesFile(types));
   }
+  const assetNames = referencedAssetNames(project);
+  if (assetNames.length > 0) {
+    emitted.push(
+      emitAssetsFile(
+        assetNames.map((name) => ({ name, text: source.files.get(`assets/${name}`) ?? "" })),
+      ),
+    );
+  }
   emitted.push(emitAuthMiddlewareFile());
 
   const hasIdempotencyTable = models.some((m) =>
@@ -234,10 +271,13 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   const outputs = emitted
     .map((file) => ({
       relPath: file.relPath,
-      content: importRuntimeNamespaces(
+      content: importAssets(
         file.relPath,
-        importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
-        runtimeNamespaces,
+        importRuntimeNamespaces(
+          file.relPath,
+          importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
+          runtimeNamespaces,
+        ),
       ),
     }))
     .sort((a, b) => compareCodePoints(a.relPath, b.relPath));

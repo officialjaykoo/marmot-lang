@@ -139,8 +139,9 @@ M5 이후에는 실제 프로젝트 요구(참조 픽스처 시나리오 6~11)�
 | M12 `fn` 참조 반복·`select` (2026-12-12) | `map`/`reduce`의 본문을 다른 `fn`으로 참조(`fn` + `args`), `reduce.stop_when`, `select` 연산. `fn` 참조 순환은 `MMX-E013`. 시나리오 12(JSON 토큰화기). 기존 픽스처의 검증·빌드 출력 불변, 골든은 `prompt` 묶음과 `op` 오류 문구만 갱신(`tests/golden/changes/m12-fn-iteration-select.tsv`). 프롬프트 예산 5,600 | 픽스처 1~12 | `tests/m12/fn-iteration.test.ts`, `tests/golden/` |
 | M13 이름 있는 타입·`json_any` (2026-12-12) | `type` 문서 종류(레코드 `fields`, 태그 합 타입 `tag` + `variants`), `ref`·`json_any` 타입, `generated/types.ts`, `json.tryParse`·`kind`·`get`·`has`·`flatten`(쓸 때만 생성). 모양 오류 `MMX-E001`, 없는 타입 `MMX-E003`, 타입 순환 `MMX-E013`. 시나리오 13(검증 전 JSON 문서 검사기). 기존 픽스처의 검증·빌드 출력 불변, 골든은 `prompt` 묶음과 문서 종류 오류 문구만 갱신(`tests/golden/changes/m13-types-json.tsv`) | 픽스처 1~13 | `tests/m13/types-json.test.ts`, `tests/golden/` |
 | M14 문자열·정규식·사전·집합 (2026-12-12) | `str`·`arr` 추가 함수, `re`·`map`·`set`, `map` 타입(모델 열 금지 `MMX-E001`). 쓸 때만 생성, 새 정렬은 코드 포인트 순서. 템플릿 리터럴 안의 `steps.`·`env.` 변환 고침. 시나리오 14(텍스트 템플릿 생성기). 기존 픽스처의 검증·빌드 출력 불변, 골든은 `prompt` 묶음만 갱신(`tests/golden/changes/m14-stdlib.tsv`). 프롬프트 예산 5,700 | 픽스처 1~14 | `tests/m14/stdlib.test.ts`, `tests/golden/` |
+| M15 파일·경로·자산·이름 공간 (2026-12-12) | `fs_exists`·`fs_delete` 연산(연산 21개), `path.*`, 내장 텍스트 자산(`assets/` + `asset.text('<이름>')` → `generated/assets.ts`), `command.fs_roots`(플래그로 fs 루트 지정). 폴더 이름 공간(`ir/fns/text/norm.mmx.json` = `text/norm`, 참조는 항상 한정 이름), `fn`·`type`의 `export: false`(다른 이름 공간에서 참조하면 `MMX-E003`), 잘못된 폴더 이름·같은 한정 이름의 `fn` 둘은 `MMX-E002`. 새 오류 코드 없음. 쓸 때만 생성. 시나리오 15(여러 모듈로 나뉜 파일 도구). 기존 픽스처의 검증·빌드 출력 불변, 골든은 `prompt` 묶음 42개와 `op` 오류 문구(허용 목록에 두 연산 추가) 32개만 갱신(`tests/golden/changes/m15-files-namespaces.tsv`). 프롬프트 예산 5,700 유지 | 픽스처 1~15 | `tests/m15/`, `tests/golden/` |
 
-**현재 상태 (2026-12-12):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅 S0 완료 (S0.4·S0.2·S0.3·S0.1, `main`에 병합). S0.5(표현식 문법)는 S1.0으로 옮김. S1 진행 중 (`s1` 브랜치): S1.0·M12·M13·M14 완료.
+**현재 상태 (2026-12-12):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅 S0 완료 (S0.4·S0.2·S0.3·S0.1, `main`에 병합). S0.5(표현식 문법)는 S1.0으로 옮김. S1 진행 중 (`s1` 브랜치): S1.0·M12·M13·M14·M15 완료.
 
 ## 5. 에이전트 작업 지시 프롬프트 템플릿 (복사·사용)
 
