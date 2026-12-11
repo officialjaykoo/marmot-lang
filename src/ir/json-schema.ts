@@ -174,6 +174,41 @@ function pruneOpVariants(node: unknown, excludeOps: ReadonlySet<string>): unknow
 export interface MinimalKindSchemaOptions {
   /** Step ops the target project cannot use (e.g. `fs_*` without an `fs` capability); dropped to save prompt tokens. */
   readonly excludeOps?: readonly string[];
+  /** Fields of a step op the target project cannot use (e.g. `map.fn` without a callable fn); dropped likewise. */
+  readonly excludeOpFields?: Readonly<Record<string, readonly string[]>>;
+}
+
+/** Removes the given properties (and their `required` entries) from the op variants named in `fields`. */
+function pruneOpFields(
+  node: unknown,
+  fields: Readonly<Record<string, readonly string[]>>,
+): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => pruneOpFields(item, fields));
+  }
+  if (!isPlainObject(node)) {
+    return node;
+  }
+  const props = node.properties;
+  const op = isPlainObject(props) ? props.op : undefined;
+  const drop = isPlainObject(op) && typeof op.const === "string" ? fields[op.const] : undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (drop && key === "properties" && isPlainObject(value)) {
+      const kept: Record<string, unknown> = {};
+      for (const [name, sub] of Object.entries(value)) {
+        if (!drop.includes(name)) {
+          kept[name] = pruneOpFields(sub, fields);
+        }
+      }
+      out[key] = kept;
+    } else if (drop && key === "required" && Array.isArray(value)) {
+      out[key] = value.filter((name) => typeof name !== "string" || !drop.includes(name));
+    } else {
+      out[key] = pruneOpFields(value, fields);
+    }
+  }
+  return out;
 }
 
 export type MmxDocumentKind = "model" | "endpoint" | "job" | "fn" | "command";
@@ -230,7 +265,10 @@ export function buildMinimalKindSchema(
 
   const { $schema: _ignored, ...rest } = raw;
   const excludeOps = new Set(options.excludeOps ?? []);
-  const pruned = excludeOps.size > 0 ? pruneOpVariants(rest, excludeOps) : rest;
+  const withoutOps = excludeOps.size > 0 ? pruneOpVariants(rest, excludeOps) : rest;
+  const opFields = options.excludeOpFields ?? {};
+  const pruned =
+    Object.keys(opFields).length > 0 ? pruneOpFields(withoutOps, opFields) : withoutOps;
   const prunedRoot = isPlainObject(pruned) ? pruned : rest;
   return deduplicateSubschemas(deduplicateSubschemas(prunedRoot));
 }

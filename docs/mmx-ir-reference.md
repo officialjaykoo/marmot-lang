@@ -56,8 +56,9 @@ General-purpose leaf ops (v0.4):
 
 9. **`db_delete`**: Deletes rows of `table` matching `where`; returns `{ deleted_count }`; optional `not_found_error` when nothing matched.
 10. **`let`**: Binds an immutable intermediate value (`value`). With an explicit `type`, the value is validated at runtime by the generated Zod schema, which is how `json.parse(...)` results become typed (no casts).
-11. **`map`**: Filters (`filter`) and transforms (`expr`) a finite array (`items`, `item_var`, `index`) without nested loops.
-12. **`reduce`**: Left fold over a finite array (`items`, `initial`, `acc_var`, `item_var`, `expr`, required `returns`).
+11. **`map`**: Filters (`filter`) and transforms a finite array (`items`, `item_var`, `index`) without nested loops. The body is exactly one of `expr` or `fn` + `args` (M12: a reference to another `kind: "fn"` document, called per item; `args` may use `item_var` and `index`).
+12. **`reduce`**: Left fold over a finite array (`items`, `initial`, `acc_var`, `item_var`, required `returns`). The body is exactly one of `expr` or `fn` + `args` (M12: the fn output is the next accumulator and must match `returns`). Optional `stop_when` (M12): a boolean checked on the new accumulator after each item; when true the remaining items are skipped.
+12a. **`select`** (M12): `cases: [{ condition, value }]` and `default` — binds the value of the first case whose condition is true, else `default`. Fn references from `call`, `map` and `reduce` must not form a cycle (`MMX-E013`).
 13. **`call`**: Calls a `kind: "fn"` module with `args` (names and types checked statically, `MMX-E004`).
 14. **`fs_read`**: Reads a file inside an `fs` capability root (`path`, `encoding`: `utf8` | `base64`, optional `not_found_error`) → `{ path, content, size_bytes, sha256 }`.
 15. **`fs_write`**: Writes LF-normalized `content` inside the root (`mkdirs` defaults to `true`) → `{ path, size_bytes, sha256 }`.

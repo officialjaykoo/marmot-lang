@@ -21,7 +21,9 @@ describe("mmx prompt context bundler (Zero-API)", () => {
     expect(bundle.estimatedTokens).toBeGreaterThan(100);
     // Budget history: 5200 before M11. M11 added general-purpose leaf ops (let/map/reduce/db_delete,
     // ~420 tokens) to every endpoint schema; fs_* and call are pruned when the project cannot use them.
-    expect(bundle.estimatedTokens).toBeLessThan(5500);
+    // M12 added `select` and `reduce.stop_when` (~140 tokens, usable everywhere); the fn-bodied
+    // map/reduce fields are pruned without a callable fn. Budget 5500 -> 5600.
+    expect(bundle.estimatedTokens).toBeLessThan(5600);
   });
 
   test("includes error-log diagnostics when provided and prints token estimate on stderr via CLI", async () => {

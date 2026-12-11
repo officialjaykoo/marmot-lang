@@ -810,6 +810,18 @@
             "expr": {
               "$ref": "#/definitions/Expr"
             },
+            "fn": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/Expr"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
             "returns": {
               "$ref": "#/definitions/TypeRef"
             }
@@ -817,8 +829,7 @@
           "required": [
             "id",
             "op",
-            "items",
-            "expr"
+            "items"
           ],
           "additionalProperties": false
         },
@@ -850,6 +861,21 @@
             "expr": {
               "$ref": "#/definitions/Expr"
             },
+            "fn": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/Expr"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            },
+            "stop_when": {
+              "$ref": "#/definitions/Expr"
+            },
             "returns": {
               "$ref": "#/definitions/TypeRef"
             }
@@ -859,8 +885,52 @@
             "op",
             "items",
             "initial",
-            "expr",
             "returns"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "select"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "cases": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "condition": {
+                    "$ref": "#/definitions/Expr"
+                  },
+                  "value": {
+                    "$ref": "#/definitions/Expr"
+                  }
+                },
+                "required": [
+                  "condition",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "default": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "cases",
+            "default"
           ],
           "additionalProperties": false
         },
@@ -1289,6 +1359,9 @@
           "$ref": "#/definitions/LeafStep/anyOf/14"
         },
         {
+          "$ref": "#/definitions/LeafStep/anyOf/15"
+        },
+        {
           "type": "object",
           "properties": {
             "id": {
@@ -1366,7 +1439,7 @@
           "additionalProperties": false
         },
         {
-          "$ref": "#/definitions/LeafStep/anyOf/15"
+          "$ref": "#/definitions/LeafStep/anyOf/16"
         }
       ]
     },

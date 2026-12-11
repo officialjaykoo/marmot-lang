@@ -1,0 +1,7 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "scanner",
+  "env": [{ "name": "DATABASE_URL", "type": "string", "required": true }],
+  "capabilities": [{ "id": "main_db", "type": "sqlite", "url": { "$env": "DATABASE_URL" } }]
+}

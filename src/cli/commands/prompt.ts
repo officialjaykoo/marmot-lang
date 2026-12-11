@@ -153,6 +153,8 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
   const fns = kind === "model" ? [] : callableFns(project, scopePosix);
   const minimalSchema = buildMinimalKindSchema(kind, {
     excludeOps: unusableOps(project, fns.length > 0),
+    // Without a callable fn, the fn-bodied forms of map/reduce (M12) are unusable as well.
+    ...(fns.length > 0 ? {} : { excludeOpFields: { map: ["fn", "args"], reduce: ["fn", "args"] } }),
   });
 
   const targetLoaded = project.files.get(scopePosix);

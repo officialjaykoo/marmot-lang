@@ -239,7 +239,7 @@ export async function runInitCommand(
         '- Use `schema_version: "0.1"` and snake_case IDs (`^[a-z][a-z0-9_]{1,48}$`).',
         "- Document kinds: `model` (ir/models), `endpoint` (ir/endpoints, HTTP API), `job` (ir/jobs, batch), `fn` (ir/fns, reusable typed function), `command` (ir/commands, CLI program run by `mmx exec`, packaged by `mmx compile --target cli`).",
         "- Data & control step ops: `guard`, `db_get`, `db_query`, `db_insert`, `db_update`, `db_delete`, `http_call`, `custom_call`, `call` (invoke an `fn`), `transaction`, `parallel`, `return`.",
-        "- Value step ops (flat, no nested loops): `let` (add `type` to validate e.g. `json.parse` output), `map` (filter + transform an array), `reduce` (fold an array; `returns` required).",
+        "- Value step ops (flat, no nested loops): `let` (add `type` to validate e.g. `json.parse` output), `map` (filter + transform an array), `reduce` (fold an array; `returns` required; `stop_when` ends early), `select` (first true case of `cases`, else `default`). A `map`/`reduce` body is either one `expr` or a separate `fn` (`fn` + `args`) for multi-step bodies.",
         '- File step ops (need a model capability `{ "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`): `fs_read`, `fs_write`, `fs_list` (paths stay inside the root; no `..` or absolute paths).',
         "- Standard library inside expressions: `str.*`, `arr.*`, `json.*`, `math.*`, `dec.*`, `bint.*`, `sec.*`, `ver.*`, `time.*`.",
         "- Never nest `transaction` or `parallel` inside one another (`MMX-E008`), and never put `http_call` inside `transaction` (`MMX-E009`).",

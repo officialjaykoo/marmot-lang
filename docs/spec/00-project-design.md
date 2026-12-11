@@ -211,6 +211,7 @@ JSON으로 `if`/`for`/`try-catch` 중첩 제어흐름을 표현하는 안티패�
 | --- | --- | --- |
 | Phase 1~4 (마일스톤 M0~M5) | 완료 | 스키마·검증기·트랜스파일러·CLI, 시나리오 1~5, 4-Way 벤치마크 리포트 |
 | 확장 Phase 5~9 (M6~M10) | 완료 | AI 작성 흐름·OpenAPI·`mmx dev`, bigint·CSV·`mmx run`, 중첩 JSON·CAS 갱신, 바이너리 응답·CORS, 릴리스 서명·semver (시나리오 6~10) |
+| `fn` 참조 반복·`select` (M12, 셀프 호스팅 S1) | 완료 (2026-12-12) | `map`/`reduce`의 `fn` 본문, `reduce.stop_when`, `select` 연산 (시나리오 12 JSON 토큰화기) |
 | 범용 확장 (M11, v0.4) | 완료 | `fn`·`command`·`fs` capability·`let`/`map`/`reduce`/`call`/`db_delete`/`fs_*`·표준 라이브러리·`mmx exec`/`mmx compile` (시나리오 11) |
 | `mmx prompt` 범용화 | 완료 | `fn`·`command` 전용 축약 스키마, 호출 가능한 `fn` 목록, 종류별 마지막 단계 규칙 |
 | `command` 실패 처리 규칙 | 완료 | 크래시 대신 종료 코드 1(도메인 에러·잘못된 입력 데이터·작업 폴더 밖 경로)·2(잘못된 인자) + 표준에러 JSON |
@@ -231,7 +232,7 @@ JSON으로 `if`/`for`/`try-catch` 중첩 제어흐름을 표현하는 안티패�
 
 **의도적으로 남겨 둔 한계**
 
-- **중첩 제어흐름 없음:** `if`/`for` 블록을 중첩하지 않는다. 조건은 단계별 `when`, 반복은 유한한 `map`/`reduce`, 중간값은 `let`으로 표현한다. 반복 본문에 여러 단계가 필요하면 그 본문을 별도 `fn` 문서로 분리해 **참조**한다 — 이것은 다른 문서에 대한 참조이지 중첩 노드가 아니다 ([06 문서](06-self-hosting.md) 결정 D1·D2, 기능은 M12에서 도입 예정). 그때까지 이 틀에 맞지 않는 로직은 `custom/`의 순수 TypeScript 함수로 위임한다.
+- **중첩 제어흐름 없음:** `if`/`for` 블록을 중첩하지 않는다. 조건은 단계별 `when`, 반복은 유한한 `map`/`reduce`, 중간값은 `let`으로 표현한다. 반복 본문에 여러 단계가 필요하면 그 본문을 별도 `fn` 문서로 분리해 **참조**한다 — 이것은 다른 문서에 대한 참조이지 중첩 노드가 아니다 ([06 문서](06-self-hosting.md) 결정 D1·D2, M12에서 도입: `map`/`reduce`의 `fn` 본문, `reduce.stop_when`, `select`). 이 틀에 맞지 않는 로직은 `custom/`의 순수 TypeScript 함수로 위임한다.
 - **재귀 없음:** `fn`끼리의 순환 호출(반복 본문으로 참조하는 경우 포함)은 검증기가 차단한다(`MMX-E013`). 트리 같은 재귀 구조는 번호로 서로 가리키는 노드 표로, 깊이 탐색은 명시적 스택·작업 목록으로 표현한다 ([06 문서](06-self-hosting.md) 2장 G1·G2).
 - **실행 기반 고정:** 출력은 항상 TypeScript + Bun이다. 자체 런타임·가상머신·네이티브 컴파일러를 만들지 않는다. 셀프 호스팅 뒤에도 마찬가지다 ([06 문서](06-self-hosting.md) 3장).
 - **입출력은 선언으로만:** 파일·DB·HTTP 접근은 IR에 선언된 capability를 통해서만 가능하며, `custom/` 코드는 여전히 입출력이 금지된다. 외부 프로그램 실행 capability는 없다 — `mmx` 자신이 `tsc`·`biome`·`bun test` 등을 실행하는 일은 얇은 TypeScript 구동부가 맡는다 ([06 문서](06-self-hosting.md) 결정 D3).

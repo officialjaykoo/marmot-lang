@@ -412,7 +412,11 @@ export const MapStepSchema = z
     items: ExprStringSchema,
     item_var: LocalVarNameSchema.optional(),
     filter: ExprStringSchema.optional(),
-    expr: ExprStringSchema,
+    /** Body as one expression. Exactly one of `expr` and `fn` (M12). */
+    expr: ExprStringSchema.optional(),
+    /** Body as a reference to a separate `fn` document, called once per item (M12). */
+    fn: NodeIdSchema.optional(),
+    args: z.record(z.string().min(1), ExprStringSchema).optional(),
     returns: TypeRefSchema.optional(),
   })
   .strict();
@@ -426,8 +430,32 @@ export const ReduceStepSchema = z
     initial: ExprStringSchema,
     acc_var: LocalVarNameSchema.optional(),
     item_var: LocalVarNameSchema.optional(),
-    expr: ExprStringSchema,
+    /** Body as one expression. Exactly one of `expr` and `fn` (M12). */
+    expr: ExprStringSchema.optional(),
+    /** Body as a reference to a separate `fn` document whose output is the next accumulator (M12). */
+    fn: NodeIdSchema.optional(),
+    args: z.record(z.string().min(1), ExprStringSchema).optional(),
+    /** Checked after each item on the new accumulator; when true the remaining items are skipped (M12). */
+    stop_when: ExprStringSchema.optional(),
     returns: TypeRefSchema,
+  })
+  .strict();
+
+export const SelectCaseSchema = z
+  .object({
+    condition: ExprStringSchema,
+    value: ExprStringSchema,
+  })
+  .strict();
+
+/** Picks the value of the first case whose condition is true, else `default` (M12). */
+export const SelectStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("select"),
+    when: ExprStringSchema.optional(),
+    cases: z.array(SelectCaseSchema).min(1),
+    default: ExprStringSchema,
   })
   .strict();
 
@@ -503,6 +531,7 @@ export const LeafStepSchema = z.discriminatedUnion("op", [
   LetStepSchema,
   MapStepSchema,
   ReduceStepSchema,
+  SelectStepSchema,
   CallStepSchema,
   FsReadStepSchema,
   FsWriteStepSchema,
@@ -544,6 +573,7 @@ export const TopLevelStepSchema = z.discriminatedUnion("op", [
   LetStepSchema,
   MapStepSchema,
   ReduceStepSchema,
+  SelectStepSchema,
   CallStepSchema,
   FsReadStepSchema,
   FsWriteStepSchema,

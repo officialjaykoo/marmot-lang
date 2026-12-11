@@ -159,10 +159,27 @@ export function collectCustomCallImports(steps: TopLevelStep[]): { module: strin
   return imports.sort((a, b) => compareCodePoints(`${a.module}:${a.fn}`, `${b.module}:${b.fn}`));
 }
 
+/** True when a `reduce` step compiles to a typed loop (M12 `fn` body or `stop_when`), which needs `z`. */
+export function usesReduceLoop(steps: TopLevelStep[]): boolean {
+  const leaves: LeafStep[] = [];
+  for (const s of steps) {
+    if (s.op === "transaction") {
+      leaves.push(...s.steps);
+    } else if (s.op === "parallel") {
+      leaves.push(...Object.values(s.branches));
+    } else {
+      leaves.push(s);
+    }
+  }
+  return leaves.some((s) => s.op === "reduce" && (s.fn !== undefined || s.stop_when !== undefined));
+}
+
 export function collectFnCallImports(steps: TopLevelStep[]): string[] {
   const seen = new Set<string>();
   const check = (s: LeafStep): void => {
     if (s.op === "call") {
+      seen.add(s.fn);
+    } else if ((s.op === "map" || s.op === "reduce") && s.fn !== undefined) {
       seen.add(s.fn);
     }
   };
@@ -1043,6 +1060,21 @@ function emitDbQueryLines(
   return lines;
 }
 
+/** `await fn_<id>({ ... })` with the same deps and sorted args for `call`, `map` and `reduce`. */
+function fnCallCode(
+  fnId: string,
+  args: Record<string, string>,
+  envPrefix: string,
+  dbRef: string,
+): string {
+  const argsList = Object.entries(args)
+    .sort(([a], [b]) => compareCodePoints(a, b))
+    .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
+    .join(", ");
+  const ormArg = dbRef === "tx" ? ", orm: tx" : dbRef !== "deps.db.orm" ? `, orm: ${dbRef}` : "";
+  return `await fn_${fnId}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } })`;
+}
+
 export function emitLeafStepCode(
   relPath: string,
   step: LeafStep,
@@ -1210,7 +1242,31 @@ export function emitLeafStepCode(
     case "map": {
       const itemVar = step.item_var ?? "item";
       const itemsExpr = compileExpr(step.items, envPrefix);
-      const mapExpr = compileExpr(step.expr, envPrefix);
+      if (step.fn !== undefined) {
+        // M12: the body is a separate fn, called once per item (an async loop, not runMap).
+        const outType = `Awaited<ReturnType<typeof fn_${step.fn}>>`;
+        lines.push(`${innerIndent}const _items_${step.id} = ${itemsExpr};`);
+        lines.push(`${innerIndent}const _out_${step.id}: ${outType}[] = [];`);
+        lines.push(
+          `${innerIndent}for (let index = 0; index < _items_${step.id}.length; index += 1) {`,
+        );
+        lines.push(`${innerIndent}  const ${itemVar} = _items_${step.id}[index];`);
+        lines.push(`${innerIndent}  if (${itemVar} === undefined) {`);
+        lines.push(`${innerIndent}    continue;`);
+        lines.push(`${innerIndent}  }`);
+        if (step.filter !== undefined) {
+          lines.push(`${innerIndent}  if (!(${compileExpr(step.filter, envPrefix)})) {`);
+          lines.push(`${innerIndent}    continue;`);
+          lines.push(`${innerIndent}  }`);
+        }
+        lines.push(
+          `${innerIndent}  _out_${step.id}.push(${fnCallCode(step.fn, step.args ?? {}, envPrefix, dbRef)});`,
+        );
+        lines.push(`${innerIndent}}`);
+        lines.push(`${innerIndent}${assignPrefix}_out_${step.id};`);
+        break;
+      }
+      const mapExpr = compileExpr(step.expr ?? "", envPrefix);
       if (step.filter !== undefined) {
         const filterExpr = compileExpr(step.filter, envPrefix);
         lines.push(
@@ -1229,22 +1285,67 @@ export function emitLeafStepCode(
       const itemVar = step.item_var ?? "item";
       const itemsExpr = compileExpr(step.items, envPrefix);
       const initExpr = compileExpr(step.initial, envPrefix);
-      const redExpr = compileExpr(step.expr, envPrefix);
+      if (step.fn === undefined && step.stop_when === undefined) {
+        const redExpr = compileExpr(step.expr ?? "", envPrefix);
+        lines.push(
+          `${innerIndent}${assignPrefix}runReduce(${itemsExpr}, ${initExpr}, (${accVar}, ${itemVar}, index) => (${redExpr}));`,
+        );
+        break;
+      }
+      // M12: fn body and/or early stop — a loop over the items, still finite.
+      const accSchema = typeRefToZodCode(step.returns);
+      const itemType = `(typeof _items_${step.id})[number]`;
+      const accType = `z.infer<typeof _accSchema_${step.id}>`;
+      lines.push(`${innerIndent}const _items_${step.id} = ${itemsExpr};`);
+      lines.push(`${innerIndent}const _accSchema_${step.id} = ${accSchema};`);
+      lines.push(`${innerIndent}let _acc_${step.id} = _accSchema_${step.id}.parse(${initExpr});`);
+      const bodyCode =
+        step.fn !== undefined
+          ? fnCallCode(step.fn, step.args ?? {}, envPrefix, dbRef)
+          : `_accSchema_${step.id}.parse(${compileExpr(step.expr ?? "", envPrefix)})`;
       lines.push(
-        `${innerIndent}${assignPrefix}runReduce(${itemsExpr}, ${initExpr}, (${accVar}, ${itemVar}, index) => (${redExpr}));`,
+        `${innerIndent}const _next_${step.id} = async (${accVar}: ${accType}, ${itemVar}: ${itemType}, index: number): Promise<${accType}> => ${bodyCode};`,
       );
+      if (step.stop_when !== undefined) {
+        lines.push(
+          `${innerIndent}const _stop_${step.id} = (${accVar}: ${accType}, ${itemVar}: ${itemType}, index: number): boolean => Boolean(${compileExpr(step.stop_when, envPrefix)});`,
+        );
+      }
+      lines.push(
+        `${innerIndent}for (let index = 0; index < _items_${step.id}.length; index += 1) {`,
+      );
+      lines.push(`${innerIndent}  const _item = _items_${step.id}[index];`);
+      lines.push(`${innerIndent}  if (_item === undefined) {`);
+      lines.push(`${innerIndent}    continue;`);
+      lines.push(`${innerIndent}  }`);
+      lines.push(
+        `${innerIndent}  _acc_${step.id} = await _next_${step.id}(_acc_${step.id}, _item, index);`,
+      );
+      if (step.stop_when !== undefined) {
+        lines.push(`${innerIndent}  if (_stop_${step.id}(_acc_${step.id}, _item, index)) {`);
+        lines.push(`${innerIndent}    break;`);
+        lines.push(`${innerIndent}  }`);
+      }
+      lines.push(`${innerIndent}}`);
+      lines.push(`${innerIndent}${assignPrefix}_acc_${step.id};`);
+      break;
+    }
+
+    case "select": {
+      // M12: first case whose condition holds, else `default` — a chain of conditionals.
+      const chain = step.cases
+        .map(
+          (c) =>
+            `(${compileExpr(c.condition, envPrefix)}) ? (${compileExpr(c.value, envPrefix)}) : `,
+        )
+        .join("");
+      lines.push(`${innerIndent}${assignPrefix}${chain}(${compileExpr(step.default, envPrefix)});`);
       break;
     }
 
     case "call": {
-      const argsList = Object.entries(step.args)
-        .sort(([a], [b]) => compareCodePoints(a, b))
-        .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
-        .join(", ");
-      const ormArg =
-        dbRef === "tx" ? ", orm: tx" : dbRef !== "deps.db.orm" ? `, orm: ${dbRef}` : "";
       lines.push(
-        `${innerIndent}${assignPrefix}await fn_${step.fn}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } });`,
+        `${innerIndent}${assignPrefix}${fnCallCode(step.fn, step.args, envPrefix, dbRef)};`,
       );
       break;
     }
@@ -1487,7 +1588,7 @@ export function collectDeclaredSteps(steps: TopLevelStep[]): { stepDecls: StepDe
       decls.push({ id: s.id, kind: s.op });
     } else if (s.op === "fs_list") {
       decls.push({ id: s.id, kind: "string_array" });
-    } else if (s.op === "let" || s.op === "map" || s.op === "reduce") {
+    } else if (s.op === "let" || s.op === "map" || s.op === "reduce" || s.op === "select") {
       decls.push({ id: s.id, kind: "unknown_var" });
     } else if (s.op === "http_call") {
       decls.push({ id: s.id, kind: "http" });
@@ -1589,7 +1690,7 @@ export function emitEndpointFile(
 
   const lines: string[] = [GENERATED_HEADER, 'import type { Hono } from "hono";'];
 
-  if (stepsJson.includes('"http_call"')) {
+  if (stepsJson.includes('"http_call"') || usesReduceLoop(endpoint.steps)) {
     lines.push('import { z } from "zod";');
   }
   if (needsQueryOps) {

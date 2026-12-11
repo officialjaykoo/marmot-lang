@@ -20,7 +20,7 @@ const CLI_COMMANDS = createProgram()
 
 describe("Spec documents stay in sync with the code", () => {
   test("the code exposes the expected language surface", () => {
-    expect(STEP_OPS.length).toBe(18);
+    expect(STEP_OPS.length).toBe(19);
     expect(DOC_KINDS).toEqual(["command", "endpoint", "fn", "job", "model"]);
     expect(CLI_COMMANDS).toContain("compile");
   });

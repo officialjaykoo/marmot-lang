@@ -280,6 +280,10 @@ function scanNodeIdsAndDuplicates(
   collectStepIds(raw.steps, "steps");
 }
 
+function isFnReferenceOp(op: unknown): boolean {
+  return op === "call" || op === "map" || op === "reduce";
+}
+
 function collectFnCallTargets(steps: unknown, out: Set<string>): void {
   if (!Array.isArray(steps)) {
     return;
@@ -288,7 +292,8 @@ function collectFnCallTargets(steps: unknown, out: Set<string>): void {
     if (!isRecord(step)) {
       continue;
     }
-    if (step.op === "call" && typeof step.fn === "string") {
+    // `call`, and (M12) `map`/`reduce` whose body is a referenced fn.
+    if (isFnReferenceOp(step.op) && typeof step.fn === "string") {
       out.add(step.fn);
     }
     if (Array.isArray(step.steps)) {
@@ -296,7 +301,7 @@ function collectFnCallTargets(steps: unknown, out: Set<string>): void {
     }
     if (isRecord(step.branches)) {
       for (const bVal of Object.values(step.branches)) {
-        if (isRecord(bVal) && bVal.op === "call" && typeof bVal.fn === "string") {
+        if (isRecord(bVal) && isFnReferenceOp(bVal.op) && typeof bVal.fn === "string") {
           out.add(bVal.fn);
         }
       }

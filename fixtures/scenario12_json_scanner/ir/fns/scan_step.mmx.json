@@ -1,0 +1,134 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "scan_step",
+  "description": "One character of a JSON tokenizer: the next scanner state from the current state and one character",
+  "input": {
+    "tokens": { "type": "array", "items": { "type": "string" } },
+    "buf": { "type": "string" },
+    "mode": { "type": "string" },
+    "error": { "type": "string", "nullable": true },
+    "ch": { "type": "string", "min": 1, "max": 1 }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "tokens": { "type": "array", "items": { "type": "string" } },
+      "buf": { "type": "string" },
+      "mode": { "type": "string" },
+      "error": { "type": "string", "nullable": true }
+    }
+  },
+  "steps": [
+    {
+      "id": "is_space",
+      "op": "let",
+      "value": "input.ch === ' ' || input.ch === '\\n' || input.ch === '\\t' || input.ch === '\\r'"
+    },
+    { "id": "is_punct", "op": "let", "value": "str.includes('{}[]:,', input.ch)" },
+    { "id": "is_digit", "op": "let", "value": "str.includes('0123456789', input.ch)" },
+    {
+      "id": "is_alpha",
+      "op": "let",
+      "value": "str.includes('abcdefghijklmnopqrstuvwxyz', input.ch)"
+    },
+    { "id": "in_text", "op": "let", "value": "input.mode === 'string' || input.mode === 'escape'" },
+    {
+      "id": "continues",
+      "op": "let",
+      "value": "(input.mode === 'number' && str.includes('0123456789.-+eE', input.ch)) || (input.mode === 'word' && steps.is_alpha)"
+    },
+    {
+      "id": "flush",
+      "op": "let",
+      "value": "(input.mode === 'number' || input.mode === 'word') && !steps.continues"
+    },
+    {
+      "id": "flushed",
+      "op": "let",
+      "value": "steps.flush ? arr.concat(input.tokens, [`${input.mode}:${input.buf}`]) : input.tokens"
+    },
+    {
+      "id": "next_mode",
+      "op": "select",
+      "cases": [
+        { "condition": "input.mode === 'escape'", "value": "'string'" },
+        { "condition": "input.mode === 'string' && input.ch === '\\\\'", "value": "'escape'" },
+        { "condition": "input.mode === 'string' && input.ch === '\"'", "value": "'none'" },
+        { "condition": "steps.in_text", "value": "'string'" },
+        { "condition": "steps.continues", "value": "input.mode" },
+        { "condition": "input.ch === '\"'", "value": "'string'" },
+        { "condition": "steps.is_digit || input.ch === '-'", "value": "'number'" },
+        { "condition": "steps.is_alpha", "value": "'word'" }
+      ],
+      "default": "'none'"
+    },
+    {
+      "id": "next_buf",
+      "op": "select",
+      "cases": [
+        { "condition": "input.mode === 'string' && input.ch === '\"'", "value": "''" },
+        { "condition": "steps.in_text || steps.continues", "value": "`${input.buf}${input.ch}`" },
+        { "condition": "steps.is_digit || input.ch === '-' || steps.is_alpha", "value": "input.ch" }
+      ],
+      "default": "''"
+    },
+    {
+      "id": "next_tokens",
+      "op": "select",
+      "cases": [
+        {
+          "condition": "input.mode === 'string' && input.ch === '\"'",
+          "value": "arr.concat(input.tokens, [`string:${input.buf}`])"
+        },
+        { "condition": "steps.in_text || steps.continues", "value": "input.tokens" },
+        {
+          "condition": "steps.is_punct",
+          "value": "arr.concat(steps.flushed, [`punct:${input.ch}`])"
+        }
+      ],
+      "default": "steps.flushed"
+    },
+    {
+      "id": "next_error",
+      "op": "select",
+      "cases": [
+        { "condition": "steps.in_text || steps.continues", "value": "input.error ?? null" },
+        {
+          "condition": "steps.is_space || steps.is_punct || input.ch === '\"' || steps.is_digit || input.ch === '-' || steps.is_alpha",
+          "value": "input.error ?? null"
+        }
+      ],
+      "default": "`unexpected character: ${input.ch}`"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "tokens": "steps.next_tokens",
+        "buf": "steps.next_buf",
+        "mode": "steps.next_mode",
+        "error": "steps.next_error"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "starts_a_string",
+      "args": { "tokens": [], "buf": "", "mode": "none", "error": null, "ch": "\"" },
+      "expect": { "returns_equals": { "tokens": [], "buf": "", "mode": "string", "error": null } }
+    },
+    {
+      "id": "flushes_a_number_before_punctuation",
+      "args": { "tokens": [], "buf": "12", "mode": "number", "error": null, "ch": "," },
+      "expect": {
+        "returns_equals": {
+          "tokens": ["number:12", "punct:,"],
+          "buf": "",
+          "mode": "none",
+          "error": null
+        }
+      }
+    }
+  ]
+}

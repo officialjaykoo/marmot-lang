@@ -851,6 +851,127 @@ function checkModelEnvDeclarations(
   }
 }
 
+/** `map`/`reduce` take their body from exactly one of `expr` and `fn` (M12); `args` only with `fn`. */
+function checkIterationBody(
+  fileRelPath: string,
+  step: {
+    id: string;
+    op: "map" | "reduce";
+    expr?: string | undefined;
+    fn?: string | undefined;
+    args?: Record<string, string> | undefined;
+  },
+  diagnostics: MmxDiagnostic[],
+): boolean {
+  const hasExpr = step.expr !== undefined;
+  const hasFn = step.fn !== undefined;
+  if (hasExpr === hasFn || (step.args !== undefined && !hasFn)) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E001",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: step.id,
+        message:
+          hasExpr === hasFn
+            ? `'${step.op}' step '${step.id}' needs exactly one of 'expr' or 'fn'.`
+            : `'${step.op}' step '${step.id}' has 'args' but no 'fn'.`,
+        expected: "expr | fn (+ args)",
+        actual:
+          hasExpr && hasFn ? "expr and fn" : hasFn ? "fn" : hasExpr ? "expr + args" : "neither",
+      }),
+    );
+    return false;
+  }
+  return true;
+}
+
+function pushTypeMismatch(
+  fileRelPath: string,
+  stepId: string,
+  expected: TypeRef,
+  actual: FieldTypeInfo,
+  source: string,
+  diagnostics: MmxDiagnostic[],
+): void {
+  diagnostics.push(
+    createDiagnostic({
+      code: "MMX-E004",
+      severity: "ERROR",
+      file: fileRelPath,
+      node_id: stepId,
+      message: `Type mismatch: expected '${expected.type}', got '${actual.kind}' from ${source}.`,
+      expected: expected.type,
+      actual: actual.kind,
+    }),
+  );
+}
+
+/** Checks the arguments of a call to `fnId` (a `call` step or an `fn`-bodied `map`/`reduce`). */
+function checkFnCallArgs(
+  fileRelPath: string,
+  stepId: string,
+  fnId: string,
+  args: Record<string, string>,
+  symbols: LinkedSymbols,
+  inputEnv: InputEnv,
+  stepEnv: Map<string, StepValueType>,
+  diagnostics: MmxDiagnostic[],
+): FieldTypeInfo | null {
+  const targetFn = symbols.fns.get(fnId);
+  if (!targetFn) {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E003",
+        severity: "ERROR",
+        file: fileRelPath,
+        node_id: stepId,
+        message: `Function '${fnId}' is not defined in project.`,
+        expected: [...symbols.fns.keys()],
+        actual: fnId,
+      }),
+    );
+    return null;
+  }
+  for (const [paramName, paramType] of Object.entries(targetFn.input)) {
+    const argExpr = args[paramName];
+    if (argExpr === undefined) {
+      if (!paramType.nullable) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E004",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: stepId,
+            message: `Call step '${stepId}' is missing required argument '${paramName}' for fn '${fnId}'.`,
+            expected: Object.keys(targetFn.input),
+            actual: Object.keys(args),
+          }),
+        );
+      }
+    } else {
+      checkExprField(fileRelPath, stepId, argExpr, inputEnv, stepEnv, diagnostics, paramType);
+    }
+  }
+  for (const [argName, argExpr] of Object.entries(args)) {
+    if (!(argName in targetFn.input)) {
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E004",
+          severity: "ERROR",
+          file: fileRelPath,
+          node_id: stepId,
+          message: `Unknown argument '${argName}' passed to fn '${fnId}' in step '${stepId}'.`,
+          expected: Object.keys(targetFn.input),
+          actual: argName,
+        }),
+      );
+      checkExprField(fileRelPath, stepId, argExpr, inputEnv, stepEnv, diagnostics);
+    }
+  }
+  return typeRefToFieldInfo(targetFn.output);
+}
+
 function verifyLeafStep(
   textFiles: ReadonlyMap<string, string>,
   fileRelPath: string,
@@ -1253,21 +1374,50 @@ function verifyLeafStep(
       if (step.filter !== undefined) {
         checkExprField(fileRelPath, step.id, step.filter, scopedEnv, stepEnv, diagnostics);
       }
-      const elemRes = checkExprField(
-        fileRelPath,
-        step.id,
-        step.expr,
-        scopedEnv,
-        stepEnv,
-        diagnostics,
-        step.returns,
-      );
+      let elemInfo: FieldTypeInfo = { kind: "unknown", nullable: true };
+      if (checkIterationBody(fileRelPath, step, diagnostics)) {
+        if (step.fn !== undefined) {
+          const out = checkFnCallArgs(
+            fileRelPath,
+            step.id,
+            step.fn,
+            step.args ?? {},
+            symbols,
+            scopedEnv,
+            stepEnv,
+            diagnostics,
+          );
+          if (out) {
+            elemInfo = out;
+            if (step.returns && !isTypeCompatible(step.returns, out)) {
+              pushTypeMismatch(
+                fileRelPath,
+                step.id,
+                step.returns,
+                out,
+                `fn '${step.fn}'`,
+                diagnostics,
+              );
+            }
+          }
+        } else if (step.expr !== undefined) {
+          elemInfo = checkExprField(
+            fileRelPath,
+            step.id,
+            step.expr,
+            scopedEnv,
+            stepEnv,
+            diagnostics,
+            step.returns,
+          ).info;
+        }
+      }
       return {
         tag: "scalar",
         info: {
           kind: "array",
           nullable: false,
-          itemInfo: step.returns ? typeRefToFieldInfo(step.returns) : elemRes.info,
+          itemInfo: step.returns ? typeRefToFieldInfo(step.returns) : elemInfo,
         },
       };
     }
@@ -1298,71 +1448,88 @@ function verifyLeafStep(
       localVars.set(itemVar, itemsRes.info.itemInfo ?? { kind: "unknown", nullable: true });
       localVars.set("index", { kind: "int", nullable: false });
       const scopedEnv: InputEnv = { ...inputEnv, localVars };
-      checkExprField(
-        fileRelPath,
-        step.id,
-        step.expr,
-        scopedEnv,
-        stepEnv,
-        diagnostics,
-        step.returns,
-      );
+      if (checkIterationBody(fileRelPath, step, diagnostics)) {
+        if (step.fn !== undefined) {
+          const out = checkFnCallArgs(
+            fileRelPath,
+            step.id,
+            step.fn,
+            step.args ?? {},
+            symbols,
+            scopedEnv,
+            stepEnv,
+            diagnostics,
+          );
+          if (out && !isTypeCompatible(step.returns, out)) {
+            pushTypeMismatch(
+              fileRelPath,
+              step.id,
+              step.returns,
+              out,
+              `fn '${step.fn}'`,
+              diagnostics,
+            );
+          }
+        } else if (step.expr !== undefined) {
+          checkExprField(
+            fileRelPath,
+            step.id,
+            step.expr,
+            scopedEnv,
+            stepEnv,
+            diagnostics,
+            step.returns,
+          );
+        }
+      }
+      if (step.stop_when !== undefined) {
+        checkExprField(fileRelPath, step.id, step.stop_when, scopedEnv, stepEnv, diagnostics, {
+          type: "boolean",
+        });
+      }
       return { tag: "scalar", info: accInfo };
     }
 
+    case "select": {
+      let resultInfo: FieldTypeInfo | undefined;
+      let sameKind = true;
+      const values = [...step.cases.map((c) => c.value), step.default];
+      for (const selectCase of step.cases) {
+        checkExprField(fileRelPath, step.id, selectCase.condition, inputEnv, stepEnv, diagnostics);
+      }
+      for (const valueExpr of values) {
+        const info = checkExprField(
+          fileRelPath,
+          step.id,
+          valueExpr,
+          inputEnv,
+          stepEnv,
+          diagnostics,
+        ).info;
+        if (resultInfo === undefined) {
+          resultInfo = info;
+        } else if (resultInfo.kind !== info.kind || info.kind === "unknown") {
+          sameKind = false;
+        }
+      }
+      return {
+        tag: "scalar",
+        info: sameKind && resultInfo ? resultInfo : { kind: "unknown", nullable: true },
+      };
+    }
+
     case "call": {
-      const targetFn = symbols.fns.get(step.fn);
-      if (!targetFn) {
-        diagnostics.push(
-          createDiagnostic({
-            code: "MMX-E003",
-            severity: "ERROR",
-            file: fileRelPath,
-            node_id: step.id,
-            message: `Function '${step.fn}' is not defined in project.`,
-            expected: [...symbols.fns.keys()],
-            actual: step.fn,
-          }),
-        );
-        return null;
-      }
-      for (const [paramName, paramType] of Object.entries(targetFn.input)) {
-        const argExpr = step.args[paramName];
-        if (argExpr === undefined) {
-          if (!paramType.nullable) {
-            diagnostics.push(
-              createDiagnostic({
-                code: "MMX-E004",
-                severity: "ERROR",
-                file: fileRelPath,
-                node_id: step.id,
-                message: `Call step '${step.id}' is missing required argument '${paramName}' for fn '${step.fn}'.`,
-                expected: Object.keys(targetFn.input),
-                actual: Object.keys(step.args),
-              }),
-            );
-          }
-        } else {
-          checkExprField(fileRelPath, step.id, argExpr, inputEnv, stepEnv, diagnostics, paramType);
-        }
-      }
-      for (const [argName, argExpr] of Object.entries(step.args)) {
-        if (!(argName in targetFn.input)) {
-          diagnostics.push(
-            createDiagnostic({
-              code: "MMX-E004",
-              severity: "ERROR",
-              file: fileRelPath,
-              node_id: step.id,
-              message: `Unknown argument '${argName}' passed to fn '${step.fn}' in step '${step.id}'.`,
-              expected: Object.keys(targetFn.input),
-              actual: argName,
-            }),
-          );
-          checkExprField(fileRelPath, step.id, argExpr, inputEnv, stepEnv, diagnostics);
-        }
-      }
-      return { tag: "scalar", info: typeRefToFieldInfo(targetFn.output) };
+      const out = checkFnCallArgs(
+        fileRelPath,
+        step.id,
+        step.fn,
+        step.args,
+        symbols,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+      );
+      return out ? { tag: "scalar", info: out } : null;
     }
 
     case "fs_read":

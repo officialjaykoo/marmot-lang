@@ -1,0 +1,40 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "scan_finish",
+  "description": "End of input: flush a pending number or word, report an unterminated string",
+  "input": {
+    "tokens": { "type": "array", "items": { "type": "string" } },
+    "buf": { "type": "string" },
+    "mode": { "type": "string" },
+    "error": { "type": "string", "nullable": true }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "tokens": { "type": "array", "items": { "type": "string" } },
+      "error": { "type": "string", "nullable": true }
+    }
+  },
+  "steps": [
+    { "id": "pending", "op": "let", "value": "input.mode === 'number' || input.mode === 'word'" },
+    {
+      "id": "tokens",
+      "op": "let",
+      "value": "steps.pending ? arr.concat(input.tokens, [`${input.mode}:${input.buf}`]) : input.tokens"
+    },
+    {
+      "id": "error",
+      "op": "select",
+      "cases": [
+        { "condition": "(input.error ?? null) !== null", "value": "input.error ?? null" },
+        {
+          "condition": "input.mode === 'string' || input.mode === 'escape'",
+          "value": "'unterminated string'"
+        }
+      ],
+      "default": "null"
+    },
+    { "id": "done", "op": "return", "body": { "tokens": "steps.tokens", "error": "steps.error" } }
+  ]
+}

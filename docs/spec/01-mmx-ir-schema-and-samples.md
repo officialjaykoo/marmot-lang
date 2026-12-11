@@ -152,8 +152,9 @@ Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공�
 | `return` | 결과 반환 (문서 종류별 규칙) | `endpoint`: `status` 필수 + `body` / `raw_body` / `body_base64`. `fn`: `value` 또는 `body`. `command`: `value` / `body` / `raw_body` + 선택 `exit_code`(0~255) |
 | `db_delete` (v0.4) | 조건부 레코드 삭제 | `capability`, `table`, `where`, `not_found_error?` → `{ deleted_count }` |
 | `let` (v0.4) | 불변 중간값 바인딩 | `value` (Expr), `type?` (지정 시 런타임 Zod 검증으로 타입 확정) |
-| `map` (v0.4) | 배열 필터·변환 (중첩 루프 없음) | `items`, `item_var?`, `filter?`, `expr`, `returns?` |
-| `reduce` (v0.4) | 유한 배열 왼쪽 접기 집계 | `items`, `initial`, `acc_var?`, `item_var?`, `expr`, `returns` |
+| `map` (v0.4) | 배열 필터·변환 (중첩 루프 없음) | `items`, `item_var?`, `filter?`, 본문 `expr` **또는** `fn` + `args`(M12), `returns?` |
+| `reduce` (v0.4) | 유한 배열 왼쪽 접기 집계 | `items`, `initial`, `acc_var?`, `item_var?`, 본문 `expr` **또는** `fn` + `args`(M12), `stop_when?`(M12), `returns` |
+| `select` (M12) | 조건 목록 중 처음 참인 값 선택 | `cases: [{ condition, value }]`(1개 이상), `default` |
 | `call` (v0.4) | `kind: "fn"` 함수 호출 | `fn`, `args` (인자 이름·타입 정적 검증) |
 | `fs_read` (v0.4) | 루트 폴더 안 파일 읽기 | `capability`(`fs`), `path`, `encoding?: "utf8" \| "base64"`, `not_found_error?` → `{ path, content, size_bytes, sha256 }` |
 | `fs_write` (v0.4) | 루트 폴더 안 파일 쓰기 (LF 정규화) | `capability`(`fs`), `path`, `content`, `encoding?`, `mkdirs?` → `{ path, size_bytes, sha256 }` |
@@ -409,6 +410,23 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `ir/commands/gen_artifact.mmx.json` | `fs_read`로 JSON 사양 읽기 → 타입 지정 `let`으로 검증 → `call`로 함수 재사용 → `fs_write`로 Markdown 생성 → `db_insert`로 기록 |
 | `ir/endpoints/create_artifact.mmx.json` | 같은 `fn`을 HTTP API에서 재사용 + 저장 |
 | `ir/endpoints/delete_artifact.mmx.json` | `db_delete` + `not_found_error`(404) |
+
+**`fn` 참조 반복·`stop_when`·`select` (M12, 2026-12-12, [06 문서](06-self-hosting.md) G1):**
+- `map`/`reduce`의 본문은 `expr`(식 하나)와 `fn`(다른 `fn` 문서 참조) 중 **정확히 하나**다(어기면 `MMX-E001`). `fn`을 쓰면 `args`로 인자를 넘기며, `args` 식 안에서 `item_var`·`acc_var`·`index`를 쓸 수 있다. 인자 검사는 `call`과 같다(`MMX-E003`·`MMX-E004`). `reduce`는 `fn`의 출력이 다음 누적값이므로 `fn.output`이 `returns`와 맞아야 한다. `fn` → `fn` 참조 그래프(`call`·`map`·`reduce` 모두)에 순환이 있으면 `MMX-E013`. 반복 본문은 다른 문서에 대한 **참조**이지 중첩 노드가 아니다(결정 D2).
+- `reduce.stop_when`: 항목 하나를 처리한 뒤 **새 누적값**으로 검사하는 boolean 식. 참이면 남은 항목을 건너뛴다(반복은 여전히 `items` 길이로 유한).
+- `select`: `cases`를 순서대로 보고 처음으로 `condition`이 참인 `value`를, 없으면 `default`를 `steps.<id>`로 묶는다.
+- 생성 코드: `fn` 본문·`stop_when`은 `items` 길이만큼 도는 반복문(누적값은 `returns`의 Zod 스키마로 확정), `select`는 조건식 사슬. 본문이 `expr`이고 `stop_when`이 없으면 이전과 같은 `runMap`/`runReduce`.
+
+### 6.1 참조 샘플 픽스처 4: JSON 토큰화기 (시나리오 12, M12)
+
+`fixtures/scenario12_json_scanner/`는 문자 단위 스캐너를 평탄한 단계만으로 작성한다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `ir/fns/scan_step.mmx.json` | 문자 하나와 현재 상태 → 다음 상태. `let`으로 문자 분류, `select` 4개로 다음 모드·버퍼·토큰·오류 결정 |
+| `ir/fns/scan_finish.mmx.json` | 입력 끝: 남은 숫자·단어 토큰 내보내기, 닫히지 않은 문자열 오류 |
+| `ir/fns/token_kind.mmx.json` | `kind:text` 토큰의 종류 부분 |
+| `ir/fns/tokenize_json.mmx.json` | `reduce`(본문 `fn: scan_step`, `stop_when`으로 첫 오류에서 멈춤) → `call scan_finish` → `map`(본문 `fn: token_kind`) → `return` |
 
 검증 흐름: `mmx verify` → `mmx build` → `mmx test` → `generated/index.ts` 라이브러리 가져오기 → `mmx exec gen_artifact` → `mmx compile --target cli`로 만든 실행 파일 실행 (`tests/m11/`).
 
