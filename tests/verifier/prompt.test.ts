@@ -19,7 +19,9 @@ describe("mmx prompt context bundler (Zero-API)", () => {
     expect(bundle.text).toContain("Mmx_endpoint");
     expect(bundle.text).not.toContain("Mmx_job");
     expect(bundle.estimatedTokens).toBeGreaterThan(100);
-    expect(bundle.estimatedTokens).toBeLessThan(5200);
+    // Budget history: 5200 before M11. M11 added general-purpose leaf ops (let/map/reduce/db_delete,
+    // ~420 tokens) to every endpoint schema; fs_* and call are pruned when the project cannot use them.
+    expect(bundle.estimatedTokens).toBeLessThan(5500);
   });
 
   test("includes error-log diagnostics when provided and prints token estimate on stderr via CLI", async () => {

@@ -4,8 +4,10 @@ import {
   buildTableColumnTypesMap,
   collectCustomCallImports,
   collectDeclaredSteps,
+  collectFnCallImports,
   compileExpr,
   emitLeafStepCode,
+  emitStepDeclLines,
 } from "./emit-hono.ts";
 import { type EmittedFile, objectMapToZodCode } from "./emit-zod.ts";
 import { makeNodeMarker } from "./sourcemap.ts";
@@ -21,15 +23,20 @@ export function emitJobFile(
   const tableColsMap = buildTableColumnTypesMap(models);
   const { stepDecls } = collectDeclaredSteps(job.steps);
   const customImports = collectCustomCallImports(job.steps);
+  const fnImports = collectFnCallImports(job.steps);
 
   const stepsJson = JSON.stringify(job.steps);
   const needsQueryOps = stepsJson.includes('"db_query"');
   const needsDrizzleOperators =
-    stepsJson.includes('"db_get"') || stepsJson.includes('"db_update"') || needsQueryOps;
+    stepsJson.includes('"db_get"') ||
+    stepsJson.includes('"db_update"') ||
+    stepsJson.includes('"db_delete"') ||
+    needsQueryOps;
   const needsSchema =
     stepsJson.includes('"db_get"') ||
     stepsJson.includes('"db_insert"') ||
     stepsJson.includes('"db_update"') ||
+    stepsJson.includes('"db_delete"') ||
     needsQueryOps ||
     job.source.type === "db_cursor" ||
     "table" in job.dlq ||
@@ -59,6 +66,9 @@ export function emitJobFile(
   for (const ci of customImports) {
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
+  for (const fnId of fnImports) {
+    lines.push(`import { execute_${fnId} as fn_${fnId} } from "../fns/${fnId}.ts";`);
+  }
   lines.push('import { type AppDatabase, createSqliteDatabase } from "../db/client.ts";');
   if (needsSchema) {
     lines.push('import { sqliteSchema } from "../db/schema.ts";');
@@ -66,7 +76,7 @@ export function emitJobFile(
   lines.push('import { type AppEnv, loadEnv } from "../env.ts";');
   lines.push('import { domainError } from "../errors.ts";');
   lines.push(
-    'import { bint, dec, type FetchLike, runWithConcurrency, runWithRetry, sec, time, ver } from "../runtime.ts";',
+    'import { arr, bint, dec, type FetchLike, type FsReadResult, type FsWriteResult, fsHelpers, type HttpCallResult, json, math, runMap, runReduce, runWithConcurrency, runWithRetry, sec, str, time, ver } from "../runtime.ts";',
   );
   lines.push("");
 
@@ -180,23 +190,7 @@ export function emitJobFile(
     "    try {",
   );
 
-  for (const decl of stepDecls) {
-    if (decl.kind === "array") {
-      lines.push(
-        `      let step_${decl.id}: (typeof sqliteSchema.${decl.table}.$inferSelect)[] = [];`,
-      );
-    } else if (decl.kind === "custom") {
-      lines.push(
-        `      let step_${decl.id}: Awaited<ReturnType<typeof ${decl.module}_${decl.fn}>> | undefined;`,
-      );
-    } else if (decl.kind === "http") {
-      lines.push(`      let step_${decl.id}: unknown;`);
-    } else {
-      lines.push(
-        `      let step_${decl.id}: typeof sqliteSchema.${decl.table}.$inferSelect | undefined;`,
-      );
-    }
-  }
+  lines.push(...emitStepDeclLines(stepDecls, "      "));
 
   lines.push(
     `      const outcome = await runWithRetry(${JSON.stringify(job.retry)}, async () => {`,

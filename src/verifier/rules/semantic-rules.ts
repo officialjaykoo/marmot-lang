@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import { extractTemplateInterpolations, validateExpr } from "../../ir/expr-guard.ts";
 import type { LoadedMmxFile, LoadedMmxProject } from "../../ir/loader.ts";
 import type {
+  CommandDocument,
   EndpointDocument,
+  FnDocument,
   JobDocument,
   LeafStep,
   ModelDocument,
@@ -34,6 +36,7 @@ interface FieldTypeInfo {
   nullable: boolean;
   isNumericStringLiteral?: boolean;
   nested?: Map<string, FieldTypeInfo>;
+  itemInfo?: FieldTypeInfo;
 }
 
 type StepValueType =
@@ -60,6 +63,28 @@ function typeRefToFieldInfo(typeRef: TypeRef): FieldTypeInfo {
       }
     }
     return { kind: "json", nullable, nested };
+  }
+  if (typeRef.type === "array") {
+    const items = typeRef.items;
+    const itemNullable = Boolean(items.nullable);
+    if (items.type === "json") {
+      const nested = new Map<string, FieldTypeInfo>();
+      if (items.schema) {
+        for (const [k, v] of Object.entries(items.schema)) {
+          nested.set(k, typeRefToFieldInfo(v));
+        }
+      }
+      return {
+        kind: "array",
+        nullable,
+        itemInfo: { kind: "json", nullable: itemNullable, nested },
+      };
+    }
+    return {
+      kind: "array",
+      nullable,
+      itemInfo: { kind: items.type, nullable: itemNullable },
+    };
   }
   return { kind: typeRef.type, nullable };
 }
@@ -112,10 +137,16 @@ interface InputEnv {
   query: Map<string, FieldTypeInfo>;
   headers: Map<string, FieldTypeInfo>;
   body: Map<string, FieldTypeInfo>;
+  args?: Map<string, FieldTypeInfo>;
+  flags?: Map<string, FieldTypeInfo>;
   jobRow?: Map<string, FieldTypeInfo>;
+  fnInputs?: Map<string, FieldTypeInfo>;
+  localVars?: Map<string, FieldTypeInfo>;
   envVars?: Set<string>;
   allowSummary?: boolean;
   allowErrorRef?: boolean;
+  returnMode?: "endpoint" | "fn" | "command" | "job";
+  fnOutput?: TypeRef;
 }
 
 interface InferResult {
@@ -173,13 +204,32 @@ function resolvePathInfo(
   }
 
   if (root === "input") {
-    if (inputEnv.jobRow && parts.length === 2) {
-      const col = parts[1];
-      const field = col ? inputEnv.jobRow.get(col) : undefined;
-      if (!field) {
+    const directSource = inputEnv.fnInputs ?? inputEnv.jobRow;
+    if (directSource && parts.length >= 2) {
+      const topField = parts[1];
+      const field = topField ? directSource.get(topField) : undefined;
+      if (field) {
+        let current = field;
+        for (let i = 2; i < parts.length; i += 1) {
+          const sub = parts[i];
+          if (!sub || !current.nested) {
+            return {
+              found: current.kind === "json",
+              info: { kind: "unknown", nullable: current.nullable },
+              label: pathExpr,
+            };
+          }
+          const next = current.nested.get(sub);
+          if (!next) {
+            return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
+          }
+          current = next;
+        }
+        return { found: true, info: current, label: pathExpr };
+      }
+      if (!inputEnv.args && !inputEnv.flags) {
         return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
       }
-      return { found: true, info: field, label: pathExpr };
     }
 
     const section = parts[1];
@@ -193,7 +243,11 @@ function resolvePathInfo(
             ? inputEnv.headers
             : section === "body"
               ? inputEnv.body
-              : undefined;
+              : section === "args"
+                ? inputEnv.args
+                : section === "flags"
+                  ? inputEnv.flags
+                  : undefined;
     if (!sectionMap) {
       return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
     }
@@ -418,6 +472,55 @@ function inferExprType(
   }
   if (/^ver\.compare\(/.test(expr)) {
     return { info: { kind: "int", nullable: false }, hasDecimalOperand };
+  }
+  if (/^str\.(trim|lower|upper|join|replaceAll|slice|padStart|slugify)\(/.test(expr)) {
+    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
+  }
+  if (/^str\.split\(/.test(expr)) {
+    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
+  }
+  if (/^str\.(startsWith|endsWith|includes)\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^arr\.(len|sumInt)\(/.test(expr)) {
+    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
+  }
+  if (/^arr\.includes\(/.test(expr)) {
+    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
+  }
+  if (/^arr\.(slice|unique|sortAsc|concat|flatten|range)\(/.test(expr)) {
+    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
+  }
+  if (/^arr\.(first|last)\(/.test(expr)) {
+    return { info: { kind: "unknown", nullable: true }, hasDecimalOperand };
+  }
+  if (/^json\.stringify\(/.test(expr)) {
+    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
+  }
+  if (/^json\.parse\(/.test(expr)) {
+    return { info: { kind: "json", nullable: true }, hasDecimalOperand };
+  }
+  if (/^json\.(keys|values)\(/.test(expr)) {
+    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
+  }
+  if (/^math\.(minInt|maxInt|clampInt|absInt|roundDivInt)\(/.test(expr)) {
+    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
+  }
+  if (inputEnv.localVars && /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_.]+)?$/.test(expr)) {
+    const lParts = expr.split(".");
+    const lRoot = lParts[0];
+    const lVar = lRoot ? inputEnv.localVars.get(lRoot) : undefined;
+    if (lVar) {
+      let current = lVar;
+      for (let i = 1; i < lParts.length; i += 1) {
+        const sub = lParts[i];
+        if (!sub || !current.nested) {
+          return { info: { kind: "unknown", nullable: current.nullable }, hasDecimalOperand };
+        }
+        current = current.nested.get(sub) ?? { kind: "unknown", nullable: true };
+      }
+      return { info: current, hasDecimalOperand };
+    }
   }
   // Ternary expressions return one of their branch types, not necessarily boolean
   if (/\?[^?]*:/.test(withoutStrings)) {
@@ -677,7 +780,8 @@ function verifyLeafStep(
     case "db_get":
     case "db_query":
     case "db_insert":
-    case "db_update": {
+    case "db_update":
+    case "db_delete": {
       const cap = symbols.capabilities.get(step.capability);
       if (!cap) {
         diagnostics.push(
@@ -846,6 +950,41 @@ function verifyLeafStep(
             checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
           }
         }
+      } else if (step.op === "db_delete") {
+        if (step.not_found_error && !symbols.errors.has(step.not_found_error)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Error code '${step.not_found_error}' is not defined in linked models.`,
+              expected: [...symbols.errors.keys()],
+              actual: step.not_found_error,
+            }),
+          );
+        }
+        for (const [col, expr] of Object.entries(step.where)) {
+          const colDef = table.columns[col];
+          if (!colDef) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E003",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Column '${col}' does not exist on table '${table.id}'.`,
+                expected: Object.keys(table.columns),
+                actual: col,
+              }),
+            );
+          } else {
+            checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, colDef);
+          }
+        }
+        const delFields = new Map<string, FieldTypeInfo>();
+        delFields.set("deleted_count", { kind: "int", nullable: false });
+        return { tag: "record", fields: delFields };
       } else if (step.op === "db_update") {
         if (step.conflict_error && !symbols.errors.has(step.conflict_error)) {
           diagnostics.push(
@@ -974,6 +1113,220 @@ function verifyLeafStep(
       return { tag: "record", fields };
     }
 
+    case "let": {
+      const res = checkExprField(
+        fileRelPath,
+        step.id,
+        step.value,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+        step.type,
+      );
+      if (step.type) {
+        return { tag: "scalar", info: typeRefToFieldInfo(step.type) };
+      }
+      return { tag: "scalar", info: res.info };
+    }
+
+    case "map": {
+      const itemsRes = checkExprField(
+        fileRelPath,
+        step.id,
+        step.items,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+      );
+      const itemVar = step.item_var ?? "item";
+      const localVars = new Map<string, FieldTypeInfo>(inputEnv.localVars);
+      localVars.set(itemVar, itemsRes.info.itemInfo ?? { kind: "unknown", nullable: true });
+      localVars.set("index", { kind: "int", nullable: false });
+      const scopedEnv: InputEnv = { ...inputEnv, localVars };
+      if (step.filter !== undefined) {
+        checkExprField(fileRelPath, step.id, step.filter, scopedEnv, stepEnv, diagnostics);
+      }
+      const elemRes = checkExprField(
+        fileRelPath,
+        step.id,
+        step.expr,
+        scopedEnv,
+        stepEnv,
+        diagnostics,
+        step.returns,
+      );
+      return {
+        tag: "scalar",
+        info: {
+          kind: "array",
+          nullable: false,
+          itemInfo: step.returns ? typeRefToFieldInfo(step.returns) : elemRes.info,
+        },
+      };
+    }
+
+    case "reduce": {
+      const itemsRes = checkExprField(
+        fileRelPath,
+        step.id,
+        step.items,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+      );
+      checkExprField(
+        fileRelPath,
+        step.id,
+        step.initial,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+        step.returns,
+      );
+      const accVar = step.acc_var ?? "acc";
+      const itemVar = step.item_var ?? "item";
+      const accInfo = typeRefToFieldInfo(step.returns);
+      const localVars = new Map<string, FieldTypeInfo>(inputEnv.localVars);
+      localVars.set(accVar, accInfo);
+      localVars.set(itemVar, itemsRes.info.itemInfo ?? { kind: "unknown", nullable: true });
+      localVars.set("index", { kind: "int", nullable: false });
+      const scopedEnv: InputEnv = { ...inputEnv, localVars };
+      checkExprField(
+        fileRelPath,
+        step.id,
+        step.expr,
+        scopedEnv,
+        stepEnv,
+        diagnostics,
+        step.returns,
+      );
+      return { tag: "scalar", info: accInfo };
+    }
+
+    case "call": {
+      const targetFn = symbols.fns.get(step.fn);
+      if (!targetFn) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Function '${step.fn}' is not defined in project.`,
+            expected: [...symbols.fns.keys()],
+            actual: step.fn,
+          }),
+        );
+        return null;
+      }
+      for (const [paramName, paramType] of Object.entries(targetFn.input)) {
+        const argExpr = step.args[paramName];
+        if (argExpr === undefined) {
+          if (!paramType.nullable) {
+            diagnostics.push(
+              createDiagnostic({
+                code: "MMX-E004",
+                severity: "ERROR",
+                file: fileRelPath,
+                node_id: step.id,
+                message: `Call step '${step.id}' is missing required argument '${paramName}' for fn '${step.fn}'.`,
+                expected: Object.keys(targetFn.input),
+                actual: Object.keys(step.args),
+              }),
+            );
+          }
+        } else {
+          checkExprField(fileRelPath, step.id, argExpr, inputEnv, stepEnv, diagnostics, paramType);
+        }
+      }
+      for (const [argName, argExpr] of Object.entries(step.args)) {
+        if (!(argName in targetFn.input)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E004",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Unknown argument '${argName}' passed to fn '${step.fn}' in step '${step.id}'.`,
+              expected: Object.keys(targetFn.input),
+              actual: argName,
+            }),
+          );
+          checkExprField(fileRelPath, step.id, argExpr, inputEnv, stepEnv, diagnostics);
+        }
+      }
+      return { tag: "scalar", info: typeRefToFieldInfo(targetFn.output) };
+    }
+
+    case "fs_read":
+    case "fs_write":
+    case "fs_list": {
+      const cap = symbols.capabilities.get(step.capability);
+      if (!cap) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Capability '${step.capability}' is not defined in linked models.`,
+            expected: [...symbols.capabilities.keys()],
+            actual: step.capability,
+          }),
+        );
+      } else if (cap.type !== "fs") {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E003",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Step '${step.id}' (${step.op}) requires capability of type 'fs', got '${cap.type}'.`,
+            expected: "fs",
+            actual: cap.type,
+          }),
+        );
+      }
+      if (step.op === "fs_read") {
+        checkExprField(fileRelPath, step.id, step.path, inputEnv, stepEnv, diagnostics);
+        if (step.not_found_error && !symbols.errors.has(step.not_found_error)) {
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E003",
+              severity: "ERROR",
+              file: fileRelPath,
+              node_id: step.id,
+              message: `Error code '${step.not_found_error}' is not defined in linked models.`,
+              expected: [...symbols.errors.keys()],
+              actual: step.not_found_error,
+            }),
+          );
+        }
+        const fields = new Map<string, FieldTypeInfo>();
+        fields.set("path", { kind: "string", nullable: false });
+        fields.set("content", { kind: "string", nullable: false });
+        fields.set("size_bytes", { kind: "int", nullable: false });
+        fields.set("sha256", { kind: "string", nullable: false });
+        return { tag: "record", fields };
+      }
+      if (step.op === "fs_write") {
+        checkExprField(fileRelPath, step.id, step.path, inputEnv, stepEnv, diagnostics);
+        checkExprField(fileRelPath, step.id, step.content, inputEnv, stepEnv, diagnostics);
+        const fields = new Map<string, FieldTypeInfo>();
+        fields.set("path", { kind: "string", nullable: false });
+        fields.set("size_bytes", { kind: "int", nullable: false });
+        fields.set("sha256", { kind: "string", nullable: false });
+        return { tag: "record", fields };
+      }
+      if (step.path !== undefined) {
+        checkExprField(fileRelPath, step.id, step.path, inputEnv, stepEnv, diagnostics);
+      }
+      return {
+        tag: "scalar",
+        info: { kind: "array", nullable: false, itemInfo: { kind: "string", nullable: false } },
+      };
+    }
+
     case "custom_call": {
       verifyCustomEscapeHatch(rootDir, fileRelPath, step.id, step.module, step.fn, diagnostics);
       for (const expr of Object.values(step.args)) {
@@ -986,7 +1339,21 @@ function verifyLeafStep(
     }
 
     case "return": {
+      const mode = inputEnv.returnMode ?? "endpoint";
+      if (mode === "endpoint" && step.status === undefined) {
+        diagnostics.push(
+          createDiagnostic({
+            code: "MMX-E001",
+            severity: "ERROR",
+            file: fileRelPath,
+            node_id: step.id,
+            message: `Return step '${step.id}' in endpoint must specify 'status'.`,
+          }),
+        );
+        return null;
+      }
       if (
+        step.value === undefined &&
         step.body === undefined &&
         step.raw_body === undefined &&
         step.body_base64 === undefined
@@ -997,13 +1364,32 @@ function verifyLeafStep(
             severity: "ERROR",
             file: fileRelPath,
             node_id: step.id,
-            message: `Return step '${step.id}' must specify 'body', 'raw_body', or 'body_base64'.`,
+            message: `Return step '${step.id}' must specify 'value', 'body', 'raw_body', or 'body_base64'.`,
           }),
         );
         return null;
       }
+      if (step.value !== undefined) {
+        checkExprField(
+          fileRelPath,
+          step.id,
+          step.value,
+          inputEnv,
+          stepEnv,
+          diagnostics,
+          inputEnv.fnOutput,
+        );
+      }
+      if (typeof step.exit_code === "string") {
+        checkExprField(fileRelPath, step.id, step.exit_code, inputEnv, stepEnv, diagnostics);
+      }
       if (step.body) {
-        const expectedOutput = endpointOutputs?.[String(step.status)];
+        const expectedOutput =
+          step.status !== undefined
+            ? endpointOutputs?.[String(step.status)]
+            : inputEnv.fnOutput?.type === "json"
+              ? inputEnv.fnOutput.schema
+              : undefined;
         for (const [fieldName, expr] of Object.entries(step.body)) {
           const expectedType = expectedOutput?.[fieldName];
           checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics, expectedType);
@@ -1017,7 +1403,7 @@ function verifyLeafStep(
                   severity: "ERROR",
                   file: fileRelPath,
                   node_id: step.id,
-                  message: `Return step '${step.id}' is missing declared output field '${expectedKey}' for status ${step.status}.`,
+                  message: `Return step '${step.id}' is missing declared output field '${expectedKey}'.`,
                   expected: Object.keys(expectedOutput),
                   actual: Object.keys(step.body),
                 }),
@@ -1396,6 +1782,79 @@ function verifyJob(
   verifyStepList(rootDir, file.relPath, job.steps, symbols, inputEnv, undefined, diagnostics);
 }
 
+function verifyFn(
+  rootDir: string,
+  file: LoadedMmxFile,
+  fnDoc: FnDocument,
+  symbols: LinkedSymbols,
+  diagnostics: MmxDiagnostic[],
+): void {
+  const lastStep = fnDoc.steps[fnDoc.steps.length - 1];
+  if (!lastStep || lastStep.op !== "return") {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E015",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: fnDoc.id,
+        message: `Function '${fnDoc.id}' must end with a 'return' step.`,
+        expected: "return",
+        actual: lastStep?.op ?? "none",
+      }),
+    );
+  }
+
+  const inputEnv: InputEnv = {
+    params: new Map(),
+    query: new Map(),
+    headers: new Map(),
+    body: new Map(),
+    fnInputs: objectMapToFields(fnDoc.input),
+    envVars: new Set(symbols.envVars.keys()),
+    returnMode: "fn",
+    fnOutput: fnDoc.output,
+  };
+
+  verifyStepList(rootDir, file.relPath, fnDoc.steps, symbols, inputEnv, undefined, diagnostics);
+}
+
+function verifyCommand(
+  rootDir: string,
+  file: LoadedMmxFile,
+  cmdDoc: CommandDocument,
+  symbols: LinkedSymbols,
+  diagnostics: MmxDiagnostic[],
+): void {
+  const lastStep = cmdDoc.steps[cmdDoc.steps.length - 1];
+  if (!lastStep || lastStep.op !== "return") {
+    diagnostics.push(
+      createDiagnostic({
+        code: "MMX-E015",
+        severity: "ERROR",
+        file: file.relPath,
+        node_id: cmdDoc.id,
+        message: `Command '${cmdDoc.id}' must end with a 'return' step.`,
+        expected: "return",
+        actual: lastStep?.op ?? "none",
+      }),
+    );
+  }
+
+  const inputEnv: InputEnv = {
+    params: new Map(),
+    query: new Map(),
+    headers: new Map(),
+    body: new Map(),
+    args: objectMapToFields(cmdDoc.input?.args),
+    flags: objectMapToFields(cmdDoc.input?.flags),
+    envVars: new Set(symbols.envVars.keys()),
+    returnMode: "command",
+    ...(cmdDoc.output ? { fnOutput: cmdDoc.output } : {}),
+  };
+
+  verifyStepList(rootDir, file.relPath, cmdDoc.steps, symbols, inputEnv, undefined, diagnostics);
+}
+
 export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
   const diagnostics: MmxDiagnostic[] = [];
 
@@ -1413,6 +1872,10 @@ export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
       verifyEndpoint(project.rootDir, file, file.document, symbols, diagnostics);
     } else if (file.document.kind === "job") {
       verifyJob(project.rootDir, file, file.document, symbols, diagnostics);
+    } else if (file.document.kind === "fn") {
+      verifyFn(project.rootDir, file, file.document, symbols, diagnostics);
+    } else if (file.document.kind === "command") {
+      verifyCommand(project.rootDir, file, file.document, symbols, diagnostics);
     }
   }
 

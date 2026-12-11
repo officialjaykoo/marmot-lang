@@ -189,7 +189,7 @@ export const EnvVarDeclSchema = z
 export const CapabilitySchema = z
   .object({
     id: NodeIdSchema,
-    type: z.enum(["postgres", "sqlite", "http", "queue"]),
+    type: z.enum(["postgres", "sqlite", "http", "queue", "fs"]),
     url: EnvRefSchema,
     timeout_ms: z.number().int().positive().optional(),
     api_key: EnvRefSchema.optional(),
@@ -380,11 +380,111 @@ export const CustomCallStepSchema = z
   })
   .strict();
 
+export const DbDeleteStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("db_delete"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    table: NodeIdSchema,
+    where: z.record(z.string().regex(COLUMN_NAME_REGEX), ExprStringSchema),
+    not_found_error: z.string().regex(ERROR_CODE_REGEX).optional(),
+  })
+  .strict();
+
+export const LocalVarNameSchema = z.string().regex(/^[a-z][a-z0-9_]{0,24}$/);
+
+export const LetStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("let"),
+    when: ExprStringSchema.optional(),
+    type: TypeRefSchema.optional(),
+    value: ExprStringSchema,
+  })
+  .strict();
+
+export const MapStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("map"),
+    when: ExprStringSchema.optional(),
+    items: ExprStringSchema,
+    item_var: LocalVarNameSchema.optional(),
+    filter: ExprStringSchema.optional(),
+    expr: ExprStringSchema,
+    returns: TypeRefSchema.optional(),
+  })
+  .strict();
+
+export const ReduceStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("reduce"),
+    when: ExprStringSchema.optional(),
+    items: ExprStringSchema,
+    initial: ExprStringSchema,
+    acc_var: LocalVarNameSchema.optional(),
+    item_var: LocalVarNameSchema.optional(),
+    expr: ExprStringSchema,
+    returns: TypeRefSchema,
+  })
+  .strict();
+
+export const CallStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("call"),
+    when: ExprStringSchema.optional(),
+    fn: NodeIdSchema,
+    args: z.record(z.string().min(1), ExprStringSchema),
+  })
+  .strict();
+
+export const FsReadStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("fs_read"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    path: ExprStringSchema,
+    encoding: z.enum(["utf8", "base64"]).optional(),
+    not_found_error: z.string().regex(ERROR_CODE_REGEX).optional(),
+  })
+  .strict();
+
+export const FsWriteStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("fs_write"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    path: ExprStringSchema,
+    content: ExprStringSchema,
+    encoding: z.enum(["utf8", "base64"]).optional(),
+    mkdirs: z.boolean().optional(),
+  })
+  .strict();
+
+export const FsListStepSchema = z
+  .object({
+    id: NodeIdSchema,
+    op: z.literal("fs_list"),
+    when: ExprStringSchema.optional(),
+    capability: NodeIdSchema,
+    path: ExprStringSchema.optional(),
+    suffix: z.string().min(1).optional(),
+    recursive: z.boolean().optional(),
+  })
+  .strict();
+
 export const ReturnStepSchema = z
   .object({
     id: NodeIdSchema,
     op: z.literal("return"),
-    status: z.number().int().min(100).max(599),
+    status: z.number().int().min(100).max(599).optional(),
+    exit_code: z.union([z.number().int().min(0).max(255), ExprStringSchema]).optional(),
+    value: ExprStringSchema.optional(),
     body: z.record(z.string().min(1), ExprStringSchema).optional(),
     raw_body: ExprStringSchema.optional(),
     body_base64: ExprStringSchema.optional(),
@@ -399,6 +499,14 @@ export const LeafStepSchema = z.discriminatedUnion("op", [
   DbQueryStepSchema,
   DbInsertStepSchema,
   DbUpdateStepSchema,
+  DbDeleteStepSchema,
+  LetStepSchema,
+  MapStepSchema,
+  ReduceStepSchema,
+  CallStepSchema,
+  FsReadStepSchema,
+  FsWriteStepSchema,
+  FsListStepSchema,
   HttpCallStepSchema,
   CustomCallStepSchema,
   ReturnStepSchema,
@@ -432,6 +540,14 @@ export const TopLevelStepSchema = z.discriminatedUnion("op", [
   DbQueryStepSchema,
   DbInsertStepSchema,
   DbUpdateStepSchema,
+  DbDeleteStepSchema,
+  LetStepSchema,
+  MapStepSchema,
+  ReduceStepSchema,
+  CallStepSchema,
+  FsReadStepSchema,
+  FsWriteStepSchema,
+  FsListStepSchema,
   HttpCallStepSchema,
   CustomCallStepSchema,
   TransactionStepSchema,
@@ -585,10 +701,107 @@ export const JobSchema = z
 
 export type JobDocument = z.infer<typeof JobSchema>;
 
+export const SeedRowsSchema = z.record(
+  NodeIdSchema,
+  z.array(
+    z.record(
+      z.string().min(1),
+      z.union([
+        z.string(),
+        z.number(),
+        z.boolean(),
+        z.null(),
+        z.record(z.string(), z.unknown()),
+        z.array(z.unknown()),
+      ]),
+    ),
+  ),
+);
+
+export const FnTestSchema = z
+  .object({
+    id: NodeIdSchema,
+    seed: SeedRowsSchema.optional(),
+    args: z.record(z.string().min(1), z.unknown()),
+    expect: z
+      .object({
+        returns_equals: z.unknown().optional(),
+        returns_match: z.record(z.string().min(1), z.unknown()).optional(),
+        error_code: z.string().regex(ERROR_CODE_REGEX).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const FnSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("fn"),
+    id: NodeIdSchema,
+    uses: z.array(z.string().min(1)).optional(),
+    description: z.string().min(1).optional(),
+    input: ObjectSchema,
+    output: TypeRefSchema,
+    steps: z.array(TopLevelStepSchema).min(1),
+    tests: z.array(FnTestSchema).optional(),
+  })
+  .strict();
+
+export type FnDocument = z.infer<typeof FnSchema>;
+
+export const CommandTestSchema = z
+  .object({
+    id: NodeIdSchema,
+    seed: SeedRowsSchema.optional(),
+    args: z.record(z.string().min(1), z.unknown()).optional(),
+    flags: z.record(z.string().min(1), z.unknown()).optional(),
+    files: z.record(z.string().min(1), z.string()).optional(),
+    expect: z
+      .object({
+        exit_code: z.number().int().min(0).max(255),
+        stdout_equals: z.string().optional(),
+        stdout_contains: z.string().optional(),
+        json_equals: z.unknown().optional(),
+        files_written: z.array(z.string().min(1)).optional(),
+        error_code: z.string().regex(ERROR_CODE_REGEX).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const CommandSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("command"),
+    id: NodeIdSchema,
+    uses: z.array(z.string().min(1)).optional(),
+    cli: z
+      .object({
+        name: z.string().regex(/^[a-z][a-z0-9-]{0,48}$/),
+        description: z.string().min(1).optional(),
+      })
+      .strict(),
+    input: z
+      .object({
+        args: ObjectSchema.optional(),
+        flags: ObjectSchema.optional(),
+      })
+      .strict()
+      .optional(),
+    output: TypeRefSchema.optional(),
+    steps: z.array(TopLevelStepSchema).min(1),
+    tests: z.array(CommandTestSchema).optional(),
+  })
+  .strict();
+
+export type CommandDocument = z.infer<typeof CommandSchema>;
+
 export const MmxDocumentSchema = z.discriminatedUnion("kind", [
   ModelSchema,
   EndpointSchema,
   JobSchema,
+  FnSchema,
+  CommandSchema,
 ]);
 
 export type MmxDocument = z.infer<typeof MmxDocumentSchema>;

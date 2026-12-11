@@ -11,6 +11,8 @@ export const TrialRecordSchema = z.object({
   human_interventions: z.number().int().min(0),
   regressed: z.boolean(),
   notes: z.string().optional(),
+  // Free-form "<agent>/<model>" label of the coding agent that ran the trial (vendor-neutral, optional).
+  agent: z.string().min(1).optional(),
 });
 
 export type TrialRecord = z.infer<typeof TrialRecordSchema>;
@@ -26,6 +28,23 @@ export interface GroupTrialStats {
 export interface TrialSummary {
   readonly totalTrials: number;
   readonly byGroup: Partial<Record<TrialRecord["group"], GroupTrialStats>>;
+  /** Keyed `${group}:${agent}`, sorted; only trials that recorded an `agent`. */
+  readonly byGroupAgent: Record<string, GroupTrialStats>;
+}
+
+function computeTrialStats(rows: readonly TrialRecord[]): GroupTrialStats {
+  const n = rows.length;
+  const passCount = rows.filter((r) => r.pass_at_1).length;
+  const regCount = rows.filter((r) => r.regressed).length;
+  const repairs = rows.reduce((sum, r) => sum + r.repair_rounds, 0);
+  const interventions = rows.reduce((sum, r) => sum + r.human_interventions, 0);
+  return {
+    count: n,
+    m1PassAt1Pct: Number(((passCount / n) * 100).toFixed(2)),
+    m2AvgRepairRounds: Number((repairs / n).toFixed(2)),
+    m3AvgHumanInterventions: Number((interventions / n).toFixed(2)),
+    m4RegressionRatePct: Number(((regCount / n) * 100).toFixed(2)),
+  };
 }
 
 export function recordBenchmarkTrial(jsonlPath: string, entry: TrialRecord): void {
@@ -36,12 +55,13 @@ export function recordBenchmarkTrial(jsonlPath: string, entry: TrialRecord): voi
 
 export function summarizeAiTrials(jsonlPath: string, summaryMdPath?: string): TrialSummary {
   if (!existsSync(jsonlPath)) {
-    return { totalTrials: 0, byGroup: {} };
+    return { totalTrials: 0, byGroup: {}, byGroupAgent: {} };
   }
   const lines = readFileSync(jsonlPath, "utf8")
     .split(/\r?\n/)
     .filter((l) => l.trim().length > 0);
   const buckets = new Map<TrialRecord["group"], TrialRecord[]>();
+  const agentBuckets = new Map<string, TrialRecord[]>();
 
   let totalTrials = 0;
   for (const line of lines) {
@@ -50,22 +70,25 @@ export function summarizeAiTrials(jsonlPath: string, summaryMdPath?: string): Tr
     const arr = buckets.get(parsed.group) ?? [];
     arr.push(parsed);
     buckets.set(parsed.group, arr);
+    if (parsed.agent !== undefined) {
+      const key = `${parsed.group}:${parsed.agent}`;
+      const agentRows = agentBuckets.get(key) ?? [];
+      agentRows.push(parsed);
+      agentBuckets.set(key, agentRows);
+    }
   }
 
   const byGroup: Partial<Record<TrialRecord["group"], GroupTrialStats>> = {};
   for (const [grp, rows] of buckets.entries()) {
-    const n = rows.length;
-    const passCount = rows.filter((r) => r.pass_at_1).length;
-    const regCount = rows.filter((r) => r.regressed).length;
-    const repairs = rows.reduce((sum, r) => sum + r.repair_rounds, 0);
-    const interventions = rows.reduce((sum, r) => sum + r.human_interventions, 0);
-    byGroup[grp] = {
-      count: n,
-      m1PassAt1Pct: Number(((passCount / n) * 100).toFixed(2)),
-      m2AvgRepairRounds: Number((repairs / n).toFixed(2)),
-      m3AvgHumanInterventions: Number((interventions / n).toFixed(2)),
-      m4RegressionRatePct: Number(((regCount / n) * 100).toFixed(2)),
-    };
+    byGroup[grp] = computeTrialStats(rows);
+  }
+
+  const byGroupAgent: Record<string, GroupTrialStats> = {};
+  for (const key of [...agentBuckets.keys()].sort()) {
+    const rows = agentBuckets.get(key);
+    if (rows) {
+      byGroupAgent[key] = computeTrialStats(rows);
+    }
   }
 
   if (summaryMdPath) {
@@ -87,10 +110,30 @@ export function summarizeAiTrials(jsonlPath: string, summaryMdPath?: string): Tr
         `| ${grp} | ${s.count} | ${s.m1PassAt1Pct}% | ${s.m2AvgRepairRounds} | ${s.m3AvgHumanInterventions} | ${s.m4RegressionRatePct}% |`,
       );
     }
+    const agentKeys = Object.keys(byGroupAgent);
+    if (agentKeys.length > 0) {
+      md.push(
+        "",
+        "## By Coding Agent",
+        "",
+        "| Group | Agent | Trials | M1 Pass@1 (%) | M2 Avg Repair Rounds | M3 Avg Human Interventions | M4 Regression Rate (%) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+      );
+      for (const key of agentKeys) {
+        const s = byGroupAgent[key];
+        if (!s) {
+          continue;
+        }
+        const sep = key.indexOf(":");
+        md.push(
+          `| ${key.slice(0, sep)} | ${key.slice(sep + 1)} | ${s.count} | ${s.m1PassAt1Pct}% | ${s.m2AvgRepairRounds} | ${s.m3AvgHumanInterventions} | ${s.m4RegressionRatePct}% |`,
+        );
+      }
+    }
     writeFileSync(summaryMdPath, `${md.join("\n")}\n`, "utf8");
   }
 
-  return { totalTrials, byGroup };
+  return { totalTrials, byGroup, byGroupAgent };
 }
 
 if (import.meta.main) {
@@ -104,6 +147,7 @@ if (import.meta.main) {
       interventions: { type: "string", default: "0" },
       regressed: { type: "string", default: "false" },
       notes: { type: "string" },
+      agent: { type: "string" },
     },
     strict: true,
   });
@@ -122,6 +166,9 @@ if (import.meta.main) {
     };
     if (values.notes !== undefined) {
       entry.notes = values.notes;
+    }
+    if (values.agent !== undefined) {
+      entry.agent = values.agent;
     }
     recordBenchmarkTrial(jsonlPath, entry);
   }

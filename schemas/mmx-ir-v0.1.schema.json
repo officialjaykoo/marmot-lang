@@ -723,6 +723,304 @@
             },
             "op": {
               "type": "string",
+              "const": "db_delete"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "table": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "where": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/Expr"
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              }
+            },
+            "not_found_error": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "table",
+            "where"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "let"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "type": {
+              "$ref": "#/definitions/TypeRef"
+            },
+            "value": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "map"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "items": {
+              "$ref": "#/definitions/Expr"
+            },
+            "item_var": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,24}$"
+            },
+            "filter": {
+              "$ref": "#/definitions/Expr"
+            },
+            "expr": {
+              "$ref": "#/definitions/Expr"
+            },
+            "returns": {
+              "$ref": "#/definitions/TypeRef"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "items",
+            "expr"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "reduce"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "items": {
+              "$ref": "#/definitions/Expr"
+            },
+            "initial": {
+              "$ref": "#/definitions/Expr"
+            },
+            "acc_var": {
+              "$ref": "#/definitions/LeafStep/anyOf/7/properties/item_var"
+            },
+            "item_var": {
+              "$ref": "#/definitions/LeafStep/anyOf/7/properties/item_var"
+            },
+            "expr": {
+              "$ref": "#/definitions/Expr"
+            },
+            "returns": {
+              "$ref": "#/definitions/TypeRef"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "items",
+            "initial",
+            "expr",
+            "returns"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "call"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "fn": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/Expr"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "fn",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "fs_read"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "path": {
+              "$ref": "#/definitions/Expr"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "utf8",
+                "base64"
+              ]
+            },
+            "not_found_error": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "fs_write"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "path": {
+              "$ref": "#/definitions/Expr"
+            },
+            "content": {
+              "$ref": "#/definitions/Expr"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "utf8",
+                "base64"
+              ]
+            },
+            "mkdirs": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability",
+            "path",
+            "content"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
+              "const": "fs_list"
+            },
+            "when": {
+              "$ref": "#/definitions/Expr"
+            },
+            "capability": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "path": {
+              "$ref": "#/definitions/Expr"
+            },
+            "suffix": {
+              "type": "string",
+              "minLength": 1
+            },
+            "recursive": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "op",
+            "capability"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "op": {
+              "type": "string",
               "const": "http_call"
             },
             "when": {
@@ -891,6 +1189,21 @@
               "minimum": 100,
               "maximum": 599
             },
+            "exit_code": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                {
+                  "$ref": "#/definitions/Expr"
+                }
+              ]
+            },
+            "value": {
+              "$ref": "#/definitions/Expr"
+            },
             "body": {
               "type": "object",
               "additionalProperties": {
@@ -922,8 +1235,7 @@
           },
           "required": [
             "id",
-            "op",
-            "status"
+            "op"
           ],
           "additionalProperties": false
         }
@@ -951,6 +1263,30 @@
         },
         {
           "$ref": "#/definitions/LeafStep/anyOf/6"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/7"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/8"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/9"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/10"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/11"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/12"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/13"
+        },
+        {
+          "$ref": "#/definitions/LeafStep/anyOf/14"
         },
         {
           "type": "object",
@@ -1030,7 +1366,7 @@
           "additionalProperties": false
         },
         {
-          "$ref": "#/definitions/LeafStep/anyOf/7"
+          "$ref": "#/definitions/LeafStep/anyOf/15"
         }
       ]
     },
@@ -1271,7 +1607,8 @@
                       "postgres",
                       "sqlite",
                       "http",
-                      "queue"
+                      "queue",
+                      "fs"
                     ]
                   },
                   "url": {
@@ -1735,6 +2072,280 @@
             "concurrency",
             "retry",
             "dlq",
+            "steps"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "string",
+              "const": "0.1"
+            },
+            "kind": {
+              "type": "string",
+              "const": "fn"
+            },
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "uses": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "input": {
+              "$ref": "#/definitions/ObjectSchema"
+            },
+            "output": {
+              "$ref": "#/definitions/TypeRef"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/TopLevelStep"
+              },
+              "minItems": 1
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/definitions/NodeId"
+                  },
+                  "seed": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "array",
+                              "items": {}
+                            }
+                          ]
+                        },
+                        "propertyNames": {
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "propertyNames": {
+                      "pattern": "^[a-z][a-z0-9_]{1,48}$"
+                    }
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "minLength": 1
+                    }
+                  },
+                  "expect": {
+                    "type": "object",
+                    "properties": {
+                      "returns_equals": {},
+                      "returns_match": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "minLength": 1
+                        }
+                      },
+                      "error_code": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "args",
+                  "expect"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "kind",
+            "id",
+            "input",
+            "output",
+            "steps"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "string",
+              "const": "0.1"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command"
+            },
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "uses": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "cli": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,48}$"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "args": {
+                  "$ref": "#/definitions/ObjectSchema"
+                },
+                "flags": {
+                  "$ref": "#/definitions/ObjectSchema"
+                }
+              },
+              "additionalProperties": false
+            },
+            "output": {
+              "$ref": "#/definitions/TypeRef"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/TopLevelStep"
+              },
+              "minItems": 1
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/definitions/NodeId"
+                  },
+                  "seed": {
+                    "$ref": "#/definitions/MmxDocument/anyOf/3/properties/tests/items/properties/seed"
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "minLength": 1
+                    }
+                  },
+                  "flags": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "minLength": 1
+                    }
+                  },
+                  "files": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "minLength": 1
+                    }
+                  },
+                  "expect": {
+                    "type": "object",
+                    "properties": {
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "stdout_equals": {
+                        "type": "string"
+                      },
+                      "stdout_contains": {
+                        "type": "string"
+                      },
+                      "json_equals": {},
+                      "files_written": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "error_code": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+                      }
+                    },
+                    "required": [
+                      "exit_code"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "expect"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "kind",
+            "id",
+            "cli",
             "steps"
           ],
           "additionalProperties": false

@@ -1,6 +1,6 @@
 # MarmotLang (`mmx`) CLI Reference (`v0.1.0`)
 
-`mmx` is an offline standalone CLI toolchain (`Zero-API / Zero-MCP`) that statically verifies `.mmx.json` IR modules and deterministically transpiles them to **Bun + Hono + Drizzle ORM + Zod + Biome** TypeScript.
+`mmx` is an offline standalone CLI toolchain (`Zero-API / Zero-MCP`) that statically verifies `.mmx.json` IR modules and deterministically transpiles them to **Bun + Hono + Drizzle ORM + Zod + Biome** TypeScript: HTTP servers, batch jobs, reusable function libraries, CLI programs, and (via `mmx compile`) standalone executables.
 
 ---
 
@@ -20,26 +20,26 @@ Initializes a MarmotLang project workspace and strict code guardrails.
 - **Options**:
   - `--name <name>`: Project name (defaults to directory basename)
 - **Files Created (if absent)**:
-  - `ir/models/`, `ir/endpoints/`, `ir/jobs/`, `custom/`, `generated/`
+  - `ir/models/`, `ir/endpoints/`, `ir/jobs/`, `ir/fns/`, `ir/commands/`, `custom/`, `generated/`
   - `marmot.config.json` (`schema_version: "0.1"`, target stack config)
   - `package.json` (`hono`, `drizzle-orm`, `zod`, `decimal.js`, `@biomejs/biome`, `typescript`, `@types/bun`)
   - `.gitignore` (`node_modules/`, `dist/`, `*.db`, `*.sqlite`, `.env`, `.env.*`)
   - `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`)
   - `biome.json` (strict `noExplicitAny`, restricted I/O and `drizzle-orm` imports inside `custom/**/*.ts`)
   - `custom/sample.ts` (pure Escape Hatch helper example)
-  - `AGENTS.md` & `.agents/skills/marmot-author/SKILL.md` (offline AI coding agent guardrails & guide)
+  - `AGENTS.md` & `.agents/skills/marmot-author/SKILL.md` (agent-neutral guardrails & authoring guide; `AGENTS.md` links the guide by path so any coding agent reaches it)
   - `mmx.lock.json`
 
 ### `mmx prompt --scope <file>`
 
-Bundles a minimal, deduplicated JSON Schema (`model` / `endpoint` / `job` with `$defs`), linked model summaries, current target IR, and optional error diagnostics to `stdout` for Zero-API interactive editing. Estimated token count (`~chars/4`) is printed to `stderr`.
+Bundles a minimal, deduplicated JSON Schema for the target kind (`model` / `endpoint` / `job` / `fn` / `command` with `$defs`), linked model summaries, callable fn signatures (`id(param: type, ...) -> type`), current target IR, and optional error diagnostics to `stdout` for Zero-API interactive editing. Estimated token count (`~chars/4`) is printed to `stderr`. Step ops the project cannot use are pruned from the schema: `fs_read`/`fs_write`/`fs_list` without an `fs` capability, and `call` when no `kind: "fn"` module other than the target exists (a fn calling itself is recursion, `MMX-E013`). The kind comes from the file's `kind` field, or from its folder (`ir/fns/`, `ir/commands/`, ...) for a file that does not exist yet.
 
 - **Options**:
   - `--scope <file>` (required): Target `.mmx.json` file relative to project root
   - `--project <dir>`: Project root directory (defaults to `.`)
   - `--error-log <file>`: Optional previous verify/test JSON diagnostic file
   - `--task <text>`: Optional natural-language authoring goal to append
-  - `--with-examples`: Include canonical `Expr` / `dec.*` / `$env` authoring rules
+  - `--with-examples`: Include canonical `Expr` / `dec.*` / `$env` authoring rules and the closing-step rule for the target kind
   - `--changed`: Include `git`-changed file impact scope
 
 ### `mmx verify [dir]`
@@ -77,9 +77,28 @@ Builds (unless `--no-build`) and executes a declared MMX-IR batch job from the C
   - `--db <url>`: SQLite URL (e.g., `sqlite://ledger.sqlite`)
   - `--no-build`: Run existing generated job without rebuilding
 
+### `mmx exec <command_id> [dir]`
+
+Builds (unless `--no-build`) and runs a declared `kind: "command"` program (`ir/commands/<command_id>.mmx.json`), printing its stdout and exiting with the command's own `exit_code`. On an expected failure it prints one JSON line `{"error":{"code","message"}}` to stderr and exits `1` (declared domain error, `INVALID_INPUT`, or `PATH_OUTSIDE_WORKSPACE`) or `2` (invalid args/flags, `INVALID_ARGUMENTS`).
+
+- **Options**:
+  - `--args <json>`: Positional arguments as a JSON object (e.g. `'{"spec_path":"input/spec.json"}'`)
+  - `--flags <json>`: Named flags as a JSON object (e.g. `'{"out_dir":"out"}'`)
+  - `--db <url>`: SQLite URL (e.g., `sqlite://app.sqlite`)
+  - `--no-build`: Run the existing generated command without rebuilding
+
+### `mmx compile [dir]`
+
+Verifies, builds (unless `--no-build`), and compiles the generated entrypoint into a single native executable with `bun build --compile`.
+
+- **Options**:
+  - `--target <server|cli>`: `server` compiles `generated/server.ts` (default); `cli` compiles `generated/cli.ts` (requires at least one `command` document)
+  - `--outfile <path>`: Output path (defaults to `dist/app-server` or `dist/app-cli`)
+  - `--no-build`: Compile existing `generated/` artifacts without rebuilding
+
 ### `mmx test [dir]`
 
-Runs generated contract and integration tests (`generated/tests`) from declared endpoint `tests[]` cases.
+Runs generated contract and integration tests (`generated/tests`) from declared endpoint, `fn`, and `command` `tests[]` cases.
 
 - **Options**:
   - `--pg`: Run tests against PostgreSQL instead of in-memory SQLite (`TEST_DATABASE_URL`, `DATABASE_URL`, or Docker `postgres:16-alpine`)

@@ -279,6 +279,80 @@ function scanNodeIdsAndDuplicates(
   collectStepIds(raw.steps, "steps");
 }
 
+function collectFnCallTargets(steps: unknown, out: Set<string>): void {
+  if (!Array.isArray(steps)) {
+    return;
+  }
+  for (const step of steps) {
+    if (!isRecord(step)) {
+      continue;
+    }
+    if (step.op === "call" && typeof step.fn === "string") {
+      out.add(step.fn);
+    }
+    if (Array.isArray(step.steps)) {
+      collectFnCallTargets(step.steps, out);
+    }
+    if (isRecord(step.branches)) {
+      for (const bVal of Object.values(step.branches)) {
+        if (isRecord(bVal) && bVal.op === "call" && typeof bVal.fn === "string") {
+          out.add(bVal.fn);
+        }
+      }
+    }
+  }
+}
+
+function scanFnCallCycles(project: LoadedMmxProject, diagnostics: MmxDiagnostic[]): void {
+  const fnFiles = new Map<string, { relPath: string; calls: string[] }>();
+  for (const relPath of project.orderedPaths) {
+    const doc = project.files.get(relPath)?.document;
+    if (doc?.kind === "fn") {
+      const targets = new Set<string>();
+      collectFnCallTargets(doc.steps, targets);
+      fnFiles.set(doc.id, { relPath, calls: [...targets].sort() });
+    }
+  }
+
+  const state = new Map<string, "visiting" | "visited">();
+  const stack: string[] = [];
+
+  function dfs(fnId: string): void {
+    state.set(fnId, "visiting");
+    stack.push(fnId);
+    const info = fnFiles.get(fnId);
+    if (info) {
+      for (const targetId of info.calls) {
+        const targetState = state.get(targetId);
+        if (targetState === "visiting") {
+          const idx = stack.indexOf(targetId);
+          const cycle = idx >= 0 ? [...stack.slice(idx), targetId] : [fnId, targetId];
+          diagnostics.push(
+            createDiagnostic({
+              code: "MMX-E013",
+              severity: "ERROR",
+              file: info.relPath,
+              node_id: fnId,
+              message: `Circular 'call' dependency detected between functions: ${cycle.join(" -> ")}`,
+              actual: cycle,
+            }),
+          );
+        } else if (targetState === undefined && fnFiles.has(targetId)) {
+          dfs(targetId);
+        }
+      }
+    }
+    stack.pop();
+    state.set(fnId, "visited");
+  }
+
+  for (const fnId of [...fnFiles.keys()].sort()) {
+    if (!state.has(fnId)) {
+      dfs(fnId);
+    }
+  }
+}
+
 export function runStructureAndSecurityRules(project: LoadedMmxProject): MmxDiagnostic[] {
   const diagnostics: MmxDiagnostic[] = [];
 
@@ -320,6 +394,8 @@ export function runStructureAndSecurityRules(project: LoadedMmxProject): MmxDiag
       }),
     );
   }
+
+  scanFnCallCycles(project, diagnostics);
 
   for (const relPath of project.orderedPaths) {
     const file = project.files.get(relPath);

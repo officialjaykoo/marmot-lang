@@ -10,9 +10,11 @@
   "scripts": {
     "mmx": "bun run src/cli/index.ts",
     "schema:export": "bun run scripts/export-schema.ts",
+    "bench:general": "bun run benchmarks/score-general.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bunx biome check .",
-    "test": "bun test"
+    "test": "bun test",
+    "check": "bunx tsc --noEmit && bunx biome check . && bun test"
   },
   "dependencies": {
     "commander": "^13.1.0",

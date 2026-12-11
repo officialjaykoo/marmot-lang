@@ -1,4 +1,4 @@
-import type { EndpointDocument, ModelDocument } from "../ir/schema.ts";
+import type { CommandDocument, EndpointDocument, FnDocument, ModelDocument } from "../ir/schema.ts";
 import type { EmittedFile } from "./emit-zod.ts";
 import { makeNodeMarker } from "./sourcemap.ts";
 
@@ -33,6 +33,8 @@ function buildDefaultTestEnv(
 export function emitTestFiles(
   endpoints: { relPath: string; doc: EndpointDocument }[],
   models: { relPath: string; doc: ModelDocument }[],
+  fns: { relPath: string; doc: FnDocument }[] = [],
+  commands: { relPath: string; doc: CommandDocument }[] = [],
 ): EmittedFile[] {
   const defaultEnv = buildDefaultTestEnv(models);
   const files: EmittedFile[] = [];
@@ -199,6 +201,161 @@ export function emitTestFiles(
 
     files.push({
       relPath: `generated/tests/${ep.doc.id}.test.ts`,
+      content: lines.join("\n"),
+    });
+  }
+
+  const fsCapEnvVars = new Set<string>();
+  for (const m of models) {
+    for (const cap of m.doc.capabilities ?? []) {
+      if (cap.type === "fs") {
+        fsCapEnvVars.add(cap.url.$env);
+      }
+    }
+  }
+
+  const sortedFns = [...fns].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  for (const fnItem of sortedFns) {
+    const tests = fnItem.doc.tests ?? [];
+    if (tests.length === 0) {
+      continue;
+    }
+    const lines: string[] = [
+      GENERATED_HEADER,
+      'import { describe, expect, test } from "bun:test";',
+      'import { createSqliteDatabase } from "../db/client.ts";',
+      'import { loadEnv } from "../env.ts";',
+      'import { MmxDomainError } from "../errors.ts";',
+      `import { execute_${fnItem.doc.id} } from "../fns/${fnItem.doc.id}.ts";`,
+      "",
+      `describe(${JSON.stringify(`fn ${fnItem.doc.id} unit tests`)}, () => {`,
+    ];
+    for (const t of tests) {
+      lines.push(`  ${makeNodeMarker(fnItem.relPath, t.id)}`);
+      lines.push(`  test(${JSON.stringify(t.id)}, async () => {`);
+      lines.push(`    const env = loadEnv(${JSON.stringify(defaultEnv)});`);
+      lines.push('    const db = createSqliteDatabase(":memory:");');
+      lines.push("    try {");
+      if (t.seed) {
+        for (const [tableName, rows] of Object.entries(t.seed).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          lines.push(`      db.seed(${JSON.stringify(tableName)}, ${JSON.stringify(rows)});`);
+        }
+      }
+      if (t.expect.error_code) {
+        lines.push("      let caughtCode: string | undefined;");
+        lines.push("      try {");
+        lines.push(
+          `        await execute_${fnItem.doc.id}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
+        );
+        lines.push("      } catch (err) {");
+        lines.push(
+          "        if (err instanceof MmxDomainError) { caughtCode = err.code; } else { throw err; }",
+        );
+        lines.push("      }");
+        lines.push(`      expect(caughtCode).toBe(${JSON.stringify(t.expect.error_code)});`);
+      } else {
+        lines.push(
+          `      const out = await execute_${fnItem.doc.id}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args)} });`,
+        );
+        if (t.expect.returns_equals !== undefined) {
+          lines.push(`      expect(out).toEqual(${JSON.stringify(t.expect.returns_equals)});`);
+        }
+        if (t.expect.returns_match !== undefined) {
+          lines.push(`      expect(out).toMatchObject(${JSON.stringify(t.expect.returns_match)});`);
+        }
+      }
+      lines.push("    } finally {", "      db.close();", "    }", "  });");
+    }
+    lines.push("});", "");
+    files.push({
+      relPath: `generated/tests/fn_${fnItem.doc.id}.test.ts`,
+      content: lines.join("\n"),
+    });
+  }
+
+  const sortedCommands = [...commands].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  for (const cmdItem of sortedCommands) {
+    const tests = cmdItem.doc.tests ?? [];
+    if (tests.length === 0) {
+      continue;
+    }
+    const lines: string[] = [
+      GENERATED_HEADER,
+      'import { describe, expect, test } from "bun:test";',
+      'import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";',
+      'import { tmpdir } from "node:os";',
+      'import { dirname, join } from "node:path";',
+      `import { run_${cmdItem.doc.id} } from "../commands/${cmdItem.doc.id}.ts";`,
+      'import { createSqliteDatabase } from "../db/client.ts";',
+      'import { loadEnv } from "../env.ts";',
+      "",
+      `describe(${JSON.stringify(`command ${cmdItem.doc.id} CLI contract tests`)}, () => {`,
+    ];
+    for (const t of tests) {
+      lines.push(`  ${makeNodeMarker(cmdItem.relPath, t.id)}`);
+      lines.push(`  test(${JSON.stringify(t.id)}, async () => {`);
+      lines.push('    const wsRoot = mkdtempSync(join(tmpdir(), "mmx-cmd-test-"));');
+      lines.push(
+        `    const rawEnv: Record<string, string> = { ...${JSON.stringify(defaultEnv)} };`,
+      );
+      for (const envName of [...fsCapEnvVars].sort()) {
+        lines.push(`    rawEnv.${envName} = wsRoot;`);
+      }
+      lines.push("    const env = loadEnv(rawEnv);");
+      lines.push('    const db = createSqliteDatabase(":memory:");');
+      lines.push("    try {");
+      if (t.seed) {
+        for (const [tableName, rows] of Object.entries(t.seed).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          lines.push(`      db.seed(${JSON.stringify(tableName)}, ${JSON.stringify(rows)});`);
+        }
+      }
+      if (t.files) {
+        for (const [relF, contentF] of Object.entries(t.files).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          lines.push(`      const seedAbs_${t.id} = join(wsRoot, ${JSON.stringify(relF)});`);
+          lines.push(`      mkdirSync(dirname(seedAbs_${t.id}), { recursive: true });`);
+          lines.push(`      writeFileSync(seedAbs_${t.id}, ${JSON.stringify(contentF)}, "utf8");`);
+        }
+      }
+      lines.push(
+        `      const res = await run_${cmdItem.doc.id}({ db, env, fetchImpl: fetch, args: ${JSON.stringify(t.args ?? {})}, flags: ${JSON.stringify(t.flags ?? {})} });`,
+      );
+      lines.push(`      expect(res.exitCode).toBe(${t.expect.exit_code});`);
+      if (t.expect.error_code !== undefined) {
+        lines.push(`      expect(res.errorCode).toBe(${JSON.stringify(t.expect.error_code)});`);
+      }
+      if (t.expect.stdout_equals !== undefined) {
+        lines.push(`      expect(res.stdout).toBe(${JSON.stringify(t.expect.stdout_equals)});`);
+      }
+      if (t.expect.stdout_contains !== undefined) {
+        lines.push(
+          `      expect(res.stdout).toContain(${JSON.stringify(t.expect.stdout_contains)});`,
+        );
+      }
+      if (t.expect.json_equals !== undefined) {
+        lines.push(
+          `      expect(JSON.parse(res.stdout)).toEqual(${JSON.stringify(t.expect.json_equals)});`,
+        );
+      }
+      for (const writtenPath of t.expect.files_written ?? []) {
+        lines.push(
+          `      expect(existsSync(join(wsRoot, ${JSON.stringify(writtenPath)}))).toBe(true);`,
+        );
+      }
+      lines.push("    } finally {");
+      lines.push("      db.close();");
+      lines.push("      rmSync(wsRoot, { recursive: true, force: true });");
+      lines.push("    }");
+      lines.push("  });");
+    }
+    lines.push("});", "");
+    files.push({
+      relPath: `generated/tests/cmd_${cmdItem.doc.id}.test.ts`,
       content: lines.join("\n"),
     });
   }

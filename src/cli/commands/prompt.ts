@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildMinimalKindSchema } from "../../ir/json-schema.ts";
+import { type MmxDocumentKind, buildMinimalKindSchema } from "../../ir/json-schema.ts";
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
-import type { ModelDocument, TypeRef } from "../../ir/schema.ts";
+import type { FnDocument, ModelDocument, TypeRef } from "../../ir/schema.ts";
 import {
   buildProjectDepGraph,
   computeImpactedEndpoints,
@@ -23,19 +23,30 @@ export interface PromptBundleResult {
   estimatedTokens: number;
 }
 
-function inferKindFromScope(scope: string, rawJson: unknown): "model" | "endpoint" | "job" {
+const KIND_FOLDERS: ReadonlyArray<readonly [string, MmxDocumentKind]> = [
+  ["models/", "model"],
+  ["jobs/", "job"],
+  ["fns/", "fn"],
+  ["commands/", "command"],
+  ["endpoints/", "endpoint"],
+];
+
+function isDocumentKind(value: unknown): value is MmxDocumentKind {
+  return KIND_FOLDERS.some(([, kind]) => kind === value);
+}
+
+function inferKindFromScope(scope: string, rawJson: unknown): MmxDocumentKind {
   if (typeof rawJson === "object" && rawJson !== null && "kind" in rawJson) {
     const kind = (rawJson as { kind?: unknown }).kind;
-    if (kind === "model" || kind === "endpoint" || kind === "job") {
+    if (isDocumentKind(kind)) {
       return kind;
     }
   }
-  const normalized = normalizePosixPath(scope);
-  if (normalized.includes("/models/")) {
-    return "model";
-  }
-  if (normalized.includes("/jobs/")) {
-    return "job";
+  const normalized = `/${normalizePosixPath(scope)}`;
+  for (const [folder, kind] of KIND_FOLDERS) {
+    if (normalized.includes(`/${folder}`)) {
+      return kind;
+    }
   }
   return "endpoint";
 }
@@ -46,7 +57,9 @@ function summarizeTypeRef(t: TypeRef): string {
       ? `decimal(${t.precision ?? 18},${t.scale ?? 2})`
       : t.type === "enum"
         ? `enum(${t.values.join("|")})`
-        : t.type;
+        : t.type === "array"
+          ? `array<${summarizeTypeRef(t.items)}>`
+          : t.type;
   return t.nullable ? `${base}?` : base;
 }
 
@@ -75,6 +88,52 @@ function summarizeModel(relPath: string, model: ModelDocument): string {
   return lines.join("\n");
 }
 
+function summarizeFn(fn: FnDocument): string {
+  const params = Object.entries(fn.input)
+    .map(([name, def]) => `${name}: ${summarizeTypeRef(def)}`)
+    .join(", ");
+  const description = fn.description ? ` — ${fn.description}` : "";
+  return `- ${fn.id}(${params}) -> ${summarizeTypeRef(fn.output)}${description}`;
+}
+
+type LoadedProject = Awaited<ReturnType<typeof loadMmxProject>>;
+
+/** Fn modules the scope may `call`: every fn except the scope itself (self-calls are recursion, `MMX-E013`). */
+function callableFns(project: LoadedProject, scopePosix: string): FnDocument[] {
+  const fns: FnDocument[] = [];
+  for (const [relPath, file] of project.files.entries()) {
+    if (file.document?.kind === "fn" && relPath !== scopePosix) {
+      fns.push(file.document);
+    }
+  }
+  return fns.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Ops whose prerequisites the project lacks: `fs_*` need an `fs` capability, `call` needs another `kind: "fn"` module. */
+function unusableOps(project: LoadedProject, hasCallableFn: boolean): string[] {
+  let hasFsCapability = false;
+  for (const file of project.files.values()) {
+    const doc = file.document;
+    if (doc?.kind === "model" && doc.capabilities?.some((c) => c.type === "fs")) {
+      hasFsCapability = true;
+    }
+  }
+  return [
+    ...(hasFsCapability ? [] : ["fs_read", "fs_write", "fs_list"]),
+    ...(hasCallableFn ? [] : ["call"]),
+  ];
+}
+
+const RETURN_TAIL_RULES: Record<MmxDocumentKind, string> = {
+  model: "- Models have no `steps[]`: declare `env`, `capabilities`, `errors`, and `tables` only.",
+  endpoint:
+    '- Minimal endpoint tail: end `steps[]` with `{ "id": "done", "op": "return", "status": 200, "body": { ... } }`.',
+  job: "- Jobs need no `return`: each source row runs `steps[]`; declare `trigger`, `source`, `concurrency`, `retry`, and `dlq`.",
+  fn: '- Minimal fn tail: end `steps[]` with `{ "id": "done", "op": "return", "value": "steps.<id>" }` (or `body`); no `status`.',
+  command:
+    '- Minimal command tail: end `steps[]` with `{ "id": "done", "op": "return", "exit_code": 0, "body": { ... } }` (`exit_code` 0..255, default 0).',
+};
+
 export async function buildPromptBundle(options: PromptBundleOptions): Promise<PromptBundleResult> {
   const rootDir = resolve(process.cwd(), options.projectDir ?? ".");
   const scopePosix = normalizePosixPath(options.scope);
@@ -92,9 +151,12 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
   }
 
   const kind = inferKindFromScope(scopePosix, rawJson);
-  const minimalSchema = buildMinimalKindSchema(kind);
-
   const project = await loadMmxProject(rootDir);
+  const fns = kind === "model" ? [] : callableFns(project, scopePosix);
+  const minimalSchema = buildMinimalKindSchema(kind, {
+    excludeOps: unusableOps(project, fns.length > 0),
+  });
+
   const targetLoaded = project.files.get(scopePosix);
   const usesList = targetLoaded?.resolvedUses ?? [];
 
@@ -148,12 +210,21 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
       '- Secret references: declare in model `env[]`, then use `{ "$env": "KEY" }` or `` "`Bearer ${env.KEY}`" `` in `http_call.headers`.',
       "- Containers: `transaction` and `parallel` cannot nest (`MMX-E008`), and `http_call` cannot sit inside `transaction` (`MMX-E009`).",
       "- Escape hatch: export pure synchronous TS function in `custom/<module>.ts` (no `fetch`, `process`, `Bun`, `fs`, `drizzle-orm`, `any`, or `as`).",
-      '- Minimal endpoint tail: end `steps[]` with `{ "id": "done", "op": "return", "status": 200, "body": { ... } }`.',
+      RETURN_TAIL_RULES[kind],
     );
   }
 
   if (modelSummaries.length > 0) {
     sections.push("", "## Linked Model Summaries", modelSummaries.join("\n"));
+  }
+
+  if (fns.length > 0) {
+    sections.push(
+      "",
+      "## Callable Fns",
+      'Use `{ "op": "call", "fn": "<id>", "args": { ... } }` and link the fn file in `uses`.',
+      ...fns.map(summarizeFn),
+    );
   }
 
   if (rawText.length > 0) {

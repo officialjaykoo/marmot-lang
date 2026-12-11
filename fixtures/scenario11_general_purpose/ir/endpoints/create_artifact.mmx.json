@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "create_artifact",
+  "uses": ["ir/models/workspace.mmx.json", "ir/fns/validate_and_hash_spec.mmx.json"],
+  "route": { "method": "POST", "path": "/api/artifacts" },
+  "input": {
+    "body": {
+      "name": { "type": "string", "min": 1, "max": 64 },
+      "version": { "type": "string", "min": 5, "max": 32 },
+      "tags": { "type": "array", "items": { "type": "string", "min": 1 } }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "slug": { "type": "string" },
+      "version": { "type": "string" },
+      "tag_count": { "type": "int" },
+      "digest": { "type": "string" }
+    }
+  },
+  "steps": [
+    {
+      "id": "summary",
+      "op": "call",
+      "fn": "validate_and_hash_spec",
+      "args": {
+        "name": "input.body.name",
+        "version": "input.body.version",
+        "tags": "input.body.tags"
+      }
+    },
+    {
+      "id": "record",
+      "op": "db_insert",
+      "capability": "main_db",
+      "table": "artifacts",
+      "values": {
+        "slug": "steps.summary.slug",
+        "name": "input.body.name",
+        "version": "steps.summary.version",
+        "tag_count": "steps.summary.tag_count",
+        "digest": "steps.summary.digest"
+      }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 201,
+      "body": {
+        "id": "steps.record.id",
+        "slug": "steps.record.slug",
+        "version": "steps.record.version",
+        "tag_count": "steps.record.tag_count",
+        "digest": "steps.record.digest"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "test_create_artifact",
+      "request": {
+        "body": { "name": "Web Spec", "version": "1.2.3", "tags": ["api", "rest", "api"] }
+      },
+      "expect": { "status": 201, "body_match": { "slug": "web-spec", "tag_count": 2 } }
+    },
+    {
+      "id": "test_rejects_invalid_version",
+      "request": { "body": { "name": "Web Spec", "version": "latest", "tags": [] } },
+      "expect": { "status": 422 }
+    }
+  ]
+}

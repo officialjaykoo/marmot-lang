@@ -16,6 +16,8 @@ export async function runInitCommand(
   mkdirSync(resolve(targetDir, "ir/models"), { recursive: true });
   mkdirSync(resolve(targetDir, "ir/endpoints"), { recursive: true });
   mkdirSync(resolve(targetDir, "ir/jobs"), { recursive: true });
+  mkdirSync(resolve(targetDir, "ir/fns"), { recursive: true });
+  mkdirSync(resolve(targetDir, "ir/commands"), { recursive: true });
   mkdirSync(resolve(targetDir, "custom"), { recursive: true });
   mkdirSync(resolve(targetDir, "generated"), { recursive: true });
   mkdirSync(resolve(targetDir, ".agents/skills/marmot-author"), { recursive: true });
@@ -203,6 +205,8 @@ export async function runInitCommand(
         "",
         "This project uses **MarmotLang (`mmx`)** (`MMX-IR` -> **Bun + Hono + Drizzle ORM + Zod + Biome**).",
         "",
+        "Before authoring IR, read the authoring guide at `.agents/skills/marmot-author/SKILL.md` (plain Markdown; no agent-specific skill loader required).",
+        "",
         "## Standard Authoring Loop (Zero-API / Offline CLI)",
         "1. Run `mmx prompt --scope <target.mmx.json> --with-examples` before modifying IR.",
         "2. Edit declarative files in `ir/` or pure Escape Hatch helpers in `custom/` (never edit `generated/` directly).",
@@ -227,15 +231,19 @@ export async function runInitCommand(
       [
         "---",
         "name: marmot-author",
-        "description: Author valid MMX-IR v0.1 models, endpoints, jobs, and pure custom/ helpers cleanly on the first attempt.",
+        "description: Author valid MMX-IR v0.1 models, endpoints, jobs, fns, commands, and pure custom/ helpers cleanly on the first attempt.",
         "---",
         "",
         "# MarmotLang Authoring Guide",
         "",
         '- Use `schema_version: "0.1"` and snake_case IDs (`^[a-z][a-z0-9_]{1,48}$`).',
-        "- Available step ops: `guard`, `db_get`, `db_query`, `db_insert`, `db_update`, `http_call`, `custom_call`, `transaction`, `parallel`, `return`.",
+        "- Document kinds: `model` (ir/models), `endpoint` (ir/endpoints, HTTP API), `job` (ir/jobs, batch), `fn` (ir/fns, reusable typed function), `command` (ir/commands, CLI program run by `mmx exec`, packaged by `mmx compile --target cli`).",
+        "- Data & control step ops: `guard`, `db_get`, `db_query`, `db_insert`, `db_update`, `db_delete`, `http_call`, `custom_call`, `call` (invoke an `fn`), `transaction`, `parallel`, `return`.",
+        "- Value step ops (flat, no nested loops): `let` (add `type` to validate e.g. `json.parse` output), `map` (filter + transform an array), `reduce` (fold an array; `returns` required).",
+        '- File step ops (need a model capability `{ "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`): `fs_read`, `fs_write`, `fs_list` (paths stay inside the root; no `..` or absolute paths).',
+        "- Standard library inside expressions: `str.*`, `arr.*`, `json.*`, `math.*`, `dec.*`, `bint.*`, `sec.*`, `ver.*`, `time.*`.",
         "- Never nest `transaction` or `parallel` inside one another (`MMX-E008`), and never put `http_call` inside `transaction` (`MMX-E009`).",
-        "- Every `endpoint` must terminate with a `return` step (`MMX-E015`), and `for_update` locks belong inside `transaction` (`MMX-E010`).",
+        "- Every `endpoint`, `fn`, and `command` must terminate with a `return` step (`MMX-E015`); a failing `command` exits `1` (declared domain error) or `2` (bad args, `INVALID_ARGUMENTS`), so contract tests can assert `expect.error_code`; `fn` calls must not form cycles (`MMX-E013`); `for_update` locks belong inside `transaction` (`MMX-E010`).",
         "- For `decimal` fields, always use `dec.add(a, b)`, `dec.sub(a, b)`, `dec.gte(a, b)`, `dec.gt(a, b)` (`MMX-E011`).",
         "- Always finish edits by running `mmx verify`, `mmx build`, and `mmx test`.",
         "",

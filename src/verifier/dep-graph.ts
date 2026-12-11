@@ -1,5 +1,5 @@
 import { type LoadedMmxFile, type LoadedMmxProject, normalizePosixPath } from "../ir/loader.ts";
-import type { ModelDocument } from "../ir/schema.ts";
+import type { FnDocument, ModelDocument } from "../ir/schema.ts";
 
 export type ModelEnvDecl = NonNullable<ModelDocument["env"]>[number];
 export type ModelCapability = NonNullable<ModelDocument["capabilities"]>[number];
@@ -11,6 +11,7 @@ export interface LinkedSymbols {
   capabilities: Map<string, ModelCapability>;
   errors: Map<string, ModelError>;
   tables: Map<string, ModelTable>;
+  fns: Map<string, FnDocument>;
 }
 
 export interface ProjectDepGraph {
@@ -56,6 +57,13 @@ export function collectLinkedSymbols(
   const capabilities = new Map<string, ModelCapability>();
   const errors = new Map<string, ModelError>();
   const tables = new Map<string, ModelTable>();
+  const fns = new Map<string, FnDocument>();
+
+  for (const loaded of project.files.values()) {
+    if (loaded.document?.kind === "fn") {
+      fns.set(loaded.document.id, loaded.document);
+    }
+  }
 
   const visited = new Set<string>();
   const queue: string[] = [file.relPath, ...file.resolvedUses];
@@ -94,7 +102,7 @@ export function collectLinkedSymbols(
     }
   }
 
-  return { envVars, capabilities, errors, tables };
+  return { envVars, capabilities, errors, tables, fns };
 }
 
 export function computeImpactedEndpoints(graph: ProjectDepGraph, changedFiles: string[]): string[] {

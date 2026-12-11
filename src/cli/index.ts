@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
 import { runBuildCommand } from "./commands/build.ts";
+import { runCompileCommand } from "./commands/compile.ts";
 import { runDevCommand } from "./commands/dev.ts";
+import { runExecCommand } from "./commands/exec.ts";
 import { runInitCommand } from "./commands/init.ts";
 import { runPromptCommand } from "./commands/prompt.ts";
 import { runJobCommand } from "./commands/run.ts";
@@ -178,6 +180,70 @@ export function createProgram(): Command {
         process.exitCode = code;
       },
     );
+
+  program
+    .command("exec")
+    .description("Build and execute a declared MMX-IR CLI command")
+    .argument("<cmd_id>", "Command ID (matching ir/commands/<cmd_id>.mmx.json)")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--args <json>", "Positional arguments as JSON object")
+    .option("--flags <json>", "Named flags as JSON object")
+    .option("--db <url>", "SQLite URL (e.g. sqlite://app.sqlite)")
+    .option("--no-build", "Run existing generated command without rebuilding")
+    .action(
+      async (
+        cmdId: string,
+        dir: string,
+        opts: { args?: string; flags?: string; db?: string; build?: boolean },
+      ) => {
+        const execOpts: {
+          argsJson?: string;
+          flagsJson?: string;
+          db?: string;
+          build?: boolean;
+        } = {};
+        if (opts.args !== undefined) {
+          execOpts.argsJson = opts.args;
+        }
+        if (opts.flags !== undefined) {
+          execOpts.flagsJson = opts.flags;
+        }
+        if (opts.db !== undefined) {
+          execOpts.db = opts.db;
+        }
+        if (opts.build !== undefined) {
+          execOpts.build = opts.build;
+        }
+        const code = await runExecCommand(cmdId, dir, execOpts);
+        process.exitCode = code;
+      },
+    );
+
+  program
+    .command("compile")
+    .description("Verify, transpile, and compile generated server or CLI into a native binary")
+    .argument("[dir]", "Project root directory", ".")
+    .option("--target <target>", "Target binary entrypoint (server | cli)", "server")
+    .option("--outfile <path>", "Output executable file path")
+    .option("--no-build", "Compile existing generated/ artifacts without rebuilding")
+    .action(async (dir: string, opts: { target?: string; outfile?: string; build?: boolean }) => {
+      const compileOpts: {
+        target?: "cli" | "server";
+        outfile?: string;
+        build?: boolean;
+      } = {};
+      if (opts.target === "cli" || opts.target === "server") {
+        compileOpts.target = opts.target;
+      }
+      if (opts.outfile !== undefined) {
+        compileOpts.outfile = opts.outfile;
+      }
+      if (opts.build !== undefined) {
+        compileOpts.build = opts.build;
+      }
+      const code = await runCompileCommand(dir, compileOpts);
+      process.exitCode = code;
+    });
 
   return program;
 }

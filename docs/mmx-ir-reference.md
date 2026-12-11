@@ -1,6 +1,6 @@
 # MMX-IR v0.1 Reference
 
-**MMX-IR** (`.mmx.json`) is the declarative intermediate representation compiled by `mmx` into **Hono + Drizzle ORM + Zod + Biome** TypeScript.
+**MMX-IR** (`.mmx.json`) is the declarative intermediate representation compiled by `mmx` into **Hono + Drizzle ORM + Zod + Biome** TypeScript. Since v0.4 (M11) it is a general-purpose declarative language: besides HTTP APIs and batch jobs it builds reusable function libraries, CLI programs, sandboxed file tools, and standalone executables (see [`docs/spec/00-project-design.md`](spec/00-project-design.md) §7 for its deliberate limits).
 
 ---
 
@@ -8,9 +8,15 @@
 
 Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 
-1. **`model`** (`ir/models/*.mmx.json`): Declares `domain`, `env` variables, `capabilities` (`postgres`, `sqlite`, `http`, `queue` using `{ "$env": "KEY" }` URLs/secrets), `errors` (`code`, `http_status`, `message`), and `tables` (`columns`, optional `indexes`).
-2. **`endpoint`** (`ir/endpoints/*.mmx.json`): Declares `uses` (linked models), `route` (`method`, `path`), optional `auth` (`required`, `roles`), `idempotency`, `retry`, `on_failure_dlq`, `input` (`params`, `query`, `headers`, `body`), `output` (`"200"`, `"201"`, etc.), `steps[]`, and declarative contract `tests[]` (supporting `status`, `headers`, `body_match`, `json_equals`, `text_equals`, `text_contains`).
-3. **`job`** (`ir/jobs/*.mmx.json`): Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor` with `table` and `batch_size`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table` (supporting `summary.input_sha256` and row counters), and `steps[]`. CSV streaming preserves RFC-4180 quoted multiline records and computes incremental SHA-256 digests (`input_sha256`).
+1. **`model`** (`ir/models/*.mmx.json`): `"kind": "model"`. Declares `domain`, `env` variables, `capabilities` (`postgres`, `sqlite`, `http`, `queue`, `fs` using `{ "$env": "KEY" }` URLs/secrets), `errors` (`code`, `http_status`, `message`), and `tables` (`columns`, optional `indexes`).
+2. **`endpoint`** (`ir/endpoints/*.mmx.json`): `"kind": "endpoint"`. Declares `uses` (linked models), `route` (`method`, `path`), optional `auth` (`required`, `roles`), `idempotency`, `retry`, `on_failure_dlq`, `input` (`params`, `query`, `headers`, `body`), `output` (`"200"`, `"201"`, etc.), `steps[]`, and declarative contract `tests[]` (supporting `status`, `headers`, `body_match`, `json_equals`, `text_equals`, `text_contains`).
+3. **`job`** (`ir/jobs/*.mmx.json`): `"kind": "job"`. Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor` with `table` and `batch_size`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table` (supporting `summary.input_sha256` and row counters), and `steps[]`. CSV streaming preserves RFC-4180 quoted multiline records and computes incremental SHA-256 digests (`input_sha256`).
+4. **`fn`** (`ir/fns/*.mmx.json`, v0.4): `"kind": "fn"` reusable typed function: `id`, `uses`, optional `description`, `input` (argument map), `output` (`TypeRef`), `steps[]` ending in `return` (`value` or `body`), and `tests[]` (`args`, `expect.returns_equals` / `returns_match` / `error_code`, optional `seed`). Called from any document via the `call` op; cyclic `fn` calls are rejected (`MMX-E013`). Emitted as `generated/fns/<id>.ts`.
+5. **`command`** (`ir/commands/*.mmx.json`, v0.4): `"kind": "command"` CLI program: `cli` (`name` in kebab-case, `description`), `input` (`args`, `flags`), optional `output`, `steps[]` ending in `return` (`raw_body` / `value` / `body`, optional `exit_code` 0–255), and `tests[]` (`args`, `flags`, `files`, `expect.exit_code` + `stdout_equals` / `stdout_contains` / `json_equals` / `files_written` / `error_code`). Expected failures never crash: a declared domain error (including one raised inside a called fn), bad input data (`INVALID_INPUT`: malformed JSON or a failed typed `let` / fn input), or an fs path outside the capability root (`PATH_OUTSIDE_WORKSPACE`) exits `1`; invalid args/flags exit `2` with code `INVALID_ARGUMENTS`; stdout is empty and stderr gets one JSON line `{"error":{"code","message"}}`. Emitted as `generated/commands/<id>.ts` plus the standalone `generated/cli.ts`; run with `mmx exec`, package with `mmx compile`.
+
+Every build also emits the library barrel `generated/index.ts` (`createApp`, `fns`, `commands`, `jobs`, `createSqliteDatabase`, `loadEnv`, standard library) so other Bun/TypeScript projects can import the generated code directly.
+
+An `fs` capability (`{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`) declares a sandbox root: runtime paths that are empty, absolute, drive-prefixed, or contain `..` are rejected (`fsHelpers.resolveJailedPath`).
 
 ---
 
@@ -31,11 +37,11 @@ Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 
 ---
 
-## 3. Step Operations (10 Ops)
+## 3. Step Operations (18 Ops)
 
 All step IDs must match `^[a-z][a-z0-9_]{1,48}$` and be unique within the file.
 
-### Leaf Ops (8)
+### Leaf Ops (16)
 
 1. **`guard`**: Checks `condition`; throws mapped `error` (`ERROR_CODE`) on failure.
 2. **`db_get`**: Fetches a single row from `table` matching `where` (`lock: "for_update"` allowed inside `transaction`; optional `not_found_error`).
@@ -46,12 +52,23 @@ All step IDs must match `^[a-z][a-z0-9_]{1,48}$` and be unique within the file.
 7. **`custom_call`**: Invokes pure Escape Hatch function exported from `custom/<module>.ts` (`args`, explicit `returns` type including nested `json` object `schema` accessible via `steps.<id>.<field>`).
 8. **`return`**: Ends endpoint pipeline with JSON `body`, raw text `raw_body`, or Base64-decoded binary `body_base64` (plus optional `content_type` and `headers`). JSON `input.body` fields marked `nullable: true` are optional in requests. Every endpoint must end with `return` (`MMX-E015`).
 
-Optional `when` guard expression is supported on leaf steps (except `return`).
+General-purpose leaf ops (v0.4):
+
+9. **`db_delete`**: Deletes rows of `table` matching `where`; returns `{ deleted_count }`; optional `not_found_error` when nothing matched.
+10. **`let`**: Binds an immutable intermediate value (`value`). With an explicit `type`, the value is validated at runtime by the generated Zod schema, which is how `json.parse(...)` results become typed (no casts).
+11. **`map`**: Filters (`filter`) and transforms (`expr`) a finite array (`items`, `item_var`, `index`) without nested loops.
+12. **`reduce`**: Left fold over a finite array (`items`, `initial`, `acc_var`, `item_var`, `expr`, required `returns`).
+13. **`call`**: Calls a `kind: "fn"` module with `args` (names and types checked statically, `MMX-E004`).
+14. **`fs_read`**: Reads a file inside an `fs` capability root (`path`, `encoding`: `utf8` | `base64`, optional `not_found_error`) → `{ path, content, size_bytes, sha256 }`.
+15. **`fs_write`**: Writes LF-normalized `content` inside the root (`mkdirs` defaults to `true`) → `{ path, size_bytes, sha256 }`.
+16. **`fs_list`**: Lists sorted POSIX-relative paths inside the root (`path`, `suffix`, `recursive`) → `string[]`.
+
+Optional `when` guard expression is supported on leaf steps (except `return`). In `fn` documents `return` uses `value`/`body`; in `command` documents it also accepts `exit_code`.
 
 ### Container Ops (2, Non-Nestable)
 
-9. **`transaction`**: Executes `steps[]` atomically (`capability`, optional `isolation`: `"read_committed"` | `"serializable"`). Prohibits nested `transaction`/`parallel` (`MMX-E008`) and internal `http_call` (`MMX-E009`). Multiple `for_update` locks on the same table emit canonical PK sorting automatically (`MMX-E014`).
-10. **`parallel`**: Runs named `branches` concurrently bounded by `max_concurrency` (`1..100`) under `"fail_fast"` or `"all_settled"`.
+17. **`transaction`**: Executes `steps[]` atomically (`capability`, optional `isolation`: `"read_committed"` | `"serializable"`). Prohibits nested `transaction`/`parallel` (`MMX-E008`) and internal `http_call` (`MMX-E009`). Multiple `for_update` locks on the same table emit canonical PK sorting automatically (`MMX-E014`).
+18. **`parallel`**: Runs named `branches` concurrently bounded by `max_concurrency` (`1..100`) under `"fail_fast"` or `"all_settled"`.
 
 ---
 
@@ -65,6 +82,10 @@ IR fields accepting expressions are single pure JS-like expressions checked by `
   - Time: `time.nowIso()`.
   - Crypto & Integrity (`sec.*`): `sec.sha256Hex(data)`, `sec.sha256Base64Hex(base64)`, `sec.hmacSha256Hex(secret, data)`, `sec.timingSafeEqual(a, b)`, `sec.rsaPssVerify(data, sigBase64, publicKeyPem)`, `sec.rsaPssSign(data, privateKeyPem)` (SHA-256 RSA-PSS with digest-length salt).
   - Semantic Versions (`ver.*`): `ver.isValid(v)`, `ver.compare(a, b)`, `ver.gte(a, b)`, `ver.gt(a, b)`, `ver.lte(a, b)`, `ver.lt(a, b)`, `ver.eq(a, b)`.
+  - Strings (`str.*`, v0.4): `trim`, `lower`, `upper`, `split`, `join`, `replaceAll`, `startsWith`, `endsWith`, `includes`, `slice`, `padStart`, `slugify`.
+  - Arrays (`arr.*`, v0.4): `len`, `first`, `last`, `slice`, `unique`, `sortAsc`, `concat`, `flatten`, `range`, `sumInt`, `includes`. Array literals (`[a, b]`) are allowed.
+  - JSON (`json.*`, v0.4): `stringify`, `parse`, `keys`, `values`.
+  - Safe integer math (`math.*`, v0.4): `minInt`, `maxInt`, `clampInt`, `absInt`, `roundDivInt`.
 - Forbidden (`MMX-E007`): statements or assignments (`;`, `{`, `}`, `=`, `+=`, `++`), loops/control keywords (`if`, `for`, `while`, `return`, `throw`), and side-effectful globals (`fetch`, `process`, `Bun`, `eval`, `Function`, `setTimeout`, etc.).
 
 ---

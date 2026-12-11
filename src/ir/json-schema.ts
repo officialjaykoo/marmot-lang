@@ -1,10 +1,14 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
+  CommandSchema,
+  CommandTestSchema,
   EndpointSchema,
   EndpointTestSchema,
   EnvRefSchema,
   ExprStringSchema,
   FilterOperatorSchema,
+  FnSchema,
+  FnTestSchema,
   JobSchema,
   LeafStepSchema,
   MmxDocumentSchema,
@@ -140,11 +144,61 @@ function deduplicateSubschemas(root: Record<string, unknown>): Record<string, un
   return isPlainObject(replaced) ? replaced : parsed;
 }
 
+function isExcludedOpVariant(node: unknown, excludeOps: ReadonlySet<string>): boolean {
+  if (!isPlainObject(node) || !isPlainObject(node.properties)) {
+    return false;
+  }
+  const op = node.properties.op;
+  return isPlainObject(op) && typeof op.const === "string" && excludeOps.has(op.const);
+}
+
+function pruneOpVariants(node: unknown, excludeOps: ReadonlySet<string>): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => pruneOpVariants(item, excludeOps));
+  }
+  if (!isPlainObject(node)) {
+    return node;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    out[key] =
+      (key === "anyOf" || key === "oneOf") && Array.isArray(value)
+        ? value
+            .filter((variant) => !isExcludedOpVariant(variant, excludeOps))
+            .map((variant) => pruneOpVariants(variant, excludeOps))
+        : pruneOpVariants(value, excludeOps);
+  }
+  return out;
+}
+
+export interface MinimalKindSchemaOptions {
+  /** Step ops the target project cannot use (e.g. `fs_*` without an `fs` capability); dropped to save prompt tokens. */
+  readonly excludeOps?: readonly string[];
+}
+
+export type MmxDocumentKind = "model" | "endpoint" | "job" | "fn" | "command";
+
+const KIND_SCHEMAS = {
+  model: ModelSchema,
+  endpoint: EndpointSchema,
+  job: JobSchema,
+  fn: FnSchema,
+  command: CommandSchema,
+} as const;
+
+const KIND_TEST_DEFS = {
+  model: {},
+  endpoint: { EndpointTest: EndpointTestSchema },
+  job: {},
+  fn: { FnTest: FnTestSchema },
+  command: { CommandTest: CommandTestSchema },
+} as const;
+
 export function buildMinimalKindSchema(
-  kind: "model" | "endpoint" | "job",
+  kind: MmxDocumentKind,
+  options: MinimalKindSchemaOptions = {},
 ): Record<string, unknown> {
-  const targetSchema =
-    kind === "model" ? ModelSchema : kind === "endpoint" ? EndpointSchema : JobSchema;
+  const targetSchema = KIND_SCHEMAS[kind];
 
   const baseDefs = {
     NodeId: NodeIdSchema,
@@ -164,7 +218,7 @@ export function buildMinimalKindSchema(
           RetryPolicy: RetryPolicySchema,
           LeafStep: LeafStepSchema,
           TopLevelStep: TopLevelStepSchema,
-          ...(kind === "endpoint" ? { EndpointTest: EndpointTestSchema } : {}),
+          ...KIND_TEST_DEFS[kind],
         };
 
   const raw = zodToJsonSchema(targetSchema, {
@@ -175,5 +229,8 @@ export function buildMinimalKindSchema(
   });
 
   const { $schema: _ignored, ...rest } = raw;
-  return deduplicateSubschemas(deduplicateSubschemas(rest));
+  const excludeOps = new Set(options.excludeOps ?? []);
+  const pruned = excludeOps.size > 0 ? pruneOpVariants(rest, excludeOps) : rest;
+  const prunedRoot = isPlainObject(pruned) ? pruned : rest;
+  return deduplicateSubschemas(deduplicateSubschemas(prunedRoot));
 }

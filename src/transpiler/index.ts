@@ -1,7 +1,13 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadMmxProject } from "../ir/loader.ts";
-import type { EndpointDocument, JobDocument, ModelDocument } from "../ir/schema.ts";
+import type {
+  CommandDocument,
+  EndpointDocument,
+  FnDocument,
+  JobDocument,
+  ModelDocument,
+} from "../ir/schema.ts";
 import { type TypecheckResult, runTypecheckAndLint } from "../runner/typecheck.ts";
 import { formatVerifyReport } from "../verifier/diagnostics.ts";
 import { verifyProject } from "../verifier/index.ts";
@@ -16,6 +22,7 @@ import {
 } from "./emit-hono.ts";
 import { emitJobFile } from "./emit-jobs.ts";
 import { emitOpenApiFiles } from "./emit-openapi.ts";
+import { emitCliFile, emitCommandFile, emitFnFile, emitIndexFile } from "./emit-programs.ts";
 import { emitTestFiles } from "./emit-tests.ts";
 import {
   type EmittedFile,
@@ -60,6 +67,8 @@ export async function buildProject(
   const models: { relPath: string; doc: ModelDocument }[] = [];
   const endpoints: { relPath: string; doc: EndpointDocument }[] = [];
   const jobs: { relPath: string; doc: JobDocument }[] = [];
+  const fns: { relPath: string; doc: FnDocument }[] = [];
+  const commands: { relPath: string; doc: CommandDocument }[] = [];
 
   for (const relPath of project.orderedPaths) {
     const file = project.files.get(relPath);
@@ -72,6 +81,10 @@ export async function buildProject(
       endpoints.push({ relPath, doc: file.document });
     } else if (file.document.kind === "job") {
       jobs.push({ relPath, doc: file.document });
+    } else if (file.document.kind === "fn") {
+      fns.push({ relPath, doc: file.document });
+    } else if (file.document.kind === "command") {
+      commands.push({ relPath, doc: file.document });
     }
   }
 
@@ -113,13 +126,23 @@ export async function buildProject(
   for (const ep of targetEndpoints) {
     emitted.push(emitEndpointFile(ep.relPath, ep.doc, models));
   }
+  for (const fnItem of fns) {
+    emitted.push(emitFnFile(fnItem.relPath, fnItem.doc, models));
+  }
+  for (const cmdItem of commands) {
+    emitted.push(emitCommandFile(cmdItem.relPath, cmdItem.doc, models));
+  }
+  if (commands.length > 0) {
+    emitted.push(emitCliFile(commands));
+  }
   for (const job of jobs) {
     emitted.push(emitJobFile(job.relPath, job.doc, models));
   }
   emitted.push(emitAppFile(endpoints));
   emitted.push(emitServerFile());
+  emitted.push(emitIndexFile(fns, commands, jobs));
   emitted.push(...emitOpenApiFiles(endpoints, models));
-  emitted.push(...emitTestFiles(endpoints, models));
+  emitted.push(...emitTestFiles(endpoints, models, fns, commands));
 
   const generatedDir = resolve(rootDir, "generated");
   if (!options.scope || options.scope.length === 0) {
