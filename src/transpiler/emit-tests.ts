@@ -317,12 +317,13 @@ export function emitTestFiles(
         }
       }
       if (t.files) {
-        for (const [relF, contentF] of Object.entries(t.files).sort(([a], [b]) =>
-          compareCodePoints(a, b),
-        )) {
-          lines.push(`      const seedAbs_${t.id} = join(wsRoot, ${JSON.stringify(relF)});`);
-          lines.push(`      mkdirSync(dirname(seedAbs_${t.id}), { recursive: true });`);
-          lines.push(`      writeFileSync(seedAbs_${t.id}, ${JSON.stringify(contentF)}, "utf8");`);
+        const seedFiles = Object.entries(t.files).sort(([a], [b]) => compareCodePoints(a, b));
+        for (const [index, [relF, contentF]] of seedFiles.entries()) {
+          // One variable per seeded file; the first keeps the plain name (unchanged output).
+          const seedVar = index === 0 ? `seedAbs_${t.id}` : `seedAbs_${t.id}_${index + 1}`;
+          lines.push(`      const ${seedVar} = join(wsRoot, ${JSON.stringify(relF)});`);
+          lines.push(`      mkdirSync(dirname(${seedVar}), { recursive: true });`);
+          lines.push(`      writeFileSync(${seedVar}, ${JSON.stringify(contentF)}, "utf8");`);
         }
       }
       lines.push(
