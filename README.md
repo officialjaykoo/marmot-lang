@@ -44,7 +44,7 @@ mmx compile --target cli --outfile dist/my-tool
 
 ## Architecture & Pipeline
 
-1. **L1 (`MMX-IR`, `.mmx.json`)**: Declarative JSON schemas for `model`, `endpoint`, `job`, `fn`, and `command` documents with 18 step ops ([MMX-IR Reference](docs/mmx-ir-reference.md)).
+1. **L1 (`MMX-IR`, `.mmx.json`)**: Declarative JSON schemas for `model`, `endpoint`, `job`, `fn`, `command`, and `type` documents with 21 step ops ([MMX-IR Reference](docs/mmx-ir-reference.md)).
 2. **L2/L3 Static Verifier (`src/verifier/`)**: Enforces 15 rules (`MMX-E001`–`MMX-E015`), `{ "$env": "..." }` secret separation, non-nestable containers, `Expr` expression whitelisting, `decimal.js` arithmetic safety, Escape Hatch `custom_call` resolution, and `--changed` impact analysis ([CLI Reference](docs/cli-reference.md)).
 3. **L4 Deterministic Transpiler (`src/transpiler/`)**: Emits reproducible `generated/` TypeScript modules (Zod validators, Drizzle PostgreSQL + SQLite schemas, Hono routers with canonical deadlock-safe `for_update` lock ordering & idempotency, streaming CSV ETL jobs, Bun contract tests) with `mmx.lock.json` pinning and `// @mmx-node` sourcemaps.
 4. **L5 Verification & Guardrails (`src/runner/`)**: Validates generated code with strict `tsc --noEmit`, `biome check .` (isolating `custom/` from I/O, `process.env`, and `drizzle-orm`), and `bun test`.

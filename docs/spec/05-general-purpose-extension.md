@@ -140,6 +140,8 @@ HTTP 상태 코드나 라우트에 종속되지 않고 여러 `endpoint`, `comma
 
 M15에서 리프 연산 `fs_exists`(`id`, `capability`, `path`, `when?` → `boolean`)와 `fs_delete`(`id`, `capability`, `path`, `recursive?`, `not_found_error?`, `when?` → `{ path, deleted }`)를 더했다. 둘 다 `fs` capability가 필요하다(`MMX-E003`). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.6절.
 
+M12에서 `map`/`reduce`를 넓혔고 리프 연산 `select`를 더했다. `map`/`reduce`의 본문은 `expr` 대신 `fn`(다른 `fn` 문서의 이름) + `args`로 쓸 수 있다. 본문이 다른 문서를 가리키는 **참조**일 뿐 중첩 노드가 아니며, `fn` 참조 순환은 `MMX-E013`이다. `reduce.stop_when`은 항목 하나를 처리한 뒤 새 누적값으로 검사하는 boolean 식이고, 참이면 남은 항목을 건너뛴다. `select`는 조건식 사슬로 값을 고른다. 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3장(연산 표)·6장(M12 절).
+
 - **`return` 스텝 확장**:
   - `endpoint`: `status` 필수 (기존 `MMX-E001` 유지), `body | raw_body | body_base64`.
   - `fn`: `value` 또는 `body` (`status` 생략 가능).
@@ -156,6 +158,7 @@ M15에서 리프 연산 `fs_exists`(`id`, `capability`, `path`, `when?` → `boo
 - **`json.*`**: `stringify(v, indent?)`, `parse(text)`, `keys(obj)`, `values(obj)`. M13에서 검증 전 JSON을 살펴보는 `tryParse(text)`, `kind(v)`, `get(v, path)`, `has(v, path)`, `flatten(v)`를 더했다(프로젝트가 호출할 때만 `runtime.ts`에 생성). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
 - **`path.*`** (M15): `join(...parts)`, `dirname(p)`, `basename(p)`, `relative(from, to)`, `normalize(p)`. 문자열만 다루고 파일 시스템은 건드리지 않으며 구분자는 항상 `/`다(`\`는 `/`로 본다). 쓸 때만 생성한다.
 - **`asset.text('<이름>')`** (M15): `assets/` 아래 텍스트 파일을 빌드 때 묶어 문자열로 읽는다. 이름은 문자열 리터럴 하나여야 한다. 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
+- **`re.*`** (M14): `test`, `matchAll`. **`map.*`** (M14, 사전): `get`, `has`, `set`, `delete`, `fromEntries`, `keys`, `values`, `entries`. **`set.*`** (M14, 집합): `of`, `has`, `add`, `delete`, `union`, `intersect`, `diff`. 모두 쓸 때만 생성하고 정렬은 코드 포인트 순서다. 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
 - **`math.*`**: `minInt(a, b)`, `maxInt(a, b)`, `clampInt(v, min, max)`, `absInt(v)`, `roundDivInt(num, den)`
 
 ---

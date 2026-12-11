@@ -172,7 +172,7 @@ Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공�
 | `fs_exists` (M15) | 루트 폴더 안 경로가 있는지 확인 | `capability`(`fs`), `path` → `boolean` |
 | `fs_delete` (M15) | 루트 폴더 안 파일·폴더 삭제 | `capability`(`fs`), `path`, `recursive?: boolean`, `not_found_error?` → `{ path, deleted }` (`path`는 루트 기준 `/` 경로, `deleted`는 boolean) |
 
-`return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다.
+`return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다. **알려진 한계:** `when`으로 건너뛴 단계에는 결과가 없다. 나중에 그 결과를 읽으면(예: `return`에서) 실행 중 "Step '<id>' produced no result" 오류가 나고, 검사기는 아직 이것을 잡지 못한다([06 문서](06-self-hosting.md) 5.2절 R7).
 
 ### 3.3 Job 파일 스키마 (kind: "job")
 
@@ -207,7 +207,7 @@ ETL 배치 및 비동기 워커를 선언한다.
 
 - 모델의 `capabilities`에 `{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`처럼 루트 폴더를 **환경변수 참조로만** 선언한다.
 - 런타임은 빈 경로, `/`로 시작하는 경로, 드라이브 접두사(`C:`), `..` 세그먼트를 거부하고, 최종 경로가 루트 안에 있는지 검증한다 (`resolveJailedPath`).
-- `fs_*` 스텝(M15의 `fs_exists`·`fs_delete` 포함)은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `fs_delete`는 capability 루트 자체를 지우려 하면 샌드박스 오류로 거부하고, 폴더는 `recursive: true` 없이는 오류이며, 없는 경로는 `deleted: false`를 돌려준다(`not_found_error`가 있으면 그 도메인 에러를 던지고, 연결된 모델에 선언되지 않은 코드면 `MMX-E003`). 경로는 다른 `fs_*`처럼 루트 안에 갇힌다. `custom/` 코드의 파일 접근 금지는 그대로다.
+- `fs_*` 스텝(M15의 `fs_exists`·`fs_delete` 포함)은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `fs_delete`는 capability 루트 자체를 지우려 하면 샌드박스 오류로 거부하고, 폴더는 `recursive: true` 없이는 오류이며(도메인 오류가 아닌 일반 `Error`라서 `command`는 `commandFailure`에 걸리지 않고 예외가 그대로 올라가 CLI가 처리되지 않은 예외로 끝난다. 정해진 JSON 오류 출력도 없다), 없는 경로는 `deleted: false`를 돌려준다(`not_found_error`가 있으면 그 도메인 에러를 던지고, 연결된 모델에 선언되지 않은 코드면 `MMX-E003`). 경로는 다른 `fs_*`처럼 루트 안에 갇힌다. `custom/` 코드의 파일 접근 금지는 그대로다.
 
 ### 3.7 Type 파일 스키마 (kind: "type", M13, 2026-12-12, [06 문서](06-self-hosting.md) G2)
 
