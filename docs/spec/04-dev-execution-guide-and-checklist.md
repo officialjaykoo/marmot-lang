@@ -130,9 +130,10 @@ M5 이후에는 실제 프로젝트 요구(참조 픽스처 시나리오 6~11)�
 | M11 | **범용 언어 확장 (v0.4):** `fn`, `command`, `fs` capability, `let`/`map`/`reduce`/`call`/`db_delete`/`fs_*`, 표준 라이브러리, `mmx exec`, `mmx compile` — 상세는 [05 문서](05-general-purpose-extension.md) | 시나리오 11 (범용 도구) | `tests/m11/` |
 | 개발 환경 정비 | AI 도구 중립화: 규칙은 `AGENTS.md` 한 곳(`CLAUDE.md`·`GEMINI.md`는 가져오기만), 완료 판정 단일 명령 `bun run check`, `mmx init`이 만드는 안내 문서의 도구 중립화, 벤치마크 트라이얼 기록에 선택 항목 `agent` 추가, 명세 `.docx` → `docs/spec/` Markdown 전환 | — | `tests/agent-env/` |
 | M11 후속 | `mmx prompt`의 `fn`/`command` 지원, `command` 실패 처리 규칙(종료 코드 1·2 + 표준에러 JSON), 범용 영역 4자 비교 시나리오 6 (Step 0 기준선) | 시나리오 11 + 벤치마크 시나리오 6 | `tests/verifier/prompt-kinds.test.ts`, `tests/m11/command-errors.test.ts`, `benchmarks/suites/scenario6_general_tool.test.ts` |
-| 셀프 호스팅 계획 | [06 문서](06-self-hosting.md) 작성, 결정 D1~D7 확정 및 관련 명세(00·01·03·04·05, `AGENTS.md`) 반영. 구현은 S0(준비)부터, 아직 미착수 | — | 문서 검사 `tests/agent-env/` |
+| 셀프 호스팅 계획 | [06 문서](06-self-hosting.md) 작성, 결정 D1~D7 확정 및 관련 명세(00·01·03·04·05, `AGENTS.md`) 반영 | — | 문서 검사 `tests/agent-env/` |
+| S0.4 기준 출력 고정 (2026-12-12) | 모든 픽스처의 검증 보고서·빌드 결과·`mmx prompt` 묶음·망가뜨린 입력의 진단을 해시 목록(`tests/golden/manifest.json`, 349개)으로 고정. 갱신은 `bun run golden:update` | 픽스처 1~11 | `tests/golden/golden.test.ts` |
 
-**현재 상태 (2026-12-11):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅은 계획 확정, S0 미착수.
+**현재 상태 (2026-12-12):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅 S0 진행 중 (`s0-prep` 브랜치): S0.4 완료.
 
 ## 5. 에이전트 작업 지시 프롬프트 템플릿 (복사·사용)
 
@@ -148,7 +149,7 @@ M5 이후에는 실제 프로젝트 요구(참조 픽스처 시나리오 6~11)�
 
 4. 언어 표면(문서 종류·연산자·CLI 명령)을 바꾸면 `docs/spec/`과 `docs/*-reference.md`도 함께 고쳐라. `tests/agent-env/spec-sync.test.ts`가 불일치를 잡는다.
 
-5. 단계마다 `bun run check`가 종료 코드 0임을 확인한 뒤 결과를 요약 보고하라.
+5. 단계마다 `bun run check`가 종료 코드 0임을 확인한 뒤 결과를 요약 보고하라. 기준 출력 테스트(`tests/golden/`)가 깨지면 출력이 바뀐 것이다 — 의도한 변경이 아니면 되돌리고, 의도한 변경이면 이유를 남기고 `bun run golden:update`로 갱신하라.
 
 <details>
 <summary>최초 개발 착수용 프롬프트 (M0부터 시작할 때, 기록 보존용)</summary>

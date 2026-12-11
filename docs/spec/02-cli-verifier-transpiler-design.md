@@ -19,6 +19,9 @@ marmot-lang/
 ├── biome.json                      # 린트·포매팅·Escape Hatch 보안 규칙
 ├── schemas/
 │   └── mmx-ir-v0.1.schema.json     # Zod에서 자동 추출된 JSON Schema
+├── scripts/
+│   ├── export-schema.ts            # bun run schema:export
+│   └── golden.ts                   # bun run golden:update — 기준 출력(골든) 수집·갱신 (06 문서 S0.4)
 ├── src/
 │   ├── cli/
 │   │   ├── index.ts                # CLI 진입점 (init, verify, prompt, build, test, dev, run, exec, compile)
@@ -55,7 +58,10 @@ marmot-lang/
 ├── fixtures/                       # 시나리오 1~11 참조 .mmx.json 픽스처
 ├── benchmarks/                     # 4-Way Go/Pivot 벤치마크 하네스
 └── tests/                          # mmx 자체 단위·통합 테스트
+    └── golden/                     # 기준 출력 해시 목록(manifest.json)과 비교 테스트 (06 문서 S0.4)
 ```
+
+**기준 출력(골든) 규칙 (2026-12-12, [06 문서](06-self-hosting.md) S0.4):** `tests/golden/golden.test.ts`는 모든 픽스처에 대해 ① `mmx verify` JSON 보고서 ② 빌드 결과(`generated/` 전체와 `mmx.lock.json`) ③ IR 파일마다의 `mmx prompt --with-examples` 묶음 ④ 정해진 방식으로 망가뜨린 입력(잘린 JSON, 잘못된 `kind`·`id`·`op`, 표현식 변형 5종)의 진단 보고서를 만들어, `tests/golden/manifest.json`의 SHA-256 값과 바이트 단위로 비교한다. 출력이 바뀌는 변경은 의도한 경우에만 `bun run golden:update`로 목록을 갱신하고, 그 이유를 커밋 메시지에 적는다.
 
 ## 2. L3 정적 의미 검증기 (`mmx verify`) 상세 명세
 
