@@ -15,11 +15,12 @@ import type { LoadedMmxProject } from "./project.ts";
 export function verifyLoadedProject(
   project: LoadedMmxProject,
   changedFiles: readonly string[] = [],
+  trustedCallArgs?: Map<string, string[]>,
 ): VerifyReport {
   const graph = buildProjectDepGraph(project);
 
   const structuralDiagnostics = runStructureAndSecurityRules(project);
-  const semanticDiagnostics = runSemanticRules(project);
+  const semanticDiagnostics = runSemanticRules(project, trustedCallArgs);
   const typeDiagnostics = runTypeRules(project);
   const assetDiagnostics = runAssetRules(project);
   const namespaceDiagnostics = runNamespaceRules(project);

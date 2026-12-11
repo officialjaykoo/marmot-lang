@@ -1,11 +1,12 @@
 import type { z } from "zod";
 import { makeNodeMarker } from "../core/node-marker.ts";
 import { extractTemplateInterpolations } from "../ir/expr-guard.ts";
-import { nameFileStem, nameIdent } from "../ir/namespaces.ts";
+import { nameFileStem, nameIdent, qualifiedName } from "../ir/namespaces.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   EndpointDocument,
   FilterOperator,
+  FnDocument,
   HttpCallStepSchema,
   LeafStep,
   ModelDocument,
@@ -1218,19 +1219,97 @@ function emitDbQueryLines(
   return lines;
 }
 
-/** `await fn_<id>({ ... })` with the same deps and sorted args for `call`, `map` and `reduce`. */
+/**
+ * M16 (G10): which call arguments the verifier statically confirmed (`<file>#<step id>` -> names)
+ * and the parameter names every fn declares. Module-scoped so the many `emitLeafStepCode` call
+ * sites need no extra parameter; `setCallTrust` is called right before emission and cleared right
+ * after (synchronous, so deterministic).
+ */
+let callTrust: { trusted: Map<string, string[]>; fnInputs: Map<string, string[]> } | undefined;
+
+export function setCallTrust(
+  trusted: Map<string, string[]> | undefined,
+  fns: { relPath: string; doc: FnDocument }[] = [],
+): void {
+  callTrust =
+    trusted === undefined
+      ? undefined
+      : {
+          trusted,
+          fnInputs: new Map(
+            fns.map((f) => [qualifiedName(f.relPath, f.doc.id), Object.keys(f.doc.input)]),
+          ),
+        };
+}
+
+const FN_IMPORT_MARK = "//@@fn-import ";
+
+/** A placeholder line that `resolveFnImports` turns into the import of exactly what the file uses. */
+export function fnImportPlaceholder(fnId: string): string {
+  return `${FN_IMPORT_MARK}${fnId}`;
+}
+
+/** Post-pass over a finished generated file: `fn_X` / `fnRun_X` / `fnArgs_X` imports, only if used. */
+export function resolveFnImports(content: string): string {
+  if (!content.includes(FN_IMPORT_MARK)) {
+    return content;
+  }
+  const uses = (name: string, suffix: string): boolean =>
+    new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}${suffix}`).test(content);
+  const out: string[] = [];
+  for (const line of content.split("\n")) {
+    if (!line.startsWith(FN_IMPORT_MARK)) {
+      out.push(line);
+      continue;
+    }
+    const fnId = line.slice(FN_IMPORT_MARK.length);
+    const ident = nameIdent(fnId);
+    const plain = fnId.slice(fnId.lastIndexOf("/") + 1);
+    const names: string[] = [];
+    if (uses(`fnArgs_${ident}`, "\\.")) {
+      names.push(`argsSchema_${plain} as fnArgs_${ident}`);
+    }
+    // `typeof fn_X` (the element type of a `map` result) counts as a use too.
+    if (uses(`fn_${ident}`, "(?![\\w$])")) {
+      names.push(`execute_${ident} as fn_${ident}`);
+    }
+    if (uses(`fnRun_${ident}`, "\\(")) {
+      names.push(`run_${ident} as fnRun_${ident}`);
+    }
+    if (names.length > 0) {
+      out.push(`import { ${names.join(", ")} } from "../fns/${nameFileStem(fnId)}.ts";`);
+    }
+  }
+  return out.join("\n");
+}
+
+/**
+ * `await fn_<id>({ ... })` with the same deps and sorted args for `call`, `map` and `reduce`.
+ * When the verifier confirmed some arguments and the call passes every declared parameter, it
+ * calls `fnRun_<id>` (no whole-object parse) and validates only the unconfirmed arguments.
+ */
 function fnCallCode(
+  relPath: string,
+  stepId: string,
   fnId: string,
   args: Record<string, string>,
   envPrefix: string,
   dbRef: string,
 ): string {
+  const ident = nameIdent(fnId);
+  const confirmed = callTrust?.trusted.get(`${relPath}#${stepId}`) ?? [];
+  const declared = callTrust?.fnInputs.get(fnId) ?? [];
+  const useRun = confirmed.length > 0 && declared.every((p) => p in args);
   const argsList = Object.entries(args)
     .sort(([a], [b]) => compareCodePoints(a, b))
-    .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
+    .map(([k, v]) =>
+      useRun && !confirmed.includes(k)
+        ? `${k}: fnArgs_${ident}.shape.${k}.parse(${compileExpr(v, envPrefix)})`
+        : `${k}: ${compileExpr(v, envPrefix)}`,
+    )
     .join(", ");
   const ormArg = dbRef === "tx" ? ", orm: tx" : dbRef !== "deps.db.orm" ? `, orm: ${dbRef}` : "";
-  return `await fn_${nameIdent(fnId)}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } })`;
+  return `await ${useRun ? "fnRun_" : "fn_"}${ident}({ db: deps.db${ormArg}, env: ${envPrefix}, fetchImpl: deps.fetchImpl, args: { ${argsList} } })`;
 }
 
 export function emitLeafStepCode(
@@ -1422,7 +1501,7 @@ export function emitLeafStepCode(
           lines.push(`${innerIndent}  }`);
         }
         lines.push(
-          `${innerIndent}  _out_${step.id}.push(${fnCallCode(step.fn, step.args ?? {}, envPrefix, dbRef)});`,
+          `${innerIndent}  _out_${step.id}.push(${fnCallCode(relPath, step.id, step.fn, step.args ?? {}, envPrefix, dbRef)});`,
         );
         lines.push(`${innerIndent}}`);
         lines.push(`${innerIndent}${assignPrefix}_out_${step.id};`);
@@ -1463,7 +1542,7 @@ export function emitLeafStepCode(
       lines.push(`${innerIndent}let _acc_${step.id} = _accSchema_${step.id}.parse(${initExpr});`);
       const bodyCode =
         step.fn !== undefined
-          ? fnCallCode(step.fn, step.args ?? {}, envPrefix, dbRef)
+          ? fnCallCode(relPath, step.id, step.fn, step.args ?? {}, envPrefix, dbRef)
           : `_accSchema_${step.id}.parse(${compileExpr(step.expr ?? "", envPrefix)})`;
       lines.push(
         `${innerIndent}const _next_${step.id} = async (${accVar}: ${accType}, ${itemVar}: ${itemType}, index: number): Promise<${accType}> => ${bodyCode};`,
@@ -1507,7 +1586,7 @@ export function emitLeafStepCode(
 
     case "call": {
       lines.push(
-        `${innerIndent}${assignPrefix}${fnCallCode(step.fn, step.args, envPrefix, dbRef)};`,
+        `${innerIndent}${assignPrefix}${fnCallCode(relPath, step.id, step.fn, step.args, envPrefix, dbRef)};`,
       );
       break;
     }
@@ -1903,9 +1982,7 @@ export function emitEndpointFile(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(
-      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
-    );
+    lines.push(fnImportPlaceholder(fnId));
   }
   lines.push('import type { AppDatabase } from "../db/client.ts";');
   if (needsSchema) {

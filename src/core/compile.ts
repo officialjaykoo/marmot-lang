@@ -16,6 +16,8 @@ import {
   emitIdempotencyMiddlewareFile,
   emitRuntimeFile,
   emitServerFile,
+  resolveFnImports,
+  setCallTrust,
 } from "../transpiler/emit-hono.ts";
 import { emitJobFile } from "../transpiler/emit-jobs.ts";
 import { emitOpenApiFiles } from "../transpiler/emit-openapi.ts";
@@ -158,7 +160,8 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   const project = loadProjectFromSource(source);
 
   // 1. L3 static semantic verification
-  const report = verifyLoadedProject(project);
+  const trustedCallArgs = new Map<string, string[]>();
+  const report = verifyLoadedProject(project, [], trustedCallArgs);
   if (!report.ok) {
     return { exitCode: 2, report, outputs: [], errorMessage: "Verification failed" };
   }
@@ -208,6 +211,7 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   }
 
   // 4. Deterministic generation
+  setCallTrust(trustedCallArgs, fns);
   const emitted: EmittedFile[] = [];
   emitted.push(emitEnvFile(models));
   emitted.push(emitErrorsFile(models));
@@ -268,6 +272,8 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   emitted.push(...emitOpenApiFiles(endpoints, models));
   emitted.push(...emitTestFiles(endpoints, models, fns, commands));
 
+  setCallTrust(undefined);
+
   const outputs = emitted
     .map((file) => ({
       relPath: file.relPath,
@@ -275,7 +281,7 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
         file.relPath,
         importRuntimeNamespaces(
           file.relPath,
-          importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
+          importNamedTypes(file.relPath, resolveFnImports(file.content.replace(/\r\n/g, "\n"))),
           runtimeNamespaces,
         ),
       ),

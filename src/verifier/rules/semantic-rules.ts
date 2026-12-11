@@ -943,6 +943,39 @@ function pushTypeMismatch(
   );
 }
 
+/**
+ * M16 (G10): true when an argument's static type proves what the callee's Zod check would: a
+ * plain string / int / boolean (or an array of them) with no min / max / pattern / default, of
+ * the same kind, and not null unless the parameter is nullable. Anything else stays validated.
+ */
+function isStaticallyConfirmed(param: TypeRef, arg: FieldTypeInfo): boolean {
+  const plain = (t: TypeRef): boolean =>
+    (t.type === "string" || t.type === "int" || t.type === "boolean") &&
+    !("min" in t && t.min !== undefined) &&
+    !("max" in t && t.max !== undefined) &&
+    !("pattern" in t && t.pattern !== undefined) &&
+    !("default" in t && t.default !== undefined);
+  const nullOk = (t: TypeRef, info: FieldTypeInfo): boolean =>
+    !info.nullable || ("nullable" in t && t.nullable === true);
+  if (!nullOk(param, arg)) {
+    return false;
+  }
+  if (param.type === "array") {
+    const items = param.items;
+    const itemInfo = arg.itemInfo;
+    return (
+      arg.kind === "array" &&
+      param.min === undefined &&
+      param.max === undefined &&
+      itemInfo !== undefined &&
+      plain(items) &&
+      itemInfo.kind === items.type &&
+      nullOk(items, itemInfo)
+    );
+  }
+  return plain(param) && arg.kind === param.type;
+}
+
 /** Checks the arguments of a call to `fnId` (a `call` step or an `fn`-bodied `map`/`reduce`). */
 function checkFnCallArgs(
   fileRelPath: string,
@@ -969,6 +1002,7 @@ function checkFnCallArgs(
     );
     return null;
   }
+  const trusted: string[] = [];
   for (const [paramName, paramType] of Object.entries(targetFn.input)) {
     const argExpr = args[paramName];
     if (argExpr === undefined) {
@@ -986,8 +1020,22 @@ function checkFnCallArgs(
         );
       }
     } else {
-      checkExprField(fileRelPath, stepId, argExpr, inputEnv, stepEnv, diagnostics, paramType);
+      const arg = checkExprField(
+        fileRelPath,
+        stepId,
+        argExpr,
+        inputEnv,
+        stepEnv,
+        diagnostics,
+        paramType,
+      );
+      if (isStaticallyConfirmed(paramType, arg.info)) {
+        trusted.push(paramName);
+      }
     }
+  }
+  if (symbols.trustedCallArgs && trusted.length > 0) {
+    symbols.trustedCallArgs.set(`${fileRelPath}#${stepId}`, trusted.sort(compareCodePoints));
   }
   for (const [argName, argExpr] of Object.entries(args)) {
     if (!(argName in targetFn.input)) {
@@ -2224,7 +2272,10 @@ function verifyCommand(
   verifyStepList(textFiles, file.relPath, cmdDoc.steps, symbols, inputEnv, undefined, diagnostics);
 }
 
-export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
+export function runSemanticRules(
+  project: LoadedMmxProject,
+  trustedCallArgs?: Map<string, string[]>,
+): MmxDiagnostic[] {
   const diagnostics: MmxDiagnostic[] = [];
 
   for (const relPath of project.orderedPaths) {
@@ -2233,7 +2284,10 @@ export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
       continue;
     }
 
-    const symbols = collectLinkedSymbols(file, project);
+    const symbols: LinkedSymbols = {
+      ...collectLinkedSymbols(file, project),
+      ...(trustedCallArgs ? { trustedCallArgs } : {}),
+    };
 
     if (file.document.kind === "model") {
       checkModelEnvDeclarations(file, file.document, diagnostics);

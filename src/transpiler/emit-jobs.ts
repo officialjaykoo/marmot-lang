@@ -11,6 +11,7 @@ import {
   compileExpr,
   emitLeafStepCode,
   emitStepDeclLines,
+  fnImportPlaceholder,
 } from "./emit-hono.ts";
 import { type EmittedFile, objectMapToZodCode } from "./emit-zod.ts";
 
@@ -69,9 +70,7 @@ export function emitJobFile(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(
-      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
-    );
+    lines.push(fnImportPlaceholder(fnId));
   }
   lines.push('import { type AppDatabase, createSqliteDatabase } from "../db/client.ts";');
   if (needsSchema) {

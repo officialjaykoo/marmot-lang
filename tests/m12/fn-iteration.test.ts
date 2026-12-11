@@ -244,7 +244,7 @@ describe("M12: fn-bodied map/reduce, stop_when, select", () => {
       expect(result.exitCode).toBe(0);
       const code =
         result.outputs.find((f) => f.relPath === "generated/fns/subject.ts")?.content ?? "";
-      expect(code).toContain("_out_dbl.push(await fn_double_it({");
+      expect(code).toContain("_out_dbl.push(await fnRun_double_it({");
       expect(code).toContain("if (_stop_tot(_acc_tot, _item, index)) {");
       expect(code).toContain("runReduce(input.items, 0, (acc, item, index) => (acc + item));");
       expect(code).toContain("const step_sel = (step_tot > 1) ? ('a') : ('b');");

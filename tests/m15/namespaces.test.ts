@@ -152,7 +152,7 @@ describe("M15: namespace folders and export", () => {
       expect(paths).toContain("generated/fns/path_tools.norm.ts");
       const file = (p: string) => result.outputs.find((f) => f.relPath === p)?.content ?? "";
       expect(file("generated/fns/main.ts")).toContain(
-        'import { execute_text$norm as fn_text$norm } from "../fns/text.norm.ts";',
+        'import { execute_text$norm as fn_text$norm, run_text$norm as fnRun_text$norm } from "../fns/text.norm.ts";',
       );
       expect(file("generated/index.ts")).toContain('"text/norm": execute_text$norm,');
       expect(file("generated/types.ts")).toContain("export const type_text$word = z.object({");

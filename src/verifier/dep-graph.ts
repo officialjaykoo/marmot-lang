@@ -15,6 +15,8 @@ export interface LinkedSymbols {
   errors: Map<string, ModelError>;
   tables: Map<string, ModelTable>;
   fns: Map<string, FnDocument>;
+  /** M16: `<file>#<step id>` -> call arguments whose type is statically confirmed (filled while verifying). */
+  trustedCallArgs?: Map<string, string[]>;
 }
 
 export interface ProjectDepGraph {

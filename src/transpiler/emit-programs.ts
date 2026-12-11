@@ -16,6 +16,7 @@ import {
   collectFnCallImports,
   emitLeafStepCode,
   emitStepDeclLines,
+  fnImportPlaceholder,
 } from "./emit-hono.ts";
 import { type EmittedFile, objectMapToZodCode, typeRefToZodCode } from "./emit-zod.ts";
 
@@ -59,9 +60,7 @@ function emitSharedStepPreamble(
     lines.push(`import { ${ci.fn} as ${ci.module}_${ci.fn} } from "../../custom/${ci.module}.ts";`);
   }
   for (const fnId of fnImports) {
-    lines.push(
-      `import { execute_${nameIdent(fnId)} as fn_${nameIdent(fnId)} } from "../fns/${nameFileStem(fnId)}.ts";`,
-    );
+    lines.push(fnImportPlaceholder(fnId));
   }
   lines.push(
     includeOrmType
@@ -204,9 +203,13 @@ export function emitFnFile(
     `  readonly args: FnArgs_${fnDoc.id};`,
     "}",
     "",
-    makeNodeMarker(relPath, fnDoc.id),
     `export async function execute_${nameIdent(qualified)}(deps: FnDeps_${fnDoc.id}): Promise<FnOutput_${fnDoc.id}> {`,
-    `  const input = argsSchema_${fnDoc.id}.parse(deps.args);`,
+    `  return run_${nameIdent(qualified)}({ ...deps, args: argsSchema_${fnDoc.id}.parse(deps.args) });`,
+    "}",
+    "",
+    makeNodeMarker(relPath, fnDoc.id),
+    `export async function run_${nameIdent(qualified)}(deps: FnDeps_${fnDoc.id}): Promise<FnOutput_${fnDoc.id}> {`,
+    "  const input = deps.args;",
     "  const dbRef = deps.orm ?? deps.db.orm;",
     ...emitSequentialBodyLines(
       relPath,
