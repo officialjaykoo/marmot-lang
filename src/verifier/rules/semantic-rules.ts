@@ -82,10 +82,15 @@ function typeRefToFieldInfo(typeRef: TypeRef): FieldTypeInfo {
     return {
       kind: "array",
       nullable,
-      itemInfo: { kind: items.type, nullable: itemNullable },
+      itemInfo: { kind: scalarKindOf(items.type), nullable: itemNullable },
     };
   }
-  return { kind: typeRef.type, nullable };
+  return { kind: scalarKindOf(typeRef.type), nullable };
+}
+
+/** Named types (`ref`) and `json_any` are JSON values whose fields are checked at runtime (M13). */
+function scalarKindOf(type: TypeRef["type"]): ScalarKind {
+  return type === "ref" || type === "json_any" ? "json" : type;
 }
 
 function objectMapToFields(obj?: ObjectTypeMap): Map<string, FieldTypeInfo> {
@@ -391,6 +396,12 @@ const LIBRARY_RESULTS: ReadonlyMap<string, { info: FieldTypeInfo; decimal: boole
   add("json", ["stringify"], "string");
   add("json", ["parse"], "json", true);
   add("json", ["keys", "values"], "array");
+  // M13: inspecting JSON before validation.
+  add("json", ["kind"], "string");
+  add("json", ["has"], "boolean");
+  add("json", ["get"], "json", true);
+  add("json", ["flatten"], "array");
+  add("json", ["tryParse"], "json");
   add("math", ["minInt", "maxInt", "clampInt", "absInt", "roundDivInt"], "int");
   add("time", ["nowIso"], "timestamp");
   return table;
@@ -680,7 +691,10 @@ function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
     case "timestamp":
       return actual.kind === "timestamp" || actual.kind === "string";
     case "json":
+    case "ref":
       return actual.kind === "json";
+    case "json_any":
+      return true;
     case "array":
       return actual.kind === "array";
   }

@@ -32,7 +32,7 @@ Initializes a MarmotLang project workspace and strict code guardrails.
 
 ### `mmx prompt --scope <file>`
 
-Bundles a minimal, deduplicated JSON Schema for the target kind (`model` / `endpoint` / `job` / `fn` / `command` with `$defs`), linked model summaries, callable fn signatures (`id(param: type, ...) -> type`), current target IR, and optional error diagnostics to `stdout` for Zero-API interactive editing. Estimated token count (`~chars/4`) is printed to `stderr`. Step ops the project cannot use are pruned from the schema: `fs_read`/`fs_write`/`fs_list` without an `fs` capability, and `call` when no `kind: "fn"` module other than the target exists (a fn calling itself is recursion, `MMX-E013`). The kind comes from the file's `kind` field, or from its folder (`ir/fns/`, `ir/commands/`, ...) for a file that does not exist yet.
+Bundles a minimal, deduplicated JSON Schema for the target kind (`model` / `endpoint` / `job` / `fn` / `command` / `type` with `$defs`), linked model summaries, callable fn signatures (`id(param: type, ...) -> type`), current target IR, and optional error diagnostics to `stdout` for Zero-API interactive editing. Estimated token count (`~chars/4`) is printed to `stderr`. Step ops the project cannot use are pruned from the schema: `fs_read`/`fs_write`/`fs_list` without an `fs` capability, and `call` when no `kind: "fn"` module other than the target exists (a fn calling itself is recursion, `MMX-E013`); the `ref` TypeRef when the project has no `kind: "type"` document, and both `ref` and `json_any` for a `model` target. The kind comes from the file's `kind` field, or from its folder (`ir/fns/`, `ir/commands/`, ...) for a file that does not exist yet.
 
 - **Options**:
   - `--scope <file>` (required): Target `.mmx.json` file relative to project root
@@ -122,9 +122,9 @@ Runs generated contract and integration tests (`generated/tests`) from declared 
 
 | Code | Severity | Meaning |
 | --- | --- | --- |
-| `MMX-E001` | `ERROR` | JSON parse error or top-level schema validation error (including `schema_version !== "0.1"`) |
+| `MMX-E001` | `ERROR` | JSON parse error or top-level schema validation error (including `schema_version !== "0.1"`), a `type` document that is not exactly one of `fields` / `tag` + `variants`, or a table column typed `ref` / `json_any` |
 | `MMX-E002` | `ERROR` | Invalid identifier format (`^[a-z][a-z0-9_]{1,48}$`) or duplicate node/file ID |
-| `MMX-E003` | `ERROR` | Broken cross-file or model symbol reference (`uses` target, table, column, capability, or error code) |
+| `MMX-E003` | `ERROR` | Broken cross-file or model symbol reference (`uses` target, table, column, capability, error code, or a `ref` type name) |
 | `MMX-E004` | `ERROR` | Unresolved expression reference (`input.*`, `steps.*`, `auth.*`, `env.*`) or incompatible field/output type |
 | `MMX-E005` | `ERROR` | Plaintext secret literal (`postgres://`, `sk-...`, `Bearer ...`, etc.) outside `{ "$env": "..." }` |
 | `MMX-E006` | `ERROR` | Undeclared environment variable referenced via `$env` or `env.<NAME>` |
@@ -134,6 +134,6 @@ Runs generated contract and integration tests (`generated/tests`) from declared 
 | `MMX-E010` | `ERROR` | Row-level lock (`lock: "for_update"`) used outside a `transaction` block |
 | `MMX-E011` | `ERROR` | Floating-point arithmetic or literal used on a `decimal` field instead of `dec.*` helpers |
 | `MMX-E012` | `ERROR` | Missing `custom/<module>.ts` file or exported function referenced by `custom_call` |
-| `MMX-E013` | `ERROR` | Circular dependency detected across `.mmx.json` `uses` graph |
+| `MMX-E013` | `ERROR` | Circular dependency detected across `.mmx.json` `uses` graph, fn references (`call` / `map` / `reduce`), or `ref`s between `type` documents |
 | `MMX-E014` | `WARN` | Multiple `for_update` locks on the same table inside a transaction (canonical PK ordering is emitted automatically) |
 | `MMX-E015` | `ERROR` | Endpoint step pipeline does not terminate with a `return` step |

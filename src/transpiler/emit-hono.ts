@@ -199,7 +199,120 @@ export function collectFnCallImports(steps: TopLevelStep[]): string[] {
   return [...seen].sort(compareCodePoints);
 }
 
-export function emitRuntimeFile(): EmittedFile {
+/** Types and helpers placed before `export const json` when a project inspects raw JSON (M13). */
+const JSON_INSPECTION_PRELUDE = [
+  'export type JsonKind = "null" | "boolean" | "number" | "string" | "array" | "object";',
+  "",
+  "/** One row of `json.flatten`: nodes in document order; `parent` is the id of the enclosing node. */",
+  "export interface JsonNode {",
+  "  id: number;",
+  "  parent: number | null;",
+  "  key: string | null;",
+  "  path: string;",
+  "  kind: JsonKind;",
+  "  value: string | number | boolean | null;",
+  "}",
+  "",
+  "function jsonKindOf(value: unknown): JsonKind {",
+  "  if (value === null || value === undefined) {",
+  '    return "null";',
+  "  }",
+  "  if (Array.isArray(value)) {",
+  '    return "array";',
+  "  }",
+  '  if (typeof value === "boolean") {',
+  '    return "boolean";',
+  "  }",
+  '  if (typeof value === "number") {',
+  '    return "number";',
+  "  }",
+  '  return typeof value === "string" ? "string" : "object";',
+  "}",
+  "",
+  "function jsonChild(value: unknown, key: string | number): { found: boolean; value: unknown } {",
+  "  if (Array.isArray(value)) {",
+  '    const index = typeof key === "number" ? key : /^(0|[1-9][0-9]*)$/.test(key) ? Number(key) : -1;',
+  "    return Number.isInteger(index) && index >= 0 && index < value.length",
+  "      ? { found: true, value: value[index] }",
+  "      : { found: false, value: null };",
+  "  }",
+  '  if (typeof value === "object" && value !== null && Object.prototype.hasOwnProperty.call(value, String(key))) {',
+  "    return { found: true, value: Reflect.get(value, String(key)) };",
+  "  }",
+  "  return { found: false, value: null };",
+  "}",
+  "",
+];
+
+/** Methods added to `json` when a project inspects raw JSON (M13). No recursion: work lists only. */
+const JSON_INSPECTION_METHODS = [
+  "  kind(value: unknown): JsonKind {",
+  "    return jsonKindOf(value);",
+  "  },",
+  "  get(value: unknown, path: readonly (string | number)[]): unknown {",
+  "    let current: unknown = value;",
+  "    for (const key of path) {",
+  "      const next = jsonChild(current, key);",
+  "      if (!next.found) {",
+  "        return null;",
+  "      }",
+  "      current = next.value;",
+  "    }",
+  "    return current;",
+  "  },",
+  "  has(value: unknown, path: readonly (string | number)[]): boolean {",
+  "    let current: unknown = value;",
+  "    for (const key of path) {",
+  "      const next = jsonChild(current, key);",
+  "      if (!next.found) {",
+  "        return false;",
+  "      }",
+  "      current = next.value;",
+  "    }",
+  "    return true;",
+  "  },",
+  "  flatten(root: unknown): JsonNode[] {",
+  "    const nodes: JsonNode[] = [];",
+  "    const work: { value: unknown; parent: number | null; key: string | null; path: string }[] = [",
+  '      { value: root, parent: null, key: null, path: "" },',
+  "    ];",
+  "    while (work.length > 0) {",
+  "      const item = work.pop();",
+  "      if (item === undefined) {",
+  "        break;",
+  "      }",
+  "      const id = nodes.length;",
+  "      const v = item.value;",
+  "      const kind = jsonKindOf(v);",
+  '      const scalar = typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : null;',
+  "      nodes.push({ id, parent: item.parent, key: item.key, path: item.path, kind, value: scalar });",
+  "      const children: [string, unknown][] = Array.isArray(v)",
+  "        ? v.map((child, index): [string, unknown] => [String(index), child])",
+  '        : kind === "object" && typeof v === "object" && v !== null',
+  "          ? Object.entries(v)",
+  "          : [];",
+  "      for (let i = children.length - 1; i >= 0; i -= 1) {",
+  "        const entry = children[i];",
+  "        if (entry === undefined) {",
+  "          continue;",
+  "        }",
+  "        const [key, child] = entry;",
+  '        work.push({ value: child, parent: id, key, path: item.path === "" ? key : `${item.path}.${key}` });',
+  "      }",
+  "    }",
+  "    return nodes;",
+  "  },",
+  "  tryParse(text: string): { ok: boolean; value: unknown; error: string | null } {",
+  "    try {",
+  "      const value: unknown = JSON.parse(text);",
+  "      return { ok: true, value, error: null };",
+  "    } catch (err) {",
+  "      return { ok: false, value: null, error: err instanceof Error ? err.message : String(err) };",
+  "    }",
+  "  },",
+];
+
+export function emitRuntimeFile(options: { jsonInspection?: boolean } = {}): EmittedFile {
   const lines = [
     GENERATED_HEADER,
     'import { constants as cryptoConstants, createHash, createHmac, sign as cryptoSign, timingSafeEqual as cryptoTimingSafeEqual, verify as cryptoVerify } from "node:crypto";',
@@ -701,6 +814,12 @@ export function emitRuntimeFile(): EmittedFile {
     "}",
     "",
   ];
+  if (options.jsonInspection) {
+    const start = lines.indexOf("export const json = {");
+    const end = lines.indexOf("};", start);
+    lines.splice(end, 0, ...JSON_INSPECTION_METHODS);
+    lines.splice(start, 0, ...JSON_INSPECTION_PRELUDE);
+  }
   return {
     relPath: "generated/runtime.ts",
     content: lines.join("\n"),
@@ -1086,6 +1205,8 @@ export function emitLeafStepCode(
   trackWriteFlag = false,
   declareAsConst = false,
   returnMode: "endpoint" | "fn" | "command" = "endpoint",
+  /** fn mode: a schema the returned value is parsed with (M13: an output that names a type). */
+  returnSchema?: string,
 ): string[] {
   const lines: string[] = [`${indent}${makeNodeMarker(relPath, step.id)}`];
   const hasWhen = "when" in step && step.when !== undefined;
@@ -1255,7 +1376,9 @@ export function emitLeafStepCode(
         lines.push(`${innerIndent}    continue;`);
         lines.push(`${innerIndent}  }`);
         if (step.filter !== undefined) {
-          lines.push(`${innerIndent}  if (!(${compileExpr(step.filter, envPrefix)})) {`);
+          // A named flag, so a filter that starts with `!` does not become `!!` (noExtraBooleanCast).
+          lines.push(`${innerIndent}  const _keep = ${compileExpr(step.filter, envPrefix)};`);
+          lines.push(`${innerIndent}  if (!_keep) {`);
           lines.push(`${innerIndent}    continue;`);
           lines.push(`${innerIndent}  }`);
         }
@@ -1396,11 +1519,13 @@ export function emitLeafStepCode(
         .map(([k, v]) => `${JSON.stringify(k)}: ${compileExpr(v, envPrefix)}`)
         .join(", ");
       if (returnMode === "fn") {
-        if (step.value !== undefined) {
-          lines.push(`${innerIndent}return ${compileExpr(step.value, envPrefix)};`);
-        } else {
-          lines.push(`${innerIndent}return { ${bodyProps} };`);
-        }
+        const returned =
+          step.value !== undefined ? compileExpr(step.value, envPrefix) : `{ ${bodyProps} }`;
+        lines.push(
+          returnSchema !== undefined
+            ? `${innerIndent}return ${returnSchema}.parse(${returned});`
+            : `${innerIndent}return ${returned};`,
+        );
         break;
       }
       if (returnMode === "command") {

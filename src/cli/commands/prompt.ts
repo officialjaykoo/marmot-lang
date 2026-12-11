@@ -26,6 +26,7 @@ const KIND_FOLDERS: ReadonlyArray<readonly [string, MmxDocumentKind]> = [
   ["jobs/", "job"],
   ["fns/", "fn"],
   ["commands/", "command"],
+  ["types/", "type"],
   ["endpoints/", "endpoint"],
 ];
 
@@ -57,7 +58,9 @@ function summarizeTypeRef(t: TypeRef): string {
         ? `enum(${t.values.join("|")})`
         : t.type === "array"
           ? `array<${summarizeTypeRef(t.items)}>`
-          : t.type;
+          : t.type === "ref"
+            ? t.name
+            : t.type;
   return t.nullable ? `${base}?` : base;
 }
 
@@ -122,6 +125,10 @@ function unusableOps(project: LoadedProject, hasCallableFn: boolean): string[] {
   ];
 }
 
+function hasTypeDocs(project: LoadedProject): boolean {
+  return [...project.files.values()].some((file) => file.document?.kind === "type");
+}
+
 const RETURN_TAIL_RULES: Record<MmxDocumentKind, string> = {
   model: "- Models have no `steps[]`: declare `env`, `capabilities`, `errors`, and `tables` only.",
   endpoint:
@@ -130,6 +137,7 @@ const RETURN_TAIL_RULES: Record<MmxDocumentKind, string> = {
   fn: '- Minimal fn tail: end `steps[]` with `{ "id": "done", "op": "return", "value": "steps.<id>" }` (or `body`); no `status`.',
   command:
     '- Minimal command tail: end `steps[]` with `{ "id": "done", "op": "return", "exit_code": 0, "body": { ... } }` (`exit_code` 0..255, default 0).',
+  type: '- Types have no `steps[]`: declare `fields` (a record) or `tag` + `variants` (a tagged sum type); refer to other types with `{ "type": "ref", "name": "<id>" }`, never in a cycle.',
 };
 
 export async function buildPromptBundle(options: PromptBundleOptions): Promise<PromptBundleResult> {
@@ -155,6 +163,8 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
     excludeOps: unusableOps(project, fns.length > 0),
     // Without a callable fn, the fn-bodied forms of map/reduce (M12) are unusable as well.
     ...(fns.length > 0 ? {} : { excludeOpFields: { map: ["fn", "args"], reduce: ["fn", "args"] } }),
+    // M13: named types exist only with `type` documents; model columns take neither ref nor json_any.
+    excludeTypeRefs: kind === "model" ? ["ref", "json_any"] : hasTypeDocs(project) ? [] : ["ref"],
   });
 
   const targetLoaded = project.files.get(scopePosix);

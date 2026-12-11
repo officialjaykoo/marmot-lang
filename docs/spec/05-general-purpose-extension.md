@@ -151,7 +151,7 @@ HTTP 상태 코드나 라우트에 종속되지 않고 여러 `endpoint`, `comma
 
 - **`str.*`**: `trim(s)`, `lower(s)`, `upper(s)`, `split(s, sep)`, `join(arr, sep)`, `replaceAll(s, find, rep)`, `startsWith(s, prefix)`, `endsWith(s, suffix)`, `includes(s, sub)`, `slice(s, start, end?)`, `padStart(s, len, ch)`, `slugify(s)`
 - **`arr.*`**: `len(a)`, `first(a)`, `last(a)`, `slice(a, start, end?)`, `unique(a)`, `sortAsc(a)`, `concat(a, b)`, `flatten(a)`, `range(start, end)`, `sumInt(a)`, `includes(a, val)`
-- **`json.*`**: `stringify(v, indent?)`, `parse(text)`, `keys(obj)`, `values(obj)`
+- **`json.*`**: `stringify(v, indent?)`, `parse(text)`, `keys(obj)`, `values(obj)`. M13에서 검증 전 JSON을 살펴보는 `tryParse(text)`, `kind(v)`, `get(v, path)`, `has(v, path)`, `flatten(v)`를 더했다(프로젝트가 호출할 때만 `runtime.ts`에 생성). 규칙은 [01 문서](01-mmx-ir-schema-and-samples.md) 3.7절.
 - **`math.*`**: `minInt(a, b)`, `maxInt(a, b)`, `clampInt(v, min, max)`, `absInt(v)`, `roundDivInt(num, den)`
 
 ---

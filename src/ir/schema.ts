@@ -113,6 +113,23 @@ export const EnumTypeSchema = z
   })
   .strict();
 
+/** A named type from a `kind: "type"` document (M13). Validated at runtime by its Zod schema. */
+export const NamedTypeRefSchema = z
+  .object({
+    type: z.literal("ref"),
+    name: z.string().regex(/^[a-z][a-z0-9_]{1,48}$/),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+/** Any JSON value, before validation (M13). Inspect it with `json.kind` / `json.get` / `json.has`. */
+export const JsonAnyTypeSchema = z
+  .object({
+    type: z.literal("json_any"),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
 export const PrimitiveTypeRefSchema = z.union([
   StringTypeSchema,
   IntTypeSchema,
@@ -122,6 +139,8 @@ export const PrimitiveTypeRefSchema = z.union([
   UuidTypeSchema,
   TimestampTypeSchema,
   EnumTypeSchema,
+  NamedTypeRefSchema,
+  JsonAnyTypeSchema,
 ]);
 
 export const LeafObjectSchema = z.record(z.string().min(1), PrimitiveTypeRefSchema);
@@ -826,12 +845,32 @@ export const CommandSchema = z
 
 export type CommandDocument = z.infer<typeof CommandSchema>;
 
+/**
+ * A named type (M13): a record (`fields`) or a tagged sum type (`tag` + `variants`, each variant a
+ * record; the tag field holds the variant name). Types may refer to other types by `ref`, but not
+ * in a cycle (MMX-E013) — trees are node tables, not recursive types.
+ */
+export const TypeDocSchema = z
+  .object({
+    schema_version: z.literal(SCHEMA_VERSION),
+    kind: z.literal("type"),
+    id: NodeIdSchema,
+    description: z.string().min(1).optional(),
+    fields: ObjectSchema.optional(),
+    tag: z.string().regex(COLUMN_NAME_REGEX).optional(),
+    variants: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,48}$/), ObjectSchema).optional(),
+  })
+  .strict();
+
+export type TypeDocument = z.infer<typeof TypeDocSchema>;
+
 export const MmxDocumentSchema = z.discriminatedUnion("kind", [
   ModelSchema,
   EndpointSchema,
   JobSchema,
   FnSchema,
   CommandSchema,
+  TypeDocSchema,
 ]);
 
 export type MmxDocument = z.infer<typeof MmxDocumentSchema>;

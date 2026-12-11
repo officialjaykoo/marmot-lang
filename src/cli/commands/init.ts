@@ -18,6 +18,7 @@ export async function runInitCommand(
   mkdirSync(resolve(targetDir, "ir/jobs"), { recursive: true });
   mkdirSync(resolve(targetDir, "ir/fns"), { recursive: true });
   mkdirSync(resolve(targetDir, "ir/commands"), { recursive: true });
+  mkdirSync(resolve(targetDir, "ir/types"), { recursive: true });
   mkdirSync(resolve(targetDir, "custom"), { recursive: true });
   mkdirSync(resolve(targetDir, "generated"), { recursive: true });
   mkdirSync(resolve(targetDir, ".agents/skills/marmot-author"), { recursive: true });
@@ -237,11 +238,11 @@ export async function runInitCommand(
         "# MarmotLang Authoring Guide",
         "",
         '- Use `schema_version: "0.1"` and snake_case IDs (`^[a-z][a-z0-9_]{1,48}$`).',
-        "- Document kinds: `model` (ir/models), `endpoint` (ir/endpoints, HTTP API), `job` (ir/jobs, batch), `fn` (ir/fns, reusable typed function), `command` (ir/commands, CLI program run by `mmx exec`, packaged by `mmx compile --target cli`).",
+        '- Document kinds: `model` (ir/models), `endpoint` (ir/endpoints, HTTP API), `job` (ir/jobs, batch), `fn` (ir/fns, reusable typed function), `command` (ir/commands, CLI program run by `mmx exec`, packaged by `mmx compile --target cli`), `type` (ir/types, a named record `fields` or a tagged sum type `tag` + `variants`; use it as `{ "type": "ref", "name": "<id>" }`, no cycles).',
         "- Data & control step ops: `guard`, `db_get`, `db_query`, `db_insert`, `db_update`, `db_delete`, `http_call`, `custom_call`, `call` (invoke an `fn`), `transaction`, `parallel`, `return`.",
         "- Value step ops (flat, no nested loops): `let` (add `type` to validate e.g. `json.parse` output), `map` (filter + transform an array), `reduce` (fold an array; `returns` required; `stop_when` ends early), `select` (first true case of `cases`, else `default`). A `map`/`reduce` body is either one `expr` or a separate `fn` (`fn` + `args`) for multi-step bodies.",
         '- File step ops (need a model capability `{ "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`): `fs_read`, `fs_write`, `fs_list` (paths stay inside the root; no `..` or absolute paths).',
-        "- Standard library inside expressions: `str.*`, `arr.*`, `json.*`, `math.*`, `dec.*`, `bint.*`, `sec.*`, `ver.*`, `time.*`.",
+        '- Standard library inside expressions: `str.*`, `arr.*`, `json.*`, `math.*`, `dec.*`, `bint.*`, `sec.*`, `ver.*`, `time.*`. Unvalidated JSON is `{ "type": "json_any" }`: inspect it with `json.tryParse`, `json.kind`, `json.get(v, [path])`, `json.has`, `json.flatten` (a node table, no recursion).',
         "- Never nest `transaction` or `parallel` inside one another (`MMX-E008`), and never put `http_call` inside `transaction` (`MMX-E009`).",
         "- Every `endpoint`, `fn`, and `command` must terminate with a `return` step (`MMX-E015`); a failing `command` exits `1` (declared domain error) or `2` (bad args, `INVALID_ARGUMENTS`), so contract tests can assert `expect.error_code`; `fn` calls must not form cycles (`MMX-E013`); `for_update` locks belong inside `transaction` (`MMX-E010`).",
         "- For `decimal` fields, always use `dec.add(a, b)`, `dec.sub(a, b)`, `dec.gte(a, b)`, `dec.gt(a, b)` (`MMX-E011`).",

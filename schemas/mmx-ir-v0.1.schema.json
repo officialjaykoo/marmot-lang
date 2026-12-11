@@ -257,6 +257,43 @@
             "values"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ref"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{1,48}$"
+            },
+            "nullable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "json_any"
+            },
+            "nullable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -2420,6 +2457,48 @@
             "id",
             "cli",
             "steps"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "string",
+              "const": "0.1"
+            },
+            "kind": {
+              "type": "string",
+              "const": "type"
+            },
+            "id": {
+              "$ref": "#/definitions/NodeId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fields": {
+              "$ref": "#/definitions/ObjectSchema"
+            },
+            "tag": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "variants": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/ObjectSchema"
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]{0,48}$"
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "kind",
+            "id"
           ],
           "additionalProperties": false
         }

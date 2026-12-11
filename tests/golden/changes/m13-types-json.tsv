@@ -1,0 +1,81 @@
+golden_key	reason
+scenario10_tetherforge_control/mutations/ir/endpoints/check_client_compatibility.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/endpoints/get_adblock_hosts.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/endpoints/get_approved_feed.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/endpoints/get_approved_feed_sig.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/endpoints/ingest_diagnostic_bundle.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/endpoints/publish_approved_package.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/mutations/ir/models/tetherforge_control.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario10_tetherforge_control/prompt/ir/endpoints/check_client_compatibility.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario10_tetherforge_control/prompt/ir/endpoints/get_adblock_hosts.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario10_tetherforge_control/prompt/ir/endpoints/get_approved_feed.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario10_tetherforge_control/prompt/ir/endpoints/get_approved_feed_sig.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario10_tetherforge_control/prompt/ir/endpoints/ingest_diagnostic_bundle.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario10_tetherforge_control/prompt/ir/endpoints/publish_approved_package.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario11_general_purpose/mutations/ir/commands/gen_artifact.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario11_general_purpose/mutations/ir/endpoints/create_artifact.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario11_general_purpose/mutations/ir/endpoints/delete_artifact.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario11_general_purpose/mutations/ir/fns/validate_and_hash_spec.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario11_general_purpose/mutations/ir/models/workspace.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario11_general_purpose/prompt/ir/commands/gen_artifact.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario11_general_purpose/prompt/ir/endpoints/create_artifact.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario11_general_purpose/prompt/ir/endpoints/delete_artifact.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario11_general_purpose/prompt/ir/fns/validate_and_hash_spec.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario12_json_scanner/mutations/ir/fns/scan_finish.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario12_json_scanner/mutations/ir/fns/scan_step.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario12_json_scanner/mutations/ir/fns/token_kind.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario12_json_scanner/mutations/ir/fns/tokenize_json.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario12_json_scanner/mutations/ir/models/scanner.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario12_json_scanner/prompt/ir/fns/scan_finish.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario12_json_scanner/prompt/ir/fns/scan_step.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario12_json_scanner/prompt/ir/fns/token_kind.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario12_json_scanner/prompt/ir/fns/tokenize_json.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario1_transfer/mutations/ir/endpoints/transfer_funds.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario1_transfer/mutations/ir/models/banking.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario1_transfer/prompt/ir/endpoints/transfer_funds.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario2_webhook/mutations/ir/endpoints/receive_payment_webhook.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario2_webhook/mutations/ir/endpoints/replay_webhook_dlq.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario2_webhook/mutations/ir/models/payments.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario2_webhook/prompt/ir/endpoints/receive_payment_webhook.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario2_webhook/prompt/ir/endpoints/replay_webhook_dlq.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario3_dashboard/mutations/ir/endpoints/get_user_dashboard.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario3_dashboard/mutations/ir/models/dashboard.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario3_dashboard/prompt/ir/endpoints/get_user_dashboard.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario4_etl/mutations/ir/jobs/import_orders_etl.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario4_etl/mutations/ir/models/etl.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario4_etl/prompt/ir/jobs/import_orders_etl.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario5_orders/mutations/ir/endpoints/create_order.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/mutations/ir/endpoints/delete_order.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/mutations/ir/endpoints/get_order.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/mutations/ir/endpoints/list_orders.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/mutations/ir/endpoints/update_order_status.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/mutations/ir/models/orders.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario5_orders/prompt/ir/endpoints/create_order.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario5_orders/prompt/ir/endpoints/delete_order.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario5_orders/prompt/ir/endpoints/get_order.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario5_orders/prompt/ir/endpoints/list_orders.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario5_orders/prompt/ir/endpoints/update_order_status.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario6_ai_gateway/mutations/ir/endpoints/list_conversation_messages.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario6_ai_gateway/mutations/ir/endpoints/send_chat_message.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario6_ai_gateway/mutations/ir/models/ai_gateway.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario6_ai_gateway/prompt/ir/endpoints/list_conversation_messages.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario6_ai_gateway/prompt/ir/endpoints/send_chat_message.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario7_quant_ledger/mutations/ir/endpoints/get_pit_bars.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario7_quant_ledger/mutations/ir/endpoints/record_execution.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario7_quant_ledger/mutations/ir/jobs/ingest_executions.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario7_quant_ledger/mutations/ir/models/quant_ledger.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario7_quant_ledger/prompt/ir/endpoints/get_pit_bars.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario7_quant_ledger/prompt/ir/endpoints/record_execution.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario7_quant_ledger/prompt/ir/jobs/ingest_executions.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario8_matgo_engine/mutations/ir/endpoints/play_match_turn.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario8_matgo_engine/mutations/ir/jobs/ingest_kibo_eval.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario8_matgo_engine/mutations/ir/models/matgo_arena.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario8_matgo_engine/prompt/ir/endpoints/play_match_turn.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario8_matgo_engine/prompt/ir/jobs/ingest_kibo_eval.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario9_pixelmind_studio/mutations/ir/endpoints/create_and_render_pixel.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario9_pixelmind_studio/mutations/ir/endpoints/export_pixel_png.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario9_pixelmind_studio/mutations/ir/endpoints/preview_pixel_ascii.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario9_pixelmind_studio/mutations/ir/models/pixel_studio.mmx.json	bad_kind diagnostic lists the allowed document kinds, which now include type
+scenario9_pixelmind_studio/prompt/ir/endpoints/create_and_render_pixel.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario9_pixelmind_studio/prompt/ir/endpoints/export_pixel_png.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type
+scenario9_pixelmind_studio/prompt/ir/endpoints/preview_pixel_ascii.mmx.json	prompt bundle schema: TypeRef gains json_any (and ref when the project has type documents); kind type

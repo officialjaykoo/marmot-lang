@@ -19,6 +19,7 @@
 | `ir/jobs/<name>.mmx.json` | `"job"` | ETL 배치·비동기 워커, 스트리밍 소스/싱크, 동시성 제한, Exponential Backoff, Dead-Letter Queue(DLQ) |
 | `ir/fns/<name>.mmx.json` (v0.4) | `"fn"` | HTTP·CLI와 무관한 강타입 재사용 함수. `endpoint`·`command`·`job`·다른 `fn`에서 `call`로 호출 |
 | `ir/commands/<name>.mmx.json` (v0.4) | `"command"` | 명령줄 프로그램: 인자(`args`)·플래그(`flags`)·종료 코드·표준출력, 계약 테스트 |
+| `ir/types/<name>.mmx.json` (M13) | `"type"` | 이름 있는 레코드 또는 태그 합 타입. 다른 문서가 `{ "type": "ref", "name": "<id>" }`로 참조 |
 
 ### 1.2 전역 불변 규칙 (Hard Invariants)
 
@@ -44,6 +45,10 @@
 | `enum` | `{ "type": "enum", "values": ["A", "B"] }` | `pgEnum` / `text` | Union Literal / `z.enum([...])` | 문자열 열거형 |
 | `json` | `{ "type": "json", "schema"?: ObjectSchema }` | `jsonb` (PG) / `text` (SQLite) | 엄격 타입 객체 / `z.object(...)` | `any` 금지, 스키마 미지정 시 `unknown` |
 | `array` | `{ "type": "array", "items": TypeRef, "max"? }` | JSONB 또는 별도 관계 테이블 | `T[]` / `z.array(...)` | 최대 깊이 2 제한 |
+| `ref` (M13) | `{ "type": "ref", "name": "<type id>", "nullable"? }` | 테이블 열로 쓸 수 없음 (`MMX-E001`) | `generated/types.ts`의 `type_<id>` / `Type_<id>` | `kind: "type"` 문서 참조. 없는 이름은 `MMX-E003` |
+| `json_any` (M13) | `{ "type": "json_any", "nullable"? }` | 테이블 열로 쓸 수 없음 (`MMX-E001`) | `unknown` / `z.unknown()` | 검증 전의 아무 JSON. `json.kind`·`json.get`·`json.has`·`json.flatten`으로만 살펴본다 |
+
+`ref`·`json_any`는 정적 검사에서 `json` 값으로 다룬다. 이름 있는 타입의 필드 접근은 생성된 TypeScript의 타입 검사와 실행 시 Zod 검증으로 확인되고, 검증기가 필드 이름까지 따라가지는 않는다(M13의 한계).
 
 ### 2.2 제한된 TypeScript 단일 표현식 (Expr)
 
@@ -193,6 +198,26 @@ ETL 배치 및 비동기 워커를 선언한다.
 - 모델의 `capabilities`에 `{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`처럼 루트 폴더를 **환경변수 참조로만** 선언한다.
 - 런타임은 빈 경로, `/`로 시작하는 경로, 드라이브 접두사(`C:`), `..` 세그먼트를 거부하고, 최종 경로가 루트 안에 있는지 검증한다 (`resolveJailedPath`).
 - `fs_*` 스텝은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `custom/` 코드의 파일 접근 금지는 그대로다.
+
+### 3.7 Type 파일 스키마 (kind: "type", M13, 2026-12-12, [06 문서](06-self-hosting.md) G2)
+
+- `id`, `description?`, 그리고 둘 중 **정확히 하나**: `fields`(ObjectSchema, 레코드) 또는 `tag` + `variants`(태그 합 타입: 갈래 이름 → ObjectSchema). 어기면 `MMX-E001`.
+- 합 타입 값은 `tag` 필드에 갈래 이름을 담는다. 갈래의 필드에 `tag`와 같은 이름을 다시 선언하면 `MMX-E001`. 갈래는 1개 이상.
+- 타입끼리 `ref`로 참조할 수 있으나 **순환은 금지**(`MMX-E013`). 트리는 번호로 가리키는 노드 표(아레나)로 표현한다. 같은 `id`의 타입이 둘이면 `MMX-E002`.
+- 생성물: 타입 문서가 하나라도 있으면 `generated/types.ts`. 각 타입은 참조하는 타입 뒤에 오고(동률은 `id` 코드포인트 순), 레코드는 `z.object`, 합 타입은 `z.discriminatedUnion(tag, [...])`(갈래 이름 순, 태그는 `z.literal`)이다. 이 스키마를 쓰는 생성 파일에는 `import * as mmxTypes from ".../types.ts";`가 마지막 import 뒤에 붙는다.
+- `fn.output`이 `ref`이면 `return` 값을 그 스키마로 검증해 돌려준다(`outputSchema_<id>.parse(...)`). 그래서 `return`의 `body`에 모든 갈래의 필드를 함께 적고 태그를 식으로 고를 수 있다. 고른 갈래에 없는 필드는 버려진다. 타입이 없는 이전 출력은 그대로다.
+
+**JSON 살펴보기 함수 (M13, G3·G8).** 프로젝트가 하나라도 호출할 때만 `generated/runtime.ts`의 `json`에 들어간다(쓰지 않는 프로젝트의 생성물은 바이트 단위로 같다). 모두 재귀 없이 작업 목록으로 돈다.
+
+| 함수 | 결과 | 설명 |
+| --- | --- | --- |
+| `json.tryParse(text)` | `{ ok, value, error }` | 실패해도 예외 없이 `ok: false`, `value: null`, `error`: 파서 오류 문구(문구 통일은 S2) |
+| `json.kind(v)` | `"null"`·`"boolean"`·`"number"`·`"string"`·`"array"`·`"object"` | |
+| `json.get(v, path)` | 값 또는 `null` | `path`는 키·번호 배열(`['steps', 3, 'op']`). 배열 번호는 `'3'`도 된다. 자기 소유 키만 본다 |
+| `json.has(v, path)` | boolean | 값이 `null`이어도 키가 있으면 `true` |
+| `json.flatten(v)` | `{ id, parent, key, path, kind, value }[]` | 전위 순서 노드 표. 뿌리는 `id: 0`, `parent: null`, `key: null`, `path: ""`. 배열 번호는 문자열 키, `path`는 키를 `.`으로 이은 것(`tags.0`). `value`는 스칼라만, 배열·객체는 `null` |
+
+`json.stringify`·`json.flatten`의 객체 키 순서는 JSON.parse가 만든 순서를 따른다. 단, JavaScript 객체는 정수 모양 키(`"1"`, `"20"`)를 앞으로 옮기므로 그런 키의 원래 순서는 보존되지 않는다. 원문 순서가 필요하면 토큰화(시나리오 12)로 다룬다.
 
 ## 4. 참조 샘플 픽스처 1: 계좌 이체 API (시나리오 1)
 
@@ -411,6 +436,8 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `ir/endpoints/create_artifact.mmx.json` | 같은 `fn`을 HTTP API에서 재사용 + 저장 |
 | `ir/endpoints/delete_artifact.mmx.json` | `db_delete` + `not_found_error`(404) |
 
+검증 흐름: `mmx verify` → `mmx build` → `mmx test` → `generated/index.ts` 라이브러리 가져오기 → `mmx exec gen_artifact` → `mmx compile --target cli`로 만든 실행 파일 실행 (`tests/m11/`).
+
 **`fn` 참조 반복·`stop_when`·`select` (M12, 2026-12-12, [06 문서](06-self-hosting.md) G1):**
 - `map`/`reduce`의 본문은 `expr`(식 하나)와 `fn`(다른 `fn` 문서 참조) 중 **정확히 하나**다(어기면 `MMX-E001`). `fn`을 쓰면 `args`로 인자를 넘기며, `args` 식 안에서 `item_var`·`acc_var`·`index`를 쓸 수 있다. 인자 검사는 `call`과 같다(`MMX-E003`·`MMX-E004`). `reduce`는 `fn`의 출력이 다음 누적값이므로 `fn.output`이 `returns`와 맞아야 한다. `fn` → `fn` 참조 그래프(`call`·`map`·`reduce` 모두)에 순환이 있으면 `MMX-E013`. 반복 본문은 다른 문서에 대한 **참조**이지 중첩 노드가 아니다(결정 D2).
 - `reduce.stop_when`: 항목 하나를 처리한 뒤 **새 누적값**으로 검사하는 boolean 식. 참이면 남은 항목을 건너뛴다(반복은 여전히 `items` 길이로 유한).
@@ -428,7 +455,19 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `ir/fns/token_kind.mmx.json` | `kind:text` 토큰의 종류 부분 |
 | `ir/fns/tokenize_json.mmx.json` | `reduce`(본문 `fn: scan_step`, `stop_when`으로 첫 오류에서 멈춤) → `call scan_finish` → `map`(본문 `fn: token_kind`) → `return` |
 
-검증 흐름: `mmx verify` → `mmx build` → `mmx test` → `generated/index.ts` 라이브러리 가져오기 → `mmx exec gen_artifact` → `mmx compile --target cli`로 만든 실행 파일 실행 (`tests/m11/`).
+### 6.2 참조 샘플 픽스처 5: 검증 전 JSON 문서 검사기 (시나리오 13, M13)
+
+`fixtures/scenario13_json_checker/`는 검증 전의 JSON 문서를 살펴보고, 문제를 예외가 아닌 **값**으로 모아 돌려준다(G8).
+
+| 파일 | 내용 |
+| --- | --- |
+| `ir/types/issue.mmx.json` | 레코드 `{ path, message }` |
+| `ir/types/check_result.mmx.json` | 태그 합 타입 `status`: `ok { node_count }` · `invalid { issues: issue[] }` · `parse_error { message }` |
+| `ir/fns/make_issue.mmx.json` | `issue` 하나 만들기 (`output: ref issue`) |
+| `ir/fns/type_issue.mmx.json` | `json_any` 값을 받아 "expected X, got Y" 문제 만들기 |
+| `ir/fns/check_document.mmx.json` | `json.tryParse` → `json.flatten` → `map` 4개(빠진 필드, 문자열이 아닌 필드, 버전, `null` 노드; 본문은 `fn`) → `arr.concat` → `select`로 상태 결정 → `ref check_result`로 검증된 `return` |
+
+검증 흐름: `mmx verify` → `mmx build` → `mmx test`(계약 테스트 3개) → `generated/index.ts`의 `json.*`·`fns.check_document` 직접 실행 (`tests/m13/`).
 
 ## 7. 스키마 확장 및 버전 관리 정책
 

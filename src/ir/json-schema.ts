@@ -19,6 +19,7 @@ import {
   RetryPolicySchema,
   SCHEMA_VERSION,
   TopLevelStepSchema,
+  TypeDocSchema,
   TypeRefSchema,
 } from "./schema.ts";
 
@@ -144,17 +145,18 @@ function deduplicateSubschemas(root: Record<string, unknown>): Record<string, un
   return isPlainObject(replaced) ? replaced : parsed;
 }
 
-function isExcludedOpVariant(node: unknown, excludeOps: ReadonlySet<string>): boolean {
+/** True for a union member whose `key` property (`op` of a step, `type` of a TypeRef) is excluded. */
+function isExcludedVariant(node: unknown, key: string, exclude: ReadonlySet<string>): boolean {
   if (!isPlainObject(node) || !isPlainObject(node.properties)) {
     return false;
   }
-  const op = node.properties.op;
-  return isPlainObject(op) && typeof op.const === "string" && excludeOps.has(op.const);
+  const tag = node.properties[key];
+  return isPlainObject(tag) && typeof tag.const === "string" && exclude.has(tag.const);
 }
 
-function pruneOpVariants(node: unknown, excludeOps: ReadonlySet<string>): unknown {
+function pruneVariants(node: unknown, tagKey: string, exclude: ReadonlySet<string>): unknown {
   if (Array.isArray(node)) {
-    return node.map((item) => pruneOpVariants(item, excludeOps));
+    return node.map((item) => pruneVariants(item, tagKey, exclude));
   }
   if (!isPlainObject(node)) {
     return node;
@@ -164,9 +166,9 @@ function pruneOpVariants(node: unknown, excludeOps: ReadonlySet<string>): unknow
     out[key] =
       (key === "anyOf" || key === "oneOf") && Array.isArray(value)
         ? value
-            .filter((variant) => !isExcludedOpVariant(variant, excludeOps))
-            .map((variant) => pruneOpVariants(variant, excludeOps))
-        : pruneOpVariants(value, excludeOps);
+            .filter((variant) => !isExcludedVariant(variant, tagKey, exclude))
+            .map((variant) => pruneVariants(variant, tagKey, exclude))
+        : pruneVariants(value, tagKey, exclude);
   }
   return out;
 }
@@ -176,6 +178,8 @@ export interface MinimalKindSchemaOptions {
   readonly excludeOps?: readonly string[];
   /** Fields of a step op the target project cannot use (e.g. `map.fn` without a callable fn); dropped likewise. */
   readonly excludeOpFields?: Readonly<Record<string, readonly string[]>>;
+  /** TypeRef kinds the target cannot use (e.g. `ref` in a project without `type` documents, M13). */
+  readonly excludeTypeRefs?: readonly string[];
 }
 
 /** Removes the given properties (and their `required` entries) from the op variants named in `fields`. */
@@ -211,7 +215,7 @@ function pruneOpFields(
   return out;
 }
 
-export type MmxDocumentKind = "model" | "endpoint" | "job" | "fn" | "command";
+export type MmxDocumentKind = "model" | "endpoint" | "job" | "fn" | "command" | "type";
 
 const KIND_SCHEMAS = {
   model: ModelSchema,
@@ -219,6 +223,7 @@ const KIND_SCHEMAS = {
   job: JobSchema,
   fn: FnSchema,
   command: CommandSchema,
+  type: TypeDocSchema,
 } as const;
 
 const KIND_TEST_DEFS = {
@@ -227,6 +232,7 @@ const KIND_TEST_DEFS = {
   job: {},
   fn: { FnTest: FnTestSchema },
   command: { CommandTest: CommandTestSchema },
+  type: {},
 } as const;
 
 export function buildMinimalKindSchema(
@@ -265,7 +271,11 @@ export function buildMinimalKindSchema(
 
   const { $schema: _ignored, ...rest } = raw;
   const excludeOps = new Set(options.excludeOps ?? []);
-  const withoutOps = excludeOps.size > 0 ? pruneOpVariants(rest, excludeOps) : rest;
+  const excludeTypeRefs = new Set(options.excludeTypeRefs ?? []);
+  const withoutTypeRefs =
+    excludeTypeRefs.size > 0 ? pruneVariants(rest, "type", excludeTypeRefs) : rest;
+  const withoutOps =
+    excludeOps.size > 0 ? pruneVariants(withoutTypeRefs, "op", excludeOps) : withoutTypeRefs;
   const opFields = options.excludeOpFields ?? {};
   const pruned =
     Object.keys(opFields).length > 0 ? pruneOpFields(withoutOps, opFields) : withoutOps;

@@ -1,0 +1,180 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "check_document",
+  "description": "Checks a JSON document before schema validation and collects every issue",
+  "uses": ["ir/fns/make_issue.mmx.json", "ir/fns/type_issue.mmx.json"],
+  "input": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "output": {
+    "type": "ref",
+    "name": "check_result"
+  },
+  "steps": [
+    {
+      "id": "parsed",
+      "op": "let",
+      "value": "json.tryParse(input.text)"
+    },
+    {
+      "id": "root",
+      "op": "let",
+      "value": "steps.parsed.value"
+    },
+    {
+      "id": "nodes",
+      "op": "let",
+      "value": "json.flatten(steps.root)"
+    },
+    {
+      "id": "missing",
+      "op": "map",
+      "items": "['schema_version', 'kind', 'id']",
+      "item_var": "k",
+      "filter": "!json.has(steps.root, [k])",
+      "fn": "make_issue",
+      "args": {
+        "path": "k",
+        "message": "`missing field '${k}'`"
+      }
+    },
+    {
+      "id": "wrong_kind",
+      "op": "map",
+      "items": "['kind', 'id']",
+      "item_var": "k",
+      "filter": "json.has(steps.root, [k]) && json.kind(json.get(steps.root, [k])) !== 'string'",
+      "fn": "type_issue",
+      "args": {
+        "path": "k",
+        "value": "json.get(steps.root, [k])",
+        "expected": "'string'"
+      }
+    },
+    {
+      "id": "bad_version",
+      "op": "map",
+      "items": "['schema_version']",
+      "item_var": "k",
+      "filter": "json.has(steps.root, [k]) && json.get(steps.root, [k]) !== '0.1'",
+      "fn": "make_issue",
+      "args": {
+        "path": "k",
+        "message": "\"expected '0.1'\""
+      }
+    },
+    {
+      "id": "nulls",
+      "op": "map",
+      "items": "steps.nodes",
+      "item_var": "node",
+      "filter": "node.kind === 'null'",
+      "fn": "make_issue",
+      "args": {
+        "path": "node.path",
+        "message": "'null is not allowed'"
+      }
+    },
+    {
+      "id": "issues",
+      "op": "let",
+      "value": "arr.concat(arr.concat(steps.missing, steps.wrong_kind), arr.concat(steps.bad_version, steps.nulls))"
+    },
+    {
+      "id": "status",
+      "op": "select",
+      "cases": [
+        {
+          "condition": "!steps.parsed.ok",
+          "value": "'parse_error'"
+        },
+        {
+          "condition": "arr.len(steps.issues) > 0",
+          "value": "'invalid'"
+        }
+      ],
+      "default": "'ok'"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "status": "steps.status",
+        "node_count": "arr.len(steps.nodes)",
+        "issues": "steps.issues",
+        "message": "steps.parsed.error ?? ''"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "accepts_a_well_formed_header",
+      "args": {
+        "text": "{\"schema_version\":\"0.1\",\"kind\":\"fn\",\"id\":\"a\"}"
+      },
+      "expect": {
+        "returns_equals": {
+          "status": "ok",
+          "node_count": 4
+        }
+      }
+    },
+    {
+      "id": "collects_every_issue",
+      "args": {
+        "text": "{\"schema_version\":\"0.2\",\"kind\":1,\"tags\":[null]}"
+      },
+      "expect": {
+        "returns_equals": {
+          "status": "invalid",
+          "issues": [
+            {
+              "path": "id",
+              "message": "missing field 'id'"
+            },
+            {
+              "path": "kind",
+              "message": "expected string, got number"
+            },
+            {
+              "path": "schema_version",
+              "message": "expected '0.1'"
+            },
+            {
+              "path": "tags.0",
+              "message": "null is not allowed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "reports_a_document_that_is_not_an_object",
+      "args": {
+        "text": "[]"
+      },
+      "expect": {
+        "returns_equals": {
+          "status": "invalid",
+          "issues": [
+            {
+              "path": "schema_version",
+              "message": "missing field 'schema_version'"
+            },
+            {
+              "path": "kind",
+              "message": "missing field 'kind'"
+            },
+            {
+              "path": "id",
+              "message": "missing field 'id'"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

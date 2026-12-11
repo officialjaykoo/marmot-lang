@@ -48,6 +48,12 @@ function typeRefToOpenApiSchema(typeRef: TypeRef): Record<string, unknown> {
     case "enum":
       schema = { type: "string", enum: [...typeRef.values] };
       break;
+    case "ref":
+      schema = { description: `mmx type '${typeRef.name}'` };
+      break;
+    case "json_any":
+      schema = {};
+      break;
     case "json":
       schema = typeRef.schema
         ? objectMapToOpenApiSchema(typeRef.schema)

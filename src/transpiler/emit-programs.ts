@@ -87,6 +87,7 @@ function emitSequentialBodyLines(
   tableColsMap: Map<string, Map<string, string>>,
   returnMode: "fn" | "command",
   indent: string,
+  returnSchema?: string,
 ): string[] {
   const { stepDecls } = collectDeclaredSteps(steps);
   const out: string[] = [...emitStepDeclLines(stepDecls, indent)];
@@ -108,6 +109,7 @@ function emitSequentialBodyLines(
             false,
             false,
             returnMode,
+            returnSchema,
           ),
         );
       }
@@ -147,6 +149,7 @@ function emitSequentialBodyLines(
           false,
           false,
           returnMode,
+          returnSchema,
         ),
       );
       continue;
@@ -200,7 +203,17 @@ export function emitFnFile(
     `export async function execute_${fnDoc.id}(deps: FnDeps_${fnDoc.id}): Promise<FnOutput_${fnDoc.id}> {`,
     `  const input = argsSchema_${fnDoc.id}.parse(deps.args);`,
     "  const dbRef = deps.orm ?? deps.db.orm;",
-    ...emitSequentialBodyLines(relPath, fnDoc.steps, "dbRef", capToEnv, tableColsMap, "fn", "  "),
+    ...emitSequentialBodyLines(
+      relPath,
+      fnDoc.steps,
+      "dbRef",
+      capToEnv,
+      tableColsMap,
+      "fn",
+      "  ",
+      // M13: a value of a named type is validated where the fn hands it back.
+      fnDoc.output.type === "ref" ? `outputSchema_${fnDoc.id}` : undefined,
+    ),
     "}",
     "",
   );

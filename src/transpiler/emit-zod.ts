@@ -1,6 +1,13 @@
 import { makeNodeMarker } from "../core/node-marker.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
-import type { EndpointDocument, ModelDocument, ObjectTypeMap, TypeRef } from "../ir/schema.ts";
+import type {
+  EndpointDocument,
+  ModelDocument,
+  ObjectTypeMap,
+  TypeDocument,
+  TypeRef,
+} from "../ir/schema.ts";
+import { orderTypeDocs } from "../ir/type-docs.ts";
 
 export interface EmittedFile {
   relPath: string;
@@ -84,6 +91,15 @@ export function typeRefToZodCode(t: TypeRef, opts: ZodEmitOptions = {}): string 
       base = `z.enum([${literals}])`;
       break;
     }
+    case "ref": {
+      // M13: named types live in generated/types.ts; compileProject adds the import.
+      base = `${NAMED_TYPE_PREFIX}${t.name}`;
+      break;
+    }
+    case "json_any": {
+      base = "z.unknown()";
+      break;
+    }
     case "json": {
       if (t.schema) {
         base = objectMapToZodCode(t.schema);
@@ -117,6 +133,48 @@ export function objectMapToZodCode(obj: ObjectTypeMap, opts: ZodEmitOptions = {}
     return "z.object({})";
   }
   return `z.object({\n${entries.join("\n")}\n})`;
+}
+
+/** The prefix `typeRefToZodCode` gives named types; files that use it import generated/types.ts. */
+export const NAMED_TYPE_PREFIX = "mmxTypes.type_";
+
+/**
+ * generated/types.ts (M13): one Zod schema per `kind: "type"` document, each after the types it
+ * refers to. A record is a `z.object`; a tagged sum type is a `z.discriminatedUnion` whose variants
+ * carry their name as a literal in the tag field.
+ */
+export function emitTypesFile(types: { relPath: string; doc: TypeDocument }[]): EmittedFile {
+  const lines: string[] = [GENERATED_HEADER, 'import { z } from "zod";'];
+  for (const { relPath, doc } of orderTypeDocs(types).ordered) {
+    let schema: string;
+    if (doc.tag !== undefined && doc.variants !== undefined) {
+      const tag = doc.tag;
+      const variants = Object.entries(doc.variants)
+        .sort(([a], [b]) => compareCodePoints(a, b))
+        .map(([name, fields]) => {
+          const entries = Object.entries(fields)
+            .sort(([a], [b]) => compareCodePoints(a, b))
+            .map(([key, typeRef]) => `    ${JSON.stringify(key)}: ${typeRefToZodCode(typeRef)},`);
+          return [
+            "  z.object({",
+            `    ${JSON.stringify(tag)}: z.literal(${JSON.stringify(name)}),`,
+            ...entries,
+            "  }),",
+          ].join("\n");
+        });
+      schema = `z.discriminatedUnion(${JSON.stringify(tag)}, [\n${variants.join("\n")}\n])`;
+    } else {
+      schema = objectMapToZodCode(doc.fields ?? {});
+    }
+    lines.push(
+      "",
+      makeNodeMarker(relPath, doc.id),
+      `export const type_${doc.id} = ${schema.split(NAMED_TYPE_PREFIX).join("type_")};`,
+      `export type Type_${doc.id} = z.infer<typeof type_${doc.id}>;`,
+    );
+  }
+  lines.push("");
+  return { relPath: "generated/types.ts", content: lines.join("\n") };
 }
 
 export function emitEnvFile(models: { relPath: string; doc: ModelDocument }[]): EmittedFile {

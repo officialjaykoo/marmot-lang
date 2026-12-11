@@ -5,6 +5,7 @@ import type {
   FnDocument,
   JobDocument,
   ModelDocument,
+  TypeDocument,
 } from "../ir/schema.ts";
 import { emitDrizzleFiles } from "../transpiler/emit-drizzle.ts";
 import {
@@ -26,9 +27,11 @@ import {
 import { emitTestFiles } from "../transpiler/emit-tests.ts";
 import {
   type EmittedFile,
+  NAMED_TYPE_PREFIX,
   emitEndpointValidatorFile,
   emitEnvFile,
   emitErrorsFile,
+  emitTypesFile,
 } from "../transpiler/emit-zod.ts";
 import type { VerifyReport } from "../verifier/diagnostics.ts";
 import {
@@ -59,6 +62,29 @@ export interface CompileResult {
   errorMessage?: string;
 }
 
+/** A call to one of the M13 json helpers, which runtime.ts carries only when a project uses them. */
+const JSON_INSPECTION_CALL = /\bjson\.(kind|get|has|flatten|tryParse)\s*\(/;
+
+const TYPES_FILE = "generated/types.ts";
+
+/** Adds `import * as mmxTypes` after the last import of a generated file that uses a named type. */
+function importNamedTypes(relPath: string, content: string): string {
+  if (relPath === TYPES_FILE || !relPath.endsWith(".ts") || !content.includes(NAMED_TYPE_PREFIX)) {
+    return content;
+  }
+  const depth = relPath.split("/").length - 2;
+  const specifier = depth === 0 ? "./types.ts" : `${"../".repeat(depth)}types.ts`;
+  const lines = content.split("\n");
+  let lastImport = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if ((lines[i] ?? "").startsWith("import ")) {
+      lastImport = i;
+    }
+  }
+  lines.splice(lastImport + 1, 0, `import * as mmxTypes from ${JSON.stringify(specifier)};`);
+  return lines.join("\n");
+}
+
 /**
  * The compiler core (docs/spec/06-self-hosting.md S0.1): project text in, verify report and
  * generated file texts out. It reads no files, runs no processes, and never looks at the clock.
@@ -78,6 +104,7 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   const jobs: { relPath: string; doc: JobDocument }[] = [];
   const fns: { relPath: string; doc: FnDocument }[] = [];
   const commands: { relPath: string; doc: CommandDocument }[] = [];
+  const types: { relPath: string; doc: TypeDocument }[] = [];
 
   for (const relPath of project.orderedPaths) {
     const file = project.files.get(relPath);
@@ -94,6 +121,8 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
       fns.push({ relPath, doc: file.document });
     } else if (file.document.kind === "command") {
       commands.push({ relPath, doc: file.document });
+    } else if (file.document.kind === "type") {
+      types.push({ relPath, doc: file.document });
     }
   }
 
@@ -118,7 +147,13 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   emitted.push(emitEnvFile(models));
   emitted.push(emitErrorsFile(models));
   emitted.push(...emitDrizzleFiles(models));
-  emitted.push(emitRuntimeFile());
+  const usesJsonInspection = project.orderedPaths.some((relPath) =>
+    JSON_INSPECTION_CALL.test(project.files.get(relPath)?.rawText ?? ""),
+  );
+  emitted.push(emitRuntimeFile({ jsonInspection: usesJsonInspection }));
+  if (types.length > 0) {
+    emitted.push(emitTypesFile(types));
+  }
   emitted.push(emitAuthMiddlewareFile());
 
   const hasIdempotencyTable = models.some((m) =>
@@ -157,7 +192,10 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   emitted.push(...emitTestFiles(endpoints, models, fns, commands));
 
   const outputs = emitted
-    .map((file) => ({ relPath: file.relPath, content: file.content.replace(/\r\n/g, "\n") }))
+    .map((file) => ({
+      relPath: file.relPath,
+      content: importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
+    }))
     .sort((a, b) => compareCodePoints(a.relPath, b.relPath));
 
   return {

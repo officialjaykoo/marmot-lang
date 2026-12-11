@@ -13,6 +13,7 @@ Every `.mmx.json` file specifies `"schema_version": "0.1"` and one `"kind"`:
 3. **`job`** (`ir/jobs/*.mmx.json`): `"kind": "job"`. Declares `uses`, `trigger` (`cron`, `queue`, `cli_batch`), `source` (`csv_stream`, `json_stream`, `db_cursor` with `table` and `batch_size`), `concurrency`, `retry`, `dlq` (`{ "table": ... }` or `{ "file_path": ... }`), optional `summary_table` (supporting `summary.input_sha256` and row counters), and `steps[]`. CSV streaming preserves RFC-4180 quoted multiline records and computes incremental SHA-256 digests (`input_sha256`).
 4. **`fn`** (`ir/fns/*.mmx.json`, v0.4): `"kind": "fn"` reusable typed function: `id`, `uses`, optional `description`, `input` (argument map), `output` (`TypeRef`), `steps[]` ending in `return` (`value` or `body`), and `tests[]` (`args`, `expect.returns_equals` / `returns_match` / `error_code`, optional `seed`). Called from any document via the `call` op; cyclic `fn` calls are rejected (`MMX-E013`). Emitted as `generated/fns/<id>.ts`.
 5. **`command`** (`ir/commands/*.mmx.json`, v0.4): `"kind": "command"` CLI program: `cli` (`name` in kebab-case, `description`), `input` (`args`, `flags`), optional `output`, `steps[]` ending in `return` (`raw_body` / `value` / `body`, optional `exit_code` 0–255), and `tests[]` (`args`, `flags`, `files`, `expect.exit_code` + `stdout_equals` / `stdout_contains` / `json_equals` / `files_written` / `error_code`). Expected failures never crash: a declared domain error (including one raised inside a called fn), bad input data (`INVALID_INPUT`: malformed JSON or a failed typed `let` / fn input), or an fs path outside the capability root (`PATH_OUTSIDE_WORKSPACE`) exits `1`; invalid args/flags exit `2` with code `INVALID_ARGUMENTS`; stdout is empty and stderr gets one JSON line `{"error":{"code","message"}}`. Emitted as `generated/commands/<id>.ts` plus the standalone `generated/cli.ts`; run with `mmx exec`, package with `mmx compile`.
+6. **`type`** (`ir/types/*.mmx.json`, M13): `"kind": "type"` named type: `id`, optional `description`, and exactly one of `fields` (a record) or `tag` + `variants` (a tagged sum type; each variant is a field map and the `tag` field holds the variant name, so a variant must not declare it). Other documents use it as `{ "type": "ref", "name": "<id>" }`; unknown names are `MMX-E003`, refs between types must not form a cycle (`MMX-E013`; model trees as node tables). Emitted as `generated/types.ts` (`type_<id>` Zod schema + `Type_<id>` type, records as `z.object`, sum types as `z.discriminatedUnion`). An fn whose `output` is a `ref` validates its `return` value with that schema.
 
 Every build also emits the library barrel `generated/index.ts` (`createApp`, `fns`, `commands`, `jobs`, `createSqliteDatabase`, `loadEnv`, standard library) so other Bun/TypeScript projects can import the generated code directly.
 
@@ -34,6 +35,8 @@ An `fs` capability (`{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSP
 | `enum` | `values[]`, `nullable`, `default` | Non-empty string literals |
 | `json` | `schema` (object field map), `nullable` | Structured JSON object |
 | `array` | `items`, `min`, `max`, `nullable` | Bounded nested collection |
+| `ref` (M13) | `name`, `nullable` | A `kind: "type"` document; runtime-validated, statically treated as `json`. Not allowed as a table column (`MMX-E001`) |
+| `json_any` (M13) | `nullable` | Any JSON value before validation (`unknown`); inspect it with `json.kind` / `get` / `has` / `flatten`. Not allowed as a table column (`MMX-E001`) |
 
 ---
 
@@ -85,7 +88,7 @@ IR fields accepting expressions are single pure JS-like expressions. They must f
   - Semantic Versions (`ver.*`): `ver.isValid(v)`, `ver.compare(a, b)`, `ver.gte(a, b)`, `ver.gt(a, b)`, `ver.lte(a, b)`, `ver.lt(a, b)`, `ver.eq(a, b)`.
   - Strings (`str.*`, v0.4): `trim`, `lower`, `upper`, `split`, `join`, `replaceAll`, `startsWith`, `endsWith`, `includes`, `slice`, `padStart`, `slugify`.
   - Arrays (`arr.*`, v0.4): `len`, `first`, `last`, `slice`, `unique`, `sortAsc`, `concat`, `flatten`, `range`, `sumInt`, `includes`. Array literals (`[a, b]`) are allowed.
-  - JSON (`json.*`, v0.4): `stringify`, `parse`, `keys`, `values`.
+  - JSON (`json.*`, v0.4): `stringify`, `parse`, `keys`, `values`. M13, emitted only when a project calls them: `tryParse(text)` → `{ ok, value, error }` (never throws), `kind(v)` → `"null" | "boolean" | "number" | "string" | "array" | "object"`, `get(v, path)` (path is an array of keys / indexes; `null` when absent), `has(v, path)`, `flatten(v)` → pre-order node table `{ id, parent, key, path, kind, value }[]` (no recursion; `path` joins keys with `.`).
   - Safe integer math (`math.*`, v0.4): `minInt`, `maxInt`, `clampInt`, `absInt`, `roundDivInt`.
 - Forbidden (`MMX-E007`): statements or assignments (`;`, `{`, `}`, `=`, `+=`, `++`), loops/control keywords (`if`, `for`, `while`, `return`, `throw`), and side-effectful globals (`fetch`, `process`, `Bun`, `eval`, `Function`, `setTimeout`, etc.).
 

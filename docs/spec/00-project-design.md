@@ -212,6 +212,7 @@ JSON으로 `if`/`for`/`try-catch` 중첩 제어흐름을 표현하는 안티패�
 | Phase 1~4 (마일스톤 M0~M5) | 완료 | 스키마·검증기·트랜스파일러·CLI, 시나리오 1~5, 4-Way 벤치마크 리포트 |
 | 확장 Phase 5~9 (M6~M10) | 완료 | AI 작성 흐름·OpenAPI·`mmx dev`, bigint·CSV·`mmx run`, 중첩 JSON·CAS 갱신, 바이너리 응답·CORS, 릴리스 서명·semver (시나리오 6~10) |
 | `fn` 참조 반복·`select` (M12, 셀프 호스팅 S1) | 완료 (2026-12-12) | `map`/`reduce`의 `fn` 본문, `reduce.stop_when`, `select` 연산 (시나리오 12 JSON 토큰화기) |
+| 이름 있는 타입·`json_any` (M13, 셀프 호스팅 S1) | 완료 (2026-12-12) | `type` 문서 종류(레코드·태그 합 타입), `ref`·`json_any` 타입, `json.tryParse`·`kind`·`get`·`has`·`flatten` (시나리오 13 검증 전 JSON 문서 검사기) |
 | 범용 확장 (M11, v0.4) | 완료 | `fn`·`command`·`fs` capability·`let`/`map`/`reduce`/`call`/`db_delete`/`fs_*`·표준 라이브러리·`mmx exec`/`mmx compile` (시나리오 11) |
 | `mmx prompt` 범용화 | 완료 | `fn`·`command` 전용 축약 스키마, 호출 가능한 `fn` 목록, 종류별 마지막 단계 규칙 |
 | `command` 실패 처리 규칙 | 완료 | 크래시 대신 종료 코드 1(도메인 에러·잘못된 입력 데이터·작업 폴더 밖 경로)·2(잘못된 인자) + 표준에러 JSON |

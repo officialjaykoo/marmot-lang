@@ -1,0 +1,31 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "type_issue",
+  "description": "Reports a value whose JSON kind is not the expected one",
+  "input": {
+    "path": {
+      "type": "string"
+    },
+    "value": {
+      "type": "json_any"
+    },
+    "expected": {
+      "type": "string"
+    }
+  },
+  "output": {
+    "type": "ref",
+    "name": "issue"
+  },
+  "steps": [
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "path": "input.path",
+        "message": "`expected ${input.expected}, got ${json.kind(input.value)}`"
+      }
+    }
+  ]
+}

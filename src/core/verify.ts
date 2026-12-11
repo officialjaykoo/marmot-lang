@@ -3,6 +3,7 @@ import { buildProjectDepGraph, computeImpactedEndpoints } from "../verifier/dep-
 import type { VerifyReport } from "../verifier/diagnostics.ts";
 import { runSemanticRules } from "../verifier/rules/semantic-rules.ts";
 import { runStructureAndSecurityRules } from "../verifier/rules/structure-and-security.ts";
+import { runTypeRules } from "../verifier/rules/type-rules.ts";
 import type { LoadedMmxProject } from "./project.ts";
 
 /**
@@ -17,7 +18,8 @@ export function verifyLoadedProject(
 
   const structuralDiagnostics = runStructureAndSecurityRules(project);
   const semanticDiagnostics = runSemanticRules(project);
-  const diagnostics = [...structuralDiagnostics, ...semanticDiagnostics];
+  const typeDiagnostics = runTypeRules(project);
+  const diagnostics = [...structuralDiagnostics, ...semanticDiagnostics, ...typeDiagnostics];
 
   const impactedEndpoints =
     changedFiles.length > 0
