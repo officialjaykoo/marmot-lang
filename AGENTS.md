@@ -9,7 +9,7 @@ This repository follows the hard constraints and standard execution loop defined
 3. **No Type Safety Bypass**: Never relax `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, or `noImplicitReturns` in `tsconfig.json`. Never use `any`, `as unknown as`, `@ts-ignore`, or `@ts-expect-error` in source or generated code.
 4. **No Scope Creep**:
    - Do not build an LLVM/MLIR backend or custom bytecode VM.
-   - Do not add nested Branch/Loop control-flow nodes to the MMX-IR schema.
+   - Do not add nested Branch/Loop control-flow nodes to the MMX-IR schema. A `map`/`reduce` step whose body **references** a separate `fn` document is a reference, not a nested node, and is allowed; cyclic references stay forbidden (`MMX-E013`). See decision D2 in `docs/spec/06-self-hosting.md`.
    - Do not build a static dataflow purity analyzer for TypeScript host code (`custom/` is isolated solely via non-injection of context handles + Biome lint rules).
    - Do not implement distributed SAGA compensation transactions.
 5. **Deterministic Code Generation**: `mmx build` output files must never contain generation timestamps, random IDs, or OS-specific path separators (`\`). Running `mmx build` twice on identical IR must produce zero bytes of `git diff`.

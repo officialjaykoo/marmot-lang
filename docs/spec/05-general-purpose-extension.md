@@ -20,7 +20,8 @@
 
 ### 1.2 핵심 비목표 (Strict Non-Goals — `AGENTS.md` 준수)
 - **LLVM / MLIR / 커스텀 바이트코드 VM 구축 금지**: 출력 타깃은 결정적 TypeScript + `bun build --compile` 네이티브 실행 파일로 고정한다.
-- **중첩 `Branch` / `Loop` AST 노드 추가 금지**: 모든 스텝은 단일 레벨 평탄 SSA 스텝 목록이며, 조건 실행은 리프 `when`, 반복/집계는 유한 선언적 `map`/`reduce` 리프 연산으로 표현한다.
+- **중첩 `Branch` / `Loop` AST 노드 추가 금지**: 모든 스텝은 단일 레벨 평탄 SSA 스텝 목록이며, 조건 실행은 리프 `when`, 반복/집계는 유한 선언적 `map`/`reduce` 리프 연산으로 표현한다. 반복 본문을 별도 `fn` 문서로 **참조**하는 `map`/`reduce`(M12 예정)는 중첩 노드가 아니므로 이 금지에 걸리지 않는다 ([06 문서](06-self-hosting.md) 결정 D2, 2026-12-11).
+- **셀프 호스팅 중에도 유지:** 이 절의 비목표는 셀프 호스팅 계획([06 문서](06-self-hosting.md))에서도 그대로 유지된다. 출력 대상은 TypeScript + Bun이다.
 - **TypeScript 호스트 코드 정적 데이터플로우 순수성 분석기 금지**: `custom/*.ts` 격리는 기존과 동일하게 컨텍스트 핸들 미주입 + `biome.json` 린트 규칙 + `scanCustomGuardrails`로 유지한다.
 - **분산 SAGA 보상 트랜잭션 금지**: 트랜잭션은 단일 데이터베이스 ACID `transaction` 블록으로만 한정한다.
 

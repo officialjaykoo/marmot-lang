@@ -17,7 +17,7 @@
 - **타입 안전성 우회 금지:** `tsconfig.json`의 `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`를 완화하지 말라. 소스 코드와 생성 코드 모두에 `any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`를 사용하지 말라.
 - **과설계 금지 (Scope Creep 차단):**
   - LLVM/MLIR 백엔드나 자체 바이트코드 VM을 만들지 말라.
-  - `MMX-IR` 스키마에 중첩 `Branch`/`Loop` 제어흐름 노드를 추가하지 말라.
+  - `MMX-IR` 스키마에 중첩 `Branch`/`Loop` 제어흐름 노드를 추가하지 말라. 단, 본문을 별도 `fn` 문서로 **참조**하는 `map`/`reduce`는 다른 문서에 대한 참조이지 중첩 노드가 아니므로 허용한다(순환 참조는 `MMX-E013`으로 계속 금지, [06 문서](06-self-hosting.md) 결정 D2).
   - TypeScript 호스트 코드 내부의 데이터흐름을 추적하는 정적 순수성 분석기를 작성하지 말라(`custom/`은 컨텍스트 미주입 + `Biome` 린트 규칙으로만 격리한다).
   - 분산 SAGA 보상 트랜잭션을 구현하지 말라.
 - **결정론적 코드 생성 보장:** `mmx build` 출력 파일에 생성 시각, 랜덤 ID, OS별 경로 구분자(`\`)가 들어가면 안 된다. 동일 IR로 `mmx build`를 두 번 실행했을 때 `git diff`는 0바이트여야 한다.
@@ -130,8 +130,9 @@ M5 이후에는 실제 프로젝트 요구(참조 픽스처 시나리오 6~11)�
 | M11 | **범용 언어 확장 (v0.4):** `fn`, `command`, `fs` capability, `let`/`map`/`reduce`/`call`/`db_delete`/`fs_*`, 표준 라이브러리, `mmx exec`, `mmx compile` — 상세는 [05 문서](05-general-purpose-extension.md) | 시나리오 11 (범용 도구) | `tests/m11/` |
 | 개발 환경 정비 | AI 도구 중립화: 규칙은 `AGENTS.md` 한 곳(`CLAUDE.md`·`GEMINI.md`는 가져오기만), 완료 판정 단일 명령 `bun run check`, `mmx init`이 만드는 안내 문서의 도구 중립화, 벤치마크 트라이얼 기록에 선택 항목 `agent` 추가, 명세 `.docx` → `docs/spec/` Markdown 전환 | — | `tests/agent-env/` |
 | M11 후속 | `mmx prompt`의 `fn`/`command` 지원, `command` 실패 처리 규칙(종료 코드 1·2 + 표준에러 JSON), 범용 영역 4자 비교 시나리오 6 (Step 0 기준선) | 시나리오 11 + 벤치마크 시나리오 6 | `tests/verifier/prompt-kinds.test.ts`, `tests/m11/command-errors.test.ts`, `benchmarks/suites/scenario6_general_tool.test.ts` |
+| 셀프 호스팅 계획 | [06 문서](06-self-hosting.md) 작성, 결정 D1~D7 확정 및 관련 명세(00·01·03·04·05, `AGENTS.md`) 반영. 구현은 S0(준비)부터, 아직 미착수 | — | 문서 검사 `tests/agent-env/` |
 
-**현재 상태 (2026-12-11):** M0~M11 완료, `bun run check` 종료 코드 0.
+**현재 상태 (2026-12-11):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅은 계획 확정, S0 미착수.
 
 ## 5. 에이전트 작업 지시 프롬프트 템플릿 (복사·사용)
 
