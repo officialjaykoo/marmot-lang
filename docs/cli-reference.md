@@ -128,7 +128,7 @@ Runs generated contract and integration tests (`generated/tests`) from declared 
 | `MMX-E004` | `ERROR` | Unresolved expression reference (`input.*`, `steps.*`, `auth.*`, `env.*`) or incompatible field/output type |
 | `MMX-E005` | `ERROR` | Plaintext secret literal (`postgres://`, `sk-...`, `Bearer ...`, etc.) outside `{ "$env": "..." }` |
 | `MMX-E006` | `ERROR` | Undeclared environment variable referenced via `$env` or `env.<NAME>` |
-| `MMX-E007` | `ERROR` | Forbidden syntax/identifier/assignment inside `Expr` expression (`eval`, `fetch`, `process`, `;`, `{`, `=`, etc.) |
+| `MMX-E007` | `ERROR` | Forbidden syntax/identifier/assignment inside `Expr` expression (`eval`, `fetch`, `process`, `;`, `{`, `=`, etc.), or an expression that does not follow the grammar (`Syntax error in expression at position N: …`) |
 | `MMX-E008` | `ERROR` | Nested `transaction` or `parallel` container step inside another `transaction` or `parallel` block |
 | `MMX-E009` | `ERROR` | Network/external side-effect step (`http_call`) placed inside a database `transaction` block |
 | `MMX-E010` | `ERROR` | Row-level lock (`lock: "for_update"`) used outside a `transaction` block |

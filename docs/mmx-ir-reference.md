@@ -74,7 +74,7 @@ Optional `when` guard expression is supported on leaf steps (except `return`). I
 
 ## 4. `Expr` Expressions & Whitelist Rules
 
-IR fields accepting expressions are single pure JS-like expressions checked by `expr-guard.ts`:
+IR fields accepting expressions are single pure JS-like expressions. They must follow the formal grammar in `docs/spec/01-mmx-ir-schema-and-samples.md` 2.2.1 (operators `! - * / % + < > <= >= === !== == != && || ?? ?:`, member access `.`/`?.`, calls, `[index]`, array literals, template literals, and arrow functions only as call arguments). Anything else — e.g. a dangling operator (`a ===`), unbalanced brackets, `**`, `...`, or `??` mixed with `&&`/`||` without parentheses — is a syntax error (`MMX-E007`). The parser (`src/ir/expr-parser.ts`) is non-recursive (tokenizer state machine + shunting-yard):
 - Allowed roots: `input.*`, `steps.*`, `auth.*`, `env.*`, `error.*`, `summary.*`.
 - Built-in helpers:
   - Decimal math: `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.div(a, b)`, `dec.gt(a, b)`, `dec.gte(a, b)`, `dec.lt(a, b)`, `dec.lte(a, b)`, `dec.eq(a, b)` (raw `+`, `-`, `*`, `/` or float literals on `decimal` fields trigger `MMX-E011`).

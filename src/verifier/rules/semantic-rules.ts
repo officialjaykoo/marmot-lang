@@ -1,5 +1,6 @@
 import type { LoadedMmxFile, LoadedMmxProject } from "../../core/project.ts";
 import { extractTemplateInterpolations, validateExpr } from "../../ir/expr-guard.ts";
+import { type RpnNode, parseExpr } from "../../ir/expr-parser.ts";
 import type {
   CommandDocument,
   EndpointDocument,
@@ -98,38 +99,6 @@ function objectMapToFields(obj?: ObjectTypeMap): Map<string, FieldTypeInfo> {
   return map;
 }
 
-function stripQuotedStrings(expr: string): string {
-  return expr.replace(/'([^'\\]|\\.)*'|"([^"\\]|\\.)*"|`([^`\\]|\\.)*`/g, "''");
-}
-
-function containsRawArithmeticOutsideDec(expr: string): boolean {
-  const withoutStrings = stripQuotedStrings(expr);
-  // Remove dec.add(...), dec.sub(...), etc. contents? Actually inside dec.add(a, b), raw + - * / is still invalid!
-  // Check binary +, -, *, / (ignore unary negative like -1 at start or after '(' or ',')
-  const cleaned = withoutStrings.replace(/===|!==|==|!=|>=|<=|=>|\?\?|&&|\|\|/g, " ");
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const ch = cleaned[i];
-    if (ch === "+" || ch === "*" || ch === "/") {
-      return true;
-    }
-    if (ch === "-") {
-      // Allow unary minus only if preceded by start, whitespace+operator, '(', ',', '['
-      const before = cleaned.slice(0, i).trimEnd();
-      const last = before[before.length - 1];
-      if (last !== undefined && /[A-Za-z0-9_)\]]/.test(last)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function containsFloatLiteral(expr: string): boolean {
-  const withoutStrings = stripQuotedStrings(expr);
-  // Match numeric float literals not preceded by '.' or letter/underscore (avoid steps.foo.0)
-  return /(^|[^A-Za-z0-9_.])\d+\.\d+\b/.test(withoutStrings);
-}
-
 interface InputEnv {
   params: Map<string, FieldTypeInfo>;
   query: Map<string, FieldTypeInfo>;
@@ -151,6 +120,10 @@ interface InferResult {
   info: FieldTypeInfo;
   hasDecimalOperand: boolean;
   missingRef?: string;
+  /** A binary `+`, `-`, `*`, `/` or `%` appears anywhere in the expression. */
+  rawArithmetic?: boolean;
+  /** A floating-point number literal appears anywhere in the expression. */
+  floatLiteral?: boolean;
 }
 
 function resolvePathInfo(
@@ -362,181 +335,319 @@ function resolvePathInfo(
   return { found: false, info: { kind: "unknown", nullable: false }, label: pathExpr };
 }
 
+const REF_ROOTS = new Set(["input", "steps", "auth", "env", "summary", "error"]);
+
+// Members that are methods or properties of the value, not part of a reference path.
+const VALUE_MEMBERS = new Set([
+  "length",
+  "map",
+  "filter",
+  "reduce",
+  "some",
+  "every",
+  "find",
+  "includes",
+  "toLowerCase",
+  "toUpperCase",
+  "trim",
+  "startsWith",
+  "endsWith",
+  "slice",
+  "join",
+]);
+
+const LIBRARY_RESULTS: ReadonlyMap<string, { info: FieldTypeInfo; decimal: boolean }> = (() => {
+  const table = new Map<string, { info: FieldTypeInfo; decimal: boolean }>();
+  const add = (
+    ns: string,
+    names: string[],
+    kind: ScalarKind,
+    nullable = false,
+    decimal = false,
+  ) => {
+    for (const name of names) {
+      table.set(`${ns}.${name}`, { info: { kind, nullable }, decimal });
+    }
+  };
+  add("dec", ["add", "sub", "mul", "div"], "decimal", true, true);
+  add("dec", ["gte", "gt", "lte", "lt", "eq"], "boolean", false, true);
+  add("bint", ["add", "sub", "mul", "div"], "bigint");
+  add("bint", ["gte", "gt", "lte", "lt", "eq"], "boolean");
+  add("sec", ["sha256Hex", "sha256Base64Hex", "hmacSha256Hex", "rsaPssSign"], "string");
+  add("sec", ["timingSafeEqual", "rsaPssVerify"], "boolean");
+  add("ver", ["isValid", "gte", "gt", "lte", "lt", "eq"], "boolean");
+  add("ver", ["compare"], "int");
+  add(
+    "str",
+    ["trim", "lower", "upper", "join", "replaceAll", "slice", "padStart", "slugify"],
+    "string",
+  );
+  add("str", ["split"], "array");
+  add("str", ["startsWith", "endsWith", "includes"], "boolean");
+  add("arr", ["len", "sumInt"], "int");
+  add("arr", ["includes"], "boolean");
+  add("arr", ["slice", "unique", "sortAsc", "concat", "flatten", "range"], "array");
+  add("arr", ["first", "last"], "unknown", true);
+  add("json", ["stringify"], "string");
+  add("json", ["parse"], "json", true);
+  add("json", ["keys", "values"], "array");
+  add("math", ["minInt", "maxInt", "clampInt", "absInt", "roundDivInt"], "int");
+  add("time", ["nowIso"], "timestamp");
+  return table;
+})();
+
+const COMPARISON_OPERATORS = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "&&", "||"]);
+
+interface ExprEntry {
+  info: FieldTypeInfo;
+  decimal: boolean;
+  /** Unsettled dotted reference (`steps.a.b`), resolved when something consumes it. */
+  path?: string[];
+  bound?: boolean;
+  /** Raw text between the quotes of a string literal. */
+  stringLiteral?: string;
+  numberLiteral?: "int" | "float";
+  /**
+   * A float literal or decimal string literal. It makes the expression "involve decimal" only
+   * when it is the whole expression (as before S1.0); inside a larger expression it does not.
+   */
+  literalDecimal?: boolean;
+}
+
+const UNKNOWN: FieldTypeInfo = { kind: "unknown", nullable: false };
+
+/**
+ * Type inference over the postfix form of an expression (06 S1.0): a single loop with a value
+ * stack, no recursion. References are resolved when consumed, so every `input.*`, `steps.*`,
+ * `auth.*`, `env.*`, `summary.*` and `error.*` path is checked, including inside template
+ * interpolations.
+ */
 function inferExprType(
   rawExpr: string,
   inputEnv: InputEnv,
   stepEnv: Map<string, StepValueType>,
 ): InferResult {
-  const expr = rawExpr.trim();
-  const withoutStrings = stripQuotedStrings(expr);
+  const { parsed } = parseExpr(rawExpr);
+  if (!parsed) {
+    return { info: UNKNOWN, hasDecimalOperand: false };
+  }
+  let missingRef: string | undefined;
+  let rawArithmetic = false;
+  let floatLiteral = false;
 
-  // Validate bracketed input references like input.headers['x-webhook-signature']
-  const bracketRefRegex = /\binput\.(headers|query|params|body)\[['"]([^'"]+)['"]\]/g;
-  let bMatch: RegExpExecArray | null = bracketRefRegex.exec(expr);
-  while (bMatch !== null) {
-    const sec = bMatch[1];
-    const key = bMatch[2];
-    if (sec && key) {
-      const resolved = resolvePathInfo(`input.${sec}.${key}`, inputEnv, stepEnv);
+  const settle = (entry: ExprEntry): ExprEntry => {
+    const path = entry.path;
+    if (!path) {
+      return entry;
+    }
+    const root = path[0] ?? "";
+    if (!entry.bound && REF_ROOTS.has(root) && path.length >= 2) {
+      const last = path[path.length - 1] ?? "";
+      const stripped = path.length > 2 && VALUE_MEMBERS.has(last) ? path.slice(0, -1) : path;
+      const resolved = resolvePathInfo(stripped.join("."), inputEnv, stepEnv);
       if (!resolved.found) {
-        return {
-          info: { kind: "unknown", nullable: false },
-          hasDecimalOperand: false,
-          missingRef: `input.${sec}.${key}`,
-        };
+        missingRef ??= stripped.join(".");
+        return { info: UNKNOWN, decimal: entry.decimal };
       }
+      const decimal = entry.decimal || resolved.info.kind === "decimal";
+      if (stripped !== path) {
+        return { info: last === "length" ? { kind: "int", nullable: false } : UNKNOWN, decimal };
+      }
+      return { info: resolved.info, decimal };
     }
-    bMatch = bracketRefRegex.exec(expr);
-  }
-
-  // Validate all input.*, steps.*, auth.*, env.*, summary.*, error.* references in the expression
-  const normalizedRefs = withoutStrings.replace(/\?\./g, ".");
-  const refRegex = /\b(?:input|steps|auth|env|summary|error)\.[A-Za-z0-9_.]+\b/g;
-  let refMatch: RegExpExecArray | null = refRegex.exec(normalizedRefs);
-  let hasDecimalOperand = false;
-  while (refMatch !== null) {
-    const pathRef = refMatch[0];
-    // Strip pure array/string method suffixes if present
-    const cleanedPath = pathRef.replace(
-      /\.(length|map|filter|reduce|some|every|find|includes|toLowerCase|toUpperCase|trim|startsWith|endsWith|slice|join)$/,
-      "",
-    );
-    const resolved = resolvePathInfo(cleanedPath, inputEnv, stepEnv);
-    if (!resolved.found) {
-      return {
-        info: { kind: "unknown", nullable: false },
-        hasDecimalOperand,
-        missingRef: cleanedPath,
-      };
-    }
-    if (resolved.info.kind === "decimal") {
-      hasDecimalOperand = true;
-    }
-    refMatch = refRegex.exec(normalizedRefs);
-  }
-
-  if (expr === "time.nowIso()") {
-    return { info: { kind: "timestamp", nullable: false }, hasDecimalOperand };
-  }
-  if (/\.length$/.test(withoutStrings)) {
-    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
-  }
-
-  if (expr === "true" || expr === "false") {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (expr === "null") {
-    return { info: { kind: "null", nullable: true }, hasDecimalOperand };
-  }
-  if (/^-?\d+$/.test(expr)) {
-    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
-  }
-  if (/^-?\d+\.\d+$/.test(expr)) {
-    return { info: { kind: "float_literal", nullable: false }, hasDecimalOperand: true };
-  }
-  if (/^(['"]).*\1$/.test(expr)) {
-    const inner = expr.slice(1, -1);
-    if (/^-?\d+\.\d+$/.test(inner)) {
-      return { info: { kind: "decimal", nullable: false }, hasDecimalOperand: true };
-    }
-    if (/^-?\d+$/.test(inner)) {
-      return {
-        info: { kind: "string", nullable: false, isNumericStringLiteral: true },
-        hasDecimalOperand,
-      };
-    }
-    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
-  }
-  if (/^dec\.(add|sub|mul|div)\(/.test(expr)) {
-    return { info: { kind: "decimal", nullable: true }, hasDecimalOperand: true };
-  }
-  if (/^dec\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand: true };
-  }
-  if (/^bint\.(add|sub|mul|div)\(/.test(expr)) {
-    return { info: { kind: "bigint", nullable: false }, hasDecimalOperand };
-  }
-  if (/^bint\.(gte|gt|lte|lt|eq)\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^sec\.(sha256Hex|sha256Base64Hex|hmacSha256Hex|rsaPssSign)\(/.test(expr)) {
-    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
-  }
-  if (/^sec\.(timingSafeEqual|rsaPssVerify)\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^ver\.(isValid|gte|gt|lte|lt|eq)\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^ver\.compare\(/.test(expr)) {
-    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
-  }
-  if (/^str\.(trim|lower|upper|join|replaceAll|slice|padStart|slugify)\(/.test(expr)) {
-    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
-  }
-  if (/^str\.split\(/.test(expr)) {
-    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
-  }
-  if (/^str\.(startsWith|endsWith|includes)\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^arr\.(len|sumInt)\(/.test(expr)) {
-    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
-  }
-  if (/^arr\.includes\(/.test(expr)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^arr\.(slice|unique|sortAsc|concat|flatten|range)\(/.test(expr)) {
-    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
-  }
-  if (/^arr\.(first|last)\(/.test(expr)) {
-    return { info: { kind: "unknown", nullable: true }, hasDecimalOperand };
-  }
-  if (/^json\.stringify\(/.test(expr)) {
-    return { info: { kind: "string", nullable: false }, hasDecimalOperand };
-  }
-  if (/^json\.parse\(/.test(expr)) {
-    return { info: { kind: "json", nullable: true }, hasDecimalOperand };
-  }
-  if (/^json\.(keys|values)\(/.test(expr)) {
-    return { info: { kind: "array", nullable: false }, hasDecimalOperand };
-  }
-  if (/^math\.(minInt|maxInt|clampInt|absInt|roundDivInt)\(/.test(expr)) {
-    return { info: { kind: "int", nullable: false }, hasDecimalOperand };
-  }
-  if (inputEnv.localVars && /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_.]+)?$/.test(expr)) {
-    const lParts = expr.split(".");
-    const lRoot = lParts[0];
-    const lVar = lRoot ? inputEnv.localVars.get(lRoot) : undefined;
-    if (lVar) {
-      let current = lVar;
-      for (let i = 1; i < lParts.length; i += 1) {
-        const sub = lParts[i];
+    const local = !entry.bound ? inputEnv.localVars?.get(root) : undefined;
+    if (local) {
+      let current = local;
+      for (let i = 1; i < path.length; i += 1) {
+        const sub = path[i];
         if (!sub || !current.nested) {
-          return { info: { kind: "unknown", nullable: current.nullable }, hasDecimalOperand };
+          return { info: { kind: "unknown", nullable: current.nullable }, decimal: entry.decimal };
         }
         current = current.nested.get(sub) ?? { kind: "unknown", nullable: true };
       }
-      return { info: current, hasDecimalOperand };
+      return { info: current, decimal: entry.decimal };
     }
-  }
-  // Ternary expressions return one of their branch types, not necessarily boolean
-  if (/\?[^?]*:/.test(withoutStrings)) {
-    const colonIdx = withoutStrings.indexOf(":");
-    const qIdx = withoutStrings.indexOf("?");
-    if (qIdx >= 0 && colonIdx > qIdx) {
-      return { info: { kind: "unknown", nullable: true }, hasDecimalOperand };
+    if (path.length >= 2 && path[path.length - 1] === "length") {
+      return { info: { kind: "int", nullable: false }, decimal: entry.decimal };
     }
-  }
-  if (/(===|!==|>=|<=|>|<|&&|\|\||^!)/.test(withoutStrings)) {
-    return { info: { kind: "boolean", nullable: false }, hasDecimalOperand };
-  }
-  if (/^(input|steps)\.[A-Za-z0-9_.]+$/.test(expr)) {
-    const resolved = resolvePathInfo(expr, inputEnv, stepEnv);
-    return { info: resolved.info, hasDecimalOperand };
-  }
+    return { info: UNKNOWN, decimal: entry.decimal };
+  };
 
-  return { info: { kind: "unknown", nullable: false }, hasDecimalOperand };
+  const evaluate = (rpn: RpnNode[]): ExprEntry => {
+    const stack: ExprEntry[] = [];
+    const pop = (): ExprEntry => settle(stack.pop() ?? { info: UNKNOWN, decimal: false });
+    const popRaw = (): ExprEntry => stack.pop() ?? { info: UNKNOWN, decimal: false };
+    for (const node of rpn) {
+      switch (node.k) {
+        case "num":
+          if (node.float) {
+            floatLiteral = true;
+            stack.push({
+              info: { kind: "float_literal", nullable: false },
+              decimal: false,
+              literalDecimal: true,
+              numberLiteral: "float",
+            });
+          } else {
+            stack.push({
+              info: { kind: "int", nullable: false },
+              decimal: false,
+              numberLiteral: "int",
+            });
+          }
+          break;
+        case "str": {
+          const inner = node.text.slice(1, -1);
+          if (/^-?\d+\.\d+$/.test(inner)) {
+            stack.push({
+              info: { kind: "decimal", nullable: false },
+              decimal: false,
+              literalDecimal: true,
+              stringLiteral: inner,
+            });
+          } else if (/^-?\d+$/.test(inner)) {
+            stack.push({
+              info: { kind: "string", nullable: false, isNumericStringLiteral: true },
+              decimal: false,
+              stringLiteral: inner,
+            });
+          } else {
+            stack.push({
+              info: { kind: "string", nullable: false },
+              decimal: false,
+              stringLiteral: inner,
+            });
+          }
+          break;
+        }
+        case "template":
+          stack.push({ info: { kind: "string", nullable: false }, decimal: false });
+          break;
+        case "ident":
+          if (node.name === "true" || node.name === "false") {
+            stack.push({ info: { kind: "boolean", nullable: false }, decimal: false });
+          } else if (node.name === "null") {
+            stack.push({ info: { kind: "null", nullable: true }, decimal: false });
+          } else {
+            stack.push({ info: UNKNOWN, decimal: false, path: [node.name], bound: node.bound });
+          }
+          break;
+        case "member": {
+          const base = popRaw();
+          if (base.path) {
+            stack.push({ ...base, path: [...base.path, node.name] });
+          } else {
+            const settled = settle(base);
+            const info: FieldTypeInfo =
+              node.name === "length" ? { kind: "int", nullable: false } : UNKNOWN;
+            stack.push({ info, decimal: settled.decimal });
+          }
+          break;
+        }
+        case "index": {
+          const index = pop();
+          const base = popRaw();
+          if (base.path && index.stringLiteral !== undefined) {
+            stack.push({ ...base, path: [...base.path, index.stringLiteral] });
+          } else {
+            const settled = settle(base);
+            stack.push({ info: UNKNOWN, decimal: settled.decimal || index.decimal });
+          }
+          break;
+        }
+        case "call": {
+          const args: ExprEntry[] = [];
+          for (let i = 0; i < node.argc; i += 1) {
+            args.unshift(pop());
+          }
+          const callee = popRaw();
+          const argDecimal = args.some((a) => a.decimal);
+          const path = callee.path;
+          const root = path?.[0] ?? "";
+          const library =
+            path && path.length === 2 && !callee.bound && !REF_ROOTS.has(root)
+              ? LIBRARY_RESULTS.get(path.join("."))
+              : undefined;
+          if (library) {
+            stack.push({ info: library.info, decimal: library.decimal || argDecimal });
+          } else {
+            const settled = settle(callee);
+            stack.push({ info: UNKNOWN, decimal: settled.decimal || argDecimal });
+          }
+          break;
+        }
+        case "array": {
+          let decimal = false;
+          for (let i = 0; i < node.count; i += 1) {
+            decimal = pop().decimal || decimal;
+          }
+          stack.push({ info: { kind: "array", nullable: false }, decimal });
+          break;
+        }
+        case "unary": {
+          const operand = pop();
+          if (node.op === "!") {
+            stack.push({ info: { kind: "boolean", nullable: false }, decimal: operand.decimal });
+          } else if (operand.numberLiteral) {
+            stack.push(operand);
+          } else {
+            stack.push({ info: UNKNOWN, decimal: operand.decimal });
+          }
+          break;
+        }
+        case "binary": {
+          const right = pop();
+          const left = pop();
+          const decimal = left.decimal || right.decimal;
+          if (COMPARISON_OPERATORS.has(node.op)) {
+            stack.push({ info: { kind: "boolean", nullable: false }, decimal });
+          } else if (node.op === "??") {
+            const same = left.info.kind === right.info.kind && left.info.kind !== "unknown";
+            stack.push({ info: same ? right.info : UNKNOWN, decimal });
+          } else {
+            rawArithmetic = true;
+            stack.push({ info: UNKNOWN, decimal });
+          }
+          break;
+        }
+        case "cond": {
+          const otherwise = pop();
+          const then = pop();
+          const test = pop();
+          const same = then.info.kind === otherwise.info.kind && then.info.kind !== "unknown";
+          stack.push({
+            info: same
+              ? { ...then.info, nullable: then.info.nullable || otherwise.info.nullable }
+              : { kind: "unknown", nullable: true },
+            decimal: test.decimal || then.decimal || otherwise.decimal,
+          });
+          break;
+        }
+        case "lambda":
+          stack.push({ info: UNKNOWN, decimal: pop().decimal });
+          break;
+        case "group":
+          stack.push(pop());
+          break;
+      }
+    }
+    return pop();
+  };
+
+  const result = evaluate(parsed.rpn);
+  for (const sub of parsed.subExprs) {
+    evaluate(sub);
+  }
+  const inferred: InferResult = {
+    info: missingRef === undefined ? result.info : UNKNOWN,
+    hasDecimalOperand: result.decimal || Boolean(result.literalDecimal),
+    rawArithmetic,
+    floatLiteral,
+  };
+  if (missingRef !== undefined) {
+    inferred.missingRef = missingRef;
+  }
+  return inferred;
 }
 
 function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
@@ -658,8 +769,7 @@ function checkExprField(
   const involvesDecimal = inferred.hasDecimalOperand || targetType?.type === "decimal";
   if (
     involvesDecimal &&
-    (containsRawArithmeticOutsideDec(expr) ||
-      (targetType?.type === "decimal" && containsFloatLiteral(expr)))
+    (inferred.rawArithmetic || (targetType?.type === "decimal" && inferred.floatLiteral))
   ) {
     diagnostics.push(
       createDiagnostic({
