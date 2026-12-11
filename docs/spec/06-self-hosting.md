@@ -211,6 +211,26 @@
 
 ---
 
+### 5.2 S1 마무리 점검 (S1.R, 2026-12-12)
+
+S1.0·M12~M16을 돌아본 부족한 점. 권장: **지금** = S1.R에서 고침, **질문** = 결정을 받은 뒤, **미룸** = 적힌 단계에서. 크기: 소·중·대.
+
+| # | 항목 | 근거 | 영향 | 권장 | 크기 |
+|---|------|------|------|------|------|
+| R1 | 생성 프로그램 정렬 4곳이 `localeCompare`: `arr.sortAsc`, `fs_list` 2곳, `for_update` 잠금 순서 | `src/transpiler/emit-hono.ts` 539·681·695·2157 | 결과가 실행 환경의 로캘에 따라 달라질 수 있고 M14의 코드 포인트 순서와 다름. 잠금 순서는 교착 방지와 관련. `tests/ir/ordering.test.ts`가 템플릿 줄을 검사에서 빼고 있음 | 질문 (S1 표: 바꾸기 전에 보고) | 소 + 골든 중 |
+| R2 | `fs_delete.not_found_error` 테스트 없음 | `emit-hono.ts`의 `fs_delete`, `semantic-rules.ts`의 `fs_delete` 검사 | 갈래 하나가 통째로 검증 안 됨 | 지금 | 소 |
+| R3 | `fs_roots` 플래그를 안 줬을 때(환경변수 루트 사용) 실행 테스트 없음 | `tests/m15/files-paths-assets.test.ts` | 기본 경로가 검증 안 됨 | 지금 | 소 |
+| R4 | 식으로 컴파일된 형태의 실행 테스트가 없는 함수: `str.codeAt/indexOf/lastIndexOf/chars/isDigit/isAlpha/isSpace`, `arr.zip/indexOf/any/all`, `map.has/set/delete/fromEntries/values/entries`, `set.has/add/delete/union/intersect`, `select`의 순서·기본값, `path.dirname/relative` 경계값 | `tests/m14/stdlib.test.ts`는 런타임 함수를 직접 부름 | 식 → 함수 변환(인자 순서 등)이 검증·생성 단계에서만 확인됨 | 지금 | 중 |
+| R5 | 문서 어긋남: `README.md`(연산 18개, 문서 종류 5개), 00 문서 로드맵(S1.0·M15·M16 행 없음, "다음 후보"가 S0), 05 문서 2.3절(`select`·`stop_when`·`fn` 본문 `map`/`reduce` 없음), 05 문서 3장(`re`·`map`·`set` 함수 이름 없음), 이 문서 8장의 04·05 행 상태 | 각 파일 | 읽는 사람·에이전트가 옛 정보를 봄 | 지금 | 소 |
+| R6 | 알려진 한계를 문서에 적기: `ref` 필드는 정적 검사에서 `json`이라 M16이 `ref` 인자를 확인하지 못함, `when`으로 건너뛴 단계의 결과를 나중에 읽으면 실행 중 오류("produced no result"), 폴더를 `recursive` 없이 `fs_delete`하면 일반 `Error`(도메인 오류 아님) | `semantic-rules.ts` 94, `emit-hono.ts` 2298, `runtime-extras.ts` 392 | 사용자가 모르고 부딪힘 | 지금 (문서만) | 소 |
+| R7 | `when`으로 건너뛸 수 있는 단계의 결과를 읽으면 검사기가 경고 | `semantic-rules.ts`(`when`은 식 타입만 검사) | 실행해야만 드러나는 오류를 정적으로 잡음. 새 진단(경고 등급·코드)을 정해야 함 | 질문 | 중 |
+| R8 | `reduce` 누적값 제자리 추가 (G10 ②) | M16 행 | 스캐너 16 KB 약 50 ms, 입력 4배에 시간 5~9배 | 미룸 (S3 실측) | 대 |
+| R9 | 파일럿: 락파일 모듈과 표현식 토큰화기를 marmot으로 작성해 작성 분량 비율 측정 (S1 완료 기준) | S1 표 마지막 행 | S1 완료 기준 중 남은 것. 비율에 따라 D4를 다시 판단 | 질문 (S1.R 다음 순서로 진행할지) | 대 |
+| R10 | `mmx prompt` 모듈 단위 번들의 나머지 (G13) | M15 행 | 수백 개 파일 규모에서 프롬프트가 커짐 | 미룸 (S2) | 중 |
+| R11 | `fs_roots`의 환경변수를 못 찾으면 `WORKSPACE_DIR`로 조용히 대체 | `emit-programs.ts` 248 | 검사기가 `fs` capability를 요구하므로 정상 입력에서는 닿지 않음 | 미룸 | 소 |
+
+확인했지만 문제 아님: `export: false` 타입이 프롬프트에 새는지 — 프롬프트는 타입 목록을 싣지 않는다(스키마의 `ref` 갈래만). 컴파일러 쪽 정렬 48곳은 모두 코드 포인트 순서. 오류 코드 E001~E015는 02 문서 표와 일치.
+
 ## 6. 규모와 위험
 
 - **작성 분량:** TS 핵심은 약 9,000줄(구동부 제외)이다. 시나리오 6 기준선에서 marmot판은 직접 쓴 TS보다 토큰이 약 1.2배였지만, 문자열 처리 위주인 컴파일러는 더 불리할 가능성이 높다. **추정하지 않고 S1 파일럿에서 측정**한다.
