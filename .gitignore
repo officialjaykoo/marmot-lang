@@ -9,8 +9,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
-# Keep specification source documents out of code commits unless explicitly added
-*.docx
 # Temporary generated verification workspaces
 .mmx-tmp/
 benchmarks/results/*.tmp.json

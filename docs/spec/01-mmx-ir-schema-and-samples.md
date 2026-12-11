@@ -1,0 +1,387 @@
+# [MarmotLang] 01. MMX-IR v0.1 JSON Schema 및 참조 샘플 명세서
+
+- **상위 기준 문서:** MarmotLang (mmx) 프로젝트 방향성 및 상세 설계 명세서 v0.4 (`00-project-design.md`)
+- **문서 목적:** AI 코딩 에이전트(도구 무관)와 인간 개발자가 `MMX-IR` 파서, Zod/JSON Schema 검증기, 샘플 픽스처, 트랜스파일러를 모호함 없이 구현할 수 있도록 IR 데이터 구조, 타입 시스템, 제어 경계 및 참조 샘플을 엄밀하게 명세한다.
+- **스키마 버전:** `0.1`
+- **작성일:** 2026-12-06 (KST) / **개정일:** 2026-12-11 (KST) — 범용 확장(`fn`·`command`·`fs`·신규 op 8종) 반영, `schema_version`은 하위 호환이라 `0.1` 유지
+- **라이선스:** MIT License
+
+## 1. MMX-IR 설계 규칙 및 파일 분할 구조
+
+### 1.1 멀티 파일 모듈 규칙
+
+`MMX-IR`은 거대한 단일 JSON 파일을 금지하고, 기능·도메인 단위의 `.mmx.json` 파일로 분리한다.
+
+| 파일 경로 패턴 | kind 값 | 책임 범위 |
+| --- | --- | --- |
+| `ir/models/<domain>.mmx.json` | `"model"` | DB 테이블(DDL 원천), 엔티티 필드, 인덱스, Enum, 도메인 에러 코드, 외부 Capability·환경변수 선언 |
+| `ir/endpoints/<name>.mmx.json` | `"endpoint"` | HTTP API 라우트, 입출력 검증, RBAC, 거시적 오케스트레이션(트랜잭션·병렬·재시도), 계약 테스트 |
+| `ir/jobs/<name>.mmx.json` | `"job"` | ETL 배치·비동기 워커, 스트리밍 소스/싱크, 동시성 제한, Exponential Backoff, Dead-Letter Queue(DLQ) |
+| `ir/fns/<name>.mmx.json` (v0.4) | `"fn"` | HTTP·CLI와 무관한 강타입 재사용 함수. `endpoint`·`command`·`job`·다른 `fn`에서 `call`로 호출 |
+| `ir/commands/<name>.mmx.json` (v0.4) | `"command"` | 명령줄 프로그램: 인자(`args`)·플래그(`flags`)·종료 코드·표준출력, 계약 테스트 |
+
+### 1.2 전역 불변 규칙 (Hard Invariants)
+
+- **스키마 버전 및 종류 선언:** 모든 `.mmx.json` 파일의 루트에는 `"schema_version": "0.1"`과 `"kind"`가 필수다.
+- **노드 유일 식별자 보장:** 모든 오케스트레이션 스텝과 모델/엔드포인트에는 파일 내 유일한 `"id"`(패턴: `^[a-z][a-z0-9_]{1,48}$`)를 부여한다. 이 ID가 소스 맵 주석(`// @mmx-node: <file>#<id>`)과 의존성 영향 분석의 키가 된다.
+- **재귀 스키마 금지:** JSON Schema 기반 제약 디코딩과의 충돌을 방지하기 위해, 스텝(`steps`) 내부에 중첩된 `Branch`/`Loop` 스텝 배열을 허용하지 않는다. 스텝 배열은 최대 깊이 1(flat sequence 또는 `transaction`/`parallel` 컨테이너 1단계)로 제한한다.
+- **평문 시크릿 금지:** DB URL, API Key, Webhook Secret 등은 반드시 `{ "$env": "ENV_VAR_NAME" }` 객체 참조만 허용한다.
+- **부동소수점 금융 연산 금지:** 금액·비율·정산 필드는 `number` 대신 내장 `decimal` 타입을 강제한다.
+
+## 2. 내장 도메인 타입 및 표현식 규격
+
+### 2.1 내장 타입 시스템 (TypeRef)
+
+| MMX-IR 타입 | JSON 표현 | Drizzle (PostgreSQL / SQLite) 매핑 | TypeScript / Zod 매핑 | 비고 |
+| --- | --- | --- | --- | --- |
+| `string` | `{ "type": "string", "min"?, "max"?, "pattern"? }` | `text` / `varchar` | `string` / `z.string()` | 길이·정규식 제약 자동 반영 |
+| `int` | `{ "type": "int", "min"?, "max"? }` | `integer` | `number` / `z.number().int()` | 32비트 정수 |
+| `bigint` | `{ "type": "bigint" }` | `bigint({ mode: "bigint" })` | `bigint` / `z.coerce.bigint()` | 대형 식별자·카운터 |
+| `decimal` | `{ "type": "decimal", "precision": 18, "scale": 2 }` | `numeric(18, 2)` (PG) / `text` (SQLite) | `Decimal` (`decimal.js` 또는 정수 최소단위 `bigint`) / 정규식 검증 문자열 | 부동소수점 오차 원천 차단 |
+| `boolean` | `{ "type": "boolean" }` | `boolean` | `boolean` / `z.boolean()` | 기본 논리 불리언 값 |
+| `uuid` | `{ "type": "uuid" }` | `uuid` (PG) / `text` (SQLite) | `string` / `z.string().uuid()` | PK 기본 권장 타입 |
+| `timestamp` | `{ "type": "timestamp" }` | `timestamp({ withTimezone: true })` | `Date` / `z.coerce.date()` | UTC ISO-8601 직렬화 |
+| `enum` | `{ "type": "enum", "values": ["A", "B"] }` | `pgEnum` / `text` | Union Literal / `z.enum([...])` | 문자열 열거형 |
+| `json` | `{ "type": "json", "schema"?: ObjectSchema }` | `jsonb` (PG) / `text` (SQLite) | 엄격 타입 객체 / `z.object(...)` | `any` 금지, 스키마 미지정 시 `unknown` |
+| `array` | `{ "type": "array", "items": TypeRef, "max"? }` | JSONB 또는 별도 관계 테이블 | `T[]` / `z.array(...)` | 최대 깊이 2 제한 |
+
+### 2.2 제한된 TypeScript 단일 표현식 (Expr)
+
+조건 판단(`guard`, `when`), 단순 값 매핑(`select`, `args`)에 사용하는 문자열 표현식이다.
+
+- **허용 문법:** 산술/비교/논리 연산자(`+`, `-`, `*`, `/`, `===`, `!==`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!`), 삼항 연산자(`? :`), Null 병합(`??`), 프로퍼티 접근(`input.amount`, `steps.from_acc.balance`), 배열 순수 메서드(`.map`, `.filter`, `.reduce`, `.length`), 배열 리터럴(`[a, b]`), 내장 순수 헬퍼 네임스페이스:
+  - 정밀 연산: `dec.*`(Decimal), `bint.*`(BigInt)
+  - 보안·버전·시간: `sec.*`(SHA-256, 상수시간 비교, 서명), `ver.*`(semver), `time.*`
+  - **범용 표준 라이브러리 (v0.4):** `str.*`(trim·lower·upper·split·join·replaceAll·slice·padStart·slugify 등), `arr.*`(len·first·last·unique·sortAsc·concat·flatten·range·sumInt·includes), `json.*`(stringify·parse·keys·values), `math.*`(minInt·maxInt·clampInt·absInt·roundDivInt)
+- **금지 문법 (L3 정적 검증기에서 차단):** 세미콜론(`;`), 대입 연산자(`=`, `+=`), `function`/`=>` 블록(`{}`), `new`, `await`, `import`, `require`, `process`, `globalThis`, `eval`, `Function`, `fetch`, `Bun`.
+
+### 2.3 Escape Hatch 바인딩 규격 (custom_call)
+
+복잡한 도메인 연산(예: 누진 수수료 계산, 커스텀 서명 검증)은 `custom/<module>.ts`의 순수 함수로 위임한다.
+
+- IR에서는 `{ "op": "custom_call", "module": "fee_calc", "fn": "calculateTransferFee", "args": { ... }, "returns": "decimal" }` 형태로만 호출한다.
+- 함수에는 DB/HTTP/FS 컨텍스트를 절대 전달하지 않으며, `custom/` 파일은 `Biome` 규칙으로 허용된 순수 유틸(`decimal.js`, `node:crypto`의 순수 해시 함수 등) 외의 `import`와 `any`/`as`/`@ts-ignore`를 금지한다.
+
+## 3. MMX-IR v0.1 핵심 JSON Schema 구조
+
+구현 시 단일 원천(Single Source of Truth)을 유지하기 위해, `packages/ir`에서 **Zod 스키마로 MMX-IR v0.1을 정의하고** `zod-to-json-schema`**로 표준 JSON Schema (Draft 2020-12) 파일을 자동 생성**한다.
+
+### 3.1 Model 파일 스키마 (kind: "model")
+
+```json
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "banking",
+  "env": [
+    { "name": "DATABASE_URL", "type": "string", "required": true }
+  ],
+  "capabilities": [
+    { "id": "main_db", "type": "postgres", "url": { "$env": "DATABASE_URL" } }
+  ],
+  "errors": [
+    { "code": "ACCOUNT_NOT_FOUND", "http_status": 404, "message": "Account does not exist" },
+    { "code": "INSUFFICIENT_FUNDS", "http_status": 409, "message": "Insufficient account balance" },
+    { "code": "SAME_ACCOUNT_TRANSFER", "http_status": 400, "message": "Source and destination accounts must differ" }
+  ],
+  "tables": [
+    {
+      "id": "accounts",
+      "columns": {
+        "id": { "type": "uuid", "pk": true },
+        "owner_id": { "type": "uuid", "nullable": false },
+        "balance": { "type": "decimal", "precision": 18, "scale": 2, "nullable": false },
+        "currency": { "type": "enum", "values": ["KRW", "USD"], "nullable": false },
+        "updated_at": { "type": "timestamp", "nullable": false, "default": "now" }
+      },
+      "indexes": [
+        { "name": "idx_accounts_owner", "columns": ["owner_id"], "unique": false }
+      ]
+    }
+  ]
+}
+```
+
+### 3.2 Endpoint 파일 스키마 및 공통 Step 연산자 (kind: "endpoint")
+
+Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공통으로 쓰인다. v0.3 MVP의 **10개**에 v0.4 범용 확장 **8개**를 더해 총 **18개**로 고정한다. 모든 스텝은 평탄한 목록이며, 컨테이너(`transaction`, `parallel`)만 1단계 내부 목록을 가질 수 있다.
+
+| op 종류 | 역할 | 핵심 속성 |
+| --- | --- | --- |
+| `guard` | 사전 조건 검증 및 도메인 에러 반환 | `condition` (Expr), `error` (등록된 에러 코드) |
+| `db_get` | 단건 조회 (선택적 Row Lock) | `capability`, `table`, `where`, `lock?: "for_update"`, `not_found_error?` |
+| `db_query` | 다건 조회·필터링·커서 페이징 | `capability`, `table`, `where`, `order_by`, `limit`, `cursor?` |
+| `db_insert` | 레코드 삽입 | `capability`, `table`, `values`, `on_conflict?: "error" \| "do_nothing"` |
+| `db_update` | 레코드 수정 | `capability`, `table`, `where`, `set` |
+| `http_call` | 외부 HTTP API 호출 | `capability`, `method`, `path`, `timeout_ms`, `retry?`, `response_schema`, `fallback?` |
+| `custom_call` | `custom/` 순수 함수 호출 | `module`, `fn`, `args`, `returns` |
+| `transaction` | 단일 RDB 트랜잭션 블록 (중첩 불가) | `capability`, `isolation?: "read_committed" \| "serializable"`, `steps: Step[]` |
+| `parallel` | 동시성 제한 Fan-out/Fan-in (중첩 불가) | `max_concurrency`, `mode: "fail_fast" \| "all_settled"`, `branches: Record<string, Step>` |
+| `return` | 결과 반환 (문서 종류별 규칙) | `endpoint`: `status` 필수 + `body` / `raw_body` / `body_base64`. `fn`: `value` 또는 `body`. `command`: `value` / `body` / `raw_body` + 선택 `exit_code`(0~255) |
+| `db_delete` (v0.4) | 조건부 레코드 삭제 | `capability`, `table`, `where`, `not_found_error?` → `{ deleted_count }` |
+| `let` (v0.4) | 불변 중간값 바인딩 | `value` (Expr), `type?` (지정 시 런타임 Zod 검증으로 타입 확정) |
+| `map` (v0.4) | 배열 필터·변환 (중첩 루프 없음) | `items`, `item_var?`, `filter?`, `expr`, `returns?` |
+| `reduce` (v0.4) | 유한 배열 왼쪽 접기 집계 | `items`, `initial`, `acc_var?`, `item_var?`, `expr`, `returns` |
+| `call` (v0.4) | `kind: "fn"` 함수 호출 | `fn`, `args` (인자 이름·타입 정적 검증) |
+| `fs_read` (v0.4) | 루트 폴더 안 파일 읽기 | `capability`(`fs`), `path`, `encoding?: "utf8" \| "base64"`, `not_found_error?` → `{ path, content, size_bytes, sha256 }` |
+| `fs_write` (v0.4) | 루트 폴더 안 파일 쓰기 (LF 정규화) | `capability`(`fs`), `path`, `content`, `encoding?`, `mkdirs?` → `{ path, size_bytes, sha256 }` |
+| `fs_list` (v0.4) | 루트 폴더 안 파일 목록 (정렬된 상대 경로) | `capability`(`fs`), `path?`, `suffix?`, `recursive?` → `string[]` |
+
+`return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다.
+
+### 3.3 Job 파일 스키마 (kind: "job")
+
+ETL 배치 및 비동기 워커를 선언한다.
+
+- `trigger`**:** `"cron"` | `"queue"` | `"cli_batch"`
+- `source`**:** `{ "type": "csv_stream" | "json_stream" | "db_cursor", "schema": ObjectSchema }`
+- `concurrency`**:** 최대 동시 처리 워커 수 (`int`, 1~100)
+- `retry`**:** `{ "max_attempts": int, "backoff": "exponential", "base_ms": int }`
+- `dlq`**:** `{ "table": string }` 또는 `{ "file_path": string }` (검증·처리 실패 레코드 격리 대상)
+- `steps`**:** 단일 레코드 또는 청크(chunk) 처리 스텝 배열
+
+### 3.4 Fn 파일 스키마 (kind: "fn", v0.4)
+
+- `id`, `uses?`, `description?`, `input` (ObjectSchema: 인자 이름 → TypeRef), `output` (TypeRef), `steps`, `tests?`
+- 마지막 스텝은 `return`(`value` 또는 `body`)이어야 한다 (`MMX-E015`).
+- `tests[]`: `args` + `expect.returns_equals` / `returns_match` / `error_code`, 선택 `seed`.
+- 생성물: `generated/fns/<id>.ts`의 `execute_<id>(deps)` — 입력은 Zod로 검증된다.
+
+### 3.5 Command 파일 스키마 (kind: "command", v0.4)
+
+- `id`, `uses?`, `cli: { name, description? }` (`name`은 케밥 케이스), `input?: { args?, flags? }`, `output?` (TypeRef), `steps`, `tests?`
+- 마지막 스텝은 `return`이며 선택적으로 `exit_code`를 준다. 표준출력은 `raw_body`(문자열 그대로) 또는 `value`/`body`(JSON)로 정해진다.
+- **실패 처리 (v0.4):** command는 예상된 실패에서 멈추지(크래시) 않는다. 모델에 선언된 도메인 에러(`guard`, `not_found_error`, 호출한 `fn` 안에서 난 에러 포함), 잘못된 입력 데이터(깨진 JSON, 타입 지정 `let`·`fn` 입력 검증 실패 → `INVALID_INPUT`), 선언된 루트 밖 파일 경로(`PATH_OUTSIDE_WORKSPACE`)는 **종료 코드 1**, 인자·플래그가 잘못되면 **종료 코드 2**(에러 코드 `INVALID_ARGUMENTS`)로 끝난다. 이때 표준출력은 비우고, 표준에러에 JSON 한 줄 `{"error":{"code":"…","message":"…"}}`을 쓴다. 선언되지 않은 예외는 버그이므로 그대로 던진다.
+- `tests[]`: `args`, `flags`, `files`(테스트용 작업 폴더에 미리 만들 파일), `expect.exit_code` + `stdout_equals` / `stdout_contains` / `json_equals` / `files_written` / `error_code`(실패 시 에러 코드).
+- 생성물: `generated/commands/<id>.ts`의 `run_<id>(deps)`, 그리고 command가 1개 이상이면 단독 CLI 진입점 `generated/cli.ts`.
+
+### 3.6 파일시스템 Capability (`type: "fs"`, v0.4)
+
+- 모델의 `capabilities`에 `{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }`처럼 루트 폴더를 **환경변수 참조로만** 선언한다.
+- 런타임은 빈 경로, `/`로 시작하는 경로, 드라이브 접두사(`C:`), `..` 세그먼트를 거부하고, 최종 경로가 루트 안에 있는지 검증한다 (`resolveJailedPath`).
+- `fs_*` 스텝은 `fs` 타입 capability만 참조할 수 있다 (`MMX-E003`). `custom/` 코드의 파일 접근 금지는 그대로다.
+
+## 4. 참조 샘플 픽스처 1: 계좌 이체 API (시나리오 1)
+
+`ir/models/banking.mmx.json`에는 `accounts`, `transfers`, `idempotency_keys` 테이블이 선언되어 있다고 가정한다. 아래는 실제 트랜스파일 대상이 되는 `ir/endpoints/transfer_funds.mmx.json` 전체 명세다.n
+{
+"schema_version": "0.1",
+"kind": "endpoint",
+"id": "transfer_funds",
+"uses": ["ir/models/banking.mmx.json"],
+"route": {
+"method": "POST",
+"path": "/v1/transfers"
+},
+"auth": {
+"required": true,
+"roles": ["user", "admin"]
+},
+"idempotency": {
+"header": "Idempotency-Key",
+"capability": "main_db",
+"table": "idempotency_keys",
+"ttl_seconds": 86400
+},
+"input": {
+"body": {
+"from_account_id": { "type": "uuid" },
+"to_account_id": { "type": "uuid" },
+"amount": { "type": "decimal", "precision": 18, "scale": 2, "gt": "0" }
+}
+},
+"output": {
+"200": {
+"transfer_id": { "type": "uuid" },
+"from_balance": { "type": "decimal", "precision": 18, "scale": 2 },
+"to_balance": { "type": "decimal", "precision": 18, "scale": 2 }
+}
+},
+"steps": [
+{
+"id": "check_diff_accounts",
+"op": "guard",
+"condition": "input.body.from_account_id !== input.body.to_account_id",
+"error": "SAME_ACCOUNT_TRANSFER"
+},
+{
+"id": "transfer_tx",
+"op": "transaction",
+"capability": "main_db",
+"isolation": "read_committed",
+"steps": [
+{
+"id": "lock_from",
+"op": "db_get",
+"capability": "main_db",
+"table": "accounts",
+"where": { "id": "input.body.from_account_id" },
+"lock": "for_update",
+"not_found_error": "ACCOUNT_NOT_FOUND"
+},
+{
+"id": "lock_to",
+"op": "db_get",
+"capability": "main_db",
+"table": "accounts",
+"where": { "id": "input.body.to_account_id" },
+"lock": "for_update",
+"not_found_error": "ACCOUNT_NOT_FOUND"
+},
+{
+"id": "check_balance",
+"op": "guard",
+"condition": "dec.gte(steps.lock_from.balance, input.body.amount)",
+"error": "INSUFFICIENT_FUNDS"
+},
+{
+"id": "debit_from",
+"op": "db_update",
+"capability": "main_db",
+"table": "accounts",
+"where": { "id": "input.body.from_account_id" },
+"set": { "balance": "dec.sub(steps.lock_from.balance, input.body.amount)" }
+},
+{
+"id": "credit_to",
+"op": "db_update",
+"capability": "main_db",
+"table": "accounts",
+"where": { "id": "input.body.to_account_id" },
+"set": { "balance": "dec.add(steps.lock_to.balance, input.body.amount)" }
+},
+{
+"id": "record_transfer",
+"op": "db_insert",
+"capability": "main_db",
+"table": "transfers",
+"values": {
+"from_account_id": "input.body.from_account_id",
+"to_account_id": "input.body.to_account_id",
+"amount": "input.body.amount"
+}
+}
+]
+},
+{
+"id": "build_response",
+"op": "return",
+"status": 200,
+"body": {
+"transfer_id": "steps.record_transfer.id",
+"from_balance": "steps.debit_from.balance",
+"to_balance": "steps.credit_to.balance"
+}
+}
+],
+"tests": [
+{
+"id": "test_success_transfer",
+"seed": {
+"accounts": [
+{ "id": "11111111-1111-4111-8111-111111111111", "owner_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "balance": "1000.00", "currency": "KRW" },
+{ "id": "22222222-2222-4222-8222-222222222222", "owner_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "balance": "500.00", "currency": "KRW" }
+]
+},
+"request": {
+"headers": { "Idempotency-Key": "idem-001" },
+"body": {
+"from_account_id": "11111111-1111-4111-8111-111111111111",
+"to_account_id": "22222222-2222-4222-8222-222222222222",
+"amount": "250.00"
+}
+},
+"expect": {
+"status": 200,
+"body_match": { "from_balance": "750.00", "to_balance": "750.00" }
+}
+}
+]
+}
+
+* **구현 주의 (데드락 방지):** 트랜스파일러는 동일 테이블에 대한 복수 `for_update` 락 요청 시(예: `lock_from`, `lock_to`), 교착 상태(Deadlock) 방지를 위해 PK 정렬 순서(Canonical Lock Ordering)로 락을 획득하거나 문서화된 락 순서 경고를 검증기에서 발생시켜야 한다.
+
+## 5. 참조 샘플 픽스처 2: 다중 외부 API 병렬 집계 (시나리오 3)
+
+`parallel` 노드, 타임아웃, 부분 실패 `fallback` 매핑의 표준 형태다.
+
+```json
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "get_user_dashboard",
+  "uses": ["ir/models/dashboard.mmx.json"],
+  "route": { "method": "GET", "path": "/v1/dashboard/:user_id" },
+  "auth": { "required": true, "roles": ["user", "admin"] },
+  "input": {
+    "params": { "user_id": { "type": "uuid" } }
+  },
+  "output": {
+    "200": {
+      "profile": { "type": "json" },
+      "credit_score": { "type": "int", "nullable": true },
+      "partial_degraded": { "type": "boolean" }
+    }
+  },
+  "steps": [
+    {
+      "id": "fetch_all",
+      "op": "parallel",
+      "max_concurrency": 3,
+      "mode": "all_settled",
+      "branches": {
+        "profile": {
+          "id": "call_profile_api",
+          "op": "http_call",
+          "capability": "profile_service",
+          "method": "GET",
+          "path": "/users/${input.params.user_id}",
+          "timeout_ms": 1500,
+          "retry": { "max_attempts": 2, "backoff": "exponential", "base_ms": 100 },
+          "response_schema": { "name": { "type": "string" }, "tier": { "type": "string" } }
+        },
+        "credit": {
+          "id": "call_credit_api",
+          "op": "http_call",
+          "capability": "credit_service",
+          "method": "GET",
+          "path": "/score/${input.params.user_id}",
+          "timeout_ms": 800,
+          "response_schema": { "score": { "type": "int" } },
+          "fallback": { "score": null }
+        }
+      }
+    },
+    {
+      "id": "return_dashboard",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "profile": "steps.fetch_all.profile.data",
+        "credit_score": "steps.fetch_all.credit.data.score",
+        "partial_degraded": "steps.fetch_all.credit.used_fallback"
+      }
+    }
+  ]
+}
+```
+
+## 6. 참조 샘플 픽스처 3: 범용 도구 (시나리오 11, v0.4)
+
+`fixtures/scenario11_general_purpose/`는 범용 확장 전체를 한 프로젝트에서 보여 준다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `ir/models/workspace.mmx.json` | SQLite(`main_db`) + 파일시스템(`workspace`, `fs`) capability, 도메인 에러, `artifacts` 테이블 |
+| `ir/fns/validate_and_hash_spec.mmx.json` | `guard`(semver 검사) → `let`(slug) → `map`(태그 정리) → `let`(중복 제거·정렬) → `reduce`(개수) → `let`(SHA-256) → `return` |
+| `ir/commands/gen_artifact.mmx.json` | `fs_read`로 JSON 사양 읽기 → 타입 지정 `let`으로 검증 → `call`로 함수 재사용 → `fs_write`로 Markdown 생성 → `db_insert`로 기록 |
+| `ir/endpoints/create_artifact.mmx.json` | 같은 `fn`을 HTTP API에서 재사용 + 저장 |
+| `ir/endpoints/delete_artifact.mmx.json` | `db_delete` + `not_found_error`(404) |
+
+검증 흐름: `mmx verify` → `mmx build` → `mmx test` → `generated/index.ts` 라이브러리 가져오기 → `mmx exec gen_artifact` → `mmx compile --target cli`로 만든 실행 파일 실행 (`tests/m11/`).
+
+## 7. 스키마 확장 및 버전 관리 정책
+
+- **비파괴 확장 (Minor** `0.x`**):** 선택적 프로퍼티 추가, 신규 내장 타입 추가, 신규 문서 종류·연산자 추가만 허용한다. v0.4 범용 확장(`fn`, `command`, `fs`, 신규 op 8종)은 기존 문서를 하나도 깨뜨리지 않으므로 `schema_version: "0.1"`을 유지한다.
+- **파괴적 변경:** `schema_version`을 올리며 `mmx verify`가 버전 불일치 시 마이그레이션 안내 오류(`MMX-E001`)를 반환한다.
+- **JSON Schema 자동 산출:** `bun run schema:export` 실행 시 `schemas/mmx-ir-v0.1.schema.json`이 항상 최신 Zod 정의와 동기화되어야 한다.

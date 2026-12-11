@@ -1,0 +1,218 @@
+# [MarmotLang] 02. mmx CLI·정적 검증기·트랜스파일러 상세 구현 설계서
+
+- **상위 기준 문서:** MarmotLang (mmx) 프로젝트 방향성 및 상세 설계 명세서 v0.4 (`00-project-design.md`)
+- **개정일:** 2026-12-11 (KST) — 범용 확장(M11) 반영: `fn`·`command` 생성기, `mmx exec`·`mmx compile`, 검증 규칙 확장
+- **참조 명세:** [MarmotLang] 01. MMX-IR v0.1 JSON Schema 및 참조 샘플 명세서
+- **문서 목적:** `marmot-lang` 저장소의 실제 TypeScript(Bun) 소스 코드 아키텍처, 내부 모듈 인터페이스, L3 정적 검증 오류 코드, L4 결정론적 트랜스파일 매핑 규칙, L5 테스트·소스 맵 역추적 구현 명세를 정의한다.
+- **개발 런타임:** Bun (TypeScript Strict)
+- **연동 제약:** **Zero-API / Zero-MCP** (내부 LLM API 호출, 키 관리, 네트워크 데몬, MCP 서버 일절 금지)
+
+## 1. 저장소 디렉토리 및 모듈 아키텍처
+
+단일 Bun 워크스페이스(Monorepo 또는 단일 패키지 모듈 분리)로 구성하되, 초기 MVP는 의존성 복잡도를 줄이기 위해 단일 패키지 내부 모듈 분리 구조를 채택한다. (2026-12-11 실제 구조 기준)
+
+```
+marmot-lang/
+├── LICENSE                         # MIT License
+├── package.json                    # bin: { "mmx": "./src/cli/index.ts" }, scripts.check = 3중 검증
+├── tsconfig.json                   # 극단적 strict 옵션 강제
+├── biome.json                      # 린트·포매팅·Escape Hatch 보안 규칙
+├── schemas/
+│   └── mmx-ir-v0.1.schema.json     # Zod에서 자동 추출된 JSON Schema
+├── src/
+│   ├── cli/
+│   │   ├── index.ts                # CLI 진입점 (init, verify, prompt, build, test, dev, run, exec, compile)
+│   │   └── commands/
+│   │       ├── init.ts  prompt.ts  verify.ts  build.ts  test.ts
+│   │       ├── dev.ts              # 로컬 HTTP 서버
+│   │       ├── run.ts              # 배치 잡 실행
+│   │       ├── exec.ts             # (v0.4) command 실행
+│   │       └── compile.ts          # (v0.4) 단독 실행 파일 컴파일
+│   ├── ir/
+│   │   ├── schema.ts               # MMX-IR v0.1 Zod 스키마 (SSOT)
+│   │   ├── json-schema.ts          # JSON Schema 추출 및 prompt용 축약 스키마
+│   │   ├── loader.ts               # 멀티 파일 로더 및 uses 해석기
+│   │   └── expr-guard.ts           # 제한된 TS 표현식 AST/토큰 검증기
+│   ├── verifier/
+│   │   ├── index.ts                # L3 정적 의미 검증 파이프라인
+│   │   ├── rules/                  # 개별 의미 검증 규칙 모듈
+│   │   ├── dep-graph.ts            # Node ID 의존성 그래프 및 영향 분석
+│   │   └── diagnostics.ts          # 구조화 진단 포매터
+│   ├── transpiler/
+│   │   ├── index.ts                # L4 결정론적 트랜스파일러 진입점
+│   │   ├── lockfile.ts             # mmx.lock.json 생성·해시 검증
+│   │   ├── emit-drizzle.ts         # DB 스키마 + 마이그레이션 생성
+│   │   ├── emit-zod.ts             # 입력·환경변수·응답 Zod 스키마 생성
+│   │   ├── emit-hono.ts            # 라우터·미들웨어·스텝 코드·런타임 표준 라이브러리 생성
+│   │   ├── emit-jobs.ts            # 배치 잡 생성
+│   │   ├── emit-programs.ts        # (v0.4) fn·command·cli.ts·index.ts 생성
+│   │   ├── emit-openapi.ts         # OpenAPI 3.1 생성
+│   │   ├── emit-tests.ts           # tests -> bun:test 코드 생성
+│   │   └── sourcemap.ts            # @mmx-node 주석 삽입 및 역매핑 파서
+│   └── runner/
+│       ├── typecheck.ts            # tsc --noEmit + biome check 실행 및 파싱
+│       └── test-runner.ts          # SQLite / Testcontainers PG 테스트 러너
+├── fixtures/                       # 시나리오 1~11 참조 .mmx.json 픽스처
+├── benchmarks/                     # 4-Way Go/Pivot 벤치마크 하네스
+└── tests/                          # mmx 자체 단위·통합 테스트
+```
+
+## 2. L3 정적 의미 검증기 (`mmx verify`) 상세 명세
+
+### 2.1 검증 파이프라인 실행 순서
+
+* **구문·스키마 검사:** JSON 파싱 → `schema_version` 확인 → Zod 스키마 검증.
+
+* **모듈 링크 및 순환 검사:** `uses` 경로 해석, 파일 간 순환 참조 탐지, 파일 내 중복 `node_id` 검사.
+
+* **심볼 테이블 구축:** 모든 테이블·컬럼·타입·에러 코드·Capability·환경변수·Custom 함수 시그니처 인덱싱.
+
+* **의미·보안 규칙 실행:** 아래 2.2절의 모든 규칙을 실행하여 오류를 누적 수집(Fail-fast 금지, 1회 실행에 모든 오류 보고).
+
+* **의존성 영향 분석:** `--changed` 플래그 지정 시 `git diff` 또는 해시 비교로 변경된 파일/노드와 영향받는 하위 엔드포인트 목록 산출.
+
+### 2.2 표준 오류 코드 체계 (`MMX-E001` ~ `MMX-E015`)
+
+| 코드 | 심각도 | 검증 내용 | 발생 예시 |
+| :--- | :--- | :--- | :--- |
+| `MMX-E001` | ERROR | 스키마 버전 불일치 또는 JSON Schema 구조 위반 | `schema_version` 누락, 허용되지 않은 `op` |
+| `MMX-E002` | ERROR | 중복 Node ID 또는 명명 규칙 위반 | 동일 파일 내 `id: "step1"` 중복 |
+| `MMX-E003` | ERROR | 미선언 참조(Undefined Symbol) | 존재하지 않는 `table`, `column`, `capability`, `error` 코드 참조 |
+| `MMX-E004` | ERROR | 스텝 간 데이터 흐름 타입 불일치 | `decimal` 컬럼에 `string` 상수 대입, 미존재 `steps.<id>` 참조 |
+| `MMX-E005` | ERROR | 평문 시크릿 의심 값 탐지 | `url`, `api_key`, `secret` 필드에 `{ "$env": ... }` 대신 문자열 리터럴 사용 |
+| `MMX-E006` | ERROR | 미선언 환경변수 참조 | `model.env`에 등록되지 않은 `$env` 키 사용 |
+| `MMX-E007` | ERROR | 금지된 표현식(Expr) 문법 사용 | `guard`/`set` 표현식에 `;`, `=`, `await`, `fetch`, `process`, `eval` 포함 |
+| `MMX-E008` | ERROR | 중첩 제어흐름 컨테이너 위반 | `transaction` 내부에 `transaction` 또는 `parallel` 내부에 `parallel` 중첩 |
+| `MMX-E009` | ERROR | 트랜잭션 내 외부 I/O 경고/차단 | `transaction` 블록 내부에 `http_call` 배치 (장시간 DB 락 유발 차단) |
+| `MMX-E010` | ERROR | Row Lock 오용 | `transaction` 외부에서 `lock: "for_update"` 사용 |
+| `MMX-E011` | ERROR | 금융/정산 부동소수점 사용 금지 | 금액 관련 `decimal` 컬럼을 `number` 타입과 직접 연산 |
+| `MMX-E012` | ERROR | Escape Hatch 바인딩 불일치 | `custom/<module>.ts` 파일 미존재 또는 export 함수명 누락 |
+| `MMX-E013` | ERROR | 순환 의존성 탐지 | `uses` 파일 참조 그래프에 사이클 발생 |
+| `MMX-E014` | WARN | 복수 Row Lock 데드락 위험 | 동일 테이블 복수 `for_update` 락 시 PK 정렬 순서 미적용 안내 |
+| `MMX-E015` | ERROR | 누락된 반환 스텝 | Endpoint의 마지막 스텝이 `return`이 아님 |
+
+#### v0.4 범용 확장에 따른 규칙 확장 (신규 코드 없이 기존 코드 재사용)
+
+| 코드 | 추가 검사 |
+| --- | --- |
+| `MMX-E003` | `call.fn` 대상 `fn` 미존재, `fs_*` 스텝이 `fs` 타입이 아닌 capability 참조 |
+| `MMX-E004` | `call.args`의 필수 인자 누락·잉여 인자·타입 불일치, 타입 지정 `let`과 값의 불일치, `map`/`reduce` 식 안의 미정의 식별자 |
+| `MMX-E013` | `uses` 순환에 더해 `fn` → `fn` 호출 그래프의 순환(직접·상호 재귀) |
+| `MMX-E015` | `endpoint`·`fn`·`command` 모두 마지막 최상위 스텝이 `return`인지, 문서 종류별 필수 필드 포함 |
+
+### 2.3 구조화 진단 출력 포맷 (AI 피드백 최적화)
+
+`mmx verify --format json` 실행 시 다음 초압축 JSON을 stdout으로 출력한다.
+
+```json
+{
+  "ok": false,
+  "diagnostics": [
+    {
+      "code": "MMX-E003",
+      "severity": "ERROR",
+      "file": "ir/endpoints/transfer_funds.mmx.json",
+      "node_id": "check_balance",
+      "message": "Error code 'LOW_BALANCE' is not defined in linked models.",
+      "expected": ["ACCOUNT_NOT_FOUND", "INSUFFICIENT_FUNDS", "SAME_ACCOUNT_TRANSFER"],
+      "actual": "LOW_BALANCE",
+      "fix_scope": "ir/endpoints/transfer_funds.mmx.json#check_balance"
+    }
+  ],
+  "impacted_endpoints": ["transfer_funds"]
+}
+```
+
+## 3. L4 결정론적 트랜스파일러 (mmx build) 상세 명세
+
+### 3.1 결정론 및 재현 가능 빌드 (mmx.lock.json)
+
+- 객체 키 정렬(Canonical Key Ordering) 및 고정 포매터(`Biome`)를 거쳐 **동일한 IR 입력은 OS/시간에 무관하게 바이트 단위로 동일한** `.ts` **파일을 출력**한다.
+- 타임스탬프, 랜덤 UUID를 생성 코드에 삽입하지 않는다.
+- `mmx.lock.json`에는 다음 항목을 기록하고 빌드 시 검증한다:
+  - `mmx_version`, `schema_version`, `template_hash` (트랜스파일러 템플릿 SHA-256)
+  - `target_versions` (`bun`, `hono`, `drizzle-orm`, `zod`, `biome`)
+  - `ir_hashes`: 각 `.mmx.json` 파일의 SHA-256 해시
+
+### 3.2 IR → TypeScript 결정론적 매핑 테이블
+
+| MMX-IR 요소 | 생성 대상 파일 (generated/) | 생성 코드 패턴 |
+| --- | --- | --- |
+| `model.env` | `env.ts` | `z.object({ ... }).parse(process.env)` 싱글톤 검증기 |
+| `model.tables` | `db/schema.ts`, `db/migrations/*.sql`, `db/client.ts` | Drizzle `pgTable` (및 PoC용 `sqliteTable` 어댑터) + 인덱스/PK |
+| `model.errors` | `errors.ts` | `MmxDomainError` 클래스 + HTTP 상태 코드 매핑 테이블 |
+| `endpoint.input` | `validators/<id>.ts` | Zod 스키마 (`bodySchema`, `paramsSchema`, `querySchema`) |
+| `endpoint.auth` | `middleware/auth.ts` | RBAC 역할 검사 Hono 미들웨어 |
+| `endpoint.idempotency` | `middleware/idempotency.ts` | `Idempotency-Key` 헤더 기반 트랜잭션 결과 캐시/중복 차단 래퍼 |
+| `endpoint.steps` | `endpoints/<id>.ts`, `app.ts` | Hono 핸들러 내부 순차 실행 + 각 스텝 상단 `// @mmx-node: <file>#<step_id>` 주석 |
+| `op: "transaction"` | 스텝을 포함한 파일 | `await db.transaction(async (tx) => { ... })` + 복수 `for_update` 시 ID 오름차순 정렬 락 헬퍼 |
+| `op: "parallel"` | 스텝을 포함한 파일 + `runtime.ts` | 세마포어 기반 `runWithConcurrency(max_concurrency, tasks, mode)` 런타임 헬퍼 |
+| `op: "http_call"` | 스텝을 포함한 파일 + `runtime.ts` | `AbortSignal.timeout(timeout_ms)` + Exponential Backoff 재시도 + Zod 응답 파싱 + `fallback` 처리 |
+| `endpoint.tests` | `tests/<id>.test.ts` | `bun:test` 기반 시드 주입·HTTP `app.request()` 호출·응답 단언 자동 생성 |
+| `kind: "fn"` (v0.4) | `fns/<id>.ts`, `tests/fn_<id>.test.ts` | Zod 입력 검증 + `execute_<id>(deps)` 비동기 함수 + 계약 테스트 |
+| `kind: "command"` (v0.4) | `commands/<id>.ts`, `cli.ts`, `tests/cmd_<id>.test.ts` | 인자·플래그 Zod 검증 + `run_<id>(deps)` → `{ exitCode, stdout, json? }`, Commander 기반 단독 CLI |
+| 라이브러리 내보내기 (v0.4) | `index.ts` | `createApp`, `fns`, `commands`, `jobs`, `createSqliteDatabase`, `loadEnv`, 표준 라이브러리 재내보내기 |
+| `op: "let"` + `type` (v0.4) | 스텝을 포함한 파일 | `const step_<id> = <Zod 스키마>.parse(<식>)` — 캐스트 없이 런타임 검증으로 타입 확정 |
+| `op: "fs_*"` (v0.4) | 스텝을 포함한 파일 + `runtime.ts` | `fsHelpers.resolveJailedPath` 기반 루트 감옥 파일 입출력 |
+
+### 3.3 generated/ vs custom/ 물리 격리 및 린트 가드레일
+
+- `generated/` 최상단 주석: `// DO NOT EDIT. Auto-generated by mmx build.`
+- `tsconfig.json` 강제 옵션:
+
+```
+"strict": true
+"noUncheckedIndexedAccess": true
+"exactOptionalPropertyTypes": true
+"noImplicitReturns": true
+"noFallthroughCasesInSwitch": true
+```
+
+- `biome.json`의 `overrides`에서 `custom/**` 폴더에 다음 규칙을 `error` 레벨로 강제한다:
+  - `suspicious/noExplicitAny`: error
+  - `style/noRestrictedGlobals`: `fetch`, `process`, `Bun` 금지
+  - `style/noRestrictedImports`: `fs`, `node:fs`, `node:http`, `node:net`, `drizzle-orm`, `../generated/db/*` 임포트 차단
+  - `@ts-ignore`, `@ts-expect-error`, `as` 타입 단언 차단 커스텀 검사(`runner/typecheck.ts`에서 추가 AST/정규식 체크 수행)
+
+## 4. 소스 맵 역추적 및 테스트 러너 (mmx test)
+
+### 4.1 @mmx-node 역매핑 알고리즘 (src/transpiler/sourcemap.ts)
+
+1. 트랜스파일러는 모든 스텝 생성 코드 블록 시작점에 `// @mmx-node: <ir_file>#<node_id>` 마커를 삽입한다.
+2. `tsc --noEmit`, `biome check`, `bun test` 실패 시 출력된 `(filePath, lineNumber)`를 파싱한다.
+3. 해당 파일의 `lineNumber`에서 위쪽 방향으로 가장 가까운 `// @mmx-node:` 마커를 탐색한다.
+4. 오류 메시지를 원본 IR 위치 `{ file, node_id, source_file, source_line, compiler_error }` 구조로 변환해 터미널에 출력한다.
+5. `custom/` 폴더에서 발생한 오류는 `fix_scope: "custom/<module>.ts"`로 직접 매핑한다.
+
+### 4.2 테스트 DB 어댑터 전략
+
+- **기본 모드 (**`mmx test`**):** `bun:sqlite` 인메모리 DB에 Drizzle 스키마를 즉시 푸시하여 밀리초 단위로 계약 테스트 실행.
+- **PostgreSQL 모드 (**`mmx test --pg`**):** Docker가 실행 중일 때 Testcontainers PostgreSQL 컨테이너를 기동하여 `FOR UPDATE` Row Lock 및 실제 동시성(10개 병렬 이체 요청 등) 테스트 수행.
+
+## 5. mmx prompt 컨텍스트 번들러 명세 (Zero-API / Zero-MCP)
+
+AI에게 API 호출 없이 최소 토큰으로 정확한 컨텍스트를 전달하기 위한 로컬 출력 도구다.
+
+- **명령어:** `mmx prompt --scope ir/endpoints/transfer_funds.mmx.json [--error-log last_verify.json]`
+- **출력 구성 (표준출력 stdout, 파이프/클립보드 복사 최적화):**
+  1. 대상 `kind`(`model`·`endpoint`·`job`·`fn`·`command` 5종 모두)에 해당하는 **축약 JSON Schema** (전체 스키마를 넣지 않고 필요한 부분만 추출하여 LLM Attention 희석 방지). 종류는 파일의 `kind` 값으로, 아직 없는 새 파일이면 폴더(`ir/models/`·`ir/jobs/`·`ir/fns/`·`ir/commands/`·`ir/endpoints/`)로 정한다.
+  2. 대상 `.mmx.json` 현재 내용 (신규 작성 시 생략).
+  3. `uses`에 연결된 모델의 **테이블 컬럼·타입·에러 코드 요약표** (원본 모델 전체 JSON보다 50% 이상 압축).
+  4. **호출 가능한 `fn` 목록 (v0.4):** 대상이 `model`이 아니면 프로젝트의 `fn` 이름·입력 타입·출력 타입을 한 줄씩 보여 준다(예: `validate_and_hash_spec(name: string, tags: array<string>) -> json`). 대상 자신은 뺀다(자기 호출은 재귀라 `MMX-E013`).
+  5. `--error-log` 지정 시 직전 `mmx verify` 또는 `mmx test`의 구조화 진단 블록.
+  6. `--with-examples` 지정 시 작성 규칙. 마지막 단계 규칙은 대상 종류에 맞춘다(`endpoint`는 `status`, `fn`은 `value`, `command`는 `exit_code`, `job`은 `return` 없음).
+- **출력 토큰 추정치:** stderr에 추정 토큰 수를 표시하여 사용자가 프롬프트 비대화를 즉시 인지할 수 있게 한다.
+- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`, 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`을 축약 스키마에서 뺀다. 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
+
+## 6. CLI 종료 코드 규약 (Exit Codes)
+
+자동화 스크립트 및 AI 코딩 에이전트(도구 무관)가 실행 결과를 결정론적으로 판별할 수 있도록 종료 코드를 고정한다.
+
+| 종료 코드 | 의미 |
+| --- | --- |
+| `0` | 성공 (검증·빌드·테스트 모두 통과). `mmx exec`는 command가 반환한 `exit_code`를 그대로 사용 — command 자체의 실패는 도메인 에러·잘못된 입력 데이터·작업 폴더 밖 경로 `1`, 잘못된 인자 `2` (01 문서 3.5) |
+| `1` | 일반 실행 오류 (파일 없음, 설정 오류, CLI 인자 오류) |
+| `2` | L3 정적 의미 검증 실패 (`mmx verify` 오류 존재) |
+| `3` | L4 타입체크(`tsc`) 또는 린트(`Biome`) 실패 |
+| `4` | L5 테스트(`bun test`) 실패 |
+| `5` | `mmx.lock.json` 재현성 불일치 (환경/버전 드리프트) |
