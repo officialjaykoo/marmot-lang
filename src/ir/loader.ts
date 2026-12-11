@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { compareCodePoints } from "./ordering.ts";
+import { mmxSchemaErrorMap } from "./schema-messages.ts";
 import { type MmxDocument, MmxDocumentSchema } from "./schema.ts";
 
 export interface LoadedMmxFile {
@@ -152,7 +153,7 @@ export async function loadMmxProject(
       continue;
     }
 
-    const parsed = MmxDocumentSchema.safeParse(rawJson);
+    const parsed = MmxDocumentSchema.safeParse(rawJson, { errorMap: mmxSchemaErrorMap });
     const rawUses = extractUsesFromUnknown(rawJson);
     const resolvedUses: string[] = [];
 

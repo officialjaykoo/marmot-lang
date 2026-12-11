@@ -133,8 +133,9 @@ M5 이후에는 실제 프로젝트 요구(참조 픽스처 시나리오 6~11)�
 | 셀프 호스팅 계획 | [06 문서](06-self-hosting.md) 작성, 결정 D1~D7 확정 및 관련 명세(00·01·03·04·05, `AGENTS.md`) 반영 | — | 문서 검사 `tests/agent-env/` |
 | S0.4 기준 출력 고정 (2026-12-12) | 모든 픽스처의 검증 보고서·빌드 결과·`mmx prompt` 묶음·망가뜨린 입력의 진단을 해시 목록(`tests/golden/manifest.json`, 349개)으로 고정. 갱신은 `bun run golden:update` | 픽스처 1~11 | `tests/golden/golden.test.ts` |
 | S0.2 정렬 결정론 (2026-12-12) | 컴파일러의 정렬 60곳(`localeCompare` 48곳 + 기본 `.sort()` 12곳)을 코드 포인트 순서 `compareCodePoints`로 통일. 출력 차이는 시나리오 9의 응답 헤더 순서 1곳뿐(순서만 바뀜, 골든 갱신). 생성 프로그램 안의 정렬 4곳은 그대로 둠 | 픽스처 1~11 | `tests/ir/ordering.test.ts`, `tests/golden/` |
+| S0.3 스키마 오류 문구 자체화 (2026-12-12) | `MMX-E001` 문구를 Zod 기본 문장 대신 컴파일러 소유 목록(02 문서 2.4절)에서 생성. 문장은 기존과 동일 — 출력 차이 없음 | 픽스처 1~11 | `tests/ir/schema-messages.test.ts`, `tests/golden/` |
 
-**현재 상태 (2026-12-12):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅 S0 진행 중 (`s0-prep` 브랜치): S0.4·S0.2 완료.
+**현재 상태 (2026-12-12):** M0~M11 완료, `bun run check` 종료 코드 0. 셀프 호스팅 S0 진행 중 (`s0-prep` 브랜치): S0.4·S0.2·S0.3 완료.
 
 ## 5. 에이전트 작업 지시 프롬프트 템플릿 (복사·사용)
 

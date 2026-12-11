@@ -129,6 +129,28 @@ marmot-lang/
 }
 ```
 
+### 2.4 `MMX-E001` 스키마 오류 문구 목록 (2026-12-12, [06 문서](06-self-hosting.md) S0.3)
+
+스키마 검사(`MMX-E001`)의 오류 문구는 검증 라이브러리(Zod)의 기본 영어 문장이 아니라 **컴파일러가 정한 이 목록**에서 나온다(`src/ir/schema-messages.ts`, 로더가 `safeParse`에 넘김). 그래야 셀프 호스팅 컴파일러가 같은 문구를 바이트 단위로 만들 수 있다. 문구는 S0.3 이전에 출력하던 문장과 똑같이 정해, 기존 진단이 바뀌지 않았다. 진단 메시지는 `Schema error at '<경로>': <문구>` 형태다.
+
+| 문제 종류 | 문구 |
+| --- | --- |
+| 필수 필드 없음 | `Required` |
+| 타입이 다름 | `Expected <기대 타입>, received <받은 타입>` (정수 자리에 실수: `Expected integer, received float`) |
+| 리터럴 값이 다름 | `Invalid literal value, expected <JSON 값>` |
+| 모르는 키 | `Unrecognized key(s) in object: '<키>', '<키>'` |
+| 여러 형태 중 어디에도 맞지 않음 | `Invalid input` |
+| 구분 필드(`kind`·`op`) 값이 목록에 없음 | `Invalid discriminator value. Expected '<값>' \| '<값>' ...` |
+| 열거 값이 목록에 없음 | `Invalid enum value. Expected '<값>' \| '<값>', received '<받은 값>'` |
+| 정규식 불일치 (스키마가 따로 문구를 정하지 않은 경우) | `Invalid` |
+| 문자열 길이 | `String must contain at least <n> character(s)` / `at most <n>` |
+| 배열 길이 | `Array must contain at least <n> element(s)` / `at most <n>` |
+| 숫자 범위 | `Number must be greater than <n>` / `greater than or equal to <n>` / `less than <n>` / `less than or equal to <n>` |
+
+스키마가 직접 정한 문구(예: `ID must match ^[a-z][a-z0-9_]{1,48}$`)는 그대로 쓴다. `schema_version` 경로의 오류는 `Expected schema_version "0.1".`로 바꿔 보여준다.
+
+**남은 실행 환경 의존:** JSON 문법 오류의 `Invalid JSON: <문구>` 뒤쪽 문구는 아직 실행 환경(Bun)의 JSON 파서가 만든다. 바꾸면 기존 진단이 달라지므로 S0에서는 두고, S1 전에 정한다 ([06 문서](06-self-hosting.md) S0.3).
+
 ## 3. L4 결정론적 트랜스파일러 (mmx build) 상세 명세
 
 ### 3.1 결정론 및 재현 가능 빌드 (mmx.lock.json)
