@@ -31,10 +31,16 @@ marmot-lang/
 │   │       ├── run.ts              # 배치 잡 실행
 │   │       ├── exec.ts             # (v0.4) command 실행
 │   │       └── compile.ts          # (v0.4) 단독 실행 파일 컴파일
+│   ├── core/                       # 순수 컴파일러 핵심 (06 문서 S0.1) — 아래 1.1절
+│   │   ├── index.ts                # 공개 표면
+│   │   ├── compile.ts              # compileProject: 텍스트 → 검증 보고서·생성 파일·락파일
+│   │   ├── project.ts  verify.ts   # 메모리 안 로더, 검증 파이프라인
+│   │   ├── lockfile.ts             # 락파일 계산·비교·직렬화
+│   │   └── source.ts  paths.ts  node-marker.ts  version.ts
 │   ├── ir/
 │   │   ├── schema.ts               # MMX-IR v0.1 Zod 스키마 (SSOT)
 │   │   ├── json-schema.ts          # JSON Schema 추출 및 prompt용 축약 스키마
-│   │   ├── loader.ts               # 멀티 파일 로더 및 uses 해석기
+│   │   ├── loader.ts               # 구동부: 프로젝트 파일을 읽어 ProjectSource를 만듦
 │   │   └── expr-guard.ts           # 제한된 TS 표현식 AST/토큰 검증기
 │   ├── verifier/
 │   │   ├── index.ts                # L3 정적 의미 검증 파이프라인
@@ -62,6 +68,12 @@ marmot-lang/
 ```
 
 **기준 출력(골든) 규칙 (2026-12-12, [06 문서](06-self-hosting.md) S0.4):** `tests/golden/golden.test.ts`는 모든 픽스처에 대해 ① `mmx verify` JSON 보고서 ② 빌드 결과(`generated/` 전체와 `mmx.lock.json`) ③ IR 파일마다의 `mmx prompt --with-examples` 묶음 ④ 정해진 방식으로 망가뜨린 입력(잘린 JSON, 잘못된 `kind`·`id`·`op`, 표현식 변형 5종)의 진단 보고서를 만들어, `tests/golden/manifest.json`의 SHA-256 값과 바이트 단위로 비교한다. 출력이 바뀌는 변경은 의도한 경우에만 `bun run golden:update`로 목록을 갱신하고, 그 이유를 커밋 메시지에 적는다.
+
+### 1.1 핵심과 구동부 (2026-12-12, [06 문서](06-self-hosting.md) S0.1)
+
+- **핵심** (`src/core/`): `compileProject(source, { scope?, frozenLockfile? })`는 순수 함수다. `source`(`ProjectSource`)는 프로젝트 루트, IR 파일 경로 목록, 경로→내용(IR 파일, 최상위 `custom/*.ts`, `mmx.lock.json`), `uses` 대상 존재 목록으로 이루어진다. 결과는 `{ exitCode, report, outputs, lockfile, lockfileText }`이며 `exitCode`는 0(생성 성공)·2(검증 실패)·5(락파일 불일치) 중 하나다. `outputs`는 경로의 코드 포인트 순서로 정렬되고 줄바꿈은 LF다.
+- **핵심이 하지 않는 일:** 파일 시스템, 프로세스·환경 변수, 시계, 난수, 외부 프로그램. 핵심에서 가져오는 모든 모듈(`src/core/index.ts`에서 출발하는 가져오기 그래프, 생성기 포함)에 `node:fs`·`node:path`·`node:os`·`node:child_process`·`bun`·`commander` 가져오기와 `Bun`·`process` 참조가 없음을 `tests/core/core.test.ts`가 TypeScript 구문 분석으로 검사한다. 생성 코드 문자열 안의 내용은 검사 대상이 아니다.
+- **구동부:** `src/ir/loader.ts`(프로젝트 찾기·읽기), `src/transpiler/index.ts`(`generated/`·`mmx.lock.json` 쓰기, tsc·Biome 실행 → 종료 코드 3), `src/verifier/index.ts`·`git-changes.ts`(`--changed`의 git 조회), `src/cli/`(명령, 종료 코드 1·4).
 
 ## 2. L3 정적 의미 검증기 (`mmx verify`) 상세 명세
 

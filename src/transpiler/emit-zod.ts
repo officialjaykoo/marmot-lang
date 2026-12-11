@@ -1,6 +1,6 @@
+import { makeNodeMarker } from "../core/node-marker.ts";
 import { compareCodePoints } from "../ir/ordering.ts";
 import type { EndpointDocument, ModelDocument, ObjectTypeMap, TypeRef } from "../ir/schema.ts";
-import { makeNodeMarker } from "./sourcemap.ts";
 
 export interface EmittedFile {
   relPath: string;

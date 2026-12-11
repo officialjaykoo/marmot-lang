@@ -4,11 +4,8 @@ import { type MmxDocumentKind, buildMinimalKindSchema } from "../../ir/json-sche
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
 import { compareCodePoints } from "../../ir/ordering.ts";
 import type { FnDocument, ModelDocument, TypeRef } from "../../ir/schema.ts";
-import {
-  buildProjectDepGraph,
-  computeImpactedEndpoints,
-  detectGitChangedFiles,
-} from "../../verifier/dep-graph.ts";
+import { buildProjectDepGraph, computeImpactedEndpoints } from "../../verifier/dep-graph.ts";
+import { detectGitChangedFiles } from "../../verifier/git-changes.ts";
 
 export interface PromptBundleOptions {
   projectDir?: string;

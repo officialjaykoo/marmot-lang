@@ -1,7 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import type { LoadedMmxFile, LoadedMmxProject } from "../../core/project.ts";
 import { extractTemplateInterpolations, validateExpr } from "../../ir/expr-guard.ts";
-import type { LoadedMmxFile, LoadedMmxProject } from "../../ir/loader.ts";
 import type {
   CommandDocument,
   EndpointDocument,
@@ -578,15 +576,15 @@ function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
 }
 
 function verifyCustomEscapeHatch(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   fileRelPath: string,
   stepId: string,
   moduleName: string,
   fnName: string,
   diagnostics: MmxDiagnostic[],
 ): void {
-  const customFilePath = resolve(rootDir, "custom", `${moduleName}.ts`);
-  if (!existsSync(customFilePath)) {
+  const source = textFiles.get(`custom/${moduleName}.ts`);
+  if (source === undefined) {
     diagnostics.push(
       createDiagnostic({
         code: "MMX-E012",
@@ -600,7 +598,6 @@ function verifyCustomEscapeHatch(
     );
     return;
   }
-  const source = readFileSync(customFilePath, "utf8");
   const fnPattern = new RegExp(
     `export\\s+(?:async\\s+)?function\\s+${fnName}\\b|export\\s+(?:const|let)\\s+${fnName}\\b|export\\s*\\{[^}]*\\b${fnName}\\b[^}]*\\}`,
   );
@@ -745,7 +742,7 @@ function checkModelEnvDeclarations(
 }
 
 function verifyLeafStep(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   fileRelPath: string,
   step: LeafStep,
   inTransaction: boolean,
@@ -1328,7 +1325,7 @@ function verifyLeafStep(
     }
 
     case "custom_call": {
-      verifyCustomEscapeHatch(rootDir, fileRelPath, step.id, step.module, step.fn, diagnostics);
+      verifyCustomEscapeHatch(textFiles, fileRelPath, step.id, step.module, step.fn, diagnostics);
       for (const expr of Object.values(step.args)) {
         checkExprField(fileRelPath, step.id, expr, inputEnv, stepEnv, diagnostics);
       }
@@ -1427,7 +1424,7 @@ function verifyLeafStep(
 }
 
 function verifyStepList(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   fileRelPath: string,
   steps: TopLevelStep[],
   symbols: LinkedSymbols,
@@ -1462,7 +1459,7 @@ function verifyStepList(
           locksByTable.set(inner.table, list);
         }
         const produced = verifyLeafStep(
-          rootDir,
+          textFiles,
           fileRelPath,
           inner,
           true,
@@ -1500,7 +1497,7 @@ function verifyStepList(
       >();
       for (const [branchKey, branchStep] of Object.entries(step.branches)) {
         const produced = verifyLeafStep(
-          rootDir,
+          textFiles,
           fileRelPath,
           branchStep,
           false,
@@ -1532,7 +1529,7 @@ function verifyStepList(
     }
 
     const produced = verifyLeafStep(
-      rootDir,
+      textFiles,
       fileRelPath,
       step,
       false,
@@ -1549,7 +1546,7 @@ function verifyStepList(
 }
 
 function verifyEndpoint(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   file: LoadedMmxFile,
   endpoint: EndpointDocument,
   symbols: LinkedSymbols,
@@ -1660,7 +1657,7 @@ function verifyEndpoint(
   }
 
   verifyStepList(
-    rootDir,
+    textFiles,
     file.relPath,
     endpoint.steps,
     symbols,
@@ -1671,7 +1668,7 @@ function verifyEndpoint(
 }
 
 function verifyJob(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   file: LoadedMmxFile,
   job: JobDocument,
   symbols: LinkedSymbols,
@@ -1779,11 +1776,11 @@ function verifyJob(
     }
   }
 
-  verifyStepList(rootDir, file.relPath, job.steps, symbols, inputEnv, undefined, diagnostics);
+  verifyStepList(textFiles, file.relPath, job.steps, symbols, inputEnv, undefined, diagnostics);
 }
 
 function verifyFn(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   file: LoadedMmxFile,
   fnDoc: FnDocument,
   symbols: LinkedSymbols,
@@ -1815,11 +1812,11 @@ function verifyFn(
     fnOutput: fnDoc.output,
   };
 
-  verifyStepList(rootDir, file.relPath, fnDoc.steps, symbols, inputEnv, undefined, diagnostics);
+  verifyStepList(textFiles, file.relPath, fnDoc.steps, symbols, inputEnv, undefined, diagnostics);
 }
 
 function verifyCommand(
-  rootDir: string,
+  textFiles: ReadonlyMap<string, string>,
   file: LoadedMmxFile,
   cmdDoc: CommandDocument,
   symbols: LinkedSymbols,
@@ -1852,7 +1849,7 @@ function verifyCommand(
     ...(cmdDoc.output ? { fnOutput: cmdDoc.output } : {}),
   };
 
-  verifyStepList(rootDir, file.relPath, cmdDoc.steps, symbols, inputEnv, undefined, diagnostics);
+  verifyStepList(textFiles, file.relPath, cmdDoc.steps, symbols, inputEnv, undefined, diagnostics);
 }
 
 export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
@@ -1869,13 +1866,13 @@ export function runSemanticRules(project: LoadedMmxProject): MmxDiagnostic[] {
     if (file.document.kind === "model") {
       checkModelEnvDeclarations(file, file.document, diagnostics);
     } else if (file.document.kind === "endpoint") {
-      verifyEndpoint(project.rootDir, file, file.document, symbols, diagnostics);
+      verifyEndpoint(project.textFiles, file, file.document, symbols, diagnostics);
     } else if (file.document.kind === "job") {
-      verifyJob(project.rootDir, file, file.document, symbols, diagnostics);
+      verifyJob(project.textFiles, file, file.document, symbols, diagnostics);
     } else if (file.document.kind === "fn") {
-      verifyFn(project.rootDir, file, file.document, symbols, diagnostics);
+      verifyFn(project.textFiles, file, file.document, symbols, diagnostics);
     } else if (file.document.kind === "command") {
-      verifyCommand(project.rootDir, file, file.document, symbols, diagnostics);
+      verifyCommand(project.textFiles, file, file.document, symbols, diagnostics);
     }
   }
 

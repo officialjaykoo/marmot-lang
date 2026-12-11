@@ -1,37 +1,14 @@
+// Driver side of project loading (docs/spec/06-self-hosting.md S0.1): this file only reads the disk.
+// Parsing, schema checks, `uses` linking, and cycle detection live in the pure core (src/core/project.ts).
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { normalizePosixPath } from "../core/paths.ts";
+import { type LoadedMmxProject, listUseRefs, loadProjectFromSource } from "../core/project.ts";
+import type { ProjectSource } from "../core/source.ts";
 import { compareCodePoints } from "./ordering.ts";
-import { mmxSchemaErrorMap } from "./schema-messages.ts";
-import { type MmxDocument, MmxDocumentSchema } from "./schema.ts";
 
-export interface LoadedMmxFile {
-  relPath: string;
-  absPath: string;
-  rawText: string;
-  rawJson: unknown;
-  document: MmxDocument | null;
-  parseError?: string;
-  schemaIssues?: { path: string; message: string }[];
-  resolvedUses: string[];
-}
-
-export interface MissingUseRef {
-  file: string;
-  target: string;
-}
-
-export interface LoadedMmxProject {
-  rootDir: string;
-  files: Map<string, LoadedMmxFile>;
-  orderedPaths: string[];
-  errors: { file: string; message: string }[];
-  missingUses: MissingUseRef[];
-  cycles: string[][];
-}
-
-export function normalizePosixPath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "");
-}
+export type { LoadedMmxFile, LoadedMmxProject, MissingUseRef } from "../core/project.ts";
+export { normalizePosixPath };
 
 function collectMmxFiles(dir: string, rootDir: string, acc: string[]): void {
   if (!existsSync(dir)) {
@@ -58,56 +35,8 @@ function collectMmxFiles(dir: string, rootDir: string, acc: string[]): void {
   }
 }
 
-function extractUsesFromUnknown(raw: unknown): string[] {
-  if (typeof raw !== "object" || raw === null || !("uses" in raw)) {
-    return [];
-  }
-  const usesVal = (raw as { uses?: unknown }).uses;
-  if (!Array.isArray(usesVal)) {
-    return [];
-  }
-  return usesVal.filter((item): item is string => typeof item === "string");
-}
-
-function detectCycles(files: Map<string, LoadedMmxFile>): string[][] {
-  const state = new Map<string, "visiting" | "visited">();
-  const stack: string[] = [];
-  const cycles: string[][] = [];
-
-  function dfs(filePath: string): void {
-    state.set(filePath, "visiting");
-    stack.push(filePath);
-    const loaded = files.get(filePath);
-    if (loaded) {
-      for (const dep of loaded.resolvedUses) {
-        const depState = state.get(dep);
-        if (depState === "visiting") {
-          const idx = stack.indexOf(dep);
-          if (idx >= 0) {
-            cycles.push([...stack.slice(idx), dep]);
-          }
-        } else if (depState === undefined && files.has(dep)) {
-          dfs(dep);
-        }
-      }
-    }
-    stack.pop();
-    state.set(filePath, "visited");
-  }
-
-  for (const filePath of [...files.keys()].sort(compareCodePoints)) {
-    if (!state.has(filePath)) {
-      dfs(filePath);
-    }
-  }
-
-  return cycles;
-}
-
-export async function loadMmxProject(
-  rootDirInput: string,
-  targetFiles?: string[],
-): Promise<LoadedMmxProject> {
+/** Reads everything the compiler core needs from a project directory into a ProjectSource. */
+export function readProjectSource(rootDirInput: string, targetFiles?: string[]): ProjectSource {
   const rootDir = resolve(process.cwd(), rootDirInput);
   const discovered: string[] = [];
 
@@ -127,80 +56,52 @@ export async function loadMmxProject(
     }
   }
 
-  const orderedPaths = [...new Set(discovered)].sort(compareCodePoints);
-  const files = new Map<string, LoadedMmxFile>();
-  const errors: { file: string; message: string }[] = [];
-  const missingUses: MissingUseRef[] = [];
+  const files = new Map<string, string>();
+  for (const relPath of discovered) {
+    files.set(relPath, readFileSync(resolve(rootDir, relPath), "utf8"));
+  }
 
-  for (const relPath of orderedPaths) {
-    const absPath = resolve(rootDir, relPath);
-    const rawText = readFileSync(absPath, "utf8");
-    let rawJson: unknown = null;
-    try {
-      rawJson = JSON.parse(rawText) as unknown;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      errors.push({ file: relPath, message: `Invalid JSON: ${message}` });
-      files.set(relPath, {
-        relPath,
-        absPath,
-        rawText,
-        rawJson: null,
-        document: null,
-        parseError: message,
-        resolvedUses: [],
-      });
-      continue;
-    }
-
-    const parsed = MmxDocumentSchema.safeParse(rawJson, { errorMap: mmxSchemaErrorMap });
-    const rawUses = extractUsesFromUnknown(rawJson);
-    const resolvedUses: string[] = [];
-
-    for (const useRef of rawUses) {
-      const normalizedUse = normalizePosixPath(useRef);
-      const absUse = resolve(rootDir, normalizedUse);
-      if (!existsSync(absUse)) {
-        missingUses.push({ file: relPath, target: normalizedUse });
-      } else {
-        resolvedUses.push(normalizedUse);
+  const customDir = resolve(rootDir, "custom");
+  if (existsSync(customDir) && statSync(customDir).isDirectory()) {
+    for (const name of readdirSync(customDir).sort(compareCodePoints)) {
+      const abs = resolve(customDir, name);
+      if (name.endsWith(".ts") && statSync(abs).isFile()) {
+        files.set(`custom/${name}`, readFileSync(abs, "utf8"));
       }
-    }
-
-    if (parsed.success) {
-      files.set(relPath, {
-        relPath,
-        absPath,
-        rawText,
-        rawJson,
-        document: parsed.data,
-        resolvedUses,
-      });
-    } else {
-      const schemaIssues = parsed.error.issues.map((issue) => ({
-        path: issue.path.join(".") || "<root>",
-        message: issue.message,
-      }));
-      files.set(relPath, {
-        relPath,
-        absPath,
-        rawText,
-        rawJson,
-        document: null,
-        schemaIssues,
-        resolvedUses,
-      });
     }
   }
 
-  const cycles = detectCycles(files);
+  const lockPath = resolve(rootDir, "mmx.lock.json");
+  if (existsSync(lockPath)) {
+    try {
+      files.set("mmx.lock.json", readFileSync(lockPath, "utf8"));
+    } catch {
+      // An unreadable lockfile is treated as absent, as before S0.1.
+    }
+  }
 
-  return {
-    rootDir,
-    files,
-    orderedPaths,
-    errors,
-    missingUses,
-    cycles,
-  };
+  const existingPaths = new Set<string>(files.keys());
+  for (const relPath of discovered) {
+    let raw: unknown = null;
+    try {
+      raw = JSON.parse(files.get(relPath) ?? "") as unknown;
+    } catch {
+      continue;
+    }
+    for (const useRef of listUseRefs(raw)) {
+      const normalizedUse = normalizePosixPath(useRef);
+      if (existsSync(resolve(rootDir, normalizedUse))) {
+        existingPaths.add(normalizedUse);
+      }
+    }
+  }
+
+  return { rootDir, irPaths: discovered, files, existingPaths };
+}
+
+export async function loadMmxProject(
+  rootDirInput: string,
+  targetFiles?: string[],
+): Promise<LoadedMmxProject> {
+  return loadProjectFromSource(readProjectSource(rootDirInput, targetFiles));
 }

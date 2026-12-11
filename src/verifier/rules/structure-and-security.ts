@@ -1,4 +1,4 @@
-import type { LoadedMmxFile, LoadedMmxProject } from "../../ir/loader.ts";
+import type { LoadedMmxFile, LoadedMmxProject } from "../../core/project.ts";
 import { compareCodePoints } from "../../ir/ordering.ts";
 import { NODE_ID_REGEX, SCHEMA_VERSION } from "../../ir/schema.ts";
 import { type MmxDiagnostic, createDiagnostic } from "../diagnostics.ts";

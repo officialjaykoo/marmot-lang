@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
+import { MMX_VERSION } from "../core/version.ts";
 import { runBuildCommand } from "./commands/build.ts";
 import { runCompileCommand } from "./commands/compile.ts";
 import { runDevCommand } from "./commands/dev.ts";
@@ -10,7 +11,7 @@ import { runJobCommand } from "./commands/run.ts";
 import { runTestCommand } from "./commands/test.ts";
 import { runVerifyCommand } from "./commands/verify.ts";
 
-export const MMX_VERSION = "0.1.0";
+export { MMX_VERSION };
 
 export function createProgram(): Command {
   const program = new Command();

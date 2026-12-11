@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { normalizePosixPath } from "../ir/loader.ts";
+import { normalizePosixPath } from "../core/paths.ts";
+
+export { makeNodeMarker } from "../core/node-marker.ts";
 
 export interface SourceMapLocation {
   file: string;
@@ -19,10 +21,6 @@ export interface MappedCompilerError {
 }
 
 const NODE_MARKER_REGEX = /\/\/\s*@mmx-node:\s*([^#\s]+)#([a-zA-Z0-9_]+)/;
-
-export function makeNodeMarker(irFile: string, nodeId: string): string {
-  return `// @mmx-node: ${normalizePosixPath(irFile)}#${nodeId}`;
-}
 
 export function mapGeneratedLineToMmxNode(
   generatedFilePath: string,
