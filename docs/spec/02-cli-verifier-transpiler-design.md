@@ -200,7 +200,8 @@ marmot-lang/
 | `op: "parallel"` | 스텝을 포함한 파일 + `runtime.ts` | 세마포어 기반 `runWithConcurrency(max_concurrency, tasks, mode)` 런타임 헬퍼 |
 | `op: "http_call"` | 스텝을 포함한 파일 + `runtime.ts` | `AbortSignal.timeout(timeout_ms)` + Exponential Backoff 재시도 + Zod 응답 파싱 + `fallback` 처리 |
 | `endpoint.tests` | `tests/<id>.test.ts` | `bun:test` 기반 시드 주입·HTTP `app.request()` 호출·응답 단언 자동 생성 |
-| `kind: "fn"` (v0.4) | `fns/<id>.ts`, `tests/fn_<id>.test.ts` | Zod 입력 검증 + `execute_<id>(deps)` 비동기 함수 + 계약 테스트 |
+| `kind: "fn"` (v0.4) | `fns/<id>.ts`, `tests/fn_<id>.test.ts` | Zod 입력 검증 + `execute_<id>(deps)` 비동기 함수 + 계약 테스트. M16부터 `execute_<id>`는 입력 전체를 검증한 뒤 `run_<id>`(검증 없는 본문)를 부른다 |
+| 내부 호출 검증 생략 (M16, [06 문서](06-self-hosting.md) G10) | `call`·`fn` 본문 `map`/`reduce`를 쓰는 파일 | 검사기가 호출 인자마다 정적 확인 여부를 기록한다. 확인된 인자 = 매개변수가 `min`·`max`·`pattern`·`default` 없는 `string`·`int`·`boolean`(또는 그 배열)이고 추론한 인자 타입이 같은 종류이며 null 허용이 맞는 것. `decimal`·`json`·`ref`·열거형 등은 확인하지 않는다. 확인된 인자가 하나 이상이고 선언된 매개변수를 모두 넘기는 호출만 `run_<id>`(가져오기 이름 `fnRun_<id>`)를 부르고, 확인 못 한 인자는 그 인자만 `argsSchema_<id>.shape.<p>.parse`로 검증한다. 그 밖의 호출은 전과 같이 `execute_<id>`. `command`·`endpoint`·`job`·테스트·`index.ts`의 `fns` 맵은 항상 `execute_<id>`(경계 검증) |
 | `kind: "command"` (v0.4) | `commands/<id>.ts`, `cli.ts`, `tests/cmd_<id>.test.ts` | 인자·플래그 Zod 검증 + `run_<id>(deps)` → `{ exitCode, stdout, json? }`, Commander 기반 단독 CLI |
 | 라이브러리 내보내기 (v0.4) | `index.ts` | `createApp`, `fns`, `commands`, `jobs`, `createSqliteDatabase`, `loadEnv`, 표준 라이브러리 재내보내기 |
 | `op: "let"` + `type` (v0.4) | 스텝을 포함한 파일 | `const step_<id> = <Zod 스키마>.parse(<식>)` — 캐스트 없이 런타임 검증으로 타입 확정 |
