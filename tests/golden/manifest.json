@@ -320,7 +320,7 @@
   "scenario9_pixelmind_studio/build/generated/db/migrations/0001_init.sql": "db1f63005d04641a55d62595284dde0b3569a65bd35cfb749b7f9c36fcca2dc5",
   "scenario9_pixelmind_studio/build/generated/db/schema.ts": "a4706d9b461ac6baa7806551074a013e10a8b609724658a54706cebf3e0cb381",
   "scenario9_pixelmind_studio/build/generated/endpoints/create_and_render_pixel.ts": "191550aa49a534d83bd98a5d166228c011024a3450e856f758a3eb9353165079",
-  "scenario9_pixelmind_studio/build/generated/endpoints/export_pixel_png.ts": "6e98a6d09cc666b7538aa294eaeace1d28157d4a1ef902c3fd561ec9c8cc5e85",
+  "scenario9_pixelmind_studio/build/generated/endpoints/export_pixel_png.ts": "2ed8a0a77555f71ae6fbf078fea39976a831a408a237b56c02f91aa5c4b22c5c",
   "scenario9_pixelmind_studio/build/generated/endpoints/preview_pixel_ascii.ts": "e6796ef0b5e8ba00edcd76d22edd95a66efb77f068719759547df1066d55c005",
   "scenario9_pixelmind_studio/build/generated/env.ts": "5d5d5773369dfbe275ef5d1f0368786b40052218385d4409d515daf03d4d2d30",
   "scenario9_pixelmind_studio/build/generated/errors.ts": "79dc7e509d9bd644842f622d8875e904253fdcb724d08b308cc0996b8c08252f",

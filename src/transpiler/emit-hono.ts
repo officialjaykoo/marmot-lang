@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { extractTemplateInterpolations } from "../ir/expr-guard.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   EndpointDocument,
   FilterOperator,
@@ -155,7 +156,7 @@ export function collectCustomCallImports(steps: TopLevelStep[]): { module: strin
       check(s);
     }
   }
-  return imports.sort((a, b) => `${a.module}:${a.fn}`.localeCompare(`${b.module}:${b.fn}`));
+  return imports.sort((a, b) => compareCodePoints(`${a.module}:${a.fn}`, `${b.module}:${b.fn}`));
 }
 
 export function collectFnCallImports(steps: TopLevelStep[]): string[] {
@@ -178,7 +179,7 @@ export function collectFnCallImports(steps: TopLevelStep[]): string[] {
       check(s);
     }
   }
-  return [...seen].sort();
+  return [...seen].sort(compareCodePoints);
 }
 
 export function emitRuntimeFile(): EmittedFile {
@@ -926,7 +927,7 @@ function emitDbQueryLines(
   const postFilterChecks: string[] = [];
 
   for (const [col, filterVal] of Object.entries(step.where ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
+    compareCodePoints(a, b),
   )) {
     const colType = tableCols.get(col) ?? "string";
     const colRef = `${tblRef}.${col}`;
@@ -1073,7 +1074,7 @@ export function emitLeafStepCode(
     }
 
     case "db_get": {
-      const whereEntries = Object.entries(step.where).sort(([a], [b]) => a.localeCompare(b));
+      const whereEntries = Object.entries(step.where).sort(([a], [b]) => compareCodePoints(a, b));
       const whereClauses = whereEntries.map(
         ([col, expr]) => `eq(sqliteSchema.${step.table}.${col}, ${compileExpr(expr, envPrefix)})`,
       );
@@ -1095,7 +1096,7 @@ export function emitLeafStepCode(
     }
 
     case "db_insert": {
-      const valueEntries = Object.entries(step.values).sort(([a], [b]) => a.localeCompare(b));
+      const valueEntries = Object.entries(step.values).sort(([a], [b]) => compareCodePoints(a, b));
       const valProps = valueEntries
         .map(([col, expr]) => `${col}: ${compileExpr(expr, envPrefix)}`)
         .join(", ");
@@ -1121,8 +1122,8 @@ export function emitLeafStepCode(
     }
 
     case "db_update": {
-      const setEntries = Object.entries(step.set).sort(([a], [b]) => a.localeCompare(b));
-      const whereEntries = Object.entries(step.where).sort(([a], [b]) => a.localeCompare(b));
+      const setEntries = Object.entries(step.set).sort(([a], [b]) => compareCodePoints(a, b));
+      const whereEntries = Object.entries(step.where).sort(([a], [b]) => compareCodePoints(a, b));
       const setProps = setEntries
         .map(([col, expr]) => `${col}: ${compileExpr(expr, envPrefix)}`)
         .join(", ");
@@ -1166,7 +1167,7 @@ export function emitLeafStepCode(
 
     case "custom_call": {
       const argsList = Object.entries(step.args)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
         .join(", ");
       lines.push(
@@ -1176,7 +1177,7 @@ export function emitLeafStepCode(
     }
 
     case "db_delete": {
-      const whereEntries = Object.entries(step.where).sort(([a], [b]) => a.localeCompare(b));
+      const whereEntries = Object.entries(step.where).sort(([a], [b]) => compareCodePoints(a, b));
       const whereClauses = whereEntries.map(
         ([col, expr]) => `eq(sqliteSchema.${step.table}.${col}, ${compileExpr(expr, envPrefix)})`,
       );
@@ -1237,7 +1238,7 @@ export function emitLeafStepCode(
 
     case "call": {
       const argsList = Object.entries(step.args)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([k, v]) => `${k}: ${compileExpr(v, envPrefix)}`)
         .join(", ");
       const ormArg =
@@ -1290,7 +1291,7 @@ export function emitLeafStepCode(
 
     case "return": {
       const bodyProps = Object.entries(step.body ?? {})
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([k, v]) => `${JSON.stringify(k)}: ${compileExpr(v, envPrefix)}`)
         .join(", ");
       if (returnMode === "fn") {
@@ -1329,7 +1330,7 @@ export function emitLeafStepCode(
       if (step.body_base64 !== undefined || step.raw_body !== undefined) {
         const hdrMap: Record<string, string> = {};
         for (const [hk, hv] of Object.entries(step.headers ?? {}).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           hdrMap[hk] = `String(${compileExpr(hv, envPrefix)})`;
         }
@@ -1342,7 +1343,7 @@ export function emitLeafStepCode(
           hdrMap["Content-Type"] = JSON.stringify(defaultContentType);
         }
         const hdrProps = Object.entries(hdrMap)
-          .sort(([a], [b]) => a.localeCompare(b))
+          .sort(([a], [b]) => compareCodePoints(a, b))
           .map(([k, v]) => `${JSON.stringify(k)}: ${v}`)
           .join(", ");
         const payloadExpr =
@@ -1398,7 +1399,7 @@ function buildOptionalHttpOptionLines(
   const extra: string[] = [];
   if (step.headers && Object.keys(step.headers).length > 0) {
     const hdrProps = Object.entries(step.headers)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([k, v]) => {
         if (typeof v === "object" && "$env" in v) {
           return `${JSON.stringify(k)}: String(${envPrefix}.${v.$env})`;
@@ -1410,14 +1411,14 @@ function buildOptionalHttpOptionLines(
   }
   if (step.query && Object.keys(step.query).length > 0) {
     const qProps = Object.entries(step.query)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([k, v]) => `${JSON.stringify(k)}: String(${compileExpr(v, envPrefix)})`)
       .join(", ");
     extra.push(`${indent}query: { ${qProps} },`);
   }
   if (step.body && Object.keys(step.body).length > 0) {
     const bProps = Object.entries(step.body)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([k, v]) => `${JSON.stringify(k)}: ${compileExpr(v, envPrefix)}`)
       .join(", ");
     extra.push(`${indent}body: { ${bProps} },`);
@@ -1821,7 +1822,9 @@ export function emitEndpointFile(
 
     if (step.op === "parallel") {
       executeBodyLines.push(`${bodyIndent}${makeNodeMarker(relPath, step.id)}`);
-      const branchEntries = Object.entries(step.branches).sort(([a], [b]) => a.localeCompare(b));
+      const branchEntries = Object.entries(step.branches).sort(([a], [b]) =>
+        compareCodePoints(a, b),
+      );
       for (const [bKey, bStep] of branchEntries) {
         if (bStep.op === "http_call") {
           const respType =
@@ -1950,12 +1953,12 @@ export function emitEndpointFile(
     if (endpoint.on_failure_dlq) {
       const dlq = endpoint.on_failure_dlq;
       const dlqValues = Object.entries(dlq.values)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([col, expr]) => `${col}: ${compileExpr(expr)}`)
         .join(", ");
       const dlqStatus = dlq.status ?? 202;
       const dlqBodyProps = Object.entries(dlq.body ?? { status: "'dlq'" })
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([k, expr]) => `${JSON.stringify(k)}: ${compileExpr(expr)}`)
         .join(", ");
       const retStmt = endpoint.idempotency
@@ -2009,7 +2012,7 @@ export function emitEndpointFile(
 }
 
 export function emitAppFile(endpoints: { relPath: string; doc: EndpointDocument }[]): EmittedFile {
-  const sorted = [...endpoints].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sorted = [...endpoints].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   const lines: string[] = [
     GENERATED_HEADER,
     'import { existsSync } from "node:fs";',

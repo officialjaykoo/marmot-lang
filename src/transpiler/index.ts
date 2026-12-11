@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadMmxProject } from "../ir/loader.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   CommandDocument,
   EndpointDocument,
@@ -151,7 +152,7 @@ export async function buildProject(
     }
   }
 
-  emitted.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  emitted.sort((a, b) => compareCodePoints(a.relPath, b.relPath));
   const writtenPaths: string[] = [];
 
   for (const file of emitted) {

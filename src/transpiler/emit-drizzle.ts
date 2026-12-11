@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { ModelDocument, TypeRef } from "../ir/schema.ts";
 import type { EmittedFile } from "./emit-zod.ts";
 import { makeNodeMarker } from "./sourcemap.ts";
@@ -166,7 +167,7 @@ export function emitDrizzleFiles(models: { relPath: string; doc: ModelDocument }
       tables.push({ relPath: m.relPath, table: tbl });
     }
   }
-  tables.sort((a, b) => a.table.id.localeCompare(b.table.id));
+  tables.sort((a, b) => compareCodePoints(a.table.id, b.table.id));
 
   const schemaLines: string[] = [
     GENERATED_HEADER,
@@ -180,7 +181,7 @@ export function emitDrizzleFiles(models: { relPath: string; doc: ModelDocument }
 
   for (const item of tables) {
     const tbl = item.table;
-    const cols = Object.entries(tbl.columns).sort(([a], [b]) => a.localeCompare(b));
+    const cols = Object.entries(tbl.columns).sort(([a], [b]) => compareCodePoints(a, b));
 
     schemaLines.push(makeNodeMarker(item.relPath, tbl.id));
     schemaLines.push(`export const ${tbl.id}_sqlite = sqliteTable(`);

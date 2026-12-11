@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { CommandDocument, EndpointDocument, FnDocument, ModelDocument } from "../ir/schema.ts";
 import type { EmittedFile } from "./emit-zod.ts";
 import { makeNodeMarker } from "./sourcemap.ts";
@@ -62,7 +63,7 @@ export function emitTestFiles(
     ].join("\n"),
   });
 
-  const sortedEndpoints = [...endpoints].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sortedEndpoints = [...endpoints].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
 
   for (const ep of sortedEndpoints) {
     const tests = ep.doc.tests ?? [];
@@ -90,7 +91,7 @@ export function emitTestFiles(
 
       if (t.seed) {
         for (const [tableName, rows] of Object.entries(t.seed).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           lines.push(`      db.seed(${JSON.stringify(tableName)}, ${JSON.stringify(rows)});`);
         }
@@ -141,7 +142,7 @@ export function emitTestFiles(
 
       if (t.expect.headers) {
         for (const [hk, hv] of Object.entries(t.expect.headers).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           lines.push(
             `      expect(res.headers.get(${JSON.stringify(hk)})).toBe(${JSON.stringify(hv)});`,
@@ -180,7 +181,7 @@ export function emitTestFiles(
         lines.push('        throw new Error("Expected JSON object response body");');
         lines.push("      }");
         for (const [k, v] of Object.entries(t.expect.body_match).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           if (typeof v === "object" && v !== null && !Array.isArray(v)) {
             lines.push(
@@ -214,7 +215,7 @@ export function emitTestFiles(
     }
   }
 
-  const sortedFns = [...fns].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sortedFns = [...fns].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   for (const fnItem of sortedFns) {
     const tests = fnItem.doc.tests ?? [];
     if (tests.length === 0) {
@@ -238,7 +239,7 @@ export function emitTestFiles(
       lines.push("    try {");
       if (t.seed) {
         for (const [tableName, rows] of Object.entries(t.seed).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           lines.push(`      db.seed(${JSON.stringify(tableName)}, ${JSON.stringify(rows)});`);
         }
@@ -275,7 +276,7 @@ export function emitTestFiles(
     });
   }
 
-  const sortedCommands = [...commands].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sortedCommands = [...commands].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   for (const cmdItem of sortedCommands) {
     const tests = cmdItem.doc.tests ?? [];
     if (tests.length === 0) {
@@ -300,7 +301,7 @@ export function emitTestFiles(
       lines.push(
         `    const rawEnv: Record<string, string> = { ...${JSON.stringify(defaultEnv)} };`,
       );
-      for (const envName of [...fsCapEnvVars].sort()) {
+      for (const envName of [...fsCapEnvVars].sort(compareCodePoints)) {
         lines.push(`    rawEnv.${envName} = wsRoot;`);
       }
       lines.push("    const env = loadEnv(rawEnv);");
@@ -308,14 +309,14 @@ export function emitTestFiles(
       lines.push("    try {");
       if (t.seed) {
         for (const [tableName, rows] of Object.entries(t.seed).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           lines.push(`      db.seed(${JSON.stringify(tableName)}, ${JSON.stringify(rows)});`);
         }
       }
       if (t.files) {
         for (const [relF, contentF] of Object.entries(t.files).sort(([a], [b]) =>
-          a.localeCompare(b),
+          compareCodePoints(a, b),
         )) {
           lines.push(`      const seedAbs_${t.id} = join(wsRoot, ${JSON.stringify(relF)});`);
           lines.push(`      mkdirSync(dirname(seedAbs_${t.id}), { recursive: true });`);

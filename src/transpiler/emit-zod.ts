@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { EndpointDocument, ModelDocument, ObjectTypeMap, TypeRef } from "../ir/schema.ts";
 import { makeNodeMarker } from "./sourcemap.ts";
 
@@ -110,7 +111,7 @@ export function typeRefToZodCode(t: TypeRef, opts: ZodEmitOptions = {}): string 
 
 export function objectMapToZodCode(obj: ObjectTypeMap, opts: ZodEmitOptions = {}): string {
   const entries = Object.entries(obj)
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareCodePoints(a, b))
     .map(([key, typeRef]) => `  ${JSON.stringify(key)}: ${typeRefToZodCode(typeRef, opts)},`);
   if (entries.length === 0) {
     return "z.object({})";
@@ -160,7 +161,7 @@ export function emitEnvFile(models: { relPath: string; doc: ModelDocument }[]): 
     "export const envSchema = z.object({",
   ];
 
-  const sortedNames = [...envMap.keys()].sort();
+  const sortedNames = [...envMap.keys()].sort(compareCodePoints);
   for (const name of sortedNames) {
     const item = envMap.get(name);
     if (!item) {
@@ -210,7 +211,7 @@ export function emitErrorsFile(models: { relPath: string; doc: ModelDocument }[]
     }
   }
 
-  const sortedCodes = [...errMap.keys()].sort();
+  const sortedCodes = [...errMap.keys()].sort(compareCodePoints);
   const lines: string[] = [
     GENERATED_HEADER,
     'import { ZodError } from "zod";',
@@ -357,7 +358,7 @@ export function emitEndpointValidatorFile(
   );
 
   for (const [status, objSchema] of Object.entries(endpoint.output).sort(([a], [b]) =>
-    a.localeCompare(b),
+    compareCodePoints(a, b),
   )) {
     lines.push(`  ${JSON.stringify(status)}: ${objectMapToZodCode(objSchema)},`);
   }

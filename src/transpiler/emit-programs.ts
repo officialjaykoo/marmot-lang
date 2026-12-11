@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type {
   CommandDocument,
   FnDocument,
@@ -281,7 +282,7 @@ export function emitCommandFile(
 }
 
 export function emitCliFile(commands: { relPath: string; doc: CommandDocument }[]): EmittedFile {
-  const sorted = [...commands].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sorted = [...commands].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   const lines: string[] = [
     GENERATED_HEADER,
     'import { Command } from "commander";',
@@ -303,10 +304,10 @@ export function emitCliFile(commands: { relPath: string; doc: CommandDocument }[
 
   for (const cmd of sorted) {
     const argKeys = Object.entries(cmd.doc.input?.args ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     );
     const flagKeys = Object.entries(cmd.doc.input?.flags ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     );
     lines.push("  program");
     lines.push(`    .command(${JSON.stringify(cmd.doc.cli.name)})`);
@@ -394,9 +395,9 @@ export function emitIndexFile(
   commands: { relPath: string; doc: CommandDocument }[],
   jobs: { relPath: string; doc: JobDocument }[],
 ): EmittedFile {
-  const sortedFns = [...fns].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
-  const sortedCmds = [...commands].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
-  const sortedJobs = [...jobs].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sortedFns = [...fns].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
+  const sortedCmds = [...commands].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
+  const sortedJobs = [...jobs].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
 
   const lines: string[] = [
     GENERATED_HEADER,

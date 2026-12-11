@@ -1,4 +1,5 @@
 import { loadMmxProject } from "../ir/loader.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import {
   buildProjectDepGraph,
   computeImpactedEndpoints,
@@ -33,7 +34,7 @@ export async function verifyProject(
   const impactedEndpoints =
     changedFiles.length > 0
       ? computeImpactedEndpoints(graph, changedFiles)
-      : [...new Set(graph.endpointIdsByFile.values())].sort();
+      : [...new Set(graph.endpointIdsByFile.values())].sort(compareCodePoints);
 
   const hasErrors = diagnostics.some((d) => d.severity === "ERROR");
 

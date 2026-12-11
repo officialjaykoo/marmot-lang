@@ -1,4 +1,5 @@
 import { type LoadedMmxFile, type LoadedMmxProject, normalizePosixPath } from "../ir/loader.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { FnDocument, ModelDocument } from "../ir/schema.ts";
 
 export type ModelEnvDecl = NonNullable<ModelDocument["env"]>[number];
@@ -132,7 +133,7 @@ export function computeImpactedEndpoints(graph: ProjectDepGraph, changedFiles: s
     }
   }
 
-  return [...endpoints].sort();
+  return [...endpoints].sort(compareCodePoints);
 }
 
 export function detectGitChangedFiles(rootDir: string): string[] {

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { normalizePosixPath } from "../ir/loader.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import { type MappedCompilerError, parseCompilerAndTestErrors } from "../transpiler/sourcemap.ts";
 
 export interface TypecheckResult {
@@ -19,7 +20,7 @@ function collectTsFiles(dir: string, acc: string[]): void {
     return;
   }
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
+    compareCodePoints(a.name, b.name),
   );
   for (const entry of entries) {
     const full = resolve(dir, entry.name);

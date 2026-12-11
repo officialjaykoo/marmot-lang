@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { JobDocument, ModelDocument } from "../ir/schema.ts";
 import {
   buildCapabilityUrlLookup,
@@ -430,7 +431,7 @@ export function emitJobFile(
       "  };",
     );
     const sumEntries = Object.entries(job.summary_table.values).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     );
     lines.push("  const _summaryRow = {");
     for (const [col, expr] of sumEntries) {

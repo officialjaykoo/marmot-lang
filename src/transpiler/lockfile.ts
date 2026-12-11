@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { MMX_VERSION } from "../cli/index.ts";
 import { normalizePosixPath } from "../ir/loader.ts";
+import { compareCodePoints } from "../ir/ordering.ts";
 import { SCHEMA_VERSION } from "../ir/schema.ts";
 
 export interface MmxLockfile {
@@ -31,7 +32,7 @@ function sha256NormalizedText(text: string): string {
 }
 
 export function computeLockfileData(rootDir: string, irRelPaths: string[]): MmxLockfile {
-  const sortedPaths = [...irRelPaths].map((p) => normalizePosixPath(p)).sort();
+  const sortedPaths = [...irRelPaths].map((p) => normalizePosixPath(p)).sort(compareCodePoints);
   const irHashes: Record<string, string> = {};
 
   for (const relPath of sortedPaths) {

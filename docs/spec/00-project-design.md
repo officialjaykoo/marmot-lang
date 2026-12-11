@@ -42,7 +42,7 @@ JSON으로 `if`/`for`/`try-catch` 중첩 제어흐름을 표현하는 안티패�
 - **4. 구조적 격리를 통한 실용적 안전성 (No Heavy Static Purity Analyzer)**
 호스트 언어(TypeScript) 내부 코드를 정적 분석하여 순수성을 증명하는 과설계를 배제한다. 대신 Escape Hatch 함수에 DB·HTTP·FS 컨텍스트 핸들 자체를 주입하지 않고, `import` 화이트리스트와 타입 우회(`any`, `as`, `@ts-ignore`) 차단 린트 규칙으로 안전 경계를 강제한다.
 - **5. 재현 가능한 결정론적 빌드 (Reproducible Builds)**
-동일한 `MMX-IR`과 락파일(`mmx.lock.json`)은 항상 100% 동일한 TypeScript 코드를 생성한다. 트랜스파일러 버전, 스키마 버전, 코드 생성 템플릿 버전, 타겟 런타임 및 라이브러리 버전을 락파일에 고정한다.
+동일한 `MMX-IR`과 락파일(`mmx.lock.json`)은 항상 100% 동일한 TypeScript 코드를 생성한다. 트랜스파일러 버전, 스키마 버전, 코드 생성 템플릿 버전, 타겟 런타임 및 라이브러리 버전을 락파일에 고정한다. **정렬 규칙 (2026-12-12, [06 문서](06-self-hosting.md) S0.2):** 컴파일러가 출력 순서를 정하는 모든 정렬은 유니코드 코드 포인트 순서(= UTF-8 바이트 순서, `src/ir/ordering.ts`의 `compareCodePoints`)를 쓰며, 실행 환경의 언어 설정에 따라 순서가 바뀌는 비교(`localeCompare`)는 쓰지 않는다. 컴파일 경로에서는 현재 시각·난수를 쓰지 않는다.
 - **6. 가독성과 소유권의 물리적 분리 (Transparent & Auditable Output)**
 생성된 TypeScript 코드는 난독화하지 않으며, 인간 개발자가 표준 도구(`Bun`, VS Code 디버거)로 직접 읽고 감사할 수 있어야 한다. 자동 생성 영역(`generated/`)과 수동/AI 편집 영역(`custom/`)을 폴더 단위로 물리 분리하고, 모든 생성 블록에 `MMX-IR` 노드 ID 소스 맵 주석을 부여한다.
 

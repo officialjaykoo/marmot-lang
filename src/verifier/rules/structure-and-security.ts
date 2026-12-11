@@ -1,4 +1,5 @@
 import type { LoadedMmxFile, LoadedMmxProject } from "../../ir/loader.ts";
+import { compareCodePoints } from "../../ir/ordering.ts";
 import { NODE_ID_REGEX, SCHEMA_VERSION } from "../../ir/schema.ts";
 import { type MmxDiagnostic, createDiagnostic } from "../diagnostics.ts";
 
@@ -310,7 +311,7 @@ function scanFnCallCycles(project: LoadedMmxProject, diagnostics: MmxDiagnostic[
     if (doc?.kind === "fn") {
       const targets = new Set<string>();
       collectFnCallTargets(doc.steps, targets);
-      fnFiles.set(doc.id, { relPath, calls: [...targets].sort() });
+      fnFiles.set(doc.id, { relPath, calls: [...targets].sort(compareCodePoints) });
     }
   }
 
@@ -346,7 +347,7 @@ function scanFnCallCycles(project: LoadedMmxProject, diagnostics: MmxDiagnostic[
     state.set(fnId, "visited");
   }
 
-  for (const fnId of [...fnFiles.keys()].sort()) {
+  for (const fnId of [...fnFiles.keys()].sort(compareCodePoints)) {
     if (!state.has(fnId)) {
       dfs(fnId);
     }

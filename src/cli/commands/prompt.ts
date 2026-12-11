@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type MmxDocumentKind, buildMinimalKindSchema } from "../../ir/json-schema.ts";
 import { loadMmxProject, normalizePosixPath } from "../../ir/loader.ts";
+import { compareCodePoints } from "../../ir/ordering.ts";
 import type { FnDocument, ModelDocument, TypeRef } from "../../ir/schema.ts";
 import {
   buildProjectDepGraph,
@@ -106,7 +107,7 @@ function callableFns(project: LoadedProject, scopePosix: string): FnDocument[] {
       fns.push(file.document);
     }
   }
-  return fns.sort((a, b) => a.id.localeCompare(b.id));
+  return fns.sort((a, b) => compareCodePoints(a.id, b.id));
 }
 
 /** Ops whose prerequisites the project lacks: `fs_*` need an `fs` capability, `call` needs another `kind: "fn"` module. */

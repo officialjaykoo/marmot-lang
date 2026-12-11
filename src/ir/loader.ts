@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { compareCodePoints } from "./ordering.ts";
 import { type MmxDocument, MmxDocumentSchema } from "./schema.ts";
 
 export interface LoadedMmxFile {
@@ -36,7 +37,7 @@ function collectMmxFiles(dir: string, rootDir: string, acc: string[]): void {
     return;
   }
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
+    compareCodePoints(a.name, b.name),
   );
   for (const entry of entries) {
     const full = resolve(dir, entry.name);
@@ -93,7 +94,7 @@ function detectCycles(files: Map<string, LoadedMmxFile>): string[][] {
     state.set(filePath, "visited");
   }
 
-  for (const filePath of [...files.keys()].sort()) {
+  for (const filePath of [...files.keys()].sort(compareCodePoints)) {
     if (!state.has(filePath)) {
       dfs(filePath);
     }
@@ -125,7 +126,7 @@ export async function loadMmxProject(
     }
   }
 
-  const orderedPaths = [...new Set(discovered)].sort();
+  const orderedPaths = [...new Set(discovered)].sort(compareCodePoints);
   const files = new Map<string, LoadedMmxFile>();
   const errors: { file: string; message: string }[] = [];
   const missingUses: MissingUseRef[] = [];

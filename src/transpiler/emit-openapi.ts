@@ -1,3 +1,4 @@
+import { compareCodePoints } from "../ir/ordering.ts";
 import type { EndpointDocument, ModelDocument, ObjectTypeMap, TypeRef } from "../ir/schema.ts";
 import type { EmittedFile } from "./emit-zod.ts";
 
@@ -74,7 +75,7 @@ function typeRefToOpenApiSchema(typeRef: TypeRef): Record<string, unknown> {
 function objectMapToOpenApiSchema(obj: ObjectTypeMap): Record<string, unknown> {
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
-  for (const key of Object.keys(obj).sort()) {
+  for (const key of Object.keys(obj).sort(compareCodePoints)) {
     const ref = obj[key];
     if (!ref) {
       continue;
@@ -102,7 +103,7 @@ export function buildOpenApiDocument(
   endpoints: { relPath: string; doc: EndpointDocument }[],
   models: { relPath: string; doc: ModelDocument }[],
 ): Record<string, unknown> {
-  const sortedEndpoints = [...endpoints].sort((a, b) => a.doc.id.localeCompare(b.doc.id));
+  const sortedEndpoints = [...endpoints].sort((a, b) => compareCodePoints(a.doc.id, b.doc.id));
   const paths: Record<string, Record<string, unknown>> = {};
   let usesBearer = false;
 
@@ -119,7 +120,7 @@ export function buildOpenApiDocument(
     const parameters: Record<string, unknown>[] = [];
 
     for (const [name, ref] of Object.entries(ep.doc.input?.params ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     )) {
       parameters.push({
         name,
@@ -129,7 +130,7 @@ export function buildOpenApiDocument(
       });
     }
     for (const [name, ref] of Object.entries(ep.doc.input?.query ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     )) {
       parameters.push({
         name,
@@ -139,7 +140,7 @@ export function buildOpenApiDocument(
       });
     }
     for (const [name, ref] of Object.entries(ep.doc.input?.headers ?? {}).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     )) {
       parameters.push({
         name,
@@ -158,7 +159,7 @@ export function buildOpenApiDocument(
     const isBinaryRet = lastStep?.op === "return" && lastStep.body_base64 !== undefined;
     const isRawTextRet = lastStep?.op === "return" && lastStep.raw_body !== undefined;
     for (const [status, schemaMap] of Object.entries(ep.doc.output).sort(([a], [b]) =>
-      a.localeCompare(b),
+      compareCodePoints(a, b),
     )) {
       responses[status] = {
         description: `HTTP ${status} response`,
