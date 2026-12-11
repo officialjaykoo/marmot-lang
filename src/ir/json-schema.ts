@@ -154,23 +154,90 @@ function isExcludedVariant(node: unknown, key: string, exclude: ReadonlySet<stri
   return isPlainObject(tag) && typeof tag.const === "string" && exclude.has(tag.const);
 }
 
-function pruneVariants(node: unknown, tagKey: string, exclude: ReadonlySet<string>): unknown {
-  if (Array.isArray(node)) {
-    return node.map((item) => pruneVariants(item, tagKey, exclude));
+/**
+ * Removes excluded union members. zod-to-json-schema writes a repeated member as a ref by
+ * position (`#/definitions/LeafStep/anyOf/16`), so the refs are renumbered to follow their member,
+ * and a union member that refers to a removed variant is removed as well.
+ */
+function pruneVariants(root: unknown, tagKey: string, exclude: ReadonlySet<string>): unknown {
+  // Pointer of each union array in `root` -> new index of each old index (undefined: removed).
+  const remap = new Map<string, (number | undefined)[]>();
+
+  function prune(node: unknown, pointer: string): unknown {
+    if (Array.isArray(node)) {
+      return node.map((item, i) => prune(item, `${pointer}/${i}`));
+    }
+    if (!isPlainObject(node)) {
+      return node;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+      const at = `${pointer}/${key}`;
+      if ((key === "anyOf" || key === "oneOf") && Array.isArray(value)) {
+        const indexes: (number | undefined)[] = [];
+        const kept: unknown[] = [];
+        for (const [i, variant] of value.entries()) {
+          if (isExcludedVariant(variant, tagKey, exclude)) {
+            indexes.push(undefined);
+          } else {
+            indexes.push(kept.length);
+            kept.push(prune(variant, `${at}/${i}`));
+          }
+        }
+        remap.set(at, indexes);
+        out[key] = kept;
+      } else {
+        out[key] = prune(value, at);
+      }
+    }
+    return out;
   }
-  if (!isPlainObject(node)) {
-    return node;
+
+  /** The ref after pruning, or undefined when it points into a removed variant. */
+  function movedRef(ref: string): string | undefined {
+    const segs = ref.split("/");
+    const out: string[] = [];
+    let oldPointer = "";
+    for (const [i, seg] of segs.entries()) {
+      const indexes = i === 0 ? undefined : remap.get(oldPointer);
+      if (indexes === undefined) {
+        out.push(seg);
+      } else {
+        const next = indexes[Number(seg)];
+        if (next === undefined) {
+          return undefined;
+        }
+        out.push(String(next));
+      }
+      oldPointer = i === 0 ? seg : `${oldPointer}/${seg}`;
+    }
+    return out.join("/");
   }
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
-    out[key] =
-      (key === "anyOf" || key === "oneOf") && Array.isArray(value)
-        ? value
-            .filter((variant) => !isExcludedVariant(variant, tagKey, exclude))
-            .map((variant) => pruneVariants(variant, tagKey, exclude))
-        : pruneVariants(value, tagKey, exclude);
+
+  function fixRefs(node: unknown): unknown {
+    if (Array.isArray(node)) {
+      return node.map(fixRefs);
+    }
+    if (!isPlainObject(node)) {
+      return node;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+      if ((key === "anyOf" || key === "oneOf") && Array.isArray(value)) {
+        out[key] = value
+          .filter((v) => !(isPlainObject(v) && typeof v.$ref === "string" && !movedRef(v.$ref)))
+          .map(fixRefs);
+      } else if (key === "$ref" && typeof value === "string") {
+        out[key] = movedRef(value) ?? value;
+      } else {
+        out[key] = fixRefs(value);
+      }
+    }
+    return out;
   }
-  return out;
+
+  const pruned = prune(root, "#");
+  return remap.size > 0 ? fixRefs(pruned) : pruned;
 }
 
 export interface MinimalKindSchemaOptions {

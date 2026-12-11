@@ -256,7 +256,7 @@ AI에게 API 호출 없이 최소 토큰으로 정확한 컨텍스트를 전달�
   5. `--error-log` 지정 시 직전 `mmx verify` 또는 `mmx test`의 구조화 진단 블록.
   6. `--with-examples` 지정 시 작성 규칙. 마지막 단계 규칙은 대상 종류에 맞춘다(`endpoint`는 `status`, `fn`은 `value`, `command`는 `exit_code`, `job`은 `return` 없음).
 - **출력 토큰 추정치:** stderr에 추정 토큰 수를 표시하여 사용자가 프롬프트 비대화를 즉시 인지할 수 있게 한다.
-- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`/`fs_exists`/`fs_delete`(M15), 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any`·`map`을 뺀다(M13·M14). `Callable Fns` 목록은 한정 이름으로 적고 다른 이름 공간의 `export: false` `fn`은 뺀다(M15). 토큰 예산은 5,700(M12에서 `select`·`stop_when` 추가로 5,500→5,600, M14에서 모든 문서에서 쓰는 `map` 타입 추가로 5,600→5,700). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
+- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`/`fs_exists`/`fs_delete`(M15), 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any`·`map`을 뺀다(M13·M14). `Callable Fns` 목록은 한정 이름으로 적고 다른 이름 공간의 `export: false` `fn`은 뺀다(M15). 토큰 예산은 5,700(M12에서 `select`·`stop_when` 추가로 5,500→5,600, M14에서 모든 문서에서 쓰는 `map` 타입 추가로 5,600→5,700). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다. 뺄 때 위치로 가리키는 참조(`#/definitions/LeafStep/anyOf/16` 등)도 함께 고친다: 남은 참조는 번호를 다시 매기고, 뺀 갈래를 가리키던 참조는 지운다(2026-12-12 고침 — 그전에는 없는 위치나 다른 연산을 가리켰다. 골든 변경 목록 `tests/golden/changes/fix-pruned-schema-refs.tsv`).
 
 ## 6. CLI 종료 코드 규약 (Exit Codes)
 
