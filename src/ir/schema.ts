@@ -171,7 +171,19 @@ export const Level2TypeRefSchema = z.union([
   Level1ArrayTypeSchema,
 ]);
 
-export const ObjectSchema = z.record(z.string().min(1), Level2TypeRefSchema);
+/** A string-keyed dictionary (M14): a plain JSON object, read and built with `map.*`. */
+export const MapTypeSchema = z
+  .object({
+    type: z.literal("map"),
+    values: Level2TypeRefSchema,
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+export const ObjectSchema = z.record(
+  z.string().min(1),
+  z.union([PrimitiveTypeRefSchema, LeafJsonTypeSchema, Level1ArrayTypeSchema, MapTypeSchema]),
+);
 
 export const JsonTypeSchema = z
   .object({
@@ -191,7 +203,12 @@ export const ArrayTypeSchema = z
   })
   .strict();
 
-export const TypeRefSchema = z.union([PrimitiveTypeRefSchema, JsonTypeSchema, ArrayTypeSchema]);
+export const TypeRefSchema = z.union([
+  PrimitiveTypeRefSchema,
+  JsonTypeSchema,
+  ArrayTypeSchema,
+  MapTypeSchema,
+]);
 
 export type TypeRef = z.infer<typeof TypeRefSchema>;
 export type ObjectTypeMap = z.infer<typeof ObjectSchema>;

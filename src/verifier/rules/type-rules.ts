@@ -49,7 +49,7 @@ function checkTypeShape(relPath: string, doc: TypeDocument, diagnostics: MmxDiag
 }
 
 function isRuntimeOnlyType(t: TypeRef): boolean {
-  if (t.type === "ref" || t.type === "json_any") {
+  if (t.type === "ref" || t.type === "json_any" || t.type === "map") {
     return true;
   }
   return t.type === "array" && (t.items.type === "ref" || t.items.type === "json_any");
@@ -117,7 +117,7 @@ export function runTypeRules(project: LoadedMmxProject): MmxDiagnostic[] {
                 severity: "ERROR",
                 file: relPath,
                 node_id: table.id,
-                message: `Column '${table.id}.${column}' cannot use a 'ref' or 'json_any' type; store it as 'json'.`,
+                message: `Column '${table.id}.${column}' cannot use a 'ref', 'json_any' or 'map' type; store it as 'json'.`,
                 actual: typeRef.type,
               }),
             );

@@ -23,7 +23,9 @@ describe("mmx prompt context bundler (Zero-API)", () => {
     // ~420 tokens) to every endpoint schema; fs_* and call are pruned when the project cannot use them.
     // M12 added `select` and `reduce.stop_when` (~140 tokens, usable everywhere); the fn-bodied
     // map/reduce fields are pruned without a callable fn. Budget 5500 -> 5600.
-    expect(bundle.estimatedTokens).toBeLessThan(5600);
+    // M13 added `json_any` (`ref` is pruned without type documents); M14 added the `map` TypeRef
+    // (~50 tokens, usable in every document; pruned for models). Budget 5600 -> 5700.
+    expect(bundle.estimatedTokens).toBeLessThan(5700);
   });
 
   test("includes error-log diagnostics when provided and prints token estimate on stderr via CLI", async () => {

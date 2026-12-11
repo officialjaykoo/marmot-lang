@@ -60,7 +60,9 @@ function summarizeTypeRef(t: TypeRef): string {
           ? `array<${summarizeTypeRef(t.items)}>`
           : t.type === "ref"
             ? t.name
-            : t.type;
+            : t.type === "map"
+              ? `map<${summarizeTypeRef(t.values)}>`
+              : t.type;
   return t.nullable ? `${base}?` : base;
 }
 
@@ -163,8 +165,9 @@ export async function buildPromptBundle(options: PromptBundleOptions): Promise<P
     excludeOps: unusableOps(project, fns.length > 0),
     // Without a callable fn, the fn-bodied forms of map/reduce (M12) are unusable as well.
     ...(fns.length > 0 ? {} : { excludeOpFields: { map: ["fn", "args"], reduce: ["fn", "args"] } }),
-    // M13: named types exist only with `type` documents; model columns take neither ref nor json_any.
-    excludeTypeRefs: kind === "model" ? ["ref", "json_any"] : hasTypeDocs(project) ? [] : ["ref"],
+    // M13/M14: named types exist only with `type` documents; model columns take no ref, json_any or map.
+    excludeTypeRefs:
+      kind === "model" ? ["ref", "json_any", "map"] : hasTypeDocs(project) ? [] : ["ref"],
   });
 
   const targetLoaded = project.files.get(scopePosix);

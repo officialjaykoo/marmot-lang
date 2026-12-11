@@ -123,6 +123,7 @@ marmot-lang/
 | `MMX-E003` | (M13) `{ "type": "ref", "name" }`의 이름이 어떤 `type` 문서도 가리키지 않음 |
 | `MMX-E013` | (M13) `type` 문서끼리의 `ref` 순환 (트리는 노드 표로 표현) |
 | `MMX-E002` | (M13) 같은 `id`의 `type` 문서가 둘 |
+| `MMX-E001` | (M14) 모델 테이블 열이 `map` |
 | `MMX-E015` | `endpoint`·`fn`·`command` 모두 마지막 최상위 스텝이 `return`인지, 문서 종류별 필수 필드 포함 |
 
 ### 2.3 구조화 진단 출력 포맷 (AI 피드백 최적화)
@@ -249,7 +250,7 @@ AI에게 API 호출 없이 최소 토큰으로 정확한 컨텍스트를 전달�
   5. `--error-log` 지정 시 직전 `mmx verify` 또는 `mmx test`의 구조화 진단 블록.
   6. `--with-examples` 지정 시 작성 규칙. 마지막 단계 규칙은 대상 종류에 맞춘다(`endpoint`는 `status`, `fn`은 `value`, `command`는 `exit_code`, `job`은 `return` 없음).
 - **출력 토큰 추정치:** stderr에 추정 토큰 수를 표시하여 사용자가 프롬프트 비대화를 즉시 인지할 수 있게 한다.
-- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`, 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any` 둘 다 뺀다(M13). 토큰 예산은 5,600(M12에서 `select`·`stop_when` 추가로 5,500에서 올림). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
+- **사용 불가 연산자 제거 (v0.4):** 프로젝트에 `fs` capability가 없으면 `fs_read`/`fs_write`/`fs_list`, 호출할 수 있는 `fn` 문서(대상 자신 제외)가 없으면 `call`과 `map`/`reduce`의 `fn`·`args` 필드(M12)를 축약 스키마에서 뺀다. 프로젝트에 `type` 문서가 없으면 TypeRef의 `ref` 갈래를, 대상이 `model`이면 `ref`·`json_any`·`map`을 뺀다(M13·M14). 토큰 예산은 5,700(M12에서 `select`·`stop_when` 추가로 5,500→5,600, M14에서 모든 문서에서 쓰는 `map` 타입 추가로 5,600→5,700). 범용 확장으로 커진 스키마가 백엔드 전용 프로젝트의 토큰 비용을 늘리지 않게 하기 위함이다.
 
 ## 6. CLI 종료 코드 규약 (Exit Codes)
 

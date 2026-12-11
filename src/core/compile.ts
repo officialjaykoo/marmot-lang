@@ -33,6 +33,11 @@ import {
   emitErrorsFile,
   emitTypesFile,
 } from "../transpiler/emit-zod.ts";
+import {
+  EXTRA_NAMESPACES,
+  calledExtraNamespaces,
+  usedRuntimeExtras,
+} from "../transpiler/runtime-extras.ts";
 import type { VerifyReport } from "../verifier/diagnostics.ts";
 import {
   type MmxLockfile,
@@ -83,6 +88,37 @@ function importNamedTypes(relPath: string, content: string): string {
   }
   lines.splice(lastImport + 1, 0, `import * as mmxTypes from ${JSON.stringify(specifier)};`);
   return lines.join("\n");
+}
+
+/**
+ * Adds the M14 namespaces (`map`, `re`, `set`) to a generated file's runtime import, when the file
+ * calls them, and to the library barrel's runtime re-export when runtime.ts defines them.
+ */
+function importRuntimeNamespaces(
+  relPath: string,
+  content: string,
+  runtimeNamespaces: readonly string[],
+): string {
+  const defined = EXTRA_NAMESPACES.filter((ns) => runtimeNamespaces.includes(ns));
+  if (defined.length === 0 || !relPath.endsWith(".ts")) {
+    return content;
+  }
+  const names = relPath === "generated/index.ts" ? defined : calledExtraNamespaces(content);
+  if (names.length === 0) {
+    return content;
+  }
+  return content.replace(
+    /^(import|export) \{ (arr, [^}]*) \} from "((?:\.\.?\/)+)runtime\.ts";$/m,
+    (_line, keyword: string, list: string, prefix: string) => {
+      const key = (name: string) => name.replace(/^type /, "").toLowerCase();
+      const specifiers = list.split(", ");
+      for (const name of names) {
+        const at = specifiers.findIndex((existing) => compareCodePoints(key(existing), name) > 0);
+        specifiers.splice(at < 0 ? specifiers.length : at, 0, name);
+      }
+      return `${keyword} { ${specifiers.join(", ")} } from "${prefix}runtime.ts";`;
+    },
+  );
 }
 
 /**
@@ -150,7 +186,11 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   const usesJsonInspection = project.orderedPaths.some((relPath) =>
     JSON_INSPECTION_CALL.test(project.files.get(relPath)?.rawText ?? ""),
   );
-  emitted.push(emitRuntimeFile({ jsonInspection: usesJsonInspection }));
+  const extras = usedRuntimeExtras(
+    project.orderedPaths.map((relPath) => project.files.get(relPath)?.rawText ?? ""),
+  );
+  const runtimeNamespaces = [...new Set(extras.map((extra) => extra.ns))];
+  emitted.push(emitRuntimeFile({ jsonInspection: usesJsonInspection, extras }));
   if (types.length > 0) {
     emitted.push(emitTypesFile(types));
   }
@@ -194,7 +234,11 @@ export function compileProject(source: ProjectSource, options: CompileOptions = 
   const outputs = emitted
     .map((file) => ({
       relPath: file.relPath,
-      content: importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
+      content: importRuntimeNamespaces(
+        file.relPath,
+        importNamedTypes(file.relPath, file.content.replace(/\r\n/g, "\n")),
+        runtimeNamespaces,
+      ),
     }))
     .sort((a, b) => compareCodePoints(a.relPath, b.relPath));
 

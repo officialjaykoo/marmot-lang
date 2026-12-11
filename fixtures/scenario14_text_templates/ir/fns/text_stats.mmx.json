@@ -1,0 +1,131 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "text_stats",
+  "description": "Counts, sorts, groups and numbers the words and lines of a text",
+  "input": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "lines": {
+        "type": "int"
+      },
+      "bytes": {
+        "type": "int"
+      },
+      "longest": {
+        "type": "string"
+      },
+      "sorted": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "by_initial": {
+        "type": "map",
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "numbered": {
+        "type": "string"
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "norm",
+      "op": "let",
+      "value": "str.normalizeLf(input.text)"
+    },
+    {
+      "id": "rows",
+      "op": "let",
+      "value": "str.split(steps.norm, '\\n')"
+    },
+    {
+      "id": "found",
+      "op": "let",
+      "value": "re.matchAll('\\\\p{L}+', steps.norm)"
+    },
+    {
+      "id": "words",
+      "op": "map",
+      "items": "steps.found",
+      "item_var": "m",
+      "expr": "m.match"
+    },
+    {
+      "id": "sorted",
+      "op": "let",
+      "value": "arr.sortBy(steps.words, (w) => str.lower(w))"
+    },
+    {
+      "id": "longest",
+      "op": "reduce",
+      "items": "steps.words",
+      "initial": "''",
+      "acc_var": "acc",
+      "item_var": "w",
+      "expr": "str.len(w) > str.len(acc) ? w : acc",
+      "returns": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "initials",
+      "op": "let",
+      "value": "arr.groupBy(steps.sorted, (w) => str.lower(str.charAt(w, 0)))"
+    },
+    {
+      "id": "numbered",
+      "op": "map",
+      "items": "arr.enumerate(steps.rows)",
+      "item_var": "e",
+      "expr": "`${str.padStart(str.join([e[0] + 1], ''), 3, ' ')}| ${e[1]}`"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "lines": "arr.len(steps.rows)",
+        "bytes": "str.utf8Len(input.text)",
+        "longest": "steps.longest",
+        "sorted": "steps.sorted",
+        "by_initial": "steps.initials",
+        "numbered": "str.join(steps.numbered, '\\n')"
+      }
+    }
+  ],
+  "tests": [
+    {
+      "id": "counts_sorts_and_groups",
+      "args": {
+        "text": "beta Alpha\r\nälg apple Ébène"
+      },
+      "expect": {
+        "returns_equals": {
+          "lines": 2,
+          "bytes": 30,
+          "longest": "Alpha",
+          "sorted": ["Alpha", "apple", "beta", "älg", "Ébène"],
+          "by_initial": {
+            "a": ["Alpha", "apple"],
+            "b": ["beta"],
+            "ä": ["älg"],
+            "é": ["Ébène"]
+          },
+          "numbered": "  1| beta Alpha\n  2| älg apple Ébène"
+        }
+      }
+    }
+  ]
+}

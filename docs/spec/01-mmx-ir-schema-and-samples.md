@@ -47,6 +47,7 @@
 | `array` | `{ "type": "array", "items": TypeRef, "max"? }` | JSONB 또는 별도 관계 테이블 | `T[]` / `z.array(...)` | 최대 깊이 2 제한 |
 | `ref` (M13) | `{ "type": "ref", "name": "<type id>", "nullable"? }` | 테이블 열로 쓸 수 없음 (`MMX-E001`) | `generated/types.ts`의 `type_<id>` / `Type_<id>` | `kind: "type"` 문서 참조. 없는 이름은 `MMX-E003` |
 | `json_any` (M13) | `{ "type": "json_any", "nullable"? }` | 테이블 열로 쓸 수 없음 (`MMX-E001`) | `unknown` / `z.unknown()` | 검증 전의 아무 JSON. `json.kind`·`json.get`·`json.has`·`json.flatten`으로만 살펴본다 |
+| `map` (M14) | `{ "type": "map", "values": TypeRef, "nullable"? }` | 테이블 열로 쓸 수 없음 (`MMX-E001`) | `Record<string, T>` / `z.record(z.string(), ...)` | 키가 문자열인 불변 사전(보통 JSON 객체). `map.*`로 읽고 새로 만든다. 최상위 TypeRef와 ObjectSchema 필드에 쓸 수 있고, `values`는 2단계 TypeRef |
 
 `ref`·`json_any`는 정적 검사에서 `json` 값으로 다룬다. 이름 있는 타입의 필드 접근은 생성된 TypeScript의 타입 검사와 실행 시 Zod 검증으로 확인되고, 검증기가 필드 이름까지 따라가지는 않는다(M13의 한계).
 
@@ -216,6 +217,18 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `json.get(v, path)` | 값 또는 `null` | `path`는 키·번호 배열(`['steps', 3, 'op']`). 배열 번호는 `'3'`도 된다. 자기 소유 키만 본다 |
 | `json.has(v, path)` | boolean | 값이 `null`이어도 키가 있으면 `true` |
 | `json.flatten(v)` | `{ id, parent, key, path, kind, value }[]` | 전위 순서 노드 표. 뿌리는 `id: 0`, `parent: null`, `key: null`, `path: ""`. 배열 번호는 문자열 키, `path`는 키를 `.`으로 이은 것(`tags.0`). `value`는 스칼라만, 배열·객체는 `null` |
+
+**문자열·정규식·사전·집합 함수 (M14, 2026-12-12, G4·G5·G11).** 아래 함수도 프로젝트가 호출한 것만 `runtime.ts`에 생성한다(`map`·`re`·`set` 네임스페이스와 그 import도 쓸 때만). 문자열 위치는 기존 `str.slice`처럼 UTF-16 코드 단위다. 새로 넣은 모든 정렬은 코드 포인트 순서(로캘 무관)이고, 시계·난수를 쓰지 않는다. 기존 `arr.sortAsc`는 그대로다(S1.R에서 따로 다룸).
+
+| 네임스페이스 | 함수 |
+| --- | --- |
+| `str` | `len(s)`(UTF-16 길이), `charAt(s, i)`(범위 밖은 `""`), `codeAt(s, i)`(코드 포인트, 범위 밖 `-1`), `indexOf(s, sub, from?)`, `lastIndexOf(s, sub, from?)`, `chars(s)`(코드 포인트 단위 배열), `repeat(s, n)`(음수는 0), `isDigit`·`isAlpha`·`isSpace`(ASCII 기준, 빈 문자열은 `false`), `quoteJson(s)`(JSON 문자열 리터럴), `normalizeLf(s)`(`\r\n`·`\r` → `\n`), `utf8Len(s)` |
+| `arr` | `sortBy(a, (x) => key)`(안정 정렬, 숫자 키는 값 순서·문자열 키는 코드 포인트 순서, 숫자가 앞), `groupBy(a, (x) => key)`(→ `map`), `indexOf(a, v)`, `flatMap(a, (x, i) => [...])`, `any(a, pred)`, `all(a, pred)`, `enumerate(a)`(→ `[번호, 값]`), `zip(a, b)`(→ `[a, b]`, 짧은 쪽 길이) |
+| `re` | `test(pattern, s)`(플래그 `u` 고정), `matchAll(pattern, s)`(플래그 `gu` 고정, → `{ match, index, groups }[]`, 잡히지 않은 묶음은 `""`). 잘못된 패턴은 실행 시 오류 |
+| `map` | `get(m, k)`(없으면 `null`, 자기 소유 키만), `has`, `set(m, k, v)`·`delete(m, k)`(새 사전을 돌려줌, 원본 불변), `keys`·`values`·`entries`(키의 코드 포인트 순서), `fromEntries([[k, v], ...])` |
+| `set` | 집합은 중복 없는 **코드 포인트 순서 문자열 배열**: `of(a)`, `has`, `add`, `delete`, `union`, `intersect`, `diff` |
+
+함수 인자 자리의 화살표 함수(`(x) => ...`)는 S1.0 문법 그대로다. 템플릿 리터럴의 `${...}` 안에 쓴 `steps.<id>`·`env.<KEY>`도 이제 생성 코드에서 바르게 바뀐다(M14에서 고침. 전에는 바뀌지 않아 빌드가 실패했고, 그런 식을 쓰던 픽스처는 없었다).
 
 `json.stringify`·`json.flatten`의 객체 키 순서는 JSON.parse가 만든 순서를 따른다. 단, JavaScript 객체는 정수 모양 키(`"1"`, `"20"`)를 앞으로 옮기므로 그런 키의 원래 순서는 보존되지 않는다. 원문 순서가 필요하면 토큰화(시나리오 12)로 다룬다.
 
@@ -468,6 +481,18 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `ir/fns/check_document.mmx.json` | `json.tryParse` → `json.flatten` → `map` 4개(빠진 필드, 문자열이 아닌 필드, 버전, `null` 노드; 본문은 `fn`) → `arr.concat` → `select`로 상태 결정 → `ref check_result`로 검증된 `return` |
 
 검증 흐름: `mmx verify` → `mmx build` → `mmx test`(계약 테스트 3개) → `generated/index.ts`의 `json.*`·`fns.check_document` 직접 실행 (`tests/m13/`).
+
+### 6.3 참조 샘플 픽스처 6: 텍스트 템플릿 생성기 (시나리오 14, M14)
+
+`fixtures/scenario14_text_templates/`는 M14 문자열·정규식·사전·집합 함수로 텍스트를 만든다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `ir/fns/render_template.mmx.json` | `re.matchAll`로 `{{name}}` 찾기 → `set.of`·`set.diff`로 이름·빠진 이름 → `reduce`로 `map.get` 값 채우기 (입력 `values`는 `map` 타입) |
+| `ir/fns/emit_module.mmx.json` | 사전을 TypeScript 소스로: `map.keys`(코드 포인트 순서), `str.quoteJson`, `re.test`로 식별자 검사 |
+| `ir/fns/text_stats.mmx.json` | `str.normalizeLf`, `re.matchAll('\\p{L}+')`, `arr.sortBy`, `arr.groupBy`(→ `map` 출력 필드), `arr.enumerate`, `str.utf8Len` |
+
+검증 흐름: `mmx verify` → `mmx build` → `mmx test`(계약 테스트 5개) (`tests/m14/`).
 
 ## 7. 스키마 확장 및 버전 관리 정책
 

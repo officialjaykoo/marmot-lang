@@ -90,7 +90,7 @@ function typeRefToFieldInfo(typeRef: TypeRef): FieldTypeInfo {
 
 /** Named types (`ref`) and `json_any` are JSON values whose fields are checked at runtime (M13). */
 function scalarKindOf(type: TypeRef["type"]): ScalarKind {
-  return type === "ref" || type === "json_any" ? "json" : type;
+  return type === "ref" || type === "json_any" || type === "map" ? "json" : type;
 }
 
 function objectMapToFields(obj?: ObjectTypeMap): Map<string, FieldTypeInfo> {
@@ -403,6 +403,23 @@ const LIBRARY_RESULTS: ReadonlyMap<string, { info: FieldTypeInfo; decimal: boole
   add("json", ["flatten"], "array");
   add("json", ["tryParse"], "json");
   add("math", ["minInt", "maxInt", "clampInt", "absInt", "roundDivInt"], "int");
+  // M14 (G4/G5): strings, regular expressions, dictionaries, sets.
+  add("str", ["len", "codeAt", "indexOf", "lastIndexOf", "utf8Len"], "int");
+  add("str", ["charAt", "repeat", "quoteJson", "normalizeLf"], "string");
+  add("str", ["chars"], "array");
+  add("str", ["isDigit", "isAlpha", "isSpace"], "boolean");
+  add("arr", ["sortBy", "flatMap", "enumerate", "zip"], "array");
+  add("arr", ["indexOf"], "int");
+  add("arr", ["any", "all"], "boolean");
+  add("arr", ["groupBy"], "json");
+  add("re", ["test"], "boolean");
+  add("re", ["matchAll"], "array");
+  add("map", ["get"], "unknown", true);
+  add("map", ["has"], "boolean");
+  add("map", ["set", "delete", "fromEntries"], "json");
+  add("map", ["keys", "values", "entries"], "array");
+  add("set", ["has"], "boolean");
+  add("set", ["of", "add", "delete", "union", "intersect", "diff"], "array");
   add("time", ["nowIso"], "timestamp");
   return table;
 })();
@@ -692,6 +709,7 @@ function isTypeCompatible(expected: TypeRef, actual: FieldTypeInfo): boolean {
       return actual.kind === "timestamp" || actual.kind === "string";
     case "json":
     case "ref":
+    case "map":
       return actual.kind === "json";
     case "json_any":
       return true;

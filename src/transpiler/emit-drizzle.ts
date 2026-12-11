@@ -42,7 +42,8 @@ function sqliteColumnExpr(colName: string, t: TypeRef): string {
     case "json":
     case "ref":
     case "json_any":
-      // ref / json_any columns are rejected by the verifier; stored as JSON if ever emitted.
+    case "map":
+      // ref / json_any / map columns are rejected by the verifier; stored as JSON if ever emitted.
       base = `sqliteText(${JSON.stringify(colName)}, { mode: "json" }).$type<Record<string, unknown>>()`;
       break;
     case "array":
@@ -108,6 +109,7 @@ function pgColumnExpr(colName: string, t: TypeRef): string {
     case "json":
     case "ref":
     case "json_any":
+    case "map":
       base = `pgJsonb(${JSON.stringify(colName)}).$type<Record<string, unknown>>()`;
       break;
     case "array":

@@ -100,6 +100,10 @@ export function typeRefToZodCode(t: TypeRef, opts: ZodEmitOptions = {}): string 
       base = "z.unknown()";
       break;
     }
+    case "map": {
+      base = `z.record(z.string(), ${typeRefToZodCode(t.values)})`;
+      break;
+    }
     case "json": {
       if (t.schema) {
         base = objectMapToZodCode(t.schema);

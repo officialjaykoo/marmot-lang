@@ -37,6 +37,7 @@ An `fs` capability (`{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSP
 | `array` | `items`, `min`, `max`, `nullable` | Bounded nested collection |
 | `ref` (M13) | `name`, `nullable` | A `kind: "type"` document; runtime-validated, statically treated as `json`. Not allowed as a table column (`MMX-E001`) |
 | `json_any` (M13) | `nullable` | Any JSON value before validation (`unknown`); inspect it with `json.kind` / `get` / `has` / `flatten`. Not allowed as a table column (`MMX-E001`) |
+| `map` (M14) | `values`, `nullable` | Immutable string-keyed dictionary (`Record<string, T>`), read and rebuilt with `map.*`. Allowed at the top level and as an object field; not as a table column (`MMX-E001`) |
 
 ---
 
@@ -89,6 +90,7 @@ IR fields accepting expressions are single pure JS-like expressions. They must f
   - Strings (`str.*`, v0.4): `trim`, `lower`, `upper`, `split`, `join`, `replaceAll`, `startsWith`, `endsWith`, `includes`, `slice`, `padStart`, `slugify`.
   - Arrays (`arr.*`, v0.4): `len`, `first`, `last`, `slice`, `unique`, `sortAsc`, `concat`, `flatten`, `range`, `sumInt`, `includes`. Array literals (`[a, b]`) are allowed.
   - JSON (`json.*`, v0.4): `stringify`, `parse`, `keys`, `values`. M13, emitted only when a project calls them: `tryParse(text)` → `{ ok, value, error }` (never throws), `kind(v)` → `"null" | "boolean" | "number" | "string" | "array" | "object"`, `get(v, path)` (path is an array of keys / indexes; `null` when absent), `has(v, path)`, `flatten(v)` → pre-order node table `{ id, parent, key, path, kind, value }[]` (no recursion; `path` joins keys with `.`).
+  - M14, emitted only when a project calls them (positions are UTF-16 code units; every new sort is code point order): `str.len`, `charAt`, `codeAt`, `indexOf`, `lastIndexOf`, `chars`, `repeat`, `isDigit`, `isAlpha`, `isSpace` (ASCII), `quoteJson`, `normalizeLf`, `utf8Len`; `arr.sortBy` (stable), `groupBy` (→ map), `indexOf`, `flatMap`, `any`, `all`, `enumerate` (→ `[index, value]`), `zip`; `re.test` / `re.matchAll` (flags fixed to `u` / `gu`, → `{ match, index, groups }[]`); `map.get` (`null` when absent), `has`, `set`, `delete` (return a new map), `keys` / `values` / `entries` (key order), `fromEntries`; `set.of`, `has`, `add`, `delete`, `union`, `intersect`, `diff` (a set is a duplicate-free string array in code point order).
   - Safe integer math (`math.*`, v0.4): `minInt`, `maxInt`, `clampInt`, `absInt`, `roundDivInt`.
 - Forbidden (`MMX-E007`): statements or assignments (`;`, `{`, `}`, `=`, `+=`, `++`), loops/control keywords (`if`, `for`, `while`, `return`, `throw`), and side-effectful globals (`fetch`, `process`, `Bun`, `eval`, `Function`, `setTimeout`, etc.).
 

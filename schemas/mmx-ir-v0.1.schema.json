@@ -414,13 +414,46 @@
             "items"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "map"
+            },
+            "values": {
+              "$ref": "#/definitions/TypeRef/anyOf/2/properties/items"
+            },
+            "nullable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "ObjectSchema": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/definitions/TypeRef/anyOf/2/properties/items"
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PrimitiveType"
+          },
+          {
+            "$ref": "#/definitions/TypeRef/anyOf/2/properties/items/anyOf/1"
+          },
+          {
+            "$ref": "#/definitions/TypeRef/anyOf/2/properties/items/anyOf/2"
+          },
+          {
+            "$ref": "#/definitions/TypeRef/anyOf/3"
+          }
+        ]
       },
       "propertyNames": {
         "minLength": 1

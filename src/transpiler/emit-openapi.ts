@@ -54,6 +54,9 @@ function typeRefToOpenApiSchema(typeRef: TypeRef): Record<string, unknown> {
     case "json_any":
       schema = {};
       break;
+    case "map":
+      schema = { type: "object", additionalProperties: typeRefToOpenApiSchema(typeRef.values) };
+      break;
     case "json":
       schema = typeRef.schema
         ? objectMapToOpenApiSchema(typeRef.schema)
