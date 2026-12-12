@@ -465,10 +465,9 @@ impl Checker {
             for it in &p.modules[m].items {
                 if let Item::Fn(f) = it {
                     let qn = q(m, &f.name);
-                    if self.fns.contains_key(&qn)
-                        || stdlib::global_fn(&f.name).is_some()
-                        || stdlib::NAMESPACES.contains(&f.name.as_str())
-                    {
+                    // A function may share a std namespace name: `list.map(...)` always means the
+                    // namespace, because a function value has no members.
+                    if self.fns.contains_key(&qn) || stdlib::global_fn(&f.name).is_some() {
                         self.err(
                             Diagnostic::new(
                                 "MMX-E214",
@@ -1922,11 +1921,6 @@ impl Checker {
                             .ts(format!(".{name}()을 씁니다."))
                             .hint(hint)
                             .fix(fix),
-                    );
-                } else if matches!(r, Ty::Cap(Cap::Net)) {
-                    self.err(
-                        Diagnostic::new("MMX-E205", span, "Net 능력에는 아직 연산이 없습니다")
-                            .hint("1단계에는 네트워크 호출이 없습니다."),
                     );
                 } else {
                     self.err(

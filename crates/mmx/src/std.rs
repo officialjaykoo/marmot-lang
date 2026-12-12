@@ -19,10 +19,23 @@ fn v(i: u32) -> Ty {
     Ty::Var(i)
 }
 
-pub const NAMESPACES: &[&str] = &["dec", "http", "json", "map", "str"];
+pub const NAMESPACES: &[&str] = &["dec", "http", "json", "list", "map", "str"];
 
-pub const STD_TYPE_NAMES: &[&str] =
-    &["Check", "Cli", "DbError", "Exit", "FsError", "HttpRequest", "HttpResponse", "Json", "Option", "Result", "Table"];
+pub const STD_TYPE_NAMES: &[&str] = &[
+    "Check",
+    "Cli",
+    "DbError",
+    "Exit",
+    "FsError",
+    "HttpRequest",
+    "HttpResponse",
+    "Json",
+    "NetError",
+    "NetResponse",
+    "Option",
+    "Result",
+    "Table",
+];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
 pub fn std_type(name: &str) -> Option<Ty> {
@@ -40,6 +53,8 @@ pub fn std_type(name: &str) -> Option<Ty> {
             Ty::union(vec![Ty::lit("NOT_FOUND"), Ty::lit("NOT_A_DIR"), Ty::lit("OUTSIDE_ROOT"), Ty::lit("IO_ERROR")])
         }
         "DbError" => Ty::union(vec![Ty::lit("DUPLICATE_ID"), Ty::lit("NOT_FOUND")]),
+        "NetError" => Ty::union(vec![Ty::lit("INVALID_URL"), Ty::lit("NETWORK_ERROR"), Ty::lit("TIMEOUT")]),
+        "NetResponse" => rec(vec![("status", Ty::Int), ("body", Ty::Str)]),
         "Cli" => rec(vec![("args", Ty::arr(Ty::Str)), ("flags", Ty::map(Ty::Str, Ty::Str))]),
         "Check" => rec(vec![("ok", Ty::Bool), ("message", Ty::Str), ("at", Ty::Str)]),
         "Exit" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
@@ -80,6 +95,15 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("str", "chars") => sig(0, vec![Ty::Str], Ty::arr(Ty::Str)),
         ("str", "compare") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
         ("str", "stripPrefix") | ("str", "stripSuffix") => sig(0, vec![Ty::Str, Ty::Str], Ty::opt(Ty::Str)),
+        ("str", "slice") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
+        ("str", "toFloat") => sig(0, vec![Ty::Str], Ty::opt(Ty::Float)),
+        ("str", "fromInt") => sig(0, vec![Ty::Int], Ty::Str),
+        ("str", "fromFloat") => sig(0, vec![Ty::Float], Ty::Str),
+        ("list", "map") => sig(2, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], v(1))], Ty::arr(v(1))),
+        ("list", "filter") => sig(1, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], Ty::Bool)], Ty::arr(v(0))),
+        ("list", "fold") => sig(2, vec![Ty::arr(v(0)), v(1), Ty::fun(vec![v(1), v(0)], v(1))], v(1)),
+        ("list", "get") => sig(1, vec![Ty::arr(v(0)), Ty::Int], Ty::opt(v(0))),
+        ("list", "set") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::opt(Ty::arr(v(0)))),
         ("dec", "parse") => sig(0, vec![Ty::Str], Ty::opt(Ty::Decimal)),
         ("dec", "lit") => sig(0, vec![Ty::Str], Ty::Decimal),
         ("dec", "fromInt") => sig(0, vec![Ty::Int], Ty::Decimal),
@@ -90,6 +114,12 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("map", "set") => sig(2, vec![Ty::map(v(0), v(1)), v(0), v(1)], Ty::map(v(0), v(1))),
         ("map", "keys") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(0))),
         ("map", "values") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(1))),
+        ("map", "get") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::opt(v(1))),
+        ("map", "filter") => {
+            sig(2, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], Ty::Bool)], Ty::map(v(0), v(1)))
+        }
+        ("map", "map") => sig(3, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], v(2))], Ty::map(v(0), v(2))),
+        ("map", "fold") => sig(3, vec![Ty::map(v(0), v(1)), v(2), Ty::fun(vec![v(2), v(0), v(1)], v(2))], v(2)),
         ("json", "parse") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
         ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
@@ -152,6 +182,7 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Db, "insert") | (Cap::Db, "update") => sig(1, vec![table(), v(0)], Ty::res(v(0), db_err())),
         (Cap::Rand, "uuid") => sig(0, vec![], Ty::Str),
         (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
+        (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
         _ => None,
     }
 }
@@ -163,8 +194,8 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             "slice" | "substring" | "substr" | "charAt" | "at" | "charCodeAt" | "codePointAt" | "indexOf" | "padStart"
             | "padEnd" => Some((
                 "MMX-E107",
-                "문자열은 UTF-16 위치로 자르지 않습니다. 코드 포인트 목록 str.chars(s), 앞뒤 떼기 str.stripPrefix/str.stripSuffix를 씁니다.",
-                "const rest = str.stripPrefix(line, \"# \");",
+                "문자열은 UTF-16 위치로 자르지 않습니다. 코드 포인트 기준 str.slice(s, 시작, 끝), 목록 str.chars(s), 앞뒤 떼기 str.stripPrefix/str.stripSuffix를 씁니다.",
+                "const head = str.slice(line, 0, 3);",
             )),
             "match" | "matchAll" | "replace" | "search" => Some((
                 "MMX-E205",

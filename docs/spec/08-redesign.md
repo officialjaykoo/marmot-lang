@@ -522,7 +522,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - `mmx build`는 지금 TS만 내므로 `--target` 옵션이 없다. 출력은 `<이름>.ts`, 실행기 `<이름>.run.ts`, 런타임 `mmx_rt.ts` 세 파일이다.
 - 1-4의 어댑터는 v0.4용 `adapter-marmot.ts`를 고치지 않고 `adapter-mmx.ts`를 새로 만들었다 (v0.4 비교용으로 남김).
 - (해결됨, 아래 "언어 기능 기록") ~~사용자 제네릭(Q5)은 미룸~~.
-- (해결됨, 아래 "언어 기능 기록") ~~`import`는 아직 없다~~. `Net` 능력은 타입만 있고 연산이 없다. `fs.writeText`는 `Result<int, FsError>`(쓴 글자 수)를 돌려준다 (버리면 `MMX-E207`).
+- (해결됨, 아래 "언어 기능 기록") ~~`import`는 아직 없다~~. (해결됨, 아래 "최소 표준 라이브러리") ~~`Net` 능력은 타입만 있고 연산이 없다.~~ `fs.writeText`는 `Result<int, FsError>`(쓴 글자 수)를 돌려준다 (버리면 `MMX-E207`).
 - crate는 둘(4.5절 메모).
 
 **언어 기능 기록 (2026-12-13~)** — 벤치마크·예제와 별도로 언어 기능을 넣으며 정한 것.
@@ -554,6 +554,14 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 함수 안의 `T`는 **속을 모르는 고정 타입**: 넘기기·담기·돌려주기·`equals`만 된다(필드·연산은 오류). 호출마다 타입 인자를 추론하거나(인자·기대 타입·화살표 함수 결과에서) `f<int>(x)`로 준다. 표준 함수에도 타입 인자를 줄 수 있다(`map.empty<string, int>()`, `none<int>()`).
 - 검사기는 사용자 제네릭 함수를 표준 함수와 같은 방식(타입 변수 대입)으로 실체화하고, 찾은 타입 인자를 IR 호출 노드(`targs`)에 적는다 — TS 출력은 이것을 `f<number>(...)`로 쓰고, 네이티브 뒷단은 나중에 단형화에 쓴다.
 - 경계: `json.encode`·`table`에는 `T`가 든 타입을 쓸 수 없다(E201). export된 제네릭 함수는 `mmx run`/어댑터의 진입 목록(`__mmx`)에서 빠진다. 런타임 타입 설명에는 제네릭 별칭을 `{ t: "gen", ps, b }`로, 적용을 `{ t: "ref", n, a }`로 넣고 쓸 때 대입한다.
+
+*최소 표준 라이브러리* (요약은 `docs/marmot-rules.md` 4·5절)
+- 문자열: 있던 `trim()`·`split()`·`join()`(string[])에 더해 `str.slice(s, a, b)`. JS `s.slice`는 UTF-16 위치라 뜻이 달라 **계속 금지**하고, 이름공간 함수로 코드 포인트 위치를 쓴다(범위 밖은 잘라 맞춤, 오류 없음). `.length`도 계속 금지(`str.len`).
+- 숫자 변환: 있던 `toInt(s)`·`toFloat(n)`·`floatToInt(x)`에 더해 `str.toFloat(s): Option<float>`(`-1.5`·`2e3` 꼴만, JS `parseFloat`처럼 앞부분만 읽지 않음), `str.fromInt(n)`·`str.fromFloat(x)`(템플릿과 같은 글).
+- 불변 리스트·Map은 새 이름공간 함수로: `list.map/filter/fold/get/set`, `map.get/map/filter/fold`(Map은 넣은 순서). 바꾸는 함수는 새 값을 돌려준다. `list.set`은 범위 밖이면 `none()`(멈추지 않음). 배열 메서드 `xs.map` 등은 그대로 둔다 — 같은 뜻의 두 표기지만 `list.fold`처럼 메서드로 없는 연산(`reduce`는 TS와 인자 순서·초기값 규칙이 달라 넣지 않음)을 한 곳에 모은다.
+- 이름공간 이름은 사용자 함수 이름으로도 쓸 수 있다(t7 예제의 `function list`). `list.map(...)`은 언제나 표준 함수이고(함수 값에는 멤버가 없으므로 모호하지 않음), 지역 변수는 이름공간을 가린다.
+- Fs는 이미 있던 `readText`·`writeText`·`listFiles` 그대로.
+- `Net`: `net.get(url): Result<NetResponse, NetError>` 하나. 상태 코드와 상관없이 응답이 오면 `ok({ status, body })`, `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만, 10초). I/O는 동기라는 원칙(Q10, `async` 없음)에 맞춰 TS 런타임은 자식 Bun 프로세스로 한 번 요청하고 기다린다 — 느리지만 뜻이 단순하고, 네이티브 뒷단은 나중에 동기 HTTP로 같은 뜻을 낸다. 시험은 로컬 서버로 한다(오프라인 원칙: 컴파일러는 네트워크를 쓰지 않고, 프로그램이 `net` 능력을 받을 때만 쓴다).
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 

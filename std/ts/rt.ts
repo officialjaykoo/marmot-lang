@@ -1,9 +1,10 @@
-// MarmotLang TS backend runtime (copied next to generated code as mmx_rt.ts).
-// The meaning of every std function and capability here is the reference for later backends.
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+// MarmotLang TS backend runtime (copied next to generated code as mmx_rt.ts).
+// The meaning of every std function and capability here is the reference for later backends.
+import { spawnSync } from "bun";
 
 // ---------- core types ----------
 
@@ -19,6 +20,8 @@ export type Json =
   | { readonly kind: "array"; readonly items: readonly Json[] }
   | { readonly kind: "object"; readonly fields: ReadonlyMap<string, Json> };
 export type FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR";
+export type NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT";
+export type NetResponse = { readonly status: number; readonly body: string };
 export type DbError = "DUPLICATE_ID" | "NOT_FOUND";
 export type Cli = { readonly args: readonly string[]; readonly flags: ReadonlyMap<string, string> };
 export type Exit = { readonly code: number; readonly stdout: string; readonly stderr: string };
@@ -178,6 +181,56 @@ export const str = {
   stripSuffix(s: string, p: string): Option<string> {
     return s.endsWith(p) ? some(s.slice(0, s.length - p.length)) : none();
   },
+  /** Code points [start, end), clamped to the string; never splits a surrogate pair. */
+  slice(s: string, start: number, end: number): string {
+    const cs = Array.from(s);
+    const a = Math.min(Math.max(start, 0), cs.length);
+    const b = Math.min(Math.max(end, a), cs.length);
+    return cs.slice(a, b).join("");
+  },
+  toFloat(s: string): Option<number> {
+    if (!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
+      return none();
+    }
+    const x = Number(s);
+    return Number.isFinite(x) ? some(x === 0 ? 0 : x) : none();
+  },
+  fromInt(n: number): string {
+    return String(n);
+  },
+  fromFloat(x: number): string {
+    return String(x);
+  },
+};
+
+// ---------- list (immutable arrays) ----------
+
+export const list = {
+  map<T, U>(xs: readonly T[], f: (x: T) => U): readonly U[] {
+    return xs.map((x) => f(x));
+  },
+  filter<T>(xs: readonly T[], f: (x: T) => boolean): readonly T[] {
+    return xs.filter((x) => f(x));
+  },
+  fold<T, A>(xs: readonly T[], init: A, f: (acc: A, x: T) => A): A {
+    let acc = init;
+    for (const x of xs) {
+      acc = f(acc, x);
+    }
+    return acc;
+  },
+  get<T>(xs: readonly T[], i: number): Option<T> {
+    return at(xs, i);
+  },
+  /** A new array with element i replaced; none when i is out of range. */
+  set<T>(xs: readonly T[], i: number, x: T): Option<readonly T[]> {
+    if (i < 0 || i >= xs.length) {
+      return none();
+    }
+    const out = [...xs];
+    out[i] = x;
+    return some(out);
+  },
 };
 
 // ---------- decimal ----------
@@ -261,6 +314,30 @@ export const map = {
   },
   values<K, V>(m: ReadonlyMap<K, V>): readonly V[] {
     return [...m.values()];
+  },
+  get: mapGet,
+  map<K, V, U>(m: ReadonlyMap<K, V>, f: (k: K, v: V) => U): ReadonlyMap<K, U> {
+    const out = new Map<K, U>();
+    for (const [k, v] of m) {
+      out.set(k, f(k, v));
+    }
+    return out;
+  },
+  filter<K, V>(m: ReadonlyMap<K, V>, f: (k: K, v: V) => boolean): ReadonlyMap<K, V> {
+    const out = new Map<K, V>();
+    for (const [k, v] of m) {
+      if (f(k, v)) {
+        out.set(k, v);
+      }
+    }
+    return out;
+  },
+  fold<K, V, A>(m: ReadonlyMap<K, V>, init: A, f: (acc: A, k: K, v: V) => A): A {
+    let acc = init;
+    for (const [k, v] of m) {
+      acc = f(acc, k, v);
+    }
+    return acc;
   },
 };
 
@@ -737,7 +814,42 @@ export class Clock {
   }
 }
 
-export class Net {}
+// Child process that performs one GET and prints a JSON line; keeps every capability call synchronous.
+const NET_GET_SCRIPT = `
+const url = process.argv[process.argv.length - 1];
+try {
+  const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(10000) });
+  console.log(JSON.stringify({ status: r.status, body: await r.text() }));
+} catch (e) {
+  console.log(JSON.stringify({ error: e instanceof Error && e.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR" }));
+}
+`;
+
+export class Net {
+  get(url: string): Result<NetResponse, NetError> {
+    if (!URL.canParse(url)) {
+      return err("INVALID_URL");
+    }
+    const proto = new URL(url).protocol;
+    if (proto !== "http:" && proto !== "https:") {
+      return err("INVALID_URL");
+    }
+    const r = spawnSync([process.execPath, "-e", NET_GET_SCRIPT, url], { timeout: 15000 });
+    if (r.exitCode === null) {
+      return err("TIMEOUT");
+    }
+    let out: unknown = null;
+    try {
+      out = JSON.parse(r.stdout.toString());
+    } catch {
+      return err("NETWORK_ERROR");
+    }
+    if (isPlainObject(out) && typeof out.status === "number" && typeof out.body === "string") {
+      return ok({ status: out.status, body: out.body });
+    }
+    return err(isPlainObject(out) && out.error === "TIMEOUT" ? "TIMEOUT" : "NETWORK_ERROR");
+  }
+}
 
 // ---------- entry points ----------
 

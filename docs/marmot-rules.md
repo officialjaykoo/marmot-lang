@@ -28,13 +28,13 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `class`, `this`, `new`, `interface`, `extends`, `enum` | `type` 레코드·리터럴 유니온 + 함수 |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
 | `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()` | 새 값: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)` |
-| `s.length`, `s[i]` | `str.len(s)`(코드 포인트 수), `str.chars(s)` |
+| `s.length`, `s[i]`, `s.slice(a, b)` | `str.len(s)`(코드 포인트 수), `str.chars(s)`, `str.slice(s, a, b)` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
 | `a < b` (문자열) | `str.compare(a, b) < 0` (코드 포인트 순서) |
 | `int / int`, `int + float` | `intDiv(a, b)`, `toFloat(n)` |
 | `decimal + decimal` | `dec.add(a, b)` 등 |
-| `parseInt`, `JSON.parse`, `Math.*`, `String(x)` | `toInt`, `json.parse`, 삼항식, 템플릿 |
+| `parseInt`, `parseFloat`, `JSON.parse`, `Math.*`, `String(x)` | `toInt`, `str.toFloat`, `json.parse`, 삼항식, 템플릿·`str.fromInt` |
 | `console`, `process`, `fetch`, `Date.now`, `Math.random` | 능력 매개변수 (5절) |
 | `async`/`await`, `Promise` | 없음. I/O는 동기처럼 |
 | `while`, `do`, `for...in`, 재귀 | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
@@ -50,11 +50,13 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 ## 4. 표준 함수 (인자 순서 그대로)
 
 - 전역: `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`, `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
-- `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`, `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`.
+- `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`, `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)`(코드 포인트 a 이상 b 미만, 범위 밖은 잘라 맞춤), `str.toFloat(s): Option<float>`(`-1.5`, `2e3` 꼴만), `str.fromInt(n)`, `str.fromFloat(x)`.
 - 문자열 메서드: `trim()`, `toLowerCase()`, `toUpperCase()`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `split(구분자 또는 정규식)`, `replaceAll(a, b)`.
 - 정규식: `/^\d+$/.test(s)`.
 - 배열: `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `includes(x)`(기본값 배열), `join(sep)`(string[]), `slice(a, b)`, `toSorted((a, b) => int)`.
-- Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]` (넣은 순서).
+- 리스트(불변 배열): `list.map(xs, (x) => y)`, `list.filter(xs, (x) => boolean)`, `list.fold(xs, 처음값, (acc, x) => acc)`, `list.get(xs, i): Option<T>`, `list.set(xs, i, x): Option<T[]>`(새 배열, 범위 밖은 `none()`).
+- Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
+- 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열), `json.get(v, key): Option<Json>`.
 - HTTP: `http.match(req, "GET", "/v1/notes/:id"): Option<Map<string, string>>`.
@@ -66,7 +68,8 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 - `fs: Fs` (작업 폴더 기준, 절대 경로·`..`는 `OUTSIDE_ROOT`): `fs.readText(path): Result<string, FsError>`, `fs.writeText(path, text): Result<int, FsError>`(쓴 글자 수), `fs.listFiles(dir): Result<string[], FsError>`(아래 모든 파일, `/` 구분 상대 경로, 코드 포인트 순). `FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"`.
 - `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`. `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
-- `rand: Rand`: `rand.uuid(): string` · `clock: Clock`: `clock.nowMs(): int` · `net: Net`: 아직 연산 없음.
+- `rand: Rand`: `rand.uuid(): string` · `clock: Clock`: `clock.nowMs(): int`.
+- `net: Net`: `net.get(url): Result<NetResponse, NetError>`(HTTP GET 하나, 리다이렉트 따라감, 10초 제한). `NetResponse = { status: int; body: string }`(404 등도 `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만).
 
 ## 6. 진입점
 
