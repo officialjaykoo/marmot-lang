@@ -449,6 +449,54 @@ export function main(cli: Cli, fs: Fs, rand: Rand, clock: Clock): Exit {
 }
 `,
   },
+  reuse: {
+    "main.mmx.ts": `type P = { x: int; y: int; name: string };
+type Q = { a: int; b: int; label: string };
+type Acc = { total: int; seen: string[] };
+
+function step(p: P): P {
+  return { x: p.x + 1, y: p.y * 2 % 97, name: p.name };
+}
+
+function flip(p: P): Q {
+  return { a: p.y, b: p.x, label: \`\${p.name}!\` };
+}
+
+export function main(): int {
+  let p: P = { x: 0, y: 1, name: "p" };
+  for (let i = 0; i < 1000; i++) {
+    p = step(p);
+  }
+  let r: P = { x: 0, y: 3, name: "r" };
+  for (let i = 0; i < 500; i++) {
+    r = { x: r.x + i, y: r.y, name: r.name };
+  }
+  const keep = r;
+  r = { ...r, x: 7 };
+  const q = flip(p);
+  let acc: Acc = { total: 0, seen: [] };
+  for (const w of ["a", "b", "a", "c"]) {
+    acc = { ...acc, total: acc.total + 1, seen: [...acc.seen, w] };
+  }
+  let counts = map.empty<string, int>();
+  for (let i = 0; i < 300; i++) {
+    const k = \`k\${i % 7}\`;
+    counts = map.set(counts, k, unwrapOr(counts.get(k), 0) + i);
+  }
+  let xs: int[] = [];
+  for (let i = 0; i < 200; i++) {
+    xs = [...xs, i * i];
+  }
+  const ys = list.set(xs, 3, -1);
+  const text = \`\${p.x},\${p.y}|\${r.x},\${keep.x}|\${q.a},\${q.b},\${q.label}|\${acc.total},\${acc.seen.join("")}|\${map.values(counts).map((n) => \`\${n}\`).join(",")}|\${xs.length},\${unwrapOr(xs[3], 0)},\${unwrapOr(list.get(unwrapOr(ys, xs), 3), 0)}\`;
+  let h = 1;
+  for (const c of str.chars(text)) {
+    h = (h * 37 + str.compare(c, "5") + 2) % 1000000007;
+  }
+  return h;
+}
+`,
+  },
   imports: {
     "lib/money.mmx.ts": `export type Money = { units: int; scale: int };
 export const ZERO: Money = { units: 0, scale: 2 };
@@ -473,6 +521,12 @@ export function main(): int {
 const ARGS: Readonly<Record<string, readonly string[]>> = {
   capabilities: ["in.txt", "--mode=fast", "--n", "3", "out", "--mode", "slow"],
 };
+
+// How many times a program's heap values are updated in place instead of copied, by name.
+// reuse: 1000 `step(p)` + 500 `r = { x: r.x + i, ... }` (dying record's memory) + 300 `map.set`
+// + 200 `[...xs, x]` + 15 from the `acc` spreads and array building. `keep` and `flip(p)` share
+// their record, so those are copied, not reused.
+const REUSED: Readonly<Record<string, number>> = { reuse: 2015 };
 
 async function runNative(exe: string, cwd: string, args: readonly string[]) {
   const proc = Bun.spawn([exe, ...args], {
@@ -511,6 +565,10 @@ for (const [name, files] of Object.entries(PROGRAMS)) {
     expect(native.exitCode).toBe(ts.exitCode);
     if (ts.exitCode === 0) {
       expect(native.stderr).toMatch(/^mmx: live objects: 0\nmmx: reused: \d+\n$/);
+      const reused = REUSED[name];
+      if (reused !== undefined) {
+        expect(native.stderr).toContain(`mmx: reused: ${reused}\n`);
+      }
     } else {
       expect(native.stderr).toBe(ts.stderr);
     }

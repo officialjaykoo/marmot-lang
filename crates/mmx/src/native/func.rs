@@ -362,6 +362,62 @@ impl FnGen<'_, '_, '_> {
         p
     }
 
+    /// A new record whose fields are already evaluated. When an owned local record of the same
+    /// size dies here (no mention left in this statement, dead after it) and no one else holds
+    /// it, its memory is reused: old heap fields are dropped and the header is rewritten.
+    fn alloc_or_reuse(&mut self, layout: &[(String, NTy)], vals: &[Value]) -> Value {
+        if self.cond_depth > 0 {
+            return self.alloc_rec(layout, vals);
+        }
+        let dying = |g: &Self, x: &String| {
+            g.occ.get(x).copied().unwrap_or(0) == 0
+                && !g.after.contains(x)
+                && matches!(g.res(&g.vars[x].1), NTy::Rec(fs) if fs.len() == layout.len())
+        };
+        let same = |g: &Self, x: &String| matches!(g.res(&g.vars[x].1), NTy::Rec(fs) if *fs == layout);
+        let cands: Vec<String> = self.held.iter().filter(|x| dying(self, x)).cloned().collect();
+        let Some(name) = cands.iter().find(|x| same(self, x)).or(cands.first()).cloned() else {
+            return self.alloc_rec(layout, vals);
+        };
+        let NTy::Rec(old_layout) = self.res(&self.vars[&name].1) else { unreachable!() };
+        self.held.remove(&name);
+        let p = self.b.use_var(self.vars[&name].0);
+        let rc = self.load(p, 0);
+        let unique = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let (reuse, fresh, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        self.b.ins().brif(unique, reuse, &[], fresh, &[]);
+        self.b.switch_to_block(reuse);
+        self.b.seal_block(reuse);
+        self.rt("mmx_note_reuse", &[]);
+        for (i, (_, ft)) in old_layout.iter().enumerate() {
+            if ft.heap() {
+                let old = self.load(p, HEADER + i as i32);
+                self.drop_val(old);
+            }
+        }
+        if *old_layout != layout {
+            let mask: i64 = layout.iter().enumerate().filter(|(_, (_, t))| t.heap()).map(|(i, _)| 1i64 << i).sum();
+            let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
+            let mk = self.b.ins().iconst(I64, mask);
+            let sh = self.b.ins().iconst(I64, shape(&names));
+            self.b.ins().store(MemFlagsData::trusted(), mk, p, 2 * 8);
+            self.b.ins().store(MemFlagsData::trusted(), sh, p, 3 * 8);
+        }
+        for (i, v) in vals.iter().enumerate() {
+            self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
+        }
+        self.b.ins().jump(done, &[p.into()]);
+        self.b.switch_to_block(fresh);
+        self.b.seal_block(fresh);
+        self.drop_val(p);
+        let q = self.alloc_rec(layout, vals);
+        self.b.ins().jump(done, &[q.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        self.b.block_params(done)[0]
+    }
+
     /// `{ kind: tag, value: v }` / `{ kind: tag }` / `{ error: v, kind: "err" }`.
     fn variant(&mut self, tag: &str, v: Option<(Value, NTy)>) -> Value {
         let k = self.str_lit(tag);
@@ -986,7 +1042,7 @@ impl FnGen<'_, '_, '_> {
         }
         let Some((k, x)) = deferred else {
             let vals = self.filled(&slots, e.span)?;
-            return Ok((self.alloc_rec(&layout, &vals), t));
+            return Ok((self.alloc_or_reuse(&layout, &vals), t));
         };
         // `{ ...local, f: x }`: when this is the local's last use and no one else holds the
         // record, update it in place.
