@@ -1,5 +1,5 @@
 // Native backend (Cranelift): each program builds with --target native, and the executable
-// prints the same stdout and exits with the same code as the TS output; no record is leaked.
+// prints the same stdout and exits with the same code as the TS output; no heap value is leaked.
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -129,6 +129,38 @@ export function main(): int {
 }
 `,
   },
+  strings: {
+    "main.mmx.ts": `type Word = { text: string; n: int };
+
+function shout(w: Word): string {
+  return \`\${w.text.toUpperCase()}!\${w.n}\`;
+}
+
+export function main(): int {
+  const raw = "  Hello, 세계, marmot  ";
+  const parts = raw.trim().split(", ");
+  let total = 0;
+  let joined = "";
+  for (const p of parts) {
+    const w: Word = { text: p, n: str.len(p) };
+    joined = joined + shout(w) + "|";
+    total += w.n;
+  }
+  const head = str.slice(joined, 0, 4);
+  const rest = str.stripPrefix(joined, "HELLO");
+  let tail = "";
+  if (rest.kind === "some") {
+    tail = rest.value;
+  }
+  const same = head === "HELL" && joined.startsWith("HE") && joined.includes("세계") && !joined.endsWith("x");
+  const cmp = str.compare("a", "b") + str.compare("b", "a") + str.compare("가", "가");
+  const rep = "a-b-c".replaceAll("-", "$&$&");
+  const n = unwrapOr(toInt("42"), 0) + unwrapOr(toInt("x"), 7);
+  const chars = str.chars("ab세");
+  return total + (same ? 1000 : 0) + cmp + str.len(rep) * 100 + n + str.len(tail) * 10000 + chars.length;
+}
+`,
+  },
   imports: {
     "lib/money.mmx.ts": `export type Money = { units: int; scale: int };
 export const ZERO: Money = { units: 0, scale: 2 };
@@ -184,7 +216,7 @@ for (const [name, files] of Object.entries(PROGRAMS)) {
     expect(native.stdout).toBe(ts.stdout);
     expect(native.exitCode).toBe(ts.exitCode);
     if (ts.exitCode === 0) {
-      expect(native.stderr).toBe("mmx: live records: 0\n");
+      expect(native.stderr).toMatch(/^mmx: live objects: 0\nmmx: reused: \d+\n$/);
     } else {
       expect(native.stderr).toBe(ts.stderr);
     }
@@ -197,9 +229,9 @@ test("native build refuses what it does not cover, with the location", async () 
   const main = resolve(dir, "main.mmx.ts");
   writeFileSync(
     main,
-    'export function main(): int {\n  const s = "abc";\n  return str.len(s);\n}\n',
+    'export function main(): boolean {\n  const ok = /^a+$/.test("aa");\n  return ok;\n}\n',
   );
   const build = await runProc([MMX_BIN, "build", "--target", "native", main, "--out", "bin"], dir);
   expect(build.exitCode).toBe(1);
-  expect(build.stderr).toContain("main.mmx.ts:2:13: 네이티브 출력은 아직 문자열");
+  expect(build.stderr).toContain("main.mmx.ts:2:14: 네이티브 출력은 아직");
 }, 60_000);

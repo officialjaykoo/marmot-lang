@@ -1,0 +1,1792 @@
+//! Code generation for one function instance: statements, expressions, std functions.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::types::{F64, I64};
+use cranelift_codegen::ir::{Block as CBlock, FuncRef, InstBuilder, MemFlagsData, TrapCode, Value};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_module::{DataId, FuncId, Module as _};
+
+use super::live::{count_vars, live_block, loop_head, pat_names, Jumps, Renamer, Set};
+use super::{shape, subst_ty, Gen, NTy};
+use crate::diag::Span;
+use crate::ir::{ArrElem, BinOp, Block, Cap, Expr, ExprKind, ForPat, LambdaBody, RecField, Stmt, StmtKind, Ty, UnOp};
+use crate::program::NameKind;
+
+type R<T> = Result<T, String>;
+
+const INT_MAX: i64 = (1 << 53) - 1;
+const HEADER: i32 = 4;
+const P_OVERFLOW: i64 = 1;
+const P_DIV0: i64 = 2;
+const P_REM0: i64 = 3;
+const P_SWITCH: i64 = 4;
+
+/// Runtime functions that return nothing.
+const VOID: &[&str] = &[
+    "mmx_dup",
+    "mmx_drop",
+    "mmx_panic",
+    "mmx_sb_str",
+    "mmx_sb_lit",
+    "mmx_sb_int",
+    "mmx_sb_float",
+    "mmx_sb_bool",
+    "mmx_sb_dec",
+    "mmx_arr_put",
+    "mmx_note_reuse",
+];
+
+pub fn compile(g: &mut Gen, key: &str) -> R<()> {
+    let inst = &g.instances[key];
+    let (id, q, subst) = (inst.id, inst.q.clone(), inst.subst.clone());
+    let (m, params, body) = if let Some((m, f)) = g.fns.get(&q).copied() {
+        let ps: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+        (m, ps, f.body.clone())
+    } else {
+        let (m, value, span) = g.consts[&q];
+        (m, Vec::new(), vec![Stmt { kind: StmtKind::Return(value.clone()), span }])
+    };
+    let mut rn = Renamer::new();
+    let params: Vec<(String, Ty)> = params.into_iter().map(|(n, t)| (rn.bind(&n), t)).collect();
+    let mut body = body;
+    rn.block(&mut body);
+
+    let mut ctx = g.module.make_context();
+    ctx.func.signature = g.signature(params.len());
+    let mut fctx = FunctionBuilderContext::new();
+    let frontend = g.module.isa().frontend_config();
+    {
+        let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        let mut f = FnGen {
+            g,
+            b,
+            m,
+            subst,
+            vars: BTreeMap::new(),
+            held: Set::new(),
+            pinned: Vec::new(),
+            frefs: BTreeMap::new(),
+            panics: Vec::new(),
+            occ: BTreeMap::new(),
+            after: Set::new(),
+            cond_depth: 0,
+            jumps: Vec::new(),
+            ret_target: None,
+        };
+        let start = f.b.create_block();
+        f.b.append_block_params_for_function_params(start);
+        f.b.switch_to_block(start);
+        f.b.seal_block(start);
+        for (i, (name, ty)) in params.iter().enumerate() {
+            let t = f.ty(ty).ok_or_else(|| f.err(Span::new(0, 0), "매개변수 타입"))?;
+            let v = f.b.block_params(start)[i];
+            let var = f.b.declare_var(I64);
+            f.b.def_var(var, v);
+            if t.heap() {
+                f.held.insert(name.clone());
+            }
+            f.vars.insert(name.clone(), (var, t));
+        }
+        let done = f.block(&body, &Set::new())?;
+        if !done {
+            f.b.ins().trap(TrapCode::unwrap_user(1));
+        }
+        f.panic_blocks();
+        f.b.finalize(frontend);
+    }
+    g.module.define_function(id, &mut ctx).map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))
+}
+
+enum Jump {
+    Loop { latch: CBlock, exit: CBlock, head: Set, after: Set, pinned: usize },
+    Switch { end: CBlock, after: Set },
+}
+
+struct FnGen<'g, 'p, 'b> {
+    g: &'g mut Gen<'p>,
+    b: FunctionBuilder<'b>,
+    m: usize,
+    subst: BTreeMap<String, Ty>,
+    vars: BTreeMap<String, (Variable, NTy)>,
+    /// Heap locals that currently own a reference.
+    held: Set,
+    /// Collections a `for...of` iterates, owned until the loop ends.
+    pinned: Vec<Value>,
+    frefs: BTreeMap<FuncId, FuncRef>,
+    panics: Vec<(CBlock, i64)>,
+    /// Mentions of each local not yet evaluated in the current statement, and what is live after it.
+    occ: BTreeMap<String, usize>,
+    after: Set,
+    cond_depth: usize,
+    jumps: Vec<Jump>,
+    /// Inside an inlined arrow function with a block body: where `return` goes.
+    ret_target: Option<CBlock>,
+}
+
+impl FnGen<'_, '_, '_> {
+    fn err(&self, span: Span, what: &str) -> String {
+        self.g.err(self.m, span, what)
+    }
+
+    fn ty(&self, t: &Ty) -> Option<NTy> {
+        self.g.nty(&subst_ty(t, &self.subst))
+    }
+
+    fn ty_of(&self, e: &Expr) -> R<NTy> {
+        self.ty(&e.ty).ok_or_else(|| self.err(e.span, &format!("타입 `{}`", e.ty.show())))
+    }
+
+    fn res(&self, t: &NTy) -> NTy {
+        self.g.resolve(t)
+    }
+
+    // ---------- runtime calls ----------
+
+    fn fref(&mut self, id: FuncId) -> FuncRef {
+        if let Some(r) = self.frefs.get(&id) {
+            return *r;
+        }
+        let r = self.g.module.declare_func_in_func(id, self.b.func);
+        self.frefs.insert(id, r);
+        r
+    }
+
+    fn rt(&mut self, name: &'static str, args: &[Value]) -> Value {
+        let ret = !VOID.contains(&name);
+        let id = self.g.rt_fn(name, args.len(), ret);
+        let r = self.fref(id);
+        let call = self.b.ins().call(r, args);
+        match self.b.inst_results(call).first() {
+            Some(v) => *v,
+            None => self.b.ins().iconst(I64, 0),
+        }
+    }
+
+    fn dup(&mut self, v: Value) {
+        self.rt("mmx_dup", &[v]);
+    }
+
+    fn drop_val(&mut self, v: Value) {
+        self.rt("mmx_drop", &[v]);
+    }
+
+    fn data_addr(&mut self, id: DataId) -> Value {
+        let gv = self.g.module.declare_data_in_func(id, self.b.func);
+        self.b.ins().symbol_value(I64, gv)
+    }
+
+    /// An immortal string for a literal, made on first use.
+    fn str_lit(&mut self, s: &str) -> Value {
+        let (bytes, slot) = self.g.lit(s);
+        let slot_addr = self.data_addr(slot);
+        let cur = self.b.ins().load(I64, MemFlagsData::trusted(), slot_addr, 0);
+        let (make, done) = (self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        let empty = self.b.ins().icmp_imm_s(IntCC::Equal, cur, 0);
+        self.b.ins().brif(empty, make, &[], done, &[cur.into()]);
+        self.b.switch_to_block(make);
+        self.b.seal_block(make);
+        let addr = self.data_addr(bytes);
+        let len = self.b.ins().iconst(I64, s.len() as i64);
+        let v = self.rt("mmx_str_static", &[addr, len]);
+        self.b.ins().store(MemFlagsData::trusted(), v, slot_addr, 0);
+        self.b.ins().jump(done, &[v.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        self.b.block_params(done)[0]
+    }
+
+    /// (address, length) of read-only bytes.
+    fn blob(&mut self, s: &str) -> (Value, Value) {
+        let id = self.g.blob(s);
+        let addr = self.data_addr(id);
+        (addr, self.b.ins().iconst(I64, s.len() as i64))
+    }
+
+    // ---------- ownership ----------
+
+    /// Drops every owned local not in `live`.
+    fn drop_dead(&mut self, live: &Set) {
+        let dead: Vec<String> = self.held.iter().filter(|x| !live.contains(*x)).cloned().collect();
+        for x in dead {
+            let var = self.vars[&x].0;
+            let v = self.b.use_var(var);
+            self.drop_val(v);
+            self.held.remove(&x);
+        }
+    }
+
+    fn drop_pinned_from(&mut self, from: usize) {
+        for i in from..self.pinned.len() {
+            let v = self.pinned[i];
+            self.drop_val(v);
+        }
+    }
+
+    /// A mention of local `x` is evaluated: `true` when it may take the variable's reference.
+    fn visit(&mut self, x: &str) -> bool {
+        let n = self.occ.get(x).copied().unwrap_or(0);
+        let take = self.cond_depth == 0 && n == 1 && !self.after.contains(x) && self.held.contains(x);
+        if n > 0 {
+            self.occ.insert(x.to_string(), n - 1);
+        }
+        take
+    }
+
+    fn set_ctx(&mut self, exprs: &[&Expr], after: &Set) {
+        self.occ.clear();
+        for e in exprs {
+            count_vars(e, &mut self.occ);
+        }
+        self.after = after.clone();
+    }
+
+    /// A value to read: a local is borrowed, anything else is an owned temporary (`true`).
+    fn borrow(&mut self, e: &Expr) -> R<(Value, NTy, bool)> {
+        if let ExprKind::Var(x) = &e.kind {
+            if let Some((var, t)) = self.vars.get(x).cloned() {
+                self.visit(x);
+                let v = self.b.use_var(var);
+                return Ok((v, t, false));
+            }
+        }
+        let (v, t) = self.expr(e)?;
+        let owned = t.heap();
+        Ok((v, t, owned))
+    }
+
+    fn release(&mut self, v: Value, owned: bool) {
+        if owned {
+            self.drop_val(v);
+        }
+    }
+
+    fn is_local(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Var(x) if self.vars.contains_key(x))
+    }
+
+    /// Owned values of `args`, locals evaluated last (they cannot fail, and a local's last use
+    /// can then take its reference after the other arguments have read from it).
+    fn owned_args(&mut self, args: &[&Expr]) -> R<Vec<Value>> {
+        let mut out: Vec<Option<Value>> = vec![None; args.len()];
+        for pass in [false, true] {
+            for (i, a) in args.iter().enumerate() {
+                if self.is_local(a) == pass {
+                    out[i] = Some(self.expr(a)?.0);
+                }
+            }
+        }
+        Ok(out.into_iter().flatten().collect())
+    }
+
+    /// Calls a runtime function that borrows every argument.
+    fn rt_borrowed(&mut self, name: &'static str, args: &[&Expr]) -> R<Value> {
+        let mut vals = Vec::new();
+        let mut temps = Vec::new();
+        for a in args {
+            let (v, _, owned) = self.borrow(a)?;
+            vals.push(v);
+            if owned {
+                temps.push(v);
+            }
+        }
+        let r = self.rt(name, &vals);
+        for t in temps {
+            self.drop_val(t);
+        }
+        Ok(r)
+    }
+
+    // ---------- panics and numbers ----------
+
+    fn panic_if(&mut self, cond: Value, code: i64) {
+        let pb = self.b.create_block();
+        self.panics.push((pb, code));
+        let cont = self.b.create_block();
+        self.b.ins().brif(cond, pb, &[], cont, &[]);
+        self.b.switch_to_block(cont);
+        self.b.seal_block(cont);
+    }
+
+    fn panic_now(&mut self, code: i64) {
+        let c = self.b.ins().iconst(I64, code);
+        self.rt("mmx_panic", &[c]);
+        self.b.ins().trap(TrapCode::unwrap_user(1));
+    }
+
+    fn panic_blocks(&mut self) {
+        for (pb, code) in std::mem::take(&mut self.panics) {
+            self.b.switch_to_block(pb);
+            self.b.seal_block(pb);
+            self.panic_now(code);
+        }
+    }
+
+    fn check_range(&mut self, v: Value) {
+        let shifted = self.b.ins().iadd_imm_s(v, INT_MAX);
+        let bad = self.b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, shifted, 2 * INT_MAX);
+        self.panic_if(bad, P_OVERFLOW);
+    }
+
+    fn as_float(&mut self, v: Value) -> Value {
+        self.b.ins().bitcast(F64, MemFlagsData::new(), v)
+    }
+
+    fn float_bits(&mut self, v: Value) -> Value {
+        self.b.ins().bitcast(I64, MemFlagsData::new(), v)
+    }
+
+    fn bool_of(&mut self, c: Value) -> Value {
+        self.b.ins().uextend(I64, c)
+    }
+
+    // ---------- records ----------
+
+    fn load(&mut self, p: Value, word: i32) -> Value {
+        self.b.ins().load(I64, MemFlagsData::trusted(), p, word * 8)
+    }
+
+    fn alloc_rec(&mut self, layout: &[(String, NTy)], vals: &[Value]) -> Value {
+        let mask: i64 = layout.iter().enumerate().filter(|(_, (_, t))| t.heap()).map(|(i, _)| 1i64 << i).sum();
+        let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
+        let n = self.b.ins().iconst(I64, layout.len() as i64);
+        let mk = self.b.ins().iconst(I64, mask);
+        let sh = self.b.ins().iconst(I64, shape(&names));
+        let p = self.rt("mmx_alloc", &[n, mk, sh]);
+        for (i, v) in vals.iter().enumerate() {
+            self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
+        }
+        p
+    }
+
+    /// `{ kind: tag, value: v }` / `{ kind: tag }` / `{ error: v, kind: "err" }`.
+    fn variant(&mut self, tag: &str, v: Option<(Value, NTy)>) -> Value {
+        let k = self.str_lit(tag);
+        match v {
+            None => self.alloc_rec(&[("kind".into(), NTy::Str)], &[k]),
+            Some((v, t)) if tag == "err" => self.alloc_rec(&[("error".into(), t), ("kind".into(), NTy::Str)], &[v, k]),
+            Some((v, t)) => self.alloc_rec(&[("kind".into(), NTy::Str), ("value".into(), t)], &[k, v]),
+        }
+    }
+
+    /// Reads field `f` of a record or union value (borrowed result).
+    fn read_field(&mut self, p: Value, t: &NTy, f: &str, span: Span) -> R<Value> {
+        match self.res(t) {
+            NTy::Rec(fs) => {
+                let i = fs.iter().position(|(n, _)| n == f).ok_or_else(|| self.err(span, &format!("필드 `{f}`")))?;
+                Ok(self.load(p, HEADER + i as i32))
+            }
+            NTy::Union(vs) => {
+                let mut cands: Vec<(i64, usize)> = Vec::new();
+                for v in vs.iter() {
+                    if let NTy::Rec(fs) = self.res(v) {
+                        if let Some(i) = fs.iter().position(|(n, _)| n == f) {
+                            let names: Vec<&str> = fs.iter().map(|(n, _)| n.as_str()).collect();
+                            cands.push((shape(&names), i));
+                        }
+                    }
+                }
+                let Some(&(_, first)) = cands.first() else {
+                    return Err(self.err(span, &format!("필드 `{f}`")));
+                };
+                if cands.iter().all(|c| c.1 == first) {
+                    return Ok(self.load(p, HEADER + first as i32));
+                }
+                let sh = self.load(p, 3);
+                let mut idx = self.b.ins().iconst(I64, first as i64);
+                for (s, i) in cands.iter().skip(1) {
+                    let hit = self.b.ins().icmp_imm_s(IntCC::Equal, sh, *s);
+                    let iv = self.b.ins().iconst(I64, *i as i64);
+                    idx = self.b.ins().select(hit, iv, idx);
+                }
+                let off = self.b.ins().ishl_imm_s(idx, 3);
+                let addr = self.b.ins().iadd(p, off);
+                Ok(self.b.ins().load(I64, MemFlagsData::trusted(), addr, HEADER * 8))
+            }
+            _ => Err(self.err(span, &format!("`.{f}` 읽기"))),
+        }
+    }
+
+    /// `true` when a value is the `Option` variant `some` / `Result` variant `ok`.
+    fn is_value_variant(&mut self, p: Value) -> Value {
+        let sh = self.load(p, 3);
+        let c = self.b.ins().icmp_imm_s(IntCC::Equal, sh, shape(&["kind", "value"]));
+        self.bool_of(c)
+    }
+
+    // ---------- statements ----------
+
+    fn jumps(&self) -> Jumps {
+        let mut j = Jumps::default();
+        for x in self.jumps.iter().rev() {
+            match x {
+                Jump::Loop { head, after, .. } => {
+                    if j.brk.is_none() {
+                        j.brk = Some(after.clone());
+                    }
+                    if j.cont.is_none() {
+                        j.cont = Some(head.clone());
+                    }
+                }
+                Jump::Switch { after, .. } => {
+                    if j.brk.is_none() {
+                        j.brk = Some(after.clone());
+                    }
+                }
+            }
+        }
+        j
+    }
+
+    /// Compiles a block; `true` when it always ends in `return`/`break`/`continue`.
+    fn block(&mut self, stmts: &[Stmt], after: &Set) -> R<bool> {
+        let j = self.jumps();
+        for (k, s) in stmts.iter().enumerate() {
+            let live_after = live_block(&stmts[k + 1..], after, &j);
+            if self.stmt(s, &live_after)? {
+                return Ok(true);
+            }
+            self.drop_dead(&live_after);
+        }
+        Ok(false)
+    }
+
+    fn bind(&mut self, name: &str, v: Value, t: NTy, held: bool) {
+        let var = self.b.declare_var(I64);
+        self.b.def_var(var, v);
+        if held && t.heap() {
+            self.held.insert(name.to_string());
+        }
+        self.vars.insert(name.to_string(), (var, t));
+    }
+
+    fn stmt(&mut self, s: &Stmt, after: &Set) -> R<bool> {
+        let j = self.jumps();
+        match &s.kind {
+            StmtKind::Let { name, value, .. } => {
+                let mut a = after.clone();
+                a.remove(name);
+                self.set_ctx(&[value], &a);
+                let (v, t) = self.expr(value)?;
+                self.bind(name, v, t, true);
+                Ok(false)
+            }
+            StmtKind::Assign { name, value } => {
+                let mut a = after.clone();
+                a.remove(name);
+                self.set_ctx(&[value], &a);
+                let (v, _) = self.expr(value)?;
+                let (var, t) = self.vars.get(name).cloned().ok_or_else(|| self.err(s.span, "이 대입"))?;
+                if t.heap() {
+                    if self.held.remove(name) {
+                        let old = self.b.use_var(var);
+                        self.drop_val(old);
+                    }
+                    self.held.insert(name.clone());
+                }
+                self.b.def_var(var, v);
+                Ok(false)
+            }
+            StmtKind::If { cond, then, els } => {
+                let empty: Block = Vec::new();
+                let els = els.as_ref().unwrap_or(&empty);
+                let lt = live_block(then, after, &j);
+                let le = live_block(els, after, &j);
+                let both: Set = lt.union(&le).cloned().collect();
+                self.set_ctx(&[cond], &both);
+                let (c, _) = self.expr(cond)?;
+                let (tb, eb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.ins().brif(c, tb, &[], eb, &[]);
+                let held0 = self.held.clone();
+                let mut done = true;
+                for (blk, body, live) in [(tb, then, &lt), (eb, els, &le)] {
+                    self.held = held0.clone();
+                    self.b.switch_to_block(blk);
+                    self.b.seal_block(blk);
+                    self.drop_dead(live);
+                    if !self.block(body, after)? {
+                        self.b.ins().jump(mb, &[]);
+                        done = false;
+                    }
+                }
+                self.held = held0.intersection(after).cloned().collect();
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                if done {
+                    self.b.ins().trap(TrapCode::unwrap_user(1));
+                }
+                Ok(done)
+            }
+            StmtKind::ForRange { var, start, end, body } => {
+                let head = loop_head(&[var.as_str()], Some(end), body, after, &j);
+                self.set_ctx(&[start], &head);
+                let (sv, _) = self.expr(start)?;
+                let iv = self.b.declare_var(I64);
+                self.b.def_var(iv, sv);
+                self.vars.insert(var.clone(), (iv, NTy::Int));
+                self.drop_dead(&head);
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let end_after: Set = lb.union(after).cloned().collect();
+                self.run_loop(
+                    body,
+                    after,
+                    &head,
+                    &lb,
+                    None,
+                    &mut |f: &mut Self| {
+                        f.set_ctx(&[end], &end_after);
+                        let (ev, _) = f.expr(end)?;
+                        let i = f.b.use_var(iv);
+                        Ok(f.b.ins().icmp(IntCC::SignedLessThan, i, ev))
+                    },
+                    &mut |f: &mut Self| {
+                        let i = f.b.use_var(iv);
+                        let next = f.b.ins().iadd_imm_s(i, 1);
+                        f.b.def_var(iv, next);
+                        Ok(())
+                    },
+                    &mut |_| Ok(()),
+                )?;
+                Ok(false)
+            }
+            StmtKind::ForOf { pat, iter, body } => {
+                let names = pat_names(pat);
+                let head = loop_head(&names, None, body, after, &j);
+                self.set_ctx(&[iter], &head);
+                let (it, t) = self.expr(iter)?;
+                self.drop_dead(&head);
+                let t = self.res(&t);
+                let (n, map) = match &t {
+                    NTy::Arr(_) => (self.rt("mmx_arr_len", &[it]), false),
+                    NTy::Map(..) => (self.rt("mmx_map_len", &[it]), true),
+                    _ => return Err(self.err(iter.span, "이 for...of")),
+                };
+                self.pinned.push(it);
+                let iv = self.b.declare_var(I64);
+                let zero = self.b.ins().iconst(I64, 0);
+                self.b.def_var(iv, zero);
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let pat = pat.clone();
+                self.run_loop(
+                    body,
+                    after,
+                    &head,
+                    &lb,
+                    Some(it),
+                    &mut |f: &mut Self| {
+                        let i = f.b.use_var(iv);
+                        Ok(f.b.ins().icmp(IntCC::SignedLessThan, i, n))
+                    },
+                    &mut |f: &mut Self| {
+                        let i = f.b.use_var(iv);
+                        let next = f.b.ins().iadd_imm_s(i, 1);
+                        f.b.def_var(iv, next);
+                        Ok(())
+                    },
+                    &mut |f: &mut Self| {
+                        let i = f.b.use_var(iv);
+                        match (&pat, &t) {
+                            (ForPat::One(x), NTy::Arr(e)) if !map => {
+                                let v = f.rt("mmx_arr_get", &[it, i]);
+                                f.bind(x, v, (**e).clone(), false);
+                            }
+                            (ForPat::Pair(k, v), NTy::Map(kt, vt)) => {
+                                let kv = f.rt("mmx_map_key", &[it, i]);
+                                let vv = f.rt("mmx_map_val", &[it, i]);
+                                f.bind(k, kv, (**kt).clone(), false);
+                                f.bind(v, vv, (**vt).clone(), false);
+                            }
+                            _ => return Err(f.err(s.span, "이 for...of 모양")),
+                        }
+                        Ok(())
+                    },
+                )?;
+                self.pinned.pop();
+                Ok(false)
+            }
+            StmtKind::Switch { on, cases, default } => self.switch(s, on, cases, default.as_ref(), after),
+            StmtKind::Return(e) => {
+                self.set_ctx(&[e], &Set::new());
+                let (v, _) = self.expr(e)?;
+                self.drop_dead(&Set::new());
+                self.drop_pinned_from(0);
+                match self.ret_target {
+                    Some(t) => {
+                        self.b.ins().jump(t, &[v.into()]);
+                    }
+                    None => {
+                        self.b.ins().return_(&[v]);
+                    }
+                }
+                Ok(true)
+            }
+            StmtKind::Break | StmtKind::Continue => {
+                let brk = matches!(s.kind, StmtKind::Break);
+                let target = self.jumps.iter().rev().find_map(|x| match x {
+                    Jump::Loop { latch, exit, head, after, pinned } => {
+                        Some(if brk { (*exit, after.clone(), Some(*pinned)) } else { (*latch, head.clone(), None) })
+                    }
+                    Jump::Switch { end, after } if brk => Some((*end, after.clone(), None)),
+                    Jump::Switch { .. } => None,
+                });
+                let Some((blk, live, pinned)) = target else {
+                    return Err(self.err(s.span, "반복 밖의 break·continue"));
+                };
+                self.drop_dead(&live);
+                if let Some(p) = pinned {
+                    self.drop_pinned_from(p);
+                }
+                self.b.ins().jump(blk, &[]);
+                Ok(true)
+            }
+            StmtKind::Expr(e) => {
+                self.set_ctx(&[e], after);
+                let (v, t) = self.expr(e)?;
+                if t.heap() {
+                    self.drop_val(v);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    /// A loop: `test` at the head, `elem` at the start of each iteration, `step` at the latch.
+    /// `pinned` is the collection a `for...of` owns, dropped when the loop ends.
+    #[allow(clippy::too_many_arguments)]
+    fn run_loop(
+        &mut self,
+        body: &[Stmt],
+        after: &Set,
+        head: &Set,
+        lb: &Set,
+        pinned: Option<Value>,
+        test: &mut dyn FnMut(&mut Self) -> R<Value>,
+        step: &mut dyn FnMut(&mut Self) -> R<()>,
+        elem: &mut dyn FnMut(&mut Self) -> R<()>,
+    ) -> R<()> {
+        let (header, body_b, latch, exit_hdr, exit) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
+        self.b.ins().jump(header, &[]);
+        self.b.switch_to_block(header);
+        let c = test(self)?;
+        self.b.ins().brif(c, body_b, &[], exit_hdr, &[]);
+        let held_hdr = self.held.clone();
+
+        self.b.switch_to_block(body_b);
+        self.b.seal_block(body_b);
+        elem(self)?;
+        self.drop_dead(lb);
+        let pinned_base = self.pinned.len() - usize::from(pinned.is_some());
+        self.jumps.push(Jump::Loop { latch, exit, head: head.clone(), after: after.clone(), pinned: pinned_base });
+        let done = self.block(body, head)?;
+        self.jumps.pop();
+        if !done {
+            self.b.ins().jump(latch, &[]);
+        }
+        self.b.switch_to_block(latch);
+        self.b.seal_block(latch);
+        step(self)?;
+        self.b.ins().jump(header, &[]);
+        self.b.seal_block(header);
+
+        self.held = held_hdr.clone();
+        self.b.switch_to_block(exit_hdr);
+        self.b.seal_block(exit_hdr);
+        self.drop_dead(after);
+        if let Some(p) = pinned {
+            self.drop_val(p);
+        }
+        self.b.ins().jump(exit, &[]);
+        self.b.switch_to_block(exit);
+        self.b.seal_block(exit);
+        self.held = held_hdr.intersection(after).cloned().collect();
+        Ok(())
+    }
+
+    fn switch(
+        &mut self,
+        s: &Stmt,
+        on: &Expr,
+        cases: &[crate::ir::Case],
+        default: Option<&Block>,
+        after: &Set,
+    ) -> R<bool> {
+        let j = self.jumps();
+        let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone() };
+        let lives: Vec<Set> = cases.iter().map(|c| live_block(&c.body, after, &inner)).collect();
+        let ldef = default.map(|d| live_block(d, after, &inner));
+        let mut all: Set = lives.iter().flatten().cloned().collect();
+        if let Some(l) = &ldef {
+            all.extend(l.iter().cloned());
+        }
+        self.set_ctx(&[on], &all);
+        let (v, _, owned) = self.borrow(on)?;
+        // Pick the case index, then release the tested value.
+        let chosen = self.b.create_block();
+        self.b.append_block_param(chosen, I64);
+        for (k, c) in cases.iter().enumerate() {
+            for (label, _) in &c.labels {
+                let l = self.str_lit(label);
+                let hit = self.rt("mmx_str_eq", &[v, l]);
+                let next = self.b.create_block();
+                let kv = self.b.ins().iconst(I64, k as i64);
+                self.b.ins().brif(hit, chosen, &[kv.into()], next, &[]);
+                self.b.switch_to_block(next);
+                self.b.seal_block(next);
+            }
+        }
+        let none = self.b.ins().iconst(I64, -1);
+        self.b.ins().jump(chosen, &[none.into()]);
+        self.b.switch_to_block(chosen);
+        self.b.seal_block(chosen);
+        let idx = self.b.block_params(chosen)[0];
+        self.release(v, owned);
+
+        let end = self.b.create_block();
+        let held0 = self.held.clone();
+        let mut done = true;
+        let mut bodies: Vec<(Option<i64>, &Block, &Set)> =
+            cases.iter().enumerate().map(|(k, c)| (Some(k as i64), &c.body, &lives[k])).collect();
+        let empty = Set::new();
+        if let Some(d) = default {
+            bodies.push((None, d, ldef.as_ref().unwrap_or(&empty)));
+        }
+        let has_default = default.is_some();
+        for (k, body, live) in bodies {
+            let blk = self.b.create_block();
+            match k {
+                Some(k) => {
+                    let next = self.b.create_block();
+                    let hit = self.b.ins().icmp_imm_s(IntCC::Equal, idx, k);
+                    self.b.ins().brif(hit, blk, &[], next, &[]);
+                    self.b.switch_to_block(blk);
+                    self.b.seal_block(blk);
+                    self.case_body(body, live, after, end, &held0, &mut done)?;
+                    self.b.switch_to_block(next);
+                    self.b.seal_block(next);
+                }
+                None => {
+                    self.b.ins().jump(blk, &[]);
+                    self.b.switch_to_block(blk);
+                    self.b.seal_block(blk);
+                    self.case_body(body, live, after, end, &held0, &mut done)?;
+                }
+            }
+        }
+        if !has_default {
+            self.panic_now(P_SWITCH);
+        }
+        let _ = s;
+        self.held = held0.intersection(after).cloned().collect();
+        self.b.switch_to_block(end);
+        self.b.seal_block(end);
+        if done {
+            self.b.ins().trap(TrapCode::unwrap_user(1));
+        }
+        Ok(done)
+    }
+
+    fn case_body(&mut self, body: &Block, live: &Set, after: &Set, end: CBlock, held0: &Set, done: &mut bool) -> R<()> {
+        self.held = held0.clone();
+        self.drop_dead(live);
+        self.jumps.push(Jump::Switch { end, after: after.clone() });
+        let d = self.block(body, after)?;
+        self.jumps.pop();
+        if !d {
+            self.b.ins().jump(end, &[]);
+            *done = false;
+        }
+        Ok(())
+    }
+
+    // ---------- expressions ----------
+
+    fn expr(&mut self, e: &Expr) -> R<(Value, NTy)> {
+        match &e.kind {
+            ExprKind::Int(n) => {
+                if self.ty_of(e)? == NTy::Float {
+                    return Ok((self.b.ins().iconst(I64, (*n as f64).to_bits() as i64), NTy::Float));
+                }
+                Ok((self.b.ins().iconst(I64, *n), NTy::Int))
+            }
+            ExprKind::Float(x) => Ok((self.b.ins().iconst(I64, x.to_bits() as i64), NTy::Float)),
+            ExprKind::Bool(x) => Ok((self.b.ins().iconst(I64, i64::from(*x)), NTy::Bool)),
+            ExprKind::Str(s) => Ok((self.str_lit(s), NTy::Str)),
+            ExprKind::Template { quasis, exprs } => self.template(quasis, exprs),
+            ExprKind::Var(x) => {
+                if let Some((var, t)) = self.vars.get(x).cloned() {
+                    let take = self.visit(x);
+                    let v = self.b.use_var(var);
+                    if t.heap() {
+                        if take {
+                            self.held.remove(x);
+                        } else {
+                            self.dup(v);
+                        }
+                    }
+                    return Ok((v, t));
+                }
+                let q = self.const_name(x).ok_or_else(|| self.err(e.span, &format!("이름 `{x}`")))?;
+                let t = self.ty_of(e)?;
+                let id = self.g.instance(&q, &[], self.m, e.span)?;
+                let r = self.fref(id);
+                let call = self.b.ins().call(r, &[]);
+                Ok((self.b.inst_results(call)[0], t))
+            }
+            ExprKind::Field(base, f) => {
+                let t = self.ty_of(e)?;
+                let (p, bt, owned) = self.borrow(base)?;
+                let v = match self.res(&bt) {
+                    NTy::Arr(_) if f == "length" => self.rt("mmx_arr_len", &[p]),
+                    NTy::Map(..) if f == "size" => self.rt("mmx_map_len", &[p]),
+                    _ => self.read_field(p, &bt, f, e.span)?,
+                };
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ExprKind::Index(a, i) => {
+                let t = self.ty_of(e)?;
+                Ok((self.rt_borrowed("mmx_arr_at", &[a, i])?, t))
+            }
+            ExprKind::Call { name, args, targs } => self.call(e, name, args, targs),
+            ExprKind::Method { recv, name, args, .. } => self.method(e, recv, name, args),
+            ExprKind::StdCall { name, args, .. } => self.std_call(e, name, args),
+            ExprKind::Record(fields) => self.record(e, fields),
+            ExprKind::Array(items) => self.array(e, items),
+            ExprKind::Binary(op, l, r) => self.binary(e, *op, l, r),
+            ExprKind::Unary(op, x) => {
+                let (v, t) = self.expr(x)?;
+                Ok(match (op, &t) {
+                    (UnOp::Neg, NTy::Float) => {
+                        let f = self.as_float(v);
+                        let n = self.b.ins().fneg(f);
+                        (self.float_bits(n), NTy::Float)
+                    }
+                    (UnOp::Neg, _) => (self.b.ins().ineg(v), NTy::Int),
+                    (UnOp::Not, _) => (self.b.ins().bxor_imm_s(v, 1), NTy::Bool),
+                })
+            }
+            ExprKind::Cond(c, a, b) => {
+                let t = self.ty_of(e)?;
+                let (cv, _) = self.expr(c)?;
+                let (ab, bb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.append_block_param(mb, I64);
+                self.b.ins().brif(cv, ab, &[], bb, &[]);
+                self.cond_depth += 1;
+                for (blk, arm) in [(ab, a), (bb, b)] {
+                    self.b.switch_to_block(blk);
+                    self.b.seal_block(blk);
+                    let (v, _) = self.expr(arm)?;
+                    self.b.ins().jump(mb, &[v.into()]);
+                }
+                self.cond_depth -= 1;
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                Ok((self.b.block_params(mb)[0], t))
+            }
+            ExprKind::Regex { .. } => Err(self.err(e.span, "정규식")),
+            ExprKind::Lambda { .. } => Err(self.err(e.span, "값으로 쓰는 화살표 함수")),
+        }
+    }
+
+    fn const_name(&self, x: &str) -> Option<String> {
+        let own = self.g.prog.qualify(self.m, x);
+        if self.g.consts.contains_key(&own) {
+            return Some(own);
+        }
+        match self.g.prog.imports[self.m].get(x) {
+            Some((m, NameKind::Const)) => Some(self.g.prog.qualify(*m, x)),
+            _ => None,
+        }
+    }
+
+    fn template(&mut self, quasis: &[String], exprs: &[Expr]) -> R<(Value, NTy)> {
+        let sb = self.rt("mmx_sb_new", &[]);
+        for (i, q) in quasis.iter().enumerate() {
+            if !q.is_empty() {
+                let (addr, len) = self.blob(q);
+                self.rt("mmx_sb_lit", &[sb, addr, len]);
+            }
+            if let Some(x) = exprs.get(i) {
+                let (v, t, owned) = self.borrow(x)?;
+                let f = match self.res(&t) {
+                    NTy::Int => "mmx_sb_int",
+                    NTy::Float => "mmx_sb_float",
+                    NTy::Bool => "mmx_sb_bool",
+                    NTy::Str => "mmx_sb_str",
+                    NTy::Dec => "mmx_sb_dec",
+                    _ => return Err(self.err(x.span, "이 템플릿 값")),
+                };
+                self.rt(f, &[sb, v]);
+                self.release(v, owned);
+            }
+        }
+        Ok((sb, NTy::Str))
+    }
+
+    fn record(&mut self, e: &Expr, fields: &[RecField]) -> R<(Value, NTy)> {
+        let t = self.res(&self.ty_of(e)?);
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for f in fields {
+            match f {
+                RecField::Field(n, _) => {
+                    names.insert(n.clone());
+                }
+                RecField::Spread(x) => {
+                    if let NTy::Rec(fs) = self.res(&self.ty_of(x)?) {
+                        names.extend(fs.iter().map(|(n, _)| n.clone()));
+                    }
+                }
+            }
+        }
+        let layout: Rc<Vec<(String, NTy)>> = match &t {
+            NTy::Rec(fs) => fs.clone(),
+            NTy::Union(vs) => vs
+                .iter()
+                .find_map(|v| match self.res(v) {
+                    NTy::Rec(fs) if fs.iter().map(|(n, _)| n).eq(names.iter()) => Some(fs),
+                    _ => None,
+                })
+                .ok_or_else(|| self.err(e.span, "이 레코드"))?,
+            _ => return Err(self.err(e.span, "이 레코드")),
+        };
+        let pos = |n: &str| layout.iter().position(|(f, _)| f == n);
+        // (value, source position) per field; a later source position wins.
+        let mut slots: Vec<Option<(Value, usize)>> = vec![None; layout.len()];
+        let mut deferred: Option<(usize, &Expr)> = None;
+        for (k, f) in fields.iter().enumerate() {
+            match f {
+                RecField::Field(n, x) => {
+                    let (v, _) = self.expr(x)?;
+                    let i = pos(n).ok_or_else(|| self.err(x.span, "이 필드"))?;
+                    if let Some((old, _)) = slots[i].replace((v, k)) {
+                        if layout[i].1.heap() {
+                            self.drop_val(old);
+                        }
+                    }
+                }
+                RecField::Spread(x) if self.is_local(x) && deferred.is_none() => deferred = Some((k, x)),
+                RecField::Spread(x) => {
+                    let (p, st, owned) = self.borrow(x)?;
+                    self.spread_into(p, &st, k, &layout, &mut slots, x.span)?;
+                    self.release(p, owned);
+                }
+            }
+        }
+        let Some((k, x)) = deferred else {
+            let vals = self.filled(&slots, e.span)?;
+            return Ok((self.alloc_rec(&layout, &vals), t));
+        };
+        // `{ ...local, f: x }`: when this is the local's last use and no one else holds the
+        // record, update it in place.
+        let ExprKind::Var(name) = &x.kind else { unreachable!() };
+        let (var, st) = self.vars[name].clone();
+        let take = self.visit(name);
+        let p = self.b.use_var(var);
+        let same = matches!(self.res(&st), NTy::Rec(fs) if *fs == *layout);
+        if !(take && same) {
+            self.spread_into(p, &st, k, &layout, &mut slots, x.span)?;
+            if take {
+                self.held.remove(name);
+                self.drop_val(p);
+            }
+            let vals = self.filled(&slots, e.span)?;
+            return Ok((self.alloc_rec(&layout, &vals), t));
+        }
+        self.held.remove(name);
+        let rc = self.load(p, 0);
+        let unique = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let (reuse, copy, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        self.b.ins().brif(unique, reuse, &[], copy, &[]);
+        self.b.switch_to_block(reuse);
+        self.b.seal_block(reuse);
+        self.rt("mmx_note_reuse", &[]);
+        for (i, slot) in slots.iter().enumerate() {
+            if let Some((v, pos)) = slot {
+                if *pos > k {
+                    if layout[i].1.heap() {
+                        let old = self.load(p, HEADER + i as i32);
+                        self.drop_val(old);
+                    }
+                    self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
+                }
+            }
+        }
+        self.b.ins().jump(done, &[p.into()]);
+        self.b.switch_to_block(copy);
+        self.b.seal_block(copy);
+        let mut copy_slots = slots.clone();
+        self.spread_into(p, &st, k, &layout, &mut copy_slots, x.span)?;
+        self.drop_val(p);
+        let vals = self.filled(&copy_slots, e.span)?;
+        let fresh = self.alloc_rec(&layout, &vals);
+        self.b.ins().jump(done, &[fresh.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        Ok((self.b.block_params(done)[0], t))
+    }
+
+    /// Copies (dup) the fields of record `p` into slots not set by a later source position.
+    fn spread_into(
+        &mut self,
+        p: Value,
+        st: &NTy,
+        k: usize,
+        layout: &[(String, NTy)],
+        slots: &mut [Option<(Value, usize)>],
+        span: Span,
+    ) -> R<()> {
+        let NTy::Rec(sf) = self.res(st) else {
+            return Err(self.err(span, "이 펼치기"));
+        };
+        for (j, (n, ft)) in sf.iter().enumerate() {
+            let Some(i) = layout.iter().position(|(f, _)| f == n) else { continue };
+            if matches!(slots[i], Some((_, pos)) if pos > k) {
+                continue;
+            }
+            let v = self.load(p, HEADER + j as i32);
+            if ft.heap() {
+                self.dup(v);
+            }
+            if let Some((old, _)) = slots[i].replace((v, k)) {
+                if layout[i].1.heap() {
+                    self.drop_val(old);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn filled(&self, slots: &[Option<(Value, usize)>], span: Span) -> R<Vec<Value>> {
+        slots.iter().map(|s| s.map(|x| x.0).ok_or_else(|| self.err(span, "빠진 필드"))).collect()
+    }
+
+    fn array(&mut self, e: &Expr, items: &[ArrElem]) -> R<(Value, NTy)> {
+        let t = self.res(&self.ty_of(e)?);
+        let NTy::Arr(et) = &t else {
+            return Err(self.err(e.span, "이 배열"));
+        };
+        let heap = self.b.ins().iconst(I64, i64::from(et.heap()));
+        let (mut base, rest) = match items.first() {
+            Some(ArrElem::Spread(x)) => (self.expr(x)?.0, &items[1..]),
+            _ => (self.rt("mmx_arr_new", &[heap]), items),
+        };
+        for it in rest {
+            match it {
+                ArrElem::Item(x) => {
+                    let (v, _) = self.expr(x)?;
+                    base = self.rt("mmx_arr_push", &[base, v]);
+                }
+                ArrElem::Spread(x) => {
+                    let (p, _, owned) = self.borrow(x)?;
+                    base = self.rt("mmx_arr_extend", &[base, p]);
+                    self.release(p, owned);
+                }
+            }
+        }
+        Ok((base, t))
+    }
+
+    fn binary(&mut self, e: &Expr, op: BinOp, l: &Expr, r: &Expr) -> R<(Value, NTy)> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let (a, _) = self.expr(l)?;
+            let (rb, mb) = (self.b.create_block(), self.b.create_block());
+            self.b.append_block_param(mb, I64);
+            if op == BinOp::And {
+                self.b.ins().brif(a, rb, &[], mb, &[a.into()]);
+            } else {
+                self.b.ins().brif(a, mb, &[a.into()], rb, &[]);
+            }
+            self.b.switch_to_block(rb);
+            self.b.seal_block(rb);
+            self.cond_depth += 1;
+            let (b, _) = self.expr(r)?;
+            self.cond_depth -= 1;
+            self.b.ins().jump(mb, &[b.into()]);
+            self.b.switch_to_block(mb);
+            self.b.seal_block(mb);
+            return Ok((self.b.block_params(mb)[0], NTy::Bool));
+        }
+        let lt = self.res(&self.ty_of(l)?);
+        if lt == NTy::Str {
+            let v = match op {
+                BinOp::Eq | BinOp::Ne => {
+                    let eq = self.rt_borrowed("mmx_str_eq", &[l, r])?;
+                    if op == BinOp::Ne {
+                        self.b.ins().bxor_imm_s(eq, 1)
+                    } else {
+                        eq
+                    }
+                }
+                BinOp::Add => return Ok((self.rt_borrowed("mmx_str_concat", &[l, r])?, NTy::Str)),
+                _ => return Err(self.err(e.span, "이 문자열 연산")),
+            };
+            return Ok((v, NTy::Bool));
+        }
+        let (a, _) = self.expr(l)?;
+        let (b, _) = self.expr(r)?;
+        if lt == NTy::Float {
+            let (x, y) = (self.as_float(a), self.as_float(b));
+            let cc = match op {
+                BinOp::Lt => Some(FloatCC::LessThan),
+                BinOp::Le => Some(FloatCC::LessThanOrEqual),
+                BinOp::Gt => Some(FloatCC::GreaterThan),
+                BinOp::Ge => Some(FloatCC::GreaterThanOrEqual),
+                BinOp::Eq => Some(FloatCC::Equal),
+                BinOp::Ne => Some(FloatCC::NotEqual),
+                _ => None,
+            };
+            if let Some(cc) = cc {
+                let c = self.b.ins().fcmp(cc, x, y);
+                return Ok((self.bool_of(c), NTy::Bool));
+            }
+            let v = match op {
+                BinOp::Add => self.b.ins().fadd(x, y),
+                BinOp::Sub => self.b.ins().fsub(x, y),
+                BinOp::Mul => self.b.ins().fmul(x, y),
+                BinOp::Div => self.b.ins().fdiv(x, y),
+                BinOp::Rem => return Ok((self.rt("mmx_fmod", &[a, b]), NTy::Float)),
+                _ => return Err(self.err(e.span, "이 float 연산")),
+            };
+            return Ok((self.float_bits(v), NTy::Float));
+        }
+        if !matches!(lt, NTy::Int | NTy::Bool) {
+            return Err(self.err(e.span, "이 연산"));
+        }
+        let cc = match op {
+            BinOp::Lt => Some(IntCC::SignedLessThan),
+            BinOp::Le => Some(IntCC::SignedLessThanOrEqual),
+            BinOp::Gt => Some(IntCC::SignedGreaterThan),
+            BinOp::Ge => Some(IntCC::SignedGreaterThanOrEqual),
+            BinOp::Eq => Some(IntCC::Equal),
+            BinOp::Ne => Some(IntCC::NotEqual),
+            _ => None,
+        };
+        if let Some(cc) = cc {
+            let c = self.b.ins().icmp(cc, a, b);
+            return Ok((self.bool_of(c), NTy::Bool));
+        }
+        let v = match op {
+            BinOp::Add => {
+                let v = self.b.ins().iadd(a, b);
+                self.check_range(v);
+                v
+            }
+            BinOp::Sub => {
+                let v = self.b.ins().isub(a, b);
+                self.check_range(v);
+                v
+            }
+            BinOp::Mul => {
+                let (v, of) = self.b.ins().smul_overflow(a, b);
+                self.panic_if(of, P_OVERFLOW);
+                self.check_range(v);
+                v
+            }
+            BinOp::Rem => {
+                let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
+                self.panic_if(zero, P_REM0);
+                self.b.ins().srem(a, b)
+            }
+            _ => return Err(self.err(e.span, "이 연산")),
+        };
+        Ok((v, NTy::Int))
+    }
+
+    // ---------- calls ----------
+
+    fn call(&mut self, e: &Expr, name: &str, args: &[Expr], targs: &[Ty]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e);
+        if self.g.fns.contains_key(name) {
+            let targs: Vec<Ty> = targs.iter().map(|x| subst_ty(x, &self.subst)).collect();
+            let id = self.g.instance(name, &targs, self.m, e.span)?;
+            let refs: Vec<&Expr> = args.iter().collect();
+            let vals = self.owned_args(&refs)?;
+            let r = self.fref(id);
+            let call = self.b.ins().call(r, &vals);
+            return Ok((self.b.inst_results(call)[0], t?));
+        }
+        let int = |f: &mut Self, x: &Expr| -> R<Value> { Ok(f.expr(x)?.0) };
+        match (name, args) {
+            ("intDiv", [a, b]) => {
+                let (a, b) = (int(self, a)?, int(self, b)?);
+                let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
+                self.panic_if(zero, P_DIV0);
+                Ok((self.b.ins().sdiv(a, b), NTy::Int))
+            }
+            ("some" | "ok", [x]) | ("err", [x]) => {
+                let (v, vt) = self.expr(x)?;
+                Ok((self.variant(name, Some((v, vt))), t?))
+            }
+            ("none", []) => Ok((self.variant("none", None), t?)),
+            ("unwrapOr", [o, d]) => {
+                let t = t?;
+                let (p, _, owned) = self.borrow(o)?;
+                let (dv, _) = self.expr(d)?;
+                let is_some = self.is_value_variant(p);
+                let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.append_block_param(mb, I64);
+                self.b.ins().brif(is_some, sb, &[], nb, &[]);
+                self.b.switch_to_block(sb);
+                self.b.seal_block(sb);
+                let v = self.load(p, HEADER + 1);
+                if t.heap() {
+                    self.dup(v);
+                    self.drop_val(dv);
+                }
+                self.b.ins().jump(mb, &[v.into()]);
+                self.b.switch_to_block(nb);
+                self.b.seal_block(nb);
+                self.b.ins().jump(mb, &[dv.into()]);
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                let v = self.b.block_params(mb)[0];
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("equals", [a, b]) => {
+                let bt = self.ty_of(b)?;
+                let d = self.g.desc(&bt);
+                let (x, _, ox) = self.borrow(a)?;
+                let (y, _, oy) = self.borrow(b)?;
+                let (addr, len) = self.blob(&d);
+                let r = self.rt("mmx_equals", &[x, y, addr, len]);
+                self.release(x, ox);
+                self.release(y, oy);
+                Ok((r, NTy::Bool))
+            }
+            ("range", [a, b]) => {
+                let (a, b) = (int(self, a)?, int(self, b)?);
+                Ok((self.rt("mmx_range", &[a, b]), t?))
+            }
+            ("toInt", [s]) => Ok((self.rt_borrowed("mmx_to_int", &[s])?, t?)),
+            ("toFloat", [x]) => {
+                let v = int(self, x)?;
+                let f = self.b.ins().fcvt_from_sint(F64, v);
+                Ok((self.float_bits(f), NTy::Float))
+            }
+            ("floatToInt", [x]) => {
+                let v = int(self, x)?;
+                Ok((self.rt("mmx_float_to_int", &[v]), t?))
+            }
+            _ => Err(self.err(e.span, &format!("표준 함수 `{name}`"))),
+        }
+    }
+
+    fn method(&mut self, e: &Expr, recv: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e);
+        let rt = self.res(&self.ty_of(recv)?);
+        let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
+        let simple = |n: &'static str| Some(n);
+        let f = match (&rt, name) {
+            (NTy::Str, "trim") => simple("mmx_str_trim"),
+            (NTy::Str, "toLowerCase") => simple("mmx_str_lower"),
+            (NTy::Str, "toUpperCase") => simple("mmx_str_upper"),
+            (NTy::Str, "startsWith") => simple("mmx_str_starts"),
+            (NTy::Str, "endsWith") => simple("mmx_str_ends"),
+            (NTy::Str, "includes") => simple("mmx_str_includes"),
+            (NTy::Str, "replaceAll") => simple("mmx_str_replace_all"),
+            (NTy::Str, "split") if args.first().is_some_and(|a| !matches!(a.ty, Ty::Regex)) => simple("mmx_str_split"),
+            (NTy::Arr(_), "join") => simple("mmx_arr_join"),
+            (NTy::Arr(_), "slice") => simple("mmx_arr_slice"),
+            (NTy::Map(..), "get") => simple("mmx_map_get"),
+            (NTy::Map(..), "has") => simple("mmx_map_has"),
+            (NTy::Cap(Cap::Fs), "readText") => simple("mmx_fs_read"),
+            (NTy::Cap(Cap::Fs), "writeText") => simple("mmx_fs_write"),
+            (NTy::Cap(Cap::Fs), "listFiles") => simple("mmx_fs_list"),
+            (NTy::Cap(Cap::Clock), "nowMs") => simple("mmx_clock_now"),
+            (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
+            _ => None,
+        };
+        if let Some(f) = f {
+            let t = t?;
+            return Ok((self.rt_borrowed(f, &all)?, t));
+        }
+        let NTy::Arr(et) = &rt else {
+            return Err(self.err(e.span, &format!("메서드 `.{name}`")));
+        };
+        let et = (**et).clone();
+        match (name, args) {
+            ("includes", [x]) => {
+                let kind = match self.res(&et) {
+                    NTy::Float => 1,
+                    NTy::Str => 2,
+                    NTy::Int | NTy::Bool => 0,
+                    _ => return Err(self.err(e.span, "이 includes")),
+                };
+                let (a, _, oa) = self.borrow(recv)?;
+                let (v, _, ov) = self.borrow(x)?;
+                let k = self.b.ins().iconst(I64, kind);
+                let r = self.rt("mmx_arr_includes", &[a, v, k]);
+                self.release(a, oa);
+                self.release(v, ov);
+                Ok((r, NTy::Bool))
+            }
+            ("map" | "filter", [lam]) => self.list_map(e, name == "map", recv, &et, lam, true),
+            ("some" | "every", [lam]) => self.some_every(recv, &et, lam, name == "some"),
+            ("toSorted", [lam]) => self.sorted(recv, &et, lam),
+            _ => Err(self.err(e.span, &format!("메서드 `.{name}`"))),
+        }
+    }
+
+    fn std_call(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let refs: Vec<&Expr> = args.iter().collect();
+        let f = match name {
+            "str.len" => Some("mmx_str_len"),
+            "str.chars" => Some("mmx_str_chars"),
+            "str.compare" => Some("mmx_str_compare"),
+            "str.stripPrefix" => Some("mmx_str_strip_prefix"),
+            "str.stripSuffix" => Some("mmx_str_strip_suffix"),
+            "str.slice" => Some("mmx_str_slice"),
+            "str.toFloat" => Some("mmx_str_to_float"),
+            "str.fromInt" => Some("mmx_str_from_int"),
+            "str.fromFloat" => Some("mmx_str_from_float"),
+            "dec.parse" => Some("mmx_dec_parse"),
+            "dec.lit" => Some("mmx_dec_lit"),
+            "dec.fromInt" => Some("mmx_dec_from_int"),
+            "dec.add" => Some("mmx_dec_add"),
+            "dec.sub" => Some("mmx_dec_sub"),
+            "dec.mul" => Some("mmx_dec_mul"),
+            "dec.cmp" => Some("mmx_dec_cmp"),
+            "dec.toString" => Some("mmx_dec_to_string"),
+            "json.parse" => Some("mmx_json_parse"),
+            "json.stringify" => Some("mmx_json_stringify"),
+            "json.get" => Some("mmx_json_get"),
+            "map.keys" => Some("mmx_map_keys"),
+            "map.values" => Some("mmx_map_values"),
+            "map.get" => Some("mmx_map_get"),
+            "list.get" => Some("mmx_arr_at"),
+            _ => None,
+        };
+        if let Some(f) = f {
+            return Ok((self.rt_borrowed(f, &refs)?, t));
+        }
+        match (name, args) {
+            ("json.encode", [v]) => {
+                let vt = self.ty_of(v)?;
+                let d = self.g.desc(&vt);
+                let (x, _, owned) = self.borrow(v)?;
+                let (addr, len) = self.blob(&d);
+                let r = self.rt("mmx_json_encode", &[x, addr, len]);
+                self.release(x, owned);
+                Ok((r, t))
+            }
+            ("map.empty", []) => {
+                let NTy::Map(k, v) = self.res(&t) else {
+                    return Err(self.err(e.span, "이 Map"));
+                };
+                let sk = self.b.ins().iconst(I64, i64::from(*k == NTy::Str));
+                let hv = self.b.ins().iconst(I64, i64::from(v.heap()));
+                Ok((self.rt("mmx_map_new", &[sk, hv]), t))
+            }
+            ("map.set", [m, k, v]) => {
+                let vals = self.owned_args(&[m, k, v])?;
+                Ok((self.rt("mmx_map_set", &vals), t))
+            }
+            ("list.set", [xs, i, x]) => {
+                let vals = self.owned_args(&[xs, i, x])?;
+                Ok((self.rt("mmx_arr_set", &vals), t))
+            }
+            ("list.map" | "list.filter", [xs, lam]) => {
+                let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else {
+                    return Err(self.err(e.span, name));
+                };
+                self.list_map(e, name == "list.map", xs, &et, lam, false)
+            }
+            ("list.fold", [xs, init, lam]) => self.list_fold(e, xs, init, lam),
+            ("map.map" | "map.filter" | "map.fold", _) => self.map_hof(e, name, args),
+            _ => Err(self.err(e.span, &format!("표준 함수 `{name}`"))),
+        }
+    }
+
+    // ---------- arrow functions, inlined at their only call site ----------
+
+    /// Evaluates arrow function `lam` with borrowed arguments; the result is owned.
+    fn lambda(&mut self, lam: &Expr, args: &[(Value, NTy)]) -> R<Value> {
+        let ExprKind::Lambda { params, body, .. } = &lam.kind else {
+            return Err(self.err(lam.span, "함수 값"));
+        };
+        let saved_held = std::mem::take(&mut self.held);
+        let saved_occ = std::mem::take(&mut self.occ);
+        let saved_after = std::mem::take(&mut self.after);
+        let saved_jumps = std::mem::take(&mut self.jumps);
+        let saved_pinned = std::mem::take(&mut self.pinned);
+        let saved_ret = self.ret_target.take();
+        let saved_depth = std::mem::replace(&mut self.cond_depth, 0);
+        for (p, (v, t)) in params.iter().zip(args.iter()) {
+            self.bind(&p.name, *v, t.clone(), false);
+        }
+        let r = match body {
+            LambdaBody::Expr(x) => {
+                self.set_ctx(&[x], &Set::new());
+                self.expr(x).map(|(v, _)| v)
+            }
+            LambdaBody::Block(b) => {
+                let target = self.b.create_block();
+                self.b.append_block_param(target, I64);
+                self.ret_target = Some(target);
+                let r = self.block(b, &Set::new());
+                match r {
+                    Ok(done) => {
+                        if !done {
+                            self.b.ins().trap(TrapCode::unwrap_user(1));
+                        }
+                        self.b.switch_to_block(target);
+                        self.b.seal_block(target);
+                        Ok(self.b.block_params(target)[0])
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        self.held = saved_held;
+        self.occ = saved_occ;
+        self.after = saved_after;
+        self.jumps = saved_jumps;
+        self.pinned = saved_pinned;
+        self.ret_target = saved_ret;
+        self.cond_depth = saved_depth;
+        r
+    }
+
+    /// `for (i = 0; i < n; i++) body(i)` in generated code; `body` returns `true` to stop early.
+    fn counted(&mut self, n: Value, body: &mut dyn FnMut(&mut Self, Value) -> R<Option<Value>>) -> R<()> {
+        let iv = self.b.declare_var(I64);
+        let zero = self.b.ins().iconst(I64, 0);
+        self.b.def_var(iv, zero);
+        let (header, bb, exit) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().jump(header, &[]);
+        self.b.switch_to_block(header);
+        let i = self.b.use_var(iv);
+        let c = self.b.ins().icmp(IntCC::SignedLessThan, i, n);
+        self.b.ins().brif(c, bb, &[], exit, &[]);
+        self.b.switch_to_block(bb);
+        self.b.seal_block(bb);
+        let i = self.b.use_var(iv);
+        let stop = body(self, i)?;
+        let next = self.b.ins().iadd_imm_s(i, 1);
+        self.b.def_var(iv, next);
+        match stop {
+            Some(s) => {
+                self.b.ins().brif(s, exit, &[], header, &[]);
+            }
+            None => {
+                self.b.ins().jump(header, &[]);
+            }
+        }
+        self.b.seal_block(header);
+        self.b.switch_to_block(exit);
+        self.b.seal_block(exit);
+        Ok(())
+    }
+
+    /// `xs.map/filter((x, i) => ...)`, `list.map/filter(xs, (x) => ...)`.
+    fn list_map(&mut self, e: &Expr, is_map: bool, xs: &Expr, et: &NTy, lam: &Expr, index: bool) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let NTy::Arr(out_t) = self.res(&t) else {
+            return Err(self.err(e.span, "이 결과"));
+        };
+        let (a, _, owned) = self.borrow(xs)?;
+        let n = self.rt("mmx_arr_len", &[a]);
+        let heap = self.b.ins().iconst(I64, i64::from(out_t.heap()));
+        let out = self.b.declare_var(I64);
+        let empty = self.rt("mmx_arr_new", &[heap]);
+        self.b.def_var(out, empty);
+        let et = et.clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let x = f.rt("mmx_arr_get", &[a, i]);
+            let mut args = vec![(x, et.clone())];
+            if index {
+                args.push((i, NTy::Int));
+            }
+            let v = f.lambda(lam, &args)?;
+            if is_map {
+                let o = f.b.use_var(out);
+                let o = f.rt("mmx_arr_push", &[o, v]);
+                f.b.def_var(out, o);
+            } else {
+                let (keep, skip, next) = (f.b.create_block(), f.b.create_block(), f.b.create_block());
+                f.b.ins().brif(v, keep, &[], skip, &[]);
+                f.b.switch_to_block(keep);
+                f.b.seal_block(keep);
+                if et.heap() {
+                    f.dup(x);
+                }
+                let o = f.b.use_var(out);
+                let o = f.rt("mmx_arr_push", &[o, x]);
+                f.b.def_var(out, o);
+                f.b.ins().jump(next, &[]);
+                f.b.switch_to_block(skip);
+                f.b.seal_block(skip);
+                f.b.ins().jump(next, &[]);
+                f.b.switch_to_block(next);
+                f.b.seal_block(next);
+            }
+            Ok(None)
+        })?;
+        self.release(a, owned);
+        Ok((self.b.use_var(out), t))
+    }
+
+    fn some_every(&mut self, xs: &Expr, et: &NTy, lam: &Expr, some: bool) -> R<(Value, NTy)> {
+        let (a, _, owned) = self.borrow(xs)?;
+        let n = self.rt("mmx_arr_len", &[a]);
+        let res = self.b.declare_var(I64);
+        let init = self.b.ins().iconst(I64, i64::from(!some));
+        self.b.def_var(res, init);
+        let et = et.clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let x = f.rt("mmx_arr_get", &[a, i]);
+            let v = f.lambda(lam, &[(x, et.clone()), (i, NTy::Int)])?;
+            // some: stop at the first true; every: stop at the first false.
+            let stop = if some { v } else { f.b.ins().bxor_imm_s(v, 1) };
+            let found = f.b.ins().iconst(I64, i64::from(some));
+            let cur = f.b.use_var(res);
+            let r = f.b.ins().select(stop, found, cur);
+            f.b.def_var(res, r);
+            Ok(Some(stop))
+        })?;
+        self.release(a, owned);
+        Ok((self.b.use_var(res), NTy::Bool))
+    }
+
+    fn list_fold(&mut self, e: &Expr, xs: &Expr, init: &Expr, lam: &Expr) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else {
+            return Err(self.err(e.span, "list.fold"));
+        };
+        let (a, _, owned) = self.borrow(xs)?;
+        let (iv, _) = self.expr(init)?;
+        let acc = self.b.declare_var(I64);
+        self.b.def_var(acc, iv);
+        let n = self.rt("mmx_arr_len", &[a]);
+        let tt = t.clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let x = f.rt("mmx_arr_get", &[a, i]);
+            let cur = f.b.use_var(acc);
+            let v = f.lambda(lam, &[(cur, tt.clone()), (x, (*et).clone())])?;
+            if tt.heap() {
+                f.drop_val(cur);
+            }
+            f.b.def_var(acc, v);
+            Ok(None)
+        })?;
+        self.release(a, owned);
+        Ok((self.b.use_var(acc), t))
+    }
+
+    fn map_hof(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let Some(m) = args.first() else {
+            return Err(self.err(e.span, name));
+        };
+        let NTy::Map(kt, vt) = self.res(&self.ty_of(m)?) else {
+            return Err(self.err(e.span, name));
+        };
+        let (mp, _, owned) = self.borrow(m)?;
+        let n = self.rt("mmx_map_len", &[mp]);
+        let acc = self.b.declare_var(I64);
+        let lam = match (name, args) {
+            ("map.fold", [_, init, lam]) => {
+                let (v, _) = self.expr(init)?;
+                self.b.def_var(acc, v);
+                lam
+            }
+            (_, [_, lam]) => {
+                let NTy::Map(_, ot) = self.res(&t) else {
+                    return Err(self.err(e.span, name));
+                };
+                let sk = self.b.ins().iconst(I64, i64::from(*kt == NTy::Str));
+                let hv = self.b.ins().iconst(I64, i64::from(ot.heap()));
+                let empty = self.rt("mmx_map_new", &[sk, hv]);
+                self.b.def_var(acc, empty);
+                lam
+            }
+            _ => return Err(self.err(e.span, name)),
+        };
+        let (kt, vt, tt) = ((*kt).clone(), (*vt).clone(), t.clone());
+        let name = name.to_string();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let k = f.rt("mmx_map_key", &[mp, i]);
+            let v = f.rt("mmx_map_val", &[mp, i]);
+            let cur = f.b.use_var(acc);
+            match name.as_str() {
+                "map.fold" => {
+                    let r = f.lambda(lam, &[(cur, tt.clone()), (k, kt.clone()), (v, vt.clone())])?;
+                    if tt.heap() {
+                        f.drop_val(cur);
+                    }
+                    f.b.def_var(acc, r);
+                }
+                "map.map" => {
+                    let r = f.lambda(lam, &[(k, kt.clone()), (v, vt.clone())])?;
+                    if kt.heap() {
+                        f.dup(k);
+                    }
+                    let o = f.rt("mmx_map_set", &[cur, k, r]);
+                    f.b.def_var(acc, o);
+                }
+                _ => {
+                    let keep = f.lambda(lam, &[(k, kt.clone()), (v, vt.clone())])?;
+                    let (yes, no, next) = (f.b.create_block(), f.b.create_block(), f.b.create_block());
+                    f.b.ins().brif(keep, yes, &[], no, &[]);
+                    f.b.switch_to_block(yes);
+                    f.b.seal_block(yes);
+                    if kt.heap() {
+                        f.dup(k);
+                    }
+                    if vt.heap() {
+                        f.dup(v);
+                    }
+                    let o = f.rt("mmx_map_set", &[cur, k, v]);
+                    f.b.def_var(acc, o);
+                    f.b.ins().jump(next, &[]);
+                    f.b.switch_to_block(no);
+                    f.b.seal_block(no);
+                    f.b.ins().jump(next, &[]);
+                    f.b.switch_to_block(next);
+                    f.b.seal_block(next);
+                }
+            }
+            Ok(None)
+        })?;
+        self.release(mp, owned);
+        Ok((self.b.use_var(acc), t))
+    }
+
+    /// `xs.toSorted(cmp)`: a stable bottom-up merge sort with the comparator inlined.
+    fn sorted(&mut self, xs: &Expr, et: &NTy, lam: &Expr) -> R<(Value, NTy)> {
+        let t = NTy::Arr(Rc::new(et.clone()));
+        let (a, _, owned) = self.borrow(xs)?;
+        let src = self.b.declare_var(I64);
+        let dst = self.b.declare_var(I64);
+        let s0 = self.rt("mmx_arr_copy", &[a]);
+        let d0 = self.rt("mmx_arr_copy", &[a]);
+        self.release(a, owned);
+        self.b.def_var(src, s0);
+        self.b.def_var(dst, d0);
+        let n = self.rt("mmx_arr_len", &[s0]);
+        let width = self.b.declare_var(I64);
+        let one = self.b.ins().iconst(I64, 1);
+        self.b.def_var(width, one);
+        let et = et.clone();
+
+        // while (width < n)
+        let (wh, wb, wx) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().jump(wh, &[]);
+        self.b.switch_to_block(wh);
+        let w = self.b.use_var(width);
+        let c = self.b.ins().icmp(IntCC::SignedLessThan, w, n);
+        self.b.ins().brif(c, wb, &[], wx, &[]);
+        self.b.switch_to_block(wb);
+        self.b.seal_block(wb);
+        // for (i = 0; i < n; i += 2 * width)
+        let iv = self.b.declare_var(I64);
+        let zero = self.b.ins().iconst(I64, 0);
+        self.b.def_var(iv, zero);
+        let (ih, ib, ix) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().jump(ih, &[]);
+        self.b.switch_to_block(ih);
+        let i = self.b.use_var(iv);
+        let c = self.b.ins().icmp(IntCC::SignedLessThan, i, n);
+        self.b.ins().brif(c, ib, &[], ix, &[]);
+        self.b.switch_to_block(ib);
+        self.b.seal_block(ib);
+        let i = self.b.use_var(iv);
+        let w = self.b.use_var(width);
+        let iw = self.b.ins().iadd(i, w);
+        let mid = self.b.ins().smin(iw, n);
+        let w2 = self.b.ins().iadd(iw, w);
+        let hi = self.b.ins().smin(w2, n);
+        let (lv, rv, kv) = (self.b.declare_var(I64), self.b.declare_var(I64), self.b.declare_var(I64));
+        self.b.def_var(lv, i);
+        self.b.def_var(rv, mid);
+        self.b.def_var(kv, i);
+        // while (k < hi)
+        let (kh, kb, kx) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().jump(kh, &[]);
+        self.b.switch_to_block(kh);
+        let k = self.b.use_var(kv);
+        let c = self.b.ins().icmp(IntCC::SignedLessThan, k, hi);
+        self.b.ins().brif(c, kb, &[], kx, &[]);
+        self.b.switch_to_block(kb);
+        self.b.seal_block(kb);
+        let (l, r) = (self.b.use_var(lv), self.b.use_var(rv));
+        let s = self.b.use_var(src);
+        // take left when l < mid && (r >= hi || cmp(src[l], src[r]) <= 0)
+        let (chk_r, cmp_b, take_l, take_r, step) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
+        let l_ok = self.b.ins().icmp(IntCC::SignedLessThan, l, mid);
+        self.b.ins().brif(l_ok, chk_r, &[], take_r, &[]);
+        self.b.switch_to_block(chk_r);
+        self.b.seal_block(chk_r);
+        let r_done = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, r, hi);
+        self.b.ins().brif(r_done, take_l, &[], cmp_b, &[]);
+        self.b.switch_to_block(cmp_b);
+        self.b.seal_block(cmp_b);
+        let x = self.rt("mmx_arr_get", &[s, l]);
+        let y = self.rt("mmx_arr_get", &[s, r]);
+        let order = self.lambda(lam, &[(x, et.clone()), (y, et.clone())])?;
+        let le = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, order, 0);
+        self.b.ins().brif(le, take_l, &[], take_r, &[]);
+        for (blk, from_left) in [(take_l, true), (take_r, false)] {
+            self.b.switch_to_block(blk);
+            self.b.seal_block(blk);
+            let (var, k) = (if from_left { lv } else { rv }, self.b.use_var(kv));
+            let pos = self.b.use_var(var);
+            let s = self.b.use_var(src);
+            let d = self.b.use_var(dst);
+            let v = self.rt("mmx_arr_get", &[s, pos]);
+            self.rt("mmx_arr_put", &[d, k, v]);
+            let next = self.b.ins().iadd_imm_s(pos, 1);
+            self.b.def_var(var, next);
+            self.b.ins().jump(step, &[]);
+        }
+        self.b.switch_to_block(step);
+        self.b.seal_block(step);
+        let k = self.b.use_var(kv);
+        let k1 = self.b.ins().iadd_imm_s(k, 1);
+        self.b.def_var(kv, k1);
+        self.b.ins().jump(kh, &[]);
+        self.b.seal_block(kh);
+        self.b.switch_to_block(kx);
+        self.b.seal_block(kx);
+        self.b.def_var(iv, hi);
+        self.b.ins().jump(ih, &[]);
+        self.b.seal_block(ih);
+        self.b.switch_to_block(ix);
+        self.b.seal_block(ix);
+        // swap buffers, double the width
+        let (s, d) = (self.b.use_var(src), self.b.use_var(dst));
+        self.b.def_var(src, d);
+        self.b.def_var(dst, s);
+        let w = self.b.use_var(width);
+        let w2 = self.b.ins().iadd(w, w);
+        self.b.def_var(width, w2);
+        self.b.ins().jump(wh, &[]);
+        self.b.seal_block(wh);
+        self.b.switch_to_block(wx);
+        self.b.seal_block(wx);
+        let d = self.b.use_var(dst);
+        self.drop_val(d);
+        Ok((self.b.use_var(src), t))
+    }
+}
