@@ -1,4 +1,5 @@
-//! MarmotLang native runtime, linked into every `mmx build --target native` program.
+//! MarmotLang native runtime, linked into every `mmx build --target native` program. It is a
+//! library (`mmx_rt`) compiled once per runtime and rustc version and cached by the CLI.
 //! The TS runtime (`std/ts/rt.ts`) is the reference: every function here must give the same
 //! result, message and exit code.
 //!
@@ -1619,7 +1620,8 @@ pub extern "C" fn mmx_print_bool(v: i64) {
     println!("{}", v != 0);
 }
 
-fn main() {
+/// The program's start: the executable's `main` (a two-line stub the build writes) calls this.
+pub fn run() {
     // SAFETY: `mmx_main` is the compiled program's entry, defined in the linked object.
     let code = unsafe { mmx_main(0, 0) };
     let _ = std::io::stdout().flush();

@@ -133,5 +133,5 @@ describe("L4 Deterministic Transpiler (mmx build & mmx test)", () => {
     } finally {
       rmSync(tmpBase, { recursive: true, force: true });
     }
-  });
+  }, 20000);
 });

@@ -201,8 +201,9 @@ fn stem(path: &str) -> String {
     name.trim_end_matches(".mmx.ts").to_string()
 }
 
-/// Native build: `<out>/<stem>.o` from Cranelift, linked with the runtime by `rustc` into
-/// `<out>/<stem>` (`.exe` on Windows).
+/// Native build: `<out>/<stem>.o` from Cranelift, linked by `rustc` with the runtime library
+/// (compiled once per runtime and rustc version, see `runtime_lib`) into `<out>/<stem>`
+/// (`.exe` on Windows).
 fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
     let prog = load(file)?;
     if report(&prog, true) > 0 {
@@ -223,21 +224,72 @@ fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
         })
     };
     let obj_path = out_dir.join(format!("{name}.o"));
-    let rt_path = out_dir.join("mmx_native_rt.rs");
+    let main_path = out_dir.join("mmx_native_main.rs");
     write(&obj_path, &obj)?;
-    write(&rt_path, mmx::native::RUNTIME.as_bytes())?;
+    write(&main_path, b"fn main() {\n    mmx_rt::run();\n}\n")?;
+    let lib = runtime_lib()?;
     let exe = out_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let status = std::process::Command::new("rustc")
-        .args(["--edition", "2021", "-C", "opt-level=2", "-C", "panic=abort", "-o"])
+        .args(["--edition", "2021", "-C", "panic=abort", "--extern"])
+        .arg(format!("mmx_rt={}", lib.display()))
+        .arg("-o")
         .arg(&exe)
-        .arg(&rt_path)
+        .arg(&main_path)
         .arg("-C")
         .arg(format!("link-arg={}", obj_path.display()))
         .status();
+    rustc_done(status, "링크 실패")?;
+    Ok(exe)
+}
+
+/// The native runtime as a Rust library, compiled on first use into a cache folder named by a
+/// hash of the runtime source and `rustc -vV` (`MMX_CACHE_DIR`, default `<temp>/mmx-cache`).
+fn runtime_lib() -> Result<PathBuf, u8> {
+    let version = match std::process::Command::new("rustc").arg("-vV").output() {
+        Ok(o) if o.status.success() => o.stdout,
+        Ok(_) | Err(_) => {
+            eprintln!("네이티브 출력의 링크에는 rustc가 필요합니다");
+            return Err(2);
+        }
+    };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in mmx::native::RUNTIME.as_bytes().iter().chain(&version) {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let root =
+        std::env::var_os("MMX_CACHE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("mmx-cache"));
+    let dir = root.join(format!("native-rt-{h:016x}"));
+    let lib = dir.join("libmmx_rt.rlib");
+    if lib.is_file() {
+        return Ok(lib);
+    }
+    // Build in a private folder, then move into place: parallel builds never see half a file.
+    let tmp = dir.join(format!("tmp-{}", std::process::id()));
+    let src = tmp.join("mmx_rt.rs");
+    if let Err(e) = std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&src, mmx::native::RUNTIME)) {
+        eprintln!("파일을 쓸 수 없습니다: {}: {e}", src.display());
+        return Err(2);
+    }
+    let status = std::process::Command::new("rustc")
+        .args(["--edition", "2021", "--crate-type", "rlib", "--crate-name", "mmx_rt"])
+        .args(["-C", "opt-level=2", "-C", "panic=abort", "-C", "codegen-units=1", "--out-dir"])
+        .arg(&tmp)
+        .arg(&src)
+        .status();
+    rustc_done(status, "런타임 빌드 실패")?;
+    if std::fs::rename(tmp.join("libmmx_rt.rlib"), &lib).is_err() && !lib.is_file() {
+        eprintln!("파일을 쓸 수 없습니다: {}", lib.display());
+        return Err(2);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(lib)
+}
+
+fn rustc_done(status: std::io::Result<std::process::ExitStatus>, what: &str) -> Result<(), u8> {
     match status {
-        Ok(s) if s.success() => Ok(exe),
+        Ok(s) if s.success() => Ok(()),
         Ok(_) => {
-            eprintln!("링크 실패: rustc가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+            eprintln!("{what}: rustc가 실패했습니다 (컴파일러 버그일 수 있습니다)");
             Err(3)
         }
         Err(e) => {
