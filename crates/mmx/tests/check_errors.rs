@@ -1,0 +1,205 @@
+//! Each verifier rule rejects a small program with its error code (and nothing else crashes).
+
+fn codes(src: &str) -> Vec<&'static str> {
+    mmx::check_source("t.mmx.ts", src).diags.iter().map(|d| d.code).collect()
+}
+
+fn assert_code(src: &str, code: &str) {
+    let got = codes(src);
+    assert!(got.contains(&code), "want {code}\n--- source ---\n{src}\n--- got --- {got:?}");
+}
+
+fn assert_clean(src: &str) {
+    let d = mmx::check_source("t.mmx.ts", src).diags;
+    assert!(
+        d.is_empty(),
+        "want no errors\n--- source ---\n{src}\n--- got --- {:?}",
+        d.iter().map(|d| (d.code, &d.message)).collect::<Vec<_>>()
+    );
+}
+
+const PRELUDE: &str = r#"
+type Point = { x: int; y: int };
+type Shape = { kind: "circle"; r: float } | { kind: "square"; side: float };
+type Mode = "on" | "off";
+"#;
+
+fn with_prelude(body: &str) -> String {
+    format!("{PRELUDE}\n{body}")
+}
+
+#[test]
+fn names_and_types() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { return missing; }", "MMX-E200"),
+        ("function f(): Nope { return 1; }", "MMX-E200"),
+        ("function f(): int { const x: int = \"a\"; return x; }", "MMX-E201"),
+        ("function f(): int { return 1 / 2; }", "MMX-E202"),
+        ("function f(a: int, b: float): float { return a + b; }", "MMX-E202"),
+        ("function f(a: decimal, b: decimal): decimal { return a + b; }", "MMX-E203"),
+        ("function f(a: decimal, b: decimal): boolean { return a < b; }", "MMX-E203"),
+        ("function f(n: int): string { return \"n=\" + n; }", "MMX-E204"),
+        ("function f(s: string): int { if (s) { return 1; } return 0; }", "MMX-E204"),
+        ("function f(a: string, b: string): boolean { return a < b; }", "MMX-E204"),
+        ("function f(d: decimal): string { return `${d}`; }", "MMX-E204"),
+        ("function f(p: Point): int { return p.z; }", "MMX-E205"),
+        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MMX-E205"),
+        ("function f(o: Option<int>): int { return o.value; }", "MMX-E206"),
+        ("function f(r: Result<int, string>): int { return r.value; }", "MMX-E206"),
+        ("function f(s: Shape): float { return s.r; }", "MMX-E206"),
+        ("function g(): Result<int, string> { return ok(1); } function f(): int { g(); return 1; }", "MMX-E207"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; } }", "MMX-E208"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; default: return 0; } }", "MMX-E208"),
+        ("function f(s: string): int { switch (s) { case \"a\": return 1; } return 0; }", "MMX-E208"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; case \"of\": return 0; case \"off\": return 2; } }", "MMX-E208"),
+        ("function f(a: Point, b: Point): boolean { return a === b; }", "MMX-E209"),
+        ("function f(a: int[], b: int[]): boolean { return a === b; }", "MMX-E209"),
+        ("function f(): int { const x = 1; x = 2; return x; }", "MMX-E210"),
+        ("function f(n: int): int { n = 2; return n; }", "MMX-E210"),
+        ("function f(): int { const xs = []; return 0; }", "MMX-E211"),
+        ("function f(): int { const o = none(); return 0; }", "MMX-E211"),
+        ("function g(a: int): int { return a; } function f(): int { return g(1, 2); }", "MMX-E212"),
+        ("function f(): decimal { return dec.lit(\"1.2.3\"); }", "MMX-E213"),
+        ("function f(): int { const a = 1; const a = 2; return a; }", "MMX-E214"),
+        ("type Option = { x: int };", "MMX-E214"),
+        ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MMX-E106"),
+        ("function f(m: Map<string, int>): int { m.set(\"a\", 1); return 0; }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }", "MMX-E106"),
+        ("function f(s: string): int { return s.length; }", "MMX-E107"),
+        ("function f(s: string): string { return s.slice(1); }", "MMX-E107"),
+        ("function f(s: string): Option<string> { return s[0]; }", "MMX-E107"),
+        ("function f(m: Mode): boolean { return m === \"onn\"; }", "MMX-E201"),
+        ("function f(p: Point): Point { return { x: 1 }; }", "MMX-E201"),
+        ("function f(p: Point): Point { return { x: 1, y: 2, z: 3 }; }", "MMX-E201"),
+        ("function f(x: int): Option<int> { return x; }", "MMX-E201"),
+        ("function f(): int { const r = /a/; return 0; }", "MMX-E115"),
+        ("function f(): int { 1 + 2; return 0; }", "MMX-E114"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+}
+
+#[test]
+fn effects_and_termination() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(fs: Fs): int { const g = fs; return 0; }", "MMX-E301"),
+        ("type Deps = { fs: Fs };", "MMX-E302"),
+        ("function f(fs: Fs): Fs { return fs; }", "MMX-E301"),
+        ("function f(fs: Fs): int[] { const xs = [fs]; return []; }", "MMX-E301"),
+        ("function f(): int { for (let i = 0; i < 3; i++) { i = 5; } return 0; }", "MMX-E403"),
+        ("function f(): int { let n = 3; for (let i = 0; i < n; i++) { n = n + 1; } return 0; }", "MMX-E403"),
+        ("function f(x: int): int { if (x > 0) { return 1; } }", "MMX-E404"),
+        ("function f(xs: int[]): int[] { return xs.map((x) => { if (x > 0) { return x; } }); }", "MMX-E404"),
+        ("function f(fs: Fs): int { fs.writeText(\"a\", \"b\"); return 0; }", "MMX-E207"),
+        ("function f(n: Net): int { return 0; } function g(): int { const d = Date.now(); return 0; }", "MMX-E300"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+}
+
+#[test]
+fn narrowing_and_inference_are_accepted() {
+    assert_clean(&with_prelude(
+        r#"
+function area(s: Shape): float {
+  switch (s.kind) {
+    case "circle":
+      return 3.14 * s.r * s.r;
+    case "square":
+      return s.side * s.side;
+  }
+}
+function first(xs: int[]): int {
+  const head = xs[0];
+  if (head.kind === "none") {
+    return 0;
+  }
+  return head.value;
+}
+function either(o: Option<int>, p: Option<int>): int {
+  if (o.kind === "none" || p.kind === "none") return 0;
+  return o.value + p.value;
+}
+function ternary(o: Option<string>): string {
+  return o.kind === "some" && o.value !== "" ? o.value : "empty";
+}
+function counts(words: string[]): Map<string, int> {
+  let m: Map<string, int> = map.empty();
+  for (const w of words) {
+    m = map.set(m, w, unwrapOr(m.get(w), 0) + 1);
+  }
+  return m;
+}
+function sum(m: Map<string, int>): int {
+  let total = 0;
+  for (const [k, v] of m) {
+    total += v;
+  }
+  for (let i = 0; i < 3; i++) {
+    total = total + i;
+  }
+  for (const i of range(0, 2)) {
+    total++;
+  }
+  return total;
+}
+function parse(text: string): Result<int, "BAD"> {
+  const n = toInt(text);
+  if (n.kind === "none") return err("BAD");
+  return ok(n.value);
+}
+function chain(text: string): Result<int, "BAD"> {
+  const r = parse(text);
+  if (r.kind === "err") return r;
+  return ok(r.value * 2);
+}
+function sameMode(a: Mode, b: Mode): boolean {
+  return a === b && equals({ x: 1, y: 2 }, { x: 1, y: 2 });
+}
+"#,
+    ));
+}
+
+/// Common mistakes seeded into a correct program must each be caught.
+#[test]
+fn seeded_mistakes_in_a_correct_program_are_caught() {
+    let good = r#"
+type Item = { sku: string; qty: int; price: decimal };
+type Err = "EMPTY" | "BAD_QTY";
+export function total(items: Item[], coupon: Option<string>): Result<decimal, Err> {
+  if (items.length === 0) {
+    return err("EMPTY");
+  }
+  let sum = dec.fromInt(0);
+  for (const it of items) {
+    if (it.qty < 1) {
+      return err("BAD_QTY");
+    }
+    sum = dec.add(sum, dec.mul(dec.fromInt(it.qty), it.price));
+  }
+  if (coupon.kind === "some" && coupon.value === "HALF") {
+    return ok(dec.mul(sum, dec.lit("0.5")));
+  }
+  return ok(sum);
+}
+"#;
+    assert_clean(good);
+    let seeds: &[(&str, &str, &str)] = &[
+        ("return err(\"EMPTY\");", "return err(\"EMPTYY\");", "MMX-E201"),
+        ("coupon.kind === \"some\" && coupon.value === \"HALF\"", "coupon.value === \"HALF\"", "MMX-E206"),
+        ("dec.add(sum, dec.mul(dec.fromInt(it.qty), it.price))", "sum + it.qty * it.price", "MMX-E203"),
+        ("if (it.qty < 1) {", "if (it.qty) {", "MMX-E204"),
+        ("  return ok(sum);\n}", "}", "MMX-E404"),
+        ("Option<string>", "string | null", "MMX-E101"),
+        ("let sum = dec.fromInt(0);", "const sum = dec.fromInt(0);", "MMX-E210"),
+        ("for (const it of items) {", "for (const it in items) {", "MMX-E402"),
+        ("return err(\"BAD_QTY\");", "throw new Error(\"BAD_QTY\");", "MMX-E102"),
+        ("items.length === 0", "items.length == 0", "MMX-E104"),
+    ];
+    for (from, to, code) in seeds {
+        assert!(good.contains(from), "seed source not found: {from}");
+        assert_code(&good.replacen(from, to, 1), code);
+    }
+}

@@ -53,7 +53,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E404", "모든 경로가 return 하지 않음"),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct Span {
     pub start: u32,
     pub end: u32,

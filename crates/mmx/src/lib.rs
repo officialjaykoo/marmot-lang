@@ -1,8 +1,11 @@
 //! MarmotLang compiler library: parse (oxc) → MMX-IR → verify → TS backend.
 
+pub mod check;
 pub mod diag;
+pub mod flow;
 pub mod ir;
 pub mod json;
+pub mod std;
 pub mod syntax;
 
 use diag::Diagnostic;
@@ -16,9 +19,15 @@ pub struct Checked {
 /// Runs every verification stage that exists so far on one `.mmx.ts` source.
 pub fn check_source(file: &str, src: &str) -> Checked {
     let lowered = syntax::parse_and_lower(file, src);
+    let mut module = lowered.module;
     let mut diags = lowered.diags;
+    let mut checker = check::Checker::new();
+    checker.check_module(&mut module);
+    diags.extend(checker.diags);
+    diags.dedup();
     diag::sort(&mut diags);
-    Checked { module: lowered.module, diags }
+    diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
+    Checked { module, diags }
 }
 
 /// `mmx check --effects`: each function's capabilities (filled in by the effects stage).
