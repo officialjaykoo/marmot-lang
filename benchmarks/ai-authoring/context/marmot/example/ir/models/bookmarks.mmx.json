@@ -1,0 +1,32 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "bookmarks",
+  "env": [
+    { "name": "DATABASE_URL", "type": "string", "required": true },
+    { "name": "WORKSPACE_DIR", "type": "string", "required": true }
+  ],
+  "capabilities": [
+    { "id": "main_db", "type": "sqlite", "url": { "$env": "DATABASE_URL" } },
+    { "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }
+  ],
+  "errors": [
+    {
+      "code": "TOO_MANY_TAGS",
+      "http_status": 422,
+      "message": "At most 5 distinct tags are allowed"
+    },
+    { "code": "FILE_NOT_FOUND", "http_status": 404, "message": "File not found in workspace" },
+    { "code": "BOOKMARK_NOT_FOUND", "http_status": 404, "message": "Bookmark not found" }
+  ],
+  "tables": [
+    {
+      "id": "bookmarks",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "url": { "type": "string", "min": 1, "max": 200 },
+        "title": { "type": "string", "min": 1, "max": 80 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "count_text",
+  "uses": ["ir/models/bookmarks.mmx.json"],
+  "description": "Count lines and non-empty lines; a trailing newline adds no line",
+  "input": {
+    "text": { "type": "string" }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "lines": { "type": "int" },
+      "non_empty": { "type": "int" }
+    }
+  },
+  "steps": [
+    { "id": "parts", "op": "let", "value": "str.split(input.text, '\\n')" },
+    {
+      "id": "rows",
+      "op": "let",
+      "value": "arr.last(steps.parts) === '' ? arr.slice(steps.parts, 0, arr.len(steps.parts) - 1) : steps.parts"
+    },
+    {
+      "id": "filled",
+      "op": "map",
+      "items": "steps.rows",
+      "item_var": "row",
+      "filter": "str.trim(row).length > 0",
+      "expr": "row"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": { "lines": "arr.len(steps.rows)", "non_empty": "arr.len(steps.filled)" }
+    }
+  ]
+}

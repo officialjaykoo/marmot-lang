@@ -1,0 +1,49 @@
+{
+  "schema_version": "0.1",
+  "kind": "command",
+  "id": "count_lines",
+  "uses": ["ir/models/bookmarks.mmx.json", "ir/fns/count_text.mmx.json"],
+  "cli": {
+    "name": "count-lines",
+    "description": "Count the lines of a workspace file and write the counts as JSON"
+  },
+  "input": {
+    "args": { "path": { "type": "string", "min": 1 } },
+    "flags": { "out": { "type": "string", "min": 1, "nullable": true } }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "output_path": { "type": "string" },
+      "lines": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "source",
+      "op": "fs_read",
+      "capability": "workspace",
+      "path": "input.args.path",
+      "not_found_error": "FILE_NOT_FOUND"
+    },
+    {
+      "id": "counts",
+      "op": "call",
+      "fn": "count_text",
+      "args": { "text": "steps.source.content" }
+    },
+    {
+      "id": "written",
+      "op": "fs_write",
+      "capability": "workspace",
+      "path": "input.flags.out ?? 'counts.json'",
+      "content": "json.stringify(steps.counts)"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "exit_code": 0,
+      "body": { "output_path": "steps.written.path", "lines": "steps.counts.lines" }
+    }
+  ]
+}

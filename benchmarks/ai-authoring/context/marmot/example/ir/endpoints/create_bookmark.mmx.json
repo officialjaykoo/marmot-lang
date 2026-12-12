@@ -1,0 +1,35 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "create_bookmark",
+  "uses": ["ir/models/bookmarks.mmx.json"],
+  "route": { "method": "POST", "path": "/v1/bookmarks" },
+  "input": {
+    "body": {
+      "url": { "type": "string", "min": 1, "max": 200 },
+      "title": { "type": "string", "min": 1, "max": 80 }
+    }
+  },
+  "output": {
+    "201": {
+      "id": { "type": "uuid" },
+      "url": { "type": "string" },
+      "title": { "type": "string" }
+    }
+  },
+  "steps": [
+    {
+      "id": "saved",
+      "op": "db_insert",
+      "capability": "main_db",
+      "table": "bookmarks",
+      "values": { "url": "input.body.url", "title": "input.body.title" }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 201,
+      "body": { "id": "steps.saved.id", "url": "steps.saved.url", "title": "steps.saved.title" }
+    }
+  ]
+}
