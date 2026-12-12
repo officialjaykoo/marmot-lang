@@ -15,7 +15,8 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
 - 판별 유니온은 `kind` 같은 문자열 리터럴 필드로 나눈다. `if (x.kind === "some")`, `switch (x.kind)` 안에서 `x`가 그 갈래로 좁혀진다 (`const`·매개변수만).
-- 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적는다: `const xs: string[] = [];`
+- 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적거나 타입 인자를 준다: `const xs: string[] = [];`, `map.empty<string, int>()`.
+- 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
 
 ## 3. TS와 다른 점
 
@@ -39,7 +40,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `while`, `do`, `for...in`, 재귀 | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
 | 화살표 함수를 변수에 담기, 함수 안 함수 | 화살표 함수는 표준 함수의 인자로만, 함수는 맨 위에 |
 | `case`가 아래로 흘러감, 닫힌 유니온에 `default` | 각 `case`는 `return`·`break`로 끝남, 닫힌 유니온엔 `default` 금지, 열린 `string`엔 `default` 필수 |
-| 사용자 제네릭 `type Box<T>`, `as`, `!`, 튜플, `&` | 아직 없음 / 없음 |
+| `T extends U`, 기본 타입 인자, 제네릭 화살표 함수, `as`, `!`, 튜플, `&` | 없음 (단순 제네릭만) |
 | 정규식 `/x/g` | 플래그 없는 정규식, `re.test(s)`·`s.split(re)`에만 |
 
 - 지역 `let`은 다시 묶을 수 있다(`x = x + 1`, `x += 1`, `x++`). `const`·매개변수·반복 변수는 안 된다.
@@ -100,7 +101,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E113 | 함수 값 제한(화살표 함수는 호출 인자로만, 함수 안 함수·기본값·나머지 매개변수 없음) |
 | MMX-E114 | 그 밖의 지원하지 않는 문법(구조 분해, 비트 연산, `typeof`, `in`, 쉼표 ...) |
 | MMX-E115 | 정규식 제한(플래그 없음, `test`·`split`에만) |
-| MMX-E116 | 사용자 제네릭·호출 타입 인자 아직 없음 |
+| MMX-E116 | 타입 매개변수 제약·기본값, 제네릭 화살표 함수 없음 |
 | MMX-E117 | 순환 import |
 | MMX-E118 | 가져올 파일·이름이 없거나 export되지 않음 |
 | MMX-E199 | TS 문법 오류 |

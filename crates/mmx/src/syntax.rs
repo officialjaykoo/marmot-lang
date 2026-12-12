@@ -100,7 +100,7 @@ pub struct Lowered {
 pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
-    let mut l = Lower { src, diags: Vec::new() };
+    let mut l = Lower { src, diags: Vec::new(), tparams: Vec::new() };
     if ret.fatal_error || !ret.diagnostics.is_empty() {
         for d in ret.diagnostics.iter() {
             let span = d.labels.first().map(|lab| sp(lab.span())).unwrap_or_default();
@@ -135,6 +135,8 @@ fn sp(s: oxc_span::Span) -> Span {
 struct Lower<'s> {
     src: &'s str,
     diags: Vec<Diagnostic>,
+    /// Type parameters in scope (of the generic function or alias being lowered).
+    tparams: Vec<String>,
 }
 
 fn unsupported(span: Span, what: &str) -> Diagnostic {
@@ -300,16 +302,16 @@ impl<'s> Lower<'s> {
                 }
             }
             a::Declaration::TSTypeAliasDeclaration(t) => {
-                if t.type_parameters.is_some() {
-                    self.generics(sp(t.span));
-                }
+                let params = self.type_params(t.type_parameters.as_deref());
                 if t.declare {
                     self.err(Diagnostic::new("MMX-E110", sp(t.span), "declare는 쓸 수 없습니다"));
                 }
                 let name = t.id.name.as_str().to_string();
                 self.check_binding_name(&name, sp(t.id.span));
+                let outer = std::mem::replace(&mut self.tparams, params.clone());
                 let ty = self.ty(&t.type_annotation);
-                items.push(Item::Type(TypeDef { name, exported, ty, span: sp(t.span) }));
+                self.tparams = outer;
+                items.push(Item::Type(TypeDef { name, params, exported, ty, span: sp(t.span) }));
             }
             a::Declaration::ClassDeclaration(c) => self.err(
                 Diagnostic::new("MMX-E103", sp(c.span), "class는 없습니다")
@@ -344,12 +346,35 @@ impl<'s> Lower<'s> {
         }
     }
 
+    /// `<T, U>` of a generic function or alias: plain names only (E116 otherwise).
+    fn type_params(&mut self, d: Option<&a::TSTypeParameterDeclaration>) -> Vec<String> {
+        let Some(d) = d else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        for p in &d.params {
+            let name = p.name.name.as_str().to_string();
+            if p.constraint.is_some() || p.default.is_some() || p.r#in || p.out || p.r#const {
+                self.err(
+                    Diagnostic::new("MMX-E116", sp(p.span), "타입 매개변수에는 제약·기본값을 쓸 수 없습니다")
+                        .ts("T extends Shape, T = string 처럼 제약과 기본값을 줍니다.")
+                        .hint("제약 없는 단순한 타입 매개변수만 됩니다. 모양이 필요하면 구체 타입을 받으세요.")
+                        .fix("function first<T>(items: T[]): Option<T>"),
+                );
+            }
+            if out.contains(&name) {
+                self.err(Diagnostic::new("MMX-E214", sp(p.span), format!("타입 매개변수 `{name}`가 두 번 있습니다")));
+                continue;
+            }
+            out.push(name);
+        }
+        out
+    }
+
     fn generics(&mut self, span: Span) {
         self.err(
-            Diagnostic::new("MMX-E116", span, "사용자 제네릭은 아직 없습니다")
-                .ts("type Box<T> = ..., function f<T>(x: T) 처럼 타입 매개변수를 씁니다.")
-                .hint("지금은 Option·Result·배열·Map 같은 내장 제네릭만 씁니다. 구체 타입으로 적으세요.")
-                .fix("type IntBox = { value: int };"),
+            Diagnostic::new("MMX-E116", span, "화살표 함수에는 타입 매개변수를 쓸 수 없습니다")
+                .ts("<T>(x: T) => x 처럼 제네릭 화살표 함수를 씁니다.")
+                .hint("제네릭은 맨 위 function과 type에만 씁니다.")
+                .fix("function id<T>(x: T): T { return x; }"),
         );
     }
 
@@ -387,9 +412,8 @@ impl<'s> Lower<'s> {
         if f.declare {
             self.err(Diagnostic::new("MMX-E110", span, "declare function은 쓸 수 없습니다"));
         }
-        if f.type_parameters.is_some() {
-            self.generics(span);
-        }
+        let tparams = self.type_params(f.type_parameters.as_deref());
+        let outer = std::mem::replace(&mut self.tparams, tparams.clone());
         if let Some(t) = &f.this_param {
             self.err(Diagnostic::new("MMX-E103", sp(t.span), "this 매개변수는 없습니다"));
         }
@@ -413,8 +437,10 @@ impl<'s> Lower<'s> {
                 Vec::new()
             }
         };
+        self.tparams = outer;
         Some(FnDef {
             name,
+            tparams,
             exported,
             params: params
                 .into_iter()
@@ -648,6 +674,16 @@ impl<'s> Lower<'s> {
     }
 
     fn named_ty(&mut self, name: &str, args: Vec<Ty>, span: Span) -> Ty {
+        if self.tparams.iter().any(|p| p == name) {
+            if !args.is_empty() {
+                self.err(Diagnostic::new(
+                    "MMX-E212",
+                    span,
+                    format!("타입 매개변수 `{name}`에는 타입 인자를 줄 수 없습니다"),
+                ));
+            }
+            return Ty::Param(name.to_string());
+        }
         let want = |n: usize| n;
         let arity = match name {
             "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
@@ -662,10 +698,16 @@ impl<'s> Lower<'s> {
             }
             _ => 0,
         };
+        if arity == 0 && !args.is_empty() {
+            if matches!(name, "int" | "float" | "decimal" | "RegExp") || Cap::from_name(name).is_some() {
+                self.err(Diagnostic::new("MMX-E212", span, format!("`{name}`에는 타입 인자가 없습니다")));
+                return Ty::Unknown;
+            }
+            // a generic user alias; the checker verifies the name and the count
+            return Ty::App(name.to_string(), args);
+        }
         if args.len() != arity {
-            if arity == 0 {
-                self.generics(span);
-            } else {
+            {
                 self.err(Diagnostic::new("MMX-E212", span, format!("`{name}`에는 타입 인자가 {arity}개 필요합니다")));
             }
             return Ty::Unknown;
@@ -1507,13 +1549,10 @@ impl<'s> Lower<'s> {
         if c.optional {
             self.optional_chain(span);
         }
-        if c.type_arguments.is_some() {
-            self.err(
-                Diagnostic::new("MMX-E116", span, "호출에 타입 인자(f<T>(...))를 쓸 수 없습니다")
-                    .hint("타입은 결과를 받는 변수에 적습니다.")
-                    .fix("const counts: Map<string, int> = map.empty();"),
-            );
-        }
+        let targs: Vec<Ty> = match &c.type_arguments {
+            Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+            None => Vec::new(),
+        };
         let mut args = Vec::new();
         for arg in &c.arguments {
             match arg {
@@ -1532,14 +1571,14 @@ impl<'s> Lower<'s> {
                 if FORBIDDEN_GLOBALS.contains(&name) {
                     self.err(global_diag(name, sp(id.span)));
                 }
-                ExprKind::Call { name: name.to_string(), args }
+                ExprKind::Call { name: name.to_string(), args, targs }
             }
             a::Expression::StaticMemberExpression(m) => {
                 if m.optional {
                     self.optional_chain(span);
                 }
                 let recv = self.expr(&m.object);
-                ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args }
+                ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args, targs }
             }
             a::Expression::Super(_) => {
                 self.err(Diagnostic::new("MMX-E103", span, "super는 없습니다"));
@@ -1635,7 +1674,7 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
             ("function f(): int { var x = 1; return x; }", "MMX-E112"),
             ("const g = (x: int) => x;", "MMX-E113"),
             ("function f(): boolean { return /a/g.test(\"a\"); }", "MMX-E115"),
-            ("function f<T>(x: T): T { return x; }", "MMX-E116"),
+            ("function f<T extends string>(x: T): T { return x; }", "MMX-E116"),
             ("function f(: int {", "MMX-E199"),
             ("function f(): int { console.log(1); return 1; }", "MMX-E300"),
             ("function f(): int { while (true) {} return 1; }", "MMX-E400"),

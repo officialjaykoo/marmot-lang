@@ -44,6 +44,10 @@ pub enum Ty {
     Union(Vec<Ty>),
     /// A user or std type alias, resolved by the checker.
     Named(String),
+    /// A generic user alias applied to type arguments: `Box<int>`.
+    App(String, Vec<Ty>),
+    /// A type parameter of the enclosing generic function or alias: `T` in `function f<T>`.
+    Param(String),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
@@ -131,7 +135,10 @@ impl Ty {
                 format!("{{ {} }}", inner.join("; "))
             }
             Ty::Union(ts) => ts.iter().map(|t| t.show()).collect::<Vec<_>>().join(" | "),
-            Ty::Named(n) => local_name(n).to_string(),
+            Ty::Named(n) | Ty::Param(n) => local_name(n).to_string(),
+            Ty::App(n, args) => {
+                format!("{}<{}>", local_name(n), args.iter().map(|a| a.show()).collect::<Vec<_>>().join(", "))
+            }
             Ty::Option(t) => format!("Option<{}>", t.show()),
             Ty::Result(t, e) => format!("Result<{}, {}>", t.show(), e.show()),
             Ty::Fn(ps, r) => {
@@ -181,6 +188,8 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDef {
     pub name: String,
+    /// Type parameters (`type Box<T> = ...`).
+    pub params: Vec<String>,
     pub exported: bool,
     pub ty: Ty,
     pub span: Span,
@@ -196,6 +205,8 @@ pub struct Param {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnDef {
     pub name: String,
+    /// Type parameters (`function first<T>(...)`).
+    pub tparams: Vec<String>,
     pub exported: bool,
     pub params: Vec<Param>,
     pub ret: Ty,
@@ -364,17 +375,21 @@ pub enum ExprKind {
     Call {
         name: String,
         args: Vec<Expr>,
+        /// Type arguments: written in source, or filled in by the checker for generic calls.
+        targs: Vec<Ty>,
     },
     /// `recv.name(args)`; the checker rewrites namespace calls (`str.len(x)`) into `StdCall`.
     Method {
         recv: Box<Expr>,
         name: String,
         args: Vec<Expr>,
+        targs: Vec<Ty>,
     },
     /// Resolved std namespace call, e.g. `str.len`.
     StdCall {
         name: String,
         args: Vec<Expr>,
+        targs: Vec<Ty>,
     },
     Record(Vec<RecField>),
     Array(Vec<ArrElem>),
@@ -438,10 +453,16 @@ fn item_json(it: &Item) -> Json {
     match it {
         Item::Type(t) => {
             o.str("item", "type").str("name", &t.name).bool("exported", t.exported);
+            if !t.params.is_empty() {
+                o.put("tparams", Json::Arr(t.params.iter().map(|p| Json::Str(p.clone())).collect()));
+            }
             o.put("ty", ty_json(&t.ty)).put("span", span_json(t.span));
         }
         Item::Fn(f) => {
             o.str("item", "fn").str("name", &f.name).bool("exported", f.exported);
+            if !f.tparams.is_empty() {
+                o.put("tparams", Json::Arr(f.tparams.iter().map(|p| Json::Str(p.clone())).collect()));
+            }
             let ps = f
                 .params
                 .iter()
@@ -565,17 +586,26 @@ fn expr_json(e: &Expr) -> Json {
         ExprKind::Index(r, i) => {
             o.str("expr", "index").put("of", expr_json(r)).put("index", expr_json(i));
         }
-        ExprKind::Call { name, args } => {
+        ExprKind::Call { name, args, targs } => {
             o.str("expr", "call").str("name", name);
             o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+            if !targs.is_empty() {
+                o.put("targs", Json::Arr(targs.iter().map(ty_json).collect()));
+            }
         }
-        ExprKind::Method { recv, name, args } => {
+        ExprKind::Method { recv, name, args, targs } => {
             o.str("expr", "method").put("recv", expr_json(recv)).str("name", name);
             o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+            if !targs.is_empty() {
+                o.put("targs", Json::Arr(targs.iter().map(ty_json).collect()));
+            }
         }
-        ExprKind::StdCall { name, args } => {
+        ExprKind::StdCall { name, args, targs } => {
             o.str("expr", "std_call").str("name", name);
             o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+            if !targs.is_empty() {
+                o.put("targs", Json::Arr(targs.iter().map(ty_json).collect()));
+            }
         }
         ExprKind::Record(fs) => {
             o.str("expr", "record");

@@ -54,10 +54,12 @@ fn rel(from_id: &str, to: &str) -> String {
 /// and the runner next to the entry module.
 pub fn build(prog: &Program) -> Result<Vec<(String, String)>, String> {
     let mut aliases = BTreeMap::new();
+    let mut alias_params: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (m, module) in prog.modules.iter().enumerate() {
         for it in &module.items {
             if let Item::Type(t) = it {
                 aliases.insert(prog.qualify(m, &t.name), t.ty.clone());
+                alias_params.insert(prog.qualify(m, &t.name), t.params.clone());
             }
         }
     }
@@ -68,7 +70,14 @@ pub fn build(prog: &Program) -> Result<Vec<(String, String)>, String> {
          import type * as __rt from \"./{RUNTIME_FILE}\";\n\nexport const __types: __rt.Types = {{\n"
     );
     for (n, t) in &aliases {
-        types.push_str(&format!("  {}: {},\n", quote(n), table.desc(t)));
+        let ps = alias_params.get(n).cloned().unwrap_or_default();
+        let d = if ps.is_empty() {
+            table.desc(t)
+        } else {
+            let ps: Vec<String> = ps.iter().map(|p| quote(p)).collect();
+            format!("{{ t: \"gen\", ps: [{}], b: {} }}", ps.join(", "), table.desc(t))
+        };
+        types.push_str(&format!("  {}: {d},\n", quote(n)));
     }
     types.push_str("};\n");
     files.push((TYPES_FILE.to_string(), types));
@@ -219,6 +228,10 @@ impl Emitter {
                     format!("__rt.{n}")
                 }
             }
+            Ty::Param(n) => n.clone(),
+            Ty::App(n, args) => {
+                format!("{}<{}>", self.type_ref(n), args.iter().map(|a| self.ts_type(a)).collect::<Vec<_>>().join(", "))
+            }
             Ty::Option(x) => format!("__rt.Option<{}>", self.ts_type(x)),
             Ty::Result(a, b) => format!("__rt.Result<{}, {}>", self.ts_type(a), self.ts_type(b)),
             Ty::Fn(ps, r) => {
@@ -269,6 +282,12 @@ impl Emitter {
                     }
                 }
             }
+            Ty::Param(n) => format!("{{ t: \"tp\", n: {} }}", quote(n)),
+            Ty::App(n, args) => format!(
+                "{{ t: \"ref\", n: {}, a: [{}] }}",
+                quote(n),
+                args.iter().map(|a| self.desc(a)).collect::<Vec<_>>().join(", ")
+            ),
             Ty::Option(x) => format!("{{ t: \"opt\", e: {} }}", self.desc(x)),
             Ty::Result(a, b) => format!("{{ t: \"res\", ok: {}, err: {} }}", self.desc(a), self.desc(b)),
             Ty::Cap(c) => format!("{{ t: \"cap\", c: {} }}", quote(c.name())),
@@ -310,7 +329,8 @@ impl Emitter {
             if let Item::Type(t) = it {
                 let q = prog.qualify(mi, &t.name);
                 let ty = self.aliases.get(&q).cloned().unwrap_or(Ty::Unknown);
-                self.line(&format!("export type {} = {};", t.name, self.ts_type(&ty)));
+                let ps = if t.params.is_empty() { String::new() } else { format!("<{}>", t.params.join(", ")) };
+                self.line(&format!("export type {}{ps} = {};", t.name, self.ts_type(&ty)));
             }
         }
         if m.items.iter().any(|it| matches!(it, Item::Type(_))) {
@@ -381,7 +401,8 @@ impl Emitter {
             .items
             .iter()
             .filter_map(|it| match it {
-                Item::Fn(f) if f.exported => Some(f),
+                // generic functions have no fixed boundary types
+                Item::Fn(f) if f.exported && f.tparams.is_empty() => Some(f),
                 _ => None,
             })
             .collect();
@@ -415,7 +436,8 @@ impl Emitter {
             self.declare(&p.name, &p.ty);
         }
         let ex = if f.exported { "export " } else { "" };
-        self.line(&format!("{ex}function {}({}): {} {{", f.name, params.join(", "), self.ts_type(&f.ret)));
+        let tps = if f.tparams.is_empty() { String::new() } else { format!("<{}>", f.tparams.join(", ")) };
+        self.line(&format!("{ex}function {}{tps}({}): {} {{", f.name, params.join(", "), self.ts_type(&f.ret)));
         self.block_body(&f.body);
         self.line("}");
         self.scopes.pop();
@@ -600,9 +622,15 @@ impl Emitter {
             ExprKind::Var(n) => n.clone(),
             ExprKind::Field(r, f) => format!("{}.{f}", self.operand(r)),
             ExprKind::Index(r, i) => format!("__rt.at({}, {})", self.expr(r), self.expr(i)),
-            ExprKind::Call { name, args } => self.call(name, args, &e.ty, e.span),
-            ExprKind::StdCall { name, args } => self.std_call(name, args, &e.ty),
-            ExprKind::Method { recv, name, args } => {
+            ExprKind::Call { name, args, targs } => {
+                if name.contains(QUAL) && !targs.is_empty() {
+                    let ta: Vec<&Ty> = targs.iter().collect();
+                    return format!("{}{}({})", local_name(name), self.type_args(&ta), self.args(args));
+                }
+                self.call(name, args, &e.ty, e.span)
+            }
+            ExprKind::StdCall { name, args, .. } => self.std_call(name, args, &e.ty),
+            ExprKind::Method { recv, name, args, .. } => {
                 if matches!(self.expand(&recv.ty), Ty::Map(..)) && name == "get" {
                     return format!("__rt.mapGet({}, {})", self.expr(recv), self.args(args));
                 }

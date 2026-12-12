@@ -26,6 +26,7 @@ struct VarInfo {
 
 #[derive(Clone, Debug)]
 pub struct FnSig {
+    pub tparams: Vec<String>,
     pub params: Vec<Ty>,
     pub ret: Ty,
     pub span: Span,
@@ -46,6 +47,10 @@ pub struct Checker {
     cur: usize,
     local_fns: HashSet<String>,
     types: HashMap<String, Ty>,
+    /// Type parameters of generic aliases.
+    type_params: HashMap<String, Vec<String>>,
+    /// Substitution found by the last `apply_sig` (type arguments of that call).
+    last_subst: Vec<Option<Ty>>,
     fns: HashMap<String, FnSig>,
     scopes: Vec<HashMap<String, VarInfo>>,
     /// Return type of the innermost function or lambda; `None` while inferring a lambda.
@@ -78,9 +83,44 @@ pub fn widen(t: &Ty) -> Ty {
     }
 }
 
+/// Replaces type parameters `names[i]` with `args[i]`.
+pub fn subst_params(t: &Ty, names: &[String], args: &[Ty]) -> Ty {
+    match t {
+        Ty::Param(n) => match names.iter().position(|x| x == n) {
+            Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
+            None => t.clone(),
+        },
+        Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| subst_params(x, names, args)).collect()),
+        Ty::Array(x) => Ty::arr(subst_params(x, names, args)),
+        Ty::Option(x) => Ty::opt(subst_params(x, names, args)),
+        Ty::Table(x) => Ty::Table(Box::new(subst_params(x, names, args))),
+        Ty::Map(a, b) => Ty::map(subst_params(a, names, args), subst_params(b, names, args)),
+        Ty::Result(a, b) => Ty::res(subst_params(a, names, args), subst_params(b, names, args)),
+        Ty::Record(fs) => Ty::Record(fs.iter().map(|(n, t)| (n.clone(), subst_params(t, names, args))).collect()),
+        Ty::Union(ts) => Ty::union(ts.iter().map(|t| subst_params(t, names, args)).collect()),
+        Ty::Fn(ps, r) => {
+            Ty::fun(ps.iter().map(|p| subst_params(p, names, args)).collect(), subst_params(r, names, args))
+        }
+        other => other.clone(),
+    }
+}
+
+pub fn contains_param(t: &Ty) -> bool {
+    match t {
+        Ty::Param(_) => true,
+        Ty::App(_, xs) | Ty::Union(xs) => xs.iter().any(contains_param),
+        Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_param(x),
+        Ty::Map(a, b) | Ty::Result(a, b) => contains_param(a) || contains_param(b),
+        Ty::Record(fs) => fs.iter().any(|(_, t)| contains_param(t)),
+        Ty::Fn(ps, r) => ps.iter().any(contains_param) || contains_param(r),
+        _ => false,
+    }
+}
+
 fn contains_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) => true,
+        Ty::App(_, xs) => xs.iter().any(contains_var),
         Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_var(x),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_var(a) || contains_var(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_var(t)),
@@ -93,6 +133,7 @@ fn contains_var(t: &Ty) -> bool {
 pub fn contains_cap(t: &Ty) -> bool {
     match t {
         Ty::Cap(_) => true,
+        Ty::App(_, xs) => xs.iter().any(contains_cap),
         Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_cap(x),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_cap(t)),
@@ -105,6 +146,7 @@ pub fn contains_cap(t: &Ty) -> bool {
 fn subst(t: &Ty, s: &[Option<Ty>]) -> Ty {
     match t {
         Ty::Var(i) => s.get(*i as usize).cloned().flatten().unwrap_or(Ty::Var(*i)),
+        Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| subst(x, s)).collect()),
         Ty::Array(x) => Ty::arr(subst(x, s)),
         Ty::Option(x) => Ty::opt(subst(x, s)),
         Ty::Table(x) => Ty::Table(Box::new(subst(x, s))),
@@ -124,6 +166,8 @@ impl Checker {
             cur: 0,
             local_fns: HashSet::new(),
             types: HashMap::new(),
+            type_params: HashMap::new(),
+            last_subst: Vec::new(),
             fns: HashMap::new(),
             scopes: Vec::new(),
             ret_stack: Vec::new(),
@@ -146,9 +190,18 @@ impl Checker {
         let mut cur = t.clone();
         for _ in 0..MAX_DEPTH {
             match &cur {
-                Ty::Named(n) => match self.types.get(n).cloned().or_else(|| stdlib::std_type(n)) {
-                    Some(d) => cur = d,
-                    None => return Ty::Unknown,
+                Ty::Named(n) => {
+                    if self.type_params.get(n).is_some_and(|p| !p.is_empty()) {
+                        return Ty::Unknown;
+                    }
+                    match self.types.get(n).cloned().or_else(|| stdlib::std_type(n)) {
+                        Some(d) => cur = d,
+                        None => return Ty::Unknown,
+                    }
+                }
+                Ty::App(n, args) => match (self.types.get(n), self.type_params.get(n)) {
+                    (Some(body), Some(ps)) if ps.len() == args.len() => cur = subst_params(body, ps, args),
+                    _ => return Ty::Unknown,
                 },
                 _ => return cur,
             }
@@ -195,10 +248,15 @@ impl Checker {
                 return true;
             }
         }
-        if matches!(a, Ty::Named(_)) {
+        if let (Ty::App(x, xa), Ty::App(y, ya)) = (a, b) {
+            if x == y && xa.len() == ya.len() {
+                return xa.iter().zip(ya.iter()).all(|(p, q)| self.sub_d(p, q, d) && self.sub_d(q, p, d));
+            }
+        }
+        if matches!(a, Ty::Named(_) | Ty::App(..)) {
             return self.sub_d(&self.resolve(a), b, d);
         }
-        if matches!(b, Ty::Named(_)) {
+        if matches!(b, Ty::Named(_) | Ty::App(..)) {
             return self.sub_d(a, &self.resolve(b), d);
         }
         if let Ty::Union(items) = a {
@@ -245,6 +303,37 @@ impl Checker {
     /// Validates a type written in source: names exist, no capability inside data.
     fn validate_ty(&mut self, t: &Ty, span: Span, cap_ok: bool) {
         match t {
+            Ty::App(n, args) => {
+                match self.type_params.get(n).map(|p| p.len()) {
+                    Some(k) if k == args.len() && k > 0 => {}
+                    Some(k) => self.err(
+                        Diagnostic::new(
+                            "MMX-E212",
+                            span,
+                            format!("`{}`에는 타입 인자가 {k}개 필요합니다 (지금 {})", local_name(n), args.len()),
+                        )
+                        .fix(format!("{}<...>", local_name(n))),
+                    ),
+                    None => self.err(
+                        Diagnostic::new("MMX-E200", span, format!("없는 제네릭 타입 이름: {}", local_name(n)))
+                            .fix(format!("type {}<T> = {{ ... }};", local_name(n))),
+                    ),
+                }
+                for a in args.clone() {
+                    self.validate_ty(&a, span, false);
+                }
+            }
+            Ty::Named(n) if self.type_params.get(n).is_some_and(|p| !p.is_empty()) => {
+                let k = self.type_params.get(n).map(|p| p.len()).unwrap_or(0);
+                self.err(
+                    Diagnostic::new(
+                        "MMX-E212",
+                        span,
+                        format!("제네릭 타입 `{}`에는 타입 인자가 {k}개 필요합니다", local_name(n)),
+                    )
+                    .fix(format!("{}<int>", local_name(n))),
+                );
+            }
             Ty::Named(n) => {
                 if !self.types.contains_key(n) && stdlib::std_type(n).is_none() {
                     self.err(
@@ -354,6 +443,7 @@ impl Checker {
                         );
                         continue;
                     }
+                    self.type_params.insert(q(m, &t.name), t.params.clone());
                     if self.types.insert(q(m, &t.name), t.ty.clone()).is_some() {
                         self.err(Diagnostic::new("MMX-E214", t.span, format!("type `{}`가 두 번 있습니다", t.name)));
                     }
@@ -392,6 +482,7 @@ impl Checker {
                     self.fns.insert(
                         qn,
                         FnSig {
+                            tparams: f.tparams.clone(),
                             params: f.params.iter().map(|p| p.ty.clone()).collect(),
                             ret: f.ret.clone(),
                             span: f.span,
@@ -1651,19 +1742,48 @@ impl Checker {
     fn call(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
         let span = e.span;
         // namespace call `str.len(x)` → StdCall
-        if let ExprKind::Method { recv, name, args } = &mut e.kind {
+        if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if let ExprKind::Var(ns) = &recv.kind {
                 if stdlib::NAMESPACES.contains(&ns.as_str()) && self.lookup(ns).is_none() {
                     let full = format!("{ns}.{name}");
                     let args = std::mem::take(args);
-                    e.kind = ExprKind::StdCall { name: full, args };
+                    let targs = std::mem::take(targs);
+                    e.kind = ExprKind::StdCall { name: full, args, targs };
                 }
             }
         }
         match &mut e.kind {
-            ExprKind::Call { name, args } => {
+            ExprKind::Call { name, args, targs } => {
                 let name = name.clone();
                 if let Some(f) = self.fns.get(&name).cloned() {
+                    if !f.tparams.is_empty() {
+                        self.facts.calls.entry(self.current_fn.clone()).or_default().push((name.clone(), span));
+                        if self.in_const_init {
+                            self.err(Diagnostic::new(
+                                "MMX-E114",
+                                span,
+                                "모듈 맨 위 const에서는 사용자 함수를 부를 수 없습니다",
+                            ));
+                        }
+                        // instantiate: T_i → inference variable i
+                        let vars: Vec<Ty> = (0..f.tparams.len() as u32).map(Ty::Var).collect();
+                        let sig = Sig {
+                            vars: f.tparams.len() as u32,
+                            params: f.params.iter().map(|p| subst_params(p, &f.tparams, &vars)).collect(),
+                            ret: subst_params(&f.ret, &f.tparams, &vars),
+                        };
+                        let explicit = targs.clone();
+                        let t = self.apply_sig(local_name(&name), &sig, args, want, span, &explicit);
+                        *targs = self.last_subst.iter().map(|x| x.clone().unwrap_or(Ty::Unknown)).collect();
+                        return t;
+                    }
+                    if !targs.is_empty() {
+                        self.err(Diagnostic::new(
+                            "MMX-E212",
+                            span,
+                            format!("`{}`는 제네릭 함수가 아니라 타입 인자를 받지 않습니다", local_name(&name)),
+                        ));
+                    }
                     self.facts.calls.entry(self.current_fn.clone()).or_default().push((name.clone(), span));
                     if self.in_const_init {
                         self.err(
@@ -1694,7 +1814,8 @@ impl Checker {
                     return f.ret;
                 }
                 if let Some(sig) = stdlib::global_fn(&name) {
-                    let t = self.apply_sig(&name, &sig, args, want, span);
+                    let explicit = targs.clone();
+                    let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                     self.std_extra(&name, args, &t, span);
                     return t;
                 }
@@ -1710,12 +1831,13 @@ impl Checker {
                 }
                 Ty::Unknown
             }
-            ExprKind::StdCall { name, args } => {
+            ExprKind::StdCall { name, args, targs } => {
                 let name = name.clone();
                 let (ns, f) = name.split_once('.').unwrap_or(("", ""));
                 match stdlib::ns_fn(ns, f) {
                     Some(sig) => {
-                        let t = self.apply_sig(&name, &sig, args, want, span);
+                        let explicit = targs.clone();
+                        let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                         self.std_extra(&name, args, &t, span);
                         t
                     }
@@ -1731,8 +1853,9 @@ impl Checker {
                     }
                 }
             }
-            ExprKind::Method { recv, name, args } => {
+            ExprKind::Method { recv, name, args, targs } => {
                 let name = name.clone();
+                let explicit = targs.clone();
                 if let ExprKind::Var(_) = recv.kind {
                     self.allowed_cap = Some(recv.span);
                 }
@@ -1782,7 +1905,7 @@ impl Checker {
                             );
                         }
                     }
-                    let t = self.apply_sig(&name, &sig, args, want, span);
+                    let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                     if let Ty::Cap(Cap::Db) = r {
                         if let Some(first) = args.first() {
                             if let ExprKind::Var(_) = first.kind {}
@@ -1818,8 +1941,30 @@ impl Checker {
     }
 
     /// Generic application: bind from the expected type, then arguments, then lambdas.
-    fn apply_sig(&mut self, name: &str, sig: &Sig, args: &mut [Expr], want: Option<&Ty>, span: Span) -> Ty {
+    fn apply_sig(
+        &mut self,
+        name: &str,
+        sig: &Sig,
+        args: &mut [Expr],
+        want: Option<&Ty>,
+        span: Span,
+        explicit: &[Ty],
+    ) -> Ty {
         let mut s: Vec<Option<Ty>> = vec![None; sig.vars as usize];
+        if !explicit.is_empty() {
+            if explicit.len() == sig.vars as usize {
+                for (i, t) in explicit.iter().enumerate() {
+                    self.validate_ty(t, span, false);
+                    s[i] = Some(t.clone());
+                }
+            } else {
+                self.err(Diagnostic::new(
+                    "MMX-E212",
+                    span,
+                    format!("{name}에는 타입 인자가 {}개 필요합니다 (지금 {})", sig.vars, explicit.len()),
+                ));
+            }
+        }
         if args.len() != sig.params.len() {
             self.err(arity(span, name, sig.params.len(), args.len()));
         }
@@ -1834,8 +1979,15 @@ impl Checker {
                 continue;
             }
             let p_now = subst(p, &s);
+            let cap_param = matches!(p_now, Ty::Cap(_));
+            if cap_param {
+                if let ExprKind::Var(_) = a.kind {
+                    self.allowed_cap = Some(a.span);
+                }
+            }
             let t = if contains_var(&p_now) { self.infer(a, None) } else { self.expect(a, &p_now) };
-            if contains_cap(&t) {
+            self.allowed_cap = None;
+            if contains_cap(&t) && !cap_param {
                 self.err(cap_leak(a.span, "넘길"));
             }
             if contains_var(&p_now) && !self.unify(&p_now, &t, &mut s) {
@@ -1868,6 +2020,7 @@ impl Checker {
             }
         }
         let ret = subst(&sig.ret, &s);
+        self.last_subst = s;
         if contains_var(&ret) {
             self.err(cannot_infer(span));
             return Ty::Unknown;
@@ -1885,9 +2038,27 @@ impl Checker {
                     s[*i as usize] = Some(t.clone());
                 }
             }
+            Ty::App(n, pa) => match t {
+                Ty::App(m, ta) if n == m && pa.len() == ta.len() => {
+                    for (x, y) in pa.iter().zip(ta.iter()) {
+                        self.bind_from(x, y, s, d + 1);
+                    }
+                }
+                _ => {
+                    let body = self.resolve(pat);
+                    self.bind_from(&body, t, s, d + 1);
+                }
+            },
             _ => {
                 let t = self.resolve(t);
                 match (pat, &t) {
+                    (Ty::Record(f1), Ty::Record(f2)) if f1.len() == f2.len() => {
+                        for ((n1, a), (n2, b)) in f1.iter().zip(f2.iter()) {
+                            if n1 == n2 {
+                                self.bind_from(a, b, s, d + 1);
+                            }
+                        }
+                    }
                     (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
                         self.bind_from(a, b, s, d + 1)
                     }
@@ -1922,9 +2093,41 @@ impl Checker {
                 }
             },
             _ if !contains_var(pat) => self.sub(t, pat),
+            Ty::App(n, pa) => match t {
+                Ty::App(m, ta) if n == m && pa.len() == ta.len() => {
+                    pa.iter().zip(ta.iter()).all(|(x, y)| self.unify(x, y, s))
+                }
+                _ => {
+                    let body = self.resolve(pat);
+                    body != Ty::Unknown && self.unify(&body, t, s)
+                }
+            },
             _ => {
                 let rt = self.resolve(t);
                 match (pat, &rt) {
+                    (Ty::Record(f1), Ty::Record(f2)) => {
+                        f1.len() == f2.len()
+                            && f1.iter().zip(f2.iter()).all(|((n1, a), (n2, b))| n1 == n2 && self.unify(a, b, s))
+                    }
+                    (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
+                        p1.len() >= p2.len()
+                            && p1.iter().zip(p2.iter()).all(|(a, b)| self.unify(a, b, s))
+                            && self.unify(r1, r2, s)
+                    }
+                    (Ty::Union(pv), Ty::Union(tv)) if pv.len() == tv.len() => {
+                        pv.iter().zip(tv.iter()).all(|(a, b)| self.unify(a, b, s))
+                    }
+                    (Ty::Union(pv), _) => {
+                        // one variant of a union pattern (e.g. a narrowed value)
+                        for v in pv {
+                            let mut trial = s.clone();
+                            if self.unify(v, &rt, &mut trial) {
+                                *s = trial;
+                                return true;
+                            }
+                        }
+                        false
+                    }
                     (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
                         self.unify(a, b, s)
                     }
@@ -2013,6 +2216,20 @@ impl Checker {
     /// Extra rules of specific std functions.
     fn std_extra(&mut self, name: &str, args: &[Expr], t: &Ty, span: Span) {
         match name {
+            "json.encode" => {
+                if args.first().is_some_and(|a| contains_param(&a.ty)) {
+                    self.err(
+                        Diagnostic::new(
+                            "MMX-E201",
+                            span,
+                            format!("{name}에는 타입 매개변수(T)가 든 값을 쓸 수 없습니다"),
+                        )
+                        .hint(
+                            "JSON·DB 경계에서는 구체 타입이 필요합니다. 제네릭 함수 밖에서, 구체 타입 값으로 부르세요.",
+                        ),
+                    );
+                }
+            }
             "dec.lit" => {
                 let ok = matches!(args.first().map(|a| &a.kind), Some(ExprKind::Str(s)) if is_decimal_text(s));
                 if !ok {
@@ -2025,6 +2242,13 @@ impl Checker {
             }
             "table" => {
                 if let Ty::Table(row) = t {
+                    if contains_param(row) {
+                        self.err(Diagnostic::new(
+                            "MMX-E201",
+                            span,
+                            "table의 행 타입에 타입 매개변수(T)를 쓸 수 없습니다",
+                        ));
+                    }
                     let ok = matches!(self.expand(row), Ty::Record(ref fs) if fs.iter().any(|(n, ft)| n == "id" && *ft == Ty::Str));
                     if !ok {
                         self.err(

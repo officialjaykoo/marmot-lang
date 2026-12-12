@@ -294,6 +294,12 @@ impl Rewriter<'_> {
                     *n = q.clone();
                 }
             }
+            Ty::App(n, args) => {
+                if let Some(q) = self.types.get(n.as_str()) {
+                    *n = q.clone();
+                }
+                args.iter_mut().for_each(|a| self.ty(a));
+            }
             Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => self.ty(x),
             Ty::Map(a, b) | Ty::Result(a, b) => {
                 self.ty(a);
@@ -368,17 +374,22 @@ impl Rewriter<'_> {
 
     fn expr(&mut self, e: &mut Expr) {
         match &mut e.kind {
-            ExprKind::Call { name, args } => {
+            ExprKind::Call { name, args, targs } => {
                 if let Some(q) = self.fns.get(name.as_str()) {
                     *name = q.clone();
                 }
+                targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::Method { recv, args, .. } => {
+            ExprKind::Method { recv, args, targs, .. } => {
                 self.expr(recv);
+                targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::StdCall { args, .. } => args.iter_mut().for_each(|a| self.expr(a)),
+            ExprKind::StdCall { args, targs, .. } => {
+                targs.iter_mut().for_each(|t| self.ty(t));
+                args.iter_mut().for_each(|a| self.expr(a));
+            }
             ExprKind::Template { exprs, .. } => exprs.iter_mut().for_each(|x| self.expr(x)),
             ExprKind::Field(x, _) | ExprKind::Unary(_, x) => self.expr(x),
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {

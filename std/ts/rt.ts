@@ -275,11 +275,42 @@ export type Desc =
   | { readonly t: "union"; readonly vs: readonly Desc[] }
   | { readonly t: "opt"; readonly e: Desc }
   | { readonly t: "res"; readonly ok: Desc; readonly err: Desc }
-  | { readonly t: "ref"; readonly n: string }
+  | { readonly t: "ref"; readonly n: string; readonly a?: readonly Desc[] }
+  | { readonly t: "gen"; readonly ps: readonly string[]; readonly b: Desc }
+  | { readonly t: "tp"; readonly n: string }
   | { readonly t: "cap"; readonly c: string };
 export type Types = Readonly<Record<string, Desc>>;
 
 class BoundaryError extends Error {}
+
+/** Replaces type parameters in a descriptor (not through named references, which stay lazy). */
+function substDesc(d: Desc, env: ReadonlyMap<string, Desc>): Desc {
+  switch (d.t) {
+    case "tp":
+      return env.get(d.n) ?? d;
+    case "arr":
+      return { t: "arr", e: substDesc(d.e, env) };
+    case "opt":
+      return { t: "opt", e: substDesc(d.e, env) };
+    case "map":
+      return { t: "map", k: substDesc(d.k, env), v: substDesc(d.v, env) };
+    case "res":
+      return { t: "res", ok: substDesc(d.ok, env), err: substDesc(d.err, env) };
+    case "union":
+      return { t: "union", vs: d.vs.map((x) => substDesc(x, env)) };
+    case "rec": {
+      const f: Record<string, Desc> = {};
+      for (const [k, v] of Object.entries(d.f)) {
+        f[k] = substDesc(v, env);
+      }
+      return { t: "rec", f };
+    }
+    case "ref":
+      return d.a === undefined ? d : { t: "ref", n: d.n, a: d.a.map((x) => substDesc(x, env)) };
+    default:
+      return d;
+  }
+}
 
 function deref(d: Desc, types: Types): Desc {
   let cur = d;
@@ -288,7 +319,16 @@ function deref(d: Desc, types: Types): Desc {
     if (next === undefined) {
       throw new BoundaryError(`unknown type ${cur.n}`);
     }
-    cur = next;
+    if (next.t === "gen") {
+      const args = cur.a ?? [];
+      const env = new Map<string, Desc>();
+      next.ps.forEach((p, k) => {
+        env.set(p, args[k] ?? { t: "opaque" });
+      });
+      cur = substDesc(next.b, env);
+    } else {
+      cur = next;
+    }
   }
   return cur;
 }
