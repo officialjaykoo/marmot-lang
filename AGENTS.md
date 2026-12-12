@@ -32,8 +32,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`, JS `number`)으로 바꾸지 않는다.
 7. **이름과 라이선스:** 저장소 `marmot-lang`, CLI `mmx`, 소스 확장자 **`.mmx.ts`**, 내부 표현 이름 `MMX-IR`(JSON 덤프 확장자 `.mmx.json`), MIT 라이선스. 새 언어의 오류 코드는 `MMX-E100`부터(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx). `MMX-E001`~`E015`는 옛 JSON IR의 뜻으로 남겨 두고 다시 쓰지 않는다 (08 Q15).
 8. **No Unverified Completion Reports (검증 없는 완료 보고 금지):** 작업은 `bun run check`가 종료 코드 `0`으로 끝난 실제 출력이 있어야 완료다.
-   - 지금 `bun run check` = `bunx tsc --noEmit && bunx biome check . && bun test` (기존 TS 구현 검사).
-   - Rust 작업 공간(`crates/`)을 처음 만드는 작업에서 `bun run check`가 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`도 실행하도록 바꾼다. 완료 판정 명령은 계속 이것 하나다.
+   - 지금 `bun run check` = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q && bunx tsc --noEmit && bunx biome check . && bun test` (Rust 컴파일러 검사 + 기존 TS 구현·TS 뒷단 출력 검사). 완료 판정 명령은 계속 이것 하나다. Rust만 빨리 볼 때는 `bun run check:rust`.
    - TS 뒷단의 생성 코드는 테스트 묶음 전체에서 엄격 `tsc`를 통과해야 한다. 생성 TS 오류는 사용자 오류가 아니라 **컴파일러 버그**다.
 9. **단계 관문:** 다음 단계는 앞 단계의 성공 기준을 넘었을 때만 시작하고, 중단 기준에 걸리면 멈추고 보고한다 (08 8장). 1단계 예산은 실작업 4주다.
 

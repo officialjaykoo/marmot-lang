@@ -44,7 +44,7 @@ describe("Agent-neutral development environment", () => {
 });
 
 describe("Agent-independent verification gate", () => {
-  test("`bun run check` runs tsc, biome, and bun test in order and AGENTS.md points to it", () => {
+  test("`bun run check` runs the cargo checks, tsc, biome, and bun test in order and AGENTS.md points to it", () => {
     const pkg: unknown = JSON.parse(readRoot("package.json"));
     const scripts =
       typeof pkg === "object" && pkg !== null && "scripts" in pkg ? pkg.scripts : undefined;
@@ -52,7 +52,9 @@ describe("Agent-independent verification gate", () => {
       typeof scripts === "object" && scripts !== null && "check" in scripts
         ? scripts.check
         : undefined;
-    expect(check).toBe("bunx tsc --noEmit && bunx biome check . && bun test");
+    expect(check).toBe(
+      "cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q && bunx tsc --noEmit && bunx biome check . && bun test",
+    );
     expect(readRoot("AGENTS.md")).toContain("bun run check");
   });
 });

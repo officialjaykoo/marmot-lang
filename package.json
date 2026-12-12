@@ -15,7 +15,8 @@
     "typecheck": "bunx tsc --noEmit",
     "lint": "bunx biome check .",
     "test": "bun test",
-    "check": "bunx tsc --noEmit && bunx biome check . && bun test"
+    "check": "cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q && bunx tsc --noEmit && bunx biome check . && bun test",
+    "check:rust": "cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q"
   },
   "dependencies": {
     "commander": "^13.1.0",

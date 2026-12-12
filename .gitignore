@@ -12,3 +12,6 @@ Thumbs.db
 # Temporary generated verification workspaces
 .mmx-tmp/
 benchmarks/results/*.tmp.json
+
+# Rust build output
+target/

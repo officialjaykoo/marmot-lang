@@ -1,0 +1,606 @@
+//! MMX-IR: the compiler's small internal representation. Every node carries a source span.
+//! The type checker fills `Expr::ty` and resolves calls in place; the TS backend reads the result.
+
+use crate::diag::Span;
+use crate::json::{Json, JsonObj};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cap {
+    Fs,
+    Db,
+    Net,
+    Rand,
+    Clock,
+}
+
+impl Cap {
+    pub const ALL: [Cap; 5] = [Cap::Clock, Cap::Db, Cap::Fs, Cap::Net, Cap::Rand];
+    pub fn name(self) -> &'static str {
+        match self {
+            Cap::Fs => "Fs",
+            Cap::Db => "Db",
+            Cap::Net => "Net",
+            Cap::Rand => "Rand",
+            Cap::Clock => "Clock",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Cap> {
+        Cap::ALL.into_iter().find(|c| c.name() == s)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Int,
+    Float,
+    Decimal,
+    Bool,
+    Str,
+    StrLit(String),
+    Array(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    /// Fields sorted by name.
+    Record(Vec<(String, Ty)>),
+    Union(Vec<Ty>),
+    /// A user or std type alias, resolved by the checker.
+    Named(String),
+    Option(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    Fn(Vec<Ty>, Box<Ty>),
+    Cap(Cap),
+    Regex,
+    Table(Box<Ty>),
+    /// Inference variable (std signatures only).
+    Var(u32),
+    Never,
+    /// Error recovery: already reported.
+    Unknown,
+}
+
+impl Ty {
+    pub fn record(mut fields: Vec<(String, Ty)>) -> Ty {
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        Ty::Record(fields)
+    }
+    pub fn lit(s: &str) -> Ty {
+        Ty::StrLit(s.to_string())
+    }
+    pub fn arr(t: Ty) -> Ty {
+        Ty::Array(Box::new(t))
+    }
+    pub fn opt(t: Ty) -> Ty {
+        Ty::Option(Box::new(t))
+    }
+    pub fn res(t: Ty, e: Ty) -> Ty {
+        Ty::Result(Box::new(t), Box::new(e))
+    }
+    pub fn map(k: Ty, v: Ty) -> Ty {
+        Ty::Map(Box::new(k), Box::new(v))
+    }
+    pub fn named(s: &str) -> Ty {
+        Ty::Named(s.to_string())
+    }
+    pub fn fun(params: Vec<Ty>, ret: Ty) -> Ty {
+        Ty::Fn(params, Box::new(ret))
+    }
+    pub fn union(items: Vec<Ty>) -> Ty {
+        let mut flat: Vec<Ty> = Vec::new();
+        for t in items {
+            match t {
+                Ty::Union(inner) => {
+                    for i in inner {
+                        if !flat.contains(&i) {
+                            flat.push(i);
+                        }
+                    }
+                }
+                Ty::Never => {}
+                t => {
+                    if !flat.contains(&t) {
+                        flat.push(t);
+                    }
+                }
+            }
+        }
+        match flat.len() {
+            0 => Ty::Never,
+            1 => flat.pop().unwrap_or(Ty::Never),
+            _ => Ty::Union(flat),
+        }
+    }
+
+    /// Human-readable (TS-like) spelling for diagnostics.
+    pub fn show(&self) -> String {
+        match self {
+            Ty::Int => "int".into(),
+            Ty::Float => "float".into(),
+            Ty::Decimal => "decimal".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Str => "string".into(),
+            Ty::StrLit(s) => crate::json::quote(s),
+            Ty::Array(t) => match **t {
+                Ty::Union(_) | Ty::Fn(..) => format!("({})[]", t.show()),
+                _ => format!("{}[]", t.show()),
+            },
+            Ty::Map(k, v) => format!("Map<{}, {}>", k.show(), v.show()),
+            Ty::Record(fs) => {
+                if fs.is_empty() {
+                    return "{}".into();
+                }
+                let inner: Vec<String> = fs.iter().map(|(n, t)| format!("{n}: {}", t.show())).collect();
+                format!("{{ {} }}", inner.join("; "))
+            }
+            Ty::Union(ts) => ts.iter().map(|t| t.show()).collect::<Vec<_>>().join(" | "),
+            Ty::Named(n) => n.clone(),
+            Ty::Option(t) => format!("Option<{}>", t.show()),
+            Ty::Result(t, e) => format!("Result<{}, {}>", t.show(), e.show()),
+            Ty::Fn(ps, r) => {
+                let ps: Vec<String> = ps.iter().enumerate().map(|(i, p)| format!("a{i}: {}", p.show())).collect();
+                format!("({}) => {}", ps.join(", "), r.show())
+            }
+            Ty::Cap(c) => c.name().into(),
+            Ty::Regex => "RegExp".into(),
+            Ty::Table(t) => format!("Table<{}>", t.show()),
+            Ty::Var(i) => format!("T{i}"),
+            Ty::Never => "never".into(),
+            Ty::Unknown => "?".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Module {
+    pub file: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Type(TypeDef),
+    Fn(FnDef),
+    Const(ConstDef),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeDef {
+    pub name: String,
+    pub exported: bool,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnDef {
+    pub name: String,
+    pub exported: bool,
+    pub params: Vec<Param>,
+    pub ret: Ty,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstDef {
+    pub name: String,
+    pub exported: bool,
+    pub ty: Option<Ty>,
+    pub value: Expr,
+    pub span: Span,
+}
+
+pub type Block = Vec<Stmt>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ForPat {
+    One(String),
+    /// `[k, v]` over a Map.
+    Pair(String, String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Case {
+    /// String labels sharing this body (`case "a": case "b":`).
+    pub labels: Vec<(String, Span)>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StmtKind {
+    /// `ty` is the annotation from source; the checker replaces it with the final type.
+    Let {
+        name: String,
+        rebindable: bool,
+        ty: Option<Ty>,
+        value: Expr,
+    },
+    Assign {
+        name: String,
+        value: Expr,
+    },
+    If {
+        cond: Expr,
+        then: Block,
+        els: Option<Block>,
+    },
+    Switch {
+        on: Expr,
+        cases: Vec<Case>,
+        default: Option<Block>,
+    },
+    ForOf {
+        pat: ForPat,
+        iter: Expr,
+        body: Block,
+    },
+    /// Counted loop `for (let i = start; i < end; i++)`.
+    ForRange {
+        var: String,
+        start: Expr,
+        end: Expr,
+        body: Block,
+    },
+    Return(Expr),
+    Break,
+    Continue,
+    Expr(Expr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+}
+
+impl BinOp {
+    pub fn text(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::Eq => "===",
+            BinOp::Ne => "!==",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecField {
+    Field(String, Expr),
+    Spread(Expr),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArrElem {
+    Item(Expr),
+    Spread(Expr),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LambdaBody {
+    Expr(Box<Expr>),
+    Block(Block),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LambdaParam {
+    pub name: String,
+    pub ty: Option<Ty>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExprKind {
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Bool(bool),
+    Regex {
+        pattern: String,
+    },
+    Template {
+        quasis: Vec<String>,
+        exprs: Vec<Expr>,
+    },
+    Var(String),
+    Field(Box<Expr>, String),
+    Index(Box<Expr>, Box<Expr>),
+    /// Call of a plain name: user function or std global (`some`, `toInt`, ...).
+    Call {
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// `recv.name(args)`; the checker rewrites namespace calls (`str.len(x)`) into `StdCall`.
+    Method {
+        recv: Box<Expr>,
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// Resolved std namespace call, e.g. `str.len`.
+    StdCall {
+        name: String,
+        args: Vec<Expr>,
+    },
+    Record(Vec<RecField>),
+    Array(Vec<ArrElem>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Unary(UnOp, Box<Expr>),
+    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    Lambda {
+        params: Vec<LambdaParam>,
+        ret: Option<Ty>,
+        body: LambdaBody,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+    pub ty: Ty,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, span: Span) -> Self {
+        Expr { kind, span, ty: Ty::Unknown }
+    }
+}
+
+// ---------- JSON dump (`mmx ir`) ----------
+
+fn span_json(s: Span) -> Json {
+    Json::Arr(vec![Json::Int(s.start as i64), Json::Int(s.end as i64)])
+}
+
+pub fn ty_json(t: &Ty) -> Json {
+    Json::Str(t.show())
+}
+
+impl Module {
+    pub fn to_json(&self) -> Json {
+        let mut o = JsonObj::new();
+        o.str("mmx_ir", "0.1");
+        o.str("file", &self.file);
+        o.put("items", Json::Arr(self.items.iter().map(item_json).collect()));
+        o.build()
+    }
+}
+
+fn item_json(it: &Item) -> Json {
+    let mut o = JsonObj::new();
+    match it {
+        Item::Type(t) => {
+            o.str("item", "type").str("name", &t.name).bool("exported", t.exported);
+            o.put("ty", ty_json(&t.ty)).put("span", span_json(t.span));
+        }
+        Item::Fn(f) => {
+            o.str("item", "fn").str("name", &f.name).bool("exported", f.exported);
+            let ps = f
+                .params
+                .iter()
+                .map(|p| {
+                    let mut po = JsonObj::new();
+                    po.str("name", &p.name).put("ty", ty_json(&p.ty));
+                    po.build()
+                })
+                .collect();
+            o.put("params", Json::Arr(ps)).put("ret", ty_json(&f.ret));
+            o.put("body", block_json(&f.body)).put("span", span_json(f.span));
+        }
+        Item::Const(c) => {
+            o.str("item", "const").str("name", &c.name).bool("exported", c.exported);
+            if let Some(t) = &c.ty {
+                o.put("ty", ty_json(t));
+            }
+            o.put("value", expr_json(&c.value)).put("span", span_json(c.span));
+        }
+    }
+    o.build()
+}
+
+fn block_json(b: &Block) -> Json {
+    Json::Arr(b.iter().map(stmt_json).collect())
+}
+
+fn stmt_json(s: &Stmt) -> Json {
+    let mut o = JsonObj::new();
+    match &s.kind {
+        StmtKind::Let { name, rebindable, ty, value } => {
+            o.str("stmt", "let").str("name", name).bool("rebindable", *rebindable);
+            if let Some(t) = ty {
+                o.put("ty", ty_json(t));
+            }
+            o.put("value", expr_json(value));
+        }
+        StmtKind::Assign { name, value } => {
+            o.str("stmt", "assign").str("name", name).put("value", expr_json(value));
+        }
+        StmtKind::If { cond, then, els } => {
+            o.str("stmt", "if").put("cond", expr_json(cond)).put("then", block_json(then));
+            if let Some(e) = els {
+                o.put("else", block_json(e));
+            }
+        }
+        StmtKind::Switch { on, cases, default } => {
+            o.str("stmt", "switch").put("on", expr_json(on));
+            let cs = cases
+                .iter()
+                .map(|c| {
+                    let mut co = JsonObj::new();
+                    co.put("labels", Json::Arr(c.labels.iter().map(|(l, _)| Json::Str(l.clone())).collect()));
+                    co.put("body", block_json(&c.body));
+                    co.build()
+                })
+                .collect();
+            o.put("cases", Json::Arr(cs));
+            if let Some(d) = default {
+                o.put("default", block_json(d));
+            }
+        }
+        StmtKind::ForOf { pat, iter, body } => {
+            o.str("stmt", "for_of");
+            match pat {
+                ForPat::One(n) => o.put("var", Json::Str(n.clone())),
+                ForPat::Pair(k, v) => o.put("var", Json::Arr(vec![Json::Str(k.clone()), Json::Str(v.clone())])),
+            };
+            o.put("iter", expr_json(iter)).put("body", block_json(body));
+        }
+        StmtKind::ForRange { var, start, end, body } => {
+            o.str("stmt", "for_range").str("var", var);
+            o.put("start", expr_json(start)).put("end", expr_json(end)).put("body", block_json(body));
+        }
+        StmtKind::Return(e) => {
+            o.str("stmt", "return").put("value", expr_json(e));
+        }
+        StmtKind::Break => {
+            o.str("stmt", "break");
+        }
+        StmtKind::Continue => {
+            o.str("stmt", "continue");
+        }
+        StmtKind::Expr(e) => {
+            o.str("stmt", "expr").put("value", expr_json(e));
+        }
+    }
+    o.put("span", span_json(s.span));
+    o.build()
+}
+
+fn expr_json(e: &Expr) -> Json {
+    let mut o = JsonObj::new();
+    match &e.kind {
+        ExprKind::Int(i) => {
+            o.str("expr", "int").int("value", *i);
+        }
+        ExprKind::Float(f) => {
+            o.str("expr", "float").put("value", Json::Float(*f));
+        }
+        ExprKind::Str(s) => {
+            o.str("expr", "str").str("value", s);
+        }
+        ExprKind::Bool(b) => {
+            o.str("expr", "bool").bool("value", *b);
+        }
+        ExprKind::Regex { pattern } => {
+            o.str("expr", "regex").str("pattern", pattern);
+        }
+        ExprKind::Template { quasis, exprs } => {
+            o.str("expr", "template");
+            o.put("quasis", Json::Arr(quasis.iter().map(|q| Json::Str(q.clone())).collect()));
+            o.put("exprs", Json::Arr(exprs.iter().map(expr_json).collect()));
+        }
+        ExprKind::Var(n) => {
+            o.str("expr", "var").str("name", n);
+        }
+        ExprKind::Field(r, f) => {
+            o.str("expr", "field").put("of", expr_json(r)).str("name", f);
+        }
+        ExprKind::Index(r, i) => {
+            o.str("expr", "index").put("of", expr_json(r)).put("index", expr_json(i));
+        }
+        ExprKind::Call { name, args } => {
+            o.str("expr", "call").str("name", name);
+            o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+        }
+        ExprKind::Method { recv, name, args } => {
+            o.str("expr", "method").put("recv", expr_json(recv)).str("name", name);
+            o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+        }
+        ExprKind::StdCall { name, args } => {
+            o.str("expr", "std_call").str("name", name);
+            o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+        }
+        ExprKind::Record(fs) => {
+            o.str("expr", "record");
+            let items = fs
+                .iter()
+                .map(|f| match f {
+                    RecField::Field(n, v) => {
+                        let mut fo = JsonObj::new();
+                        fo.str("field", n).put("value", expr_json(v));
+                        fo.build()
+                    }
+                    RecField::Spread(v) => {
+                        let mut fo = JsonObj::new();
+                        fo.put("spread", expr_json(v));
+                        fo.build()
+                    }
+                })
+                .collect();
+            o.put("fields", Json::Arr(items));
+        }
+        ExprKind::Array(es) => {
+            o.str("expr", "array");
+            let items = es
+                .iter()
+                .map(|el| match el {
+                    ArrElem::Item(v) => expr_json(v),
+                    ArrElem::Spread(v) => {
+                        let mut fo = JsonObj::new();
+                        fo.put("spread", expr_json(v));
+                        fo.build()
+                    }
+                })
+                .collect();
+            o.put("items", Json::Arr(items));
+        }
+        ExprKind::Binary(op, a, b) => {
+            o.str("expr", "binary").str("op", op.text()).put("left", expr_json(a)).put("right", expr_json(b));
+        }
+        ExprKind::Unary(op, a) => {
+            o.str("expr", "unary").str("op", if *op == UnOp::Neg { "-" } else { "!" }).put("arg", expr_json(a));
+        }
+        ExprKind::Cond(c, a, b) => {
+            o.str("expr", "cond").put("test", expr_json(c)).put("then", expr_json(a)).put("else", expr_json(b));
+        }
+        ExprKind::Lambda { params, body, .. } => {
+            o.str("expr", "lambda");
+            o.put("params", Json::Arr(params.iter().map(|p| Json::Str(p.name.clone())).collect()));
+            match body {
+                LambdaBody::Expr(b) => o.put("body", expr_json(b)),
+                LambdaBody::Block(b) => o.put("body", block_json(b)),
+            };
+        }
+    }
+    o.put("ty", ty_json(&e.ty));
+    o.put("span", span_json(e.span));
+    o.build()
+}

@@ -6,6 +6,7 @@
   "files": {
     "ignore": [
       "node_modules/**",
+      "target/**",
       "dist/**",
       ".mmx-tmp/**",
       "schemas/**",

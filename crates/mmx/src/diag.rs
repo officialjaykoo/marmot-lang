@@ -1,0 +1,221 @@
+//! Diagnostics: error codes, source positions, "TS habit / here / fix" text, text and JSON output.
+
+use crate::json::{Json, JsonObj};
+
+/// Every error code the compiler can emit, with a one-line title.
+/// `docs/marmot-rules.md` must list exactly these codes (checked by a test).
+pub const CODES: &[(&str, &str)] = &[
+    // E1xx: TS subset
+    ("MMX-E100", "any·unknown·never·object 타입 없음"),
+    ("MMX-E101", "null·undefined·?.·??·선택 속성 없음"),
+    ("MMX-E102", "throw·try 없음"),
+    ("MMX-E103", "class·this·new·interface·extends 없음"),
+    ("MMX-E104", "== 와 != 없음"),
+    ("MMX-E105", "number 타입 없음"),
+    ("MMX-E106", "값을 고칠 수 없음"),
+    ("MMX-E107", "문자열 .length·s[i] 없음"),
+    ("MMX-E108", "TS 전역 함수 없음"),
+    ("MMX-E109", "async·await·Promise·generator 없음"),
+    ("MMX-E110", "지원하지 않는 타입 문법"),
+    ("MMX-E111", "import·export 형태 제한"),
+    ("MMX-E112", "var 없음"),
+    ("MMX-E113", "함수 값 제한"),
+    ("MMX-E114", "지원하지 않는 문법"),
+    ("MMX-E115", "정규식 제한"),
+    ("MMX-E116", "사용자 제네릭 아직 없음"),
+    ("MMX-E199", "TS 문법 오류"),
+    // E2xx: names and types
+    ("MMX-E200", "없는 이름"),
+    ("MMX-E201", "타입이 맞지 않음"),
+    ("MMX-E202", "int·float 섞기, int / int"),
+    ("MMX-E203", "decimal 연산자"),
+    ("MMX-E204", "암묵적 형변환"),
+    ("MMX-E205", "없는 필드·메서드·표준 함수"),
+    ("MMX-E206", "Option·Result를 열지 않고 사용"),
+    ("MMX-E207", "Result를 버림"),
+    ("MMX-E208", "switch 갈래 문제"),
+    ("MMX-E209", "레코드·배열·사전에 === 사용"),
+    ("MMX-E210", "다시 묶을 수 없는 이름"),
+    ("MMX-E211", "타입을 알 수 없음"),
+    ("MMX-E212", "인자 개수"),
+    ("MMX-E213", "잘못된 리터럴"),
+    ("MMX-E214", "같은 이름 두 번"),
+    ("MMX-E215", "진입 함수 모양"),
+    // E3xx: effects
+    ("MMX-E300", "전역 I/O 없음"),
+    ("MMX-E301", "능력 값 유출"),
+    ("MMX-E302", "능력 타입 위치"),
+    // E4xx: termination
+    ("MMX-E400", "while·do 없음"),
+    ("MMX-E401", "재귀 없음"),
+    ("MMX-E402", "for 형태 제한"),
+    ("MMX-E403", "반복 변수·범위 바꾸기"),
+    ("MMX-E404", "모든 경로가 return 하지 않음"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Span {
+    pub fn new(start: u32, end: u32) -> Self {
+        Span { start, end }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub span: Span,
+    pub message: String,
+    /// What a TS author would expect ("TS에선").
+    pub ts_habit: Option<String>,
+    /// How it works here ("여기선").
+    pub hint: Option<String>,
+    /// Fixed code ("고치기").
+    pub fix: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn new(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+        debug_assert!(CODES.iter().any(|(c, _)| *c == code), "unknown code {code}");
+        Diagnostic { code, span, message: message.into(), ts_habit: None, hint: None, fix: None }
+    }
+    pub fn ts(mut self, s: impl Into<String>) -> Self {
+        self.ts_habit = Some(s.into());
+        self
+    }
+    pub fn hint(mut self, s: impl Into<String>) -> Self {
+        self.hint = Some(s.into());
+        self
+    }
+    pub fn fix(mut self, s: impl Into<String>) -> Self {
+        self.fix = Some(s.into());
+        self
+    }
+}
+
+/// Maps byte offsets to 1-based line and column (column counted in Unicode code points).
+pub struct LineIndex<'s> {
+    src: &'s str,
+    starts: Vec<usize>,
+}
+
+impl<'s> LineIndex<'s> {
+    pub fn new(src: &'s str) -> Self {
+        let mut starts = vec![0];
+        for (i, b) in src.bytes().enumerate() {
+            if b == b'\n' {
+                starts.push(i + 1);
+            }
+        }
+        LineIndex { src, starts }
+    }
+    pub fn pos(&self, offset: u32) -> (usize, usize) {
+        let off = (offset as usize).min(self.src.len());
+        let line = match self.starts.binary_search(&off) {
+            Ok(i) => i,
+            Err(i) => i - 1,
+        };
+        let start = self.starts[line];
+        let col = self.src.get(start..off).map(|s| s.chars().count()).unwrap_or(0) + 1;
+        (line + 1, col)
+    }
+    pub fn line_text(&self, line: usize) -> &'s str {
+        let start = self.starts[line - 1];
+        let end = self.starts.get(line).map(|e| e - 1).unwrap_or(self.src.len());
+        self.src[start..end.max(start)].trim_end_matches('\r')
+    }
+}
+
+pub fn sort(diags: &mut [Diagnostic]) {
+    diags.sort_by(|a, b| (a.span.start, a.code, &a.message).cmp(&(b.span.start, b.code, &b.message)));
+}
+
+pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
+    let idx = LineIndex::new(src);
+    let mut out = String::new();
+    for d in diags {
+        let (line, col) = idx.pos(d.span.start);
+        let text = idx.line_text(line);
+        let width = line.to_string().len();
+        let pad = " ".repeat(width);
+        out.push_str(&format!("오류[{}]: {}\n", d.code, d.message));
+        out.push_str(&format!("{pad}--> {file}:{line}:{col}\n"));
+        out.push_str(&format!("{pad} |\n"));
+        out.push_str(&format!("{line} | {text}\n"));
+        let line_chars = text.chars().count();
+        let (end_line, end_col) = idx.pos(d.span.end.max(d.span.start + 1));
+        let caret_len = if end_line == line {
+            end_col.saturating_sub(col).max(1)
+        } else {
+            (line_chars + 1).saturating_sub(col).max(1)
+        };
+        out.push_str(&format!("{pad} | {}{}\n", " ".repeat(col - 1), "^".repeat(caret_len)));
+        if let Some(t) = &d.ts_habit {
+            out.push_str(&format!("{pad} = TS에선: {t}\n"));
+        }
+        if let Some(h) = &d.hint {
+            out.push_str(&format!("{pad} = 여기선: {h}\n"));
+        }
+        if let Some(f) = &d.fix {
+            out.push_str(&format!("{pad} = 고치기: {f}\n"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
+    let idx = LineIndex::new(src);
+    let items = diags
+        .iter()
+        .map(|d| {
+            let (line, column) = idx.pos(d.span.start);
+            let mut o = JsonObj::new();
+            o.str("code", d.code);
+            o.str("severity", "ERROR");
+            o.str("file", file);
+            o.int("line", line as i64);
+            o.int("column", column as i64);
+            o.str("message", &d.message);
+            o.opt_str("ts_habit", d.ts_habit.as_deref());
+            o.opt_str("hint", d.hint.as_deref());
+            o.opt_str("fix", d.fix.as_deref());
+            o.build()
+        })
+        .collect();
+    let mut o = JsonObj::new();
+    o.bool("ok", diags.is_empty());
+    o.put("diagnostics", Json::Arr(items));
+    o.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_and_column_count_code_points() {
+        let idx = LineIndex::new("ab\n한글x\n");
+        assert_eq!(idx.pos(0), (1, 1));
+        assert_eq!(idx.pos(3), (2, 1));
+        assert_eq!(idx.pos(9), (2, 3));
+        assert_eq!(idx.line_text(2), "한글x");
+    }
+
+    #[test]
+    fn codes_are_unique_and_sorted() {
+        let mut seen: Vec<&str> = CODES.iter().map(|(c, _)| *c).collect();
+        let sorted = {
+            let mut s = seen.clone();
+            s.sort();
+            s
+        };
+        assert_eq!(seen, sorted);
+        seen.dedup();
+        assert_eq!(seen.len(), CODES.len());
+    }
+}

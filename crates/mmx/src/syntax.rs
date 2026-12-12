@@ -1,0 +1,1604 @@
+//! Parsing (oxc) and lowering of the TS subset into MMX-IR.
+//! Everything outside the subset is reported here (MMX-E1xx) with "TS에선 / 여기선 / 고치기".
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{self as a, Statement};
+use oxc_parser::Parser;
+use oxc_span::{GetSpan, SourceType};
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
+
+use crate::diag::{Diagnostic, Span};
+use crate::ir::*;
+
+/// Names that are TS/JS globals. They cannot be used or declared; each has its own advice.
+pub const FORBIDDEN_GLOBALS: &[&str] = &[
+    "Array",
+    "BigInt",
+    "Boolean",
+    "Bun",
+    "Date",
+    "Error",
+    "Infinity",
+    "JSON",
+    "Math",
+    "NaN",
+    "Number",
+    "Object",
+    "Promise",
+    "Proxy",
+    "Reflect",
+    "RegExp",
+    "String",
+    "Symbol",
+    "clearTimeout",
+    "console",
+    "fetch",
+    "globalThis",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "process",
+    "require",
+    "setInterval",
+    "setTimeout",
+    "undefined",
+    "window",
+];
+
+pub fn global_diag(name: &str, span: Span) -> Diagnostic {
+    match name {
+        "undefined" => Diagnostic::new("MMX-E101", span, "이 언어에는 undefined가 없습니다")
+            .ts("값이 없으면 undefined를 씁니다.")
+            .hint("없을 수 있는 값은 Option<T>입니다.")
+            .fix("none()  또는  some(값)"),
+        "console" | "process" | "fetch" | "Bun" | "require" | "globalThis" | "window" | "setTimeout"
+        | "setInterval" | "clearTimeout" | "Date" => Diagnostic::new(
+            "MMX-E300",
+            span,
+            format!("전역 I/O `{name}`는 없습니다"),
+        )
+        .ts("console·process·fetch·Date 같은 전역으로 바깥과 주고받습니다.")
+        .hint("부작용은 함수가 받은 능력 매개변수로만 합니다 (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand). 출력은 main이 돌려주는 Exit의 stdout입니다.")
+        .fix("function main(cli: Cli, fs: Fs): Exit { ... return { code: 0, stdout: \"...\\n\", stderr: \"\" }; }"),
+        "parseInt" | "parseFloat" | "Number" | "isNaN" | "isFinite" | "NaN" | "Infinity" => {
+            Diagnostic::new("MMX-E108", span, format!("TS 전역 `{name}`는 없습니다"))
+                .ts("parseInt는 실패하면 NaN을 돌려줍니다.")
+                .hint("toInt(s)는 Option<int>를 돌려줍니다. 정수→실수는 toFloat(n), 실수→정수는 floatToInt(x).")
+                .fix("const n = toInt(text);  if (n.kind === \"none\") { ... }")
+        }
+        "JSON" => Diagnostic::new("MMX-E108", span, "TS 전역 `JSON`은 없습니다")
+            .ts("JSON.parse는 실패하면 예외를 던집니다.")
+            .hint("json.parse(text)는 Result<Json, string>, json.stringify(v)는 Json을 글로 바꿉니다. 레코드는 json.encode(값)으로 Json이 됩니다.")
+            .fix("const parsed = json.parse(text);  if (parsed.kind === \"err\") { ... }"),
+        "Math" => Diagnostic::new("MMX-E108", span, "TS 전역 `Math`는 없습니다")
+            .ts("Math.max, Math.floor, Math.random을 씁니다.")
+            .hint("정수 나눗셈은 intDiv(a, b), 비교는 삼항식으로 씁니다. 난수는 rand: Rand 능력으로만 얻습니다.")
+            .fix("const bigger = a > b ? a : b;"),
+        "String" | "Boolean" | "Symbol" | "BigInt" | "Object" | "Array" | "RegExp" => {
+            Diagnostic::new("MMX-E108", span, format!("TS 전역 `{name}`는 없습니다"))
+                .ts("String(x), Object.keys(o), Array.from(...) 같은 전역 도우미를 씁니다.")
+                .hint("글로 바꾸기는 템플릿 `${x}`, 사전 키는 map.keys(m), 정수 목록은 range(a, b)입니다.")
+                .fix("const text = `${count}`;")
+        }
+        "Promise" => Diagnostic::new("MMX-E109", span, "Promise는 없습니다")
+            .ts("비동기 작업은 Promise와 async/await로 씁니다.")
+            .hint("I/O는 동기처럼 씁니다. 능력 메서드가 바로 값을 돌려줍니다.")
+            .fix("const text = fs.readText(path);"),
+        _ => Diagnostic::new("MMX-E103", span, format!("`{name}`는 없습니다"))
+            .ts("Error·Proxy·Reflect 같은 객체를 씁니다.")
+            .hint("오류는 Result<T, E>의 err(...)로 돌려줍니다.")
+            .fix("return err(\"NOT_FOUND\");"),
+    }
+}
+
+pub struct Lowered {
+    pub module: Module,
+    pub diags: Vec<Diagnostic>,
+}
+
+pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
+    let alloc = Allocator::default();
+    let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
+    let mut l = Lower { src, diags: Vec::new() };
+    if ret.fatal_error || !ret.diagnostics.is_empty() {
+        for d in ret.diagnostics.iter() {
+            let span = d.labels.first().map(|lab| sp(lab.span())).unwrap_or_default();
+            l.diags.push(
+                Diagnostic::new("MMX-E199", span, format!("TS 문법 오류: {}", d.message))
+                    .hint("파일은 TypeScript 문법이어야 합니다."),
+            );
+        }
+        return Lowered { module: Module { file: file.to_string(), items: Vec::new() }, diags: l.diags };
+    }
+    let mut items = Vec::new();
+    for stmt in &ret.program.body {
+        l.top(stmt, &mut items);
+    }
+    Lowered { module: Module { file: file.to_string(), items }, diags: l.diags }
+}
+
+fn sp(s: oxc_span::Span) -> Span {
+    Span::new(s.start, s.end)
+}
+
+struct Lower<'s> {
+    src: &'s str,
+    diags: Vec<Diagnostic>,
+}
+
+fn unsupported(span: Span, what: &str) -> Diagnostic {
+    Diagnostic::new("MMX-E114", span, format!("{what}은(는) 이 언어에서 쓸 수 없습니다"))
+}
+
+impl<'s> Lower<'s> {
+    fn err(&mut self, d: Diagnostic) {
+        self.diags.push(d);
+    }
+
+    fn text(&self, s: Span) -> &'s str {
+        self.src.get(s.start as usize..s.end as usize).unwrap_or("")
+    }
+
+    fn check_binding_name(&mut self, name: &str, span: Span) {
+        if FORBIDDEN_GLOBALS.contains(&name) {
+            self.err(
+                Diagnostic::new("MMX-E214", span, format!("`{name}`는 TS 전역 이름이라 새 이름으로 쓸 수 없습니다"))
+                    .fix("다른 이름을 고르세요."),
+            );
+        }
+    }
+
+    // ---------- top level ----------
+
+    fn top(&mut self, stmt: &Statement, items: &mut Vec<Item>) {
+        match stmt {
+            Statement::ExportDeclaration(e) => self.decl(&e.declaration, true, items),
+            Statement::ImportDeclaration(d) => self.err(
+                Diagnostic::new("MMX-E111", sp(d.span), "import는 아직 쓸 수 없습니다")
+                    .ts("다른 파일이나 npm 패키지를 import 합니다.")
+                    .hint("지금은 파일 하나가 프로그램 하나입니다. 표준 함수(str, dec, json, map, http, some, ok ...)는 import 없이 보입니다.")
+                    .fix("import 줄을 지우세요."),
+            ),
+            Statement::ExportDefaultDeclaration(d) => self.err(
+                Diagnostic::new("MMX-E111", sp(d.span), "export default는 쓸 수 없습니다")
+                    .hint("이름 있는 export만 씁니다.")
+                    .fix("export function main(cli: Cli, fs: Fs): Exit { ... }"),
+            ),
+            Statement::ExportNamedDeclaration(d) => self.err(
+                Diagnostic::new("MMX-E111", sp(d.span), "export { ... } 목록은 쓸 수 없습니다")
+                    .hint("선언 앞에 export를 붙입니다.")
+                    .fix("export function name(...) { ... }"),
+            ),
+            Statement::ExportAllDeclaration(d) => self.err(
+                Diagnostic::new("MMX-E111", sp(d.span), "export * 는 쓸 수 없습니다").fix("선언 앞에 export를 붙이세요."),
+            ),
+            Statement::ExportFromDeclaration(d) => self.err(
+                Diagnostic::new("MMX-E111", sp(d.span), "export ... from 은 쓸 수 없습니다").fix("선언 앞에 export를 붙이세요."),
+            ),
+            Statement::TSExportAssignment(d) => {
+                self.err(Diagnostic::new("MMX-E111", sp(d.span), "export = 는 쓸 수 없습니다"))
+            }
+            Statement::TSNamespaceExportDeclaration(d) => {
+                self.err(Diagnostic::new("MMX-E111", sp(d.span), "export as namespace 는 쓸 수 없습니다"))
+            }
+            Statement::VariableDeclaration(_)
+            | Statement::FunctionDeclaration(_)
+            | Statement::ClassDeclaration(_)
+            | Statement::TSTypeAliasDeclaration(_)
+            | Statement::TSInterfaceDeclaration(_)
+            | Statement::TSEnumDeclaration(_)
+            | Statement::TSExternalModuleDeclaration(_)
+            | Statement::TSNamespaceDeclaration(_)
+            | Statement::TSGlobalDeclaration(_)
+            | Statement::TSImportEqualsDeclaration(_) => {
+                if let Some(d) = stmt.as_declaration() {
+                    self.decl(d, false, items);
+                }
+            }
+            Statement::EmptyStatement(_) => {}
+            other => {
+                let span = sp(other.span());
+                self.err(
+                    Diagnostic::new("MMX-E114", span, "모듈 맨 위에는 type·function·const 선언만 둘 수 있습니다")
+                        .ts("모듈을 불러올 때 맨 위 코드가 실행됩니다.")
+                        .hint("실행은 진입 함수(main 등)에서 시작합니다.")
+                        .fix("이 코드를 함수 안으로 옮기세요."),
+                )
+            }
+        }
+    }
+
+    fn decl(&mut self, d: &a::Declaration, exported: bool, items: &mut Vec<Item>) {
+        match d {
+            a::Declaration::VariableDeclaration(v) => {
+                let span = sp(v.span);
+                if v.kind != a::VariableDeclarationKind::Const {
+                    let (code, msg) = if v.kind == a::VariableDeclarationKind::Var {
+                        ("MMX-E112", "var는 없습니다")
+                    } else {
+                        ("MMX-E106", "모듈 전역 값은 const만 됩니다")
+                    };
+                    self.err(
+                        Diagnostic::new(code, span, msg)
+                            .ts("모듈 전역 변수를 함수들이 함께 고칩니다.")
+                            .hint("모듈 전역은 바뀌지 않는 const입니다. 바뀌는 값은 함수 안의 let에 둡니다.")
+                            .fix("const NAME = ...;"),
+                    );
+                    return;
+                }
+                for decl in &v.declarations {
+                    let Some((name, nspan)) = self.binding_name(&decl.id) else { continue };
+                    self.check_binding_name(&name, nspan);
+                    let ty = decl.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
+                    let Some(init) = &decl.init else {
+                        self.err(Diagnostic::new("MMX-E101", sp(decl.span), "const에 값이 없습니다").fix("const NAME = 값;"));
+                        continue;
+                    };
+                    let value = self.expr(init);
+                    items.push(Item::Const(ConstDef { name, exported, ty, value, span: sp(decl.span) }));
+                }
+            }
+            a::Declaration::FunctionDeclaration(f) => {
+                if let Some(def) = self.function(f, exported) {
+                    items.push(Item::Fn(def));
+                }
+            }
+            a::Declaration::TSTypeAliasDeclaration(t) => {
+                if t.type_parameters.is_some() {
+                    self.generics(sp(t.span));
+                }
+                if t.declare {
+                    self.err(Diagnostic::new("MMX-E110", sp(t.span), "declare는 쓸 수 없습니다"));
+                }
+                let name = t.id.name.as_str().to_string();
+                self.check_binding_name(&name, sp(t.id.span));
+                let ty = self.ty(&t.type_annotation);
+                items.push(Item::Type(TypeDef { name, exported, ty, span: sp(t.span) }));
+            }
+            a::Declaration::ClassDeclaration(c) => self.err(
+                Diagnostic::new("MMX-E103", sp(c.span), "class는 없습니다")
+                    .ts("데이터와 메서드를 class로 묶습니다.")
+                    .hint("데이터는 type 레코드, 동작은 그 레코드를 받는 함수입니다. 상속 대신 판별 유니온을 씁니다.")
+                    .fix("type Account = { id: string; balance: decimal };  function deposit(a: Account, x: decimal): Account { ... }"),
+            ),
+            a::Declaration::TSInterfaceDeclaration(i) => self.err(
+                Diagnostic::new("MMX-E103", sp(i.span), "interface는 없습니다")
+                    .ts("객체 모양을 interface로 적고 extends로 넓힙니다.")
+                    .hint("레코드 모양은 type 별칭으로 적습니다.")
+                    .fix(format!("type {} = {{ ... }};", i.id.name.as_str())),
+            ),
+            a::Declaration::TSEnumDeclaration(e) => self.err(
+                Diagnostic::new("MMX-E110", sp(e.span), "enum은 없습니다")
+                    .ts("enum으로 이름 붙은 상수 집합을 만듭니다.")
+                    .hint("문자열 리터럴 유니온을 씁니다. switch가 빠진 갈래를 잡아 줍니다.")
+                    .fix(format!("type {} = \"A\" | \"B\";", e.id.name.as_str())),
+            ),
+            a::Declaration::TSExternalModuleDeclaration(m) => {
+                self.err(Diagnostic::new("MMX-E110", sp(m.span), "module 선언은 없습니다").fix("맨 위 선언으로 펼치세요."))
+            }
+            a::Declaration::TSNamespaceDeclaration(m) => {
+                self.err(Diagnostic::new("MMX-E110", sp(m.span), "namespace 선언은 없습니다").fix("맨 위 선언으로 펼치세요."))
+            }
+            a::Declaration::TSGlobalDeclaration(m) => {
+                self.err(Diagnostic::new("MMX-E110", sp(m.span), "declare global은 없습니다"))
+            }
+            a::Declaration::TSImportEqualsDeclaration(m) => {
+                self.err(Diagnostic::new("MMX-E111", sp(m.span), "import = 는 쓸 수 없습니다"))
+            }
+        }
+    }
+
+    fn generics(&mut self, span: Span) {
+        self.err(
+            Diagnostic::new("MMX-E116", span, "사용자 제네릭은 아직 없습니다")
+                .ts("type Box<T> = ..., function f<T>(x: T) 처럼 타입 매개변수를 씁니다.")
+                .hint("지금은 Option·Result·배열·Map 같은 내장 제네릭만 씁니다. 구체 타입으로 적으세요.")
+                .fix("type IntBox = { value: int };"),
+        );
+    }
+
+    fn binding_name(&mut self, p: &a::BindingPattern) -> Option<(String, Span)> {
+        match p {
+            a::BindingPattern::BindingIdentifier(id) => Some((id.name.as_str().to_string(), sp(id.span))),
+            other => {
+                self.err(
+                    Diagnostic::new("MMX-E114", sp(other.span()), "구조 분해 선언은 쓸 수 없습니다")
+                        .ts("const { a, b } = obj; 처럼 꺼냅니다.")
+                        .hint("필드는 점으로 읽습니다. 구조 분해는 Map을 도는 for (const [k, v] of m)에서만 됩니다.")
+                        .fix("const a = obj.a;"),
+                );
+                None
+            }
+        }
+    }
+
+    fn function(&mut self, f: &a::Function, exported: bool) -> Option<FnDef> {
+        let span = sp(f.span);
+        let Some(id) = &f.id else {
+            self.err(Diagnostic::new("MMX-E113", span, "이름 없는 함수는 쓸 수 없습니다"));
+            return None;
+        };
+        let name = id.name.as_str().to_string();
+        self.check_binding_name(&name, sp(id.span));
+        if f.r#async || f.generator {
+            self.err(
+                Diagnostic::new("MMX-E109", span, "async 함수와 generator는 없습니다")
+                    .ts("I/O를 async/await로 기다립니다.")
+                    .hint("I/O는 동기처럼 씁니다. 능력 메서드가 바로 값을 돌려줍니다.")
+                    .fix(format!("function {name}(...) {{ ... }}")),
+            );
+        }
+        if f.declare {
+            self.err(Diagnostic::new("MMX-E110", span, "declare function은 쓸 수 없습니다"));
+        }
+        if f.type_parameters.is_some() {
+            self.generics(span);
+        }
+        if let Some(t) = &f.this_param {
+            self.err(Diagnostic::new("MMX-E103", sp(t.span), "this 매개변수는 없습니다"));
+        }
+        let params = self.params(&f.params, true);
+        let ret = match &f.return_type {
+            Some(t) => self.ty(&t.type_annotation),
+            None => {
+                self.err(
+                    Diagnostic::new("MMX-E211", sp(id.span), format!("함수 `{name}`에 반환 타입이 없습니다"))
+                        .ts("반환 타입을 생략하면 추론합니다.")
+                        .hint("함수 경계의 타입은 항상 적습니다. 그래야 오류가 함수 안에서 바로 보입니다.")
+                        .fix(format!("function {name}(...): Result<Out, Err> {{ ... }}")),
+                );
+                Ty::Unknown
+            }
+        };
+        let body = match &f.body {
+            Some(b) => self.block(&b.statements),
+            None => {
+                self.err(Diagnostic::new("MMX-E110", span, "본문 없는 함수 선언(오버로드)은 쓸 수 없습니다"));
+                Vec::new()
+            }
+        };
+        Some(FnDef {
+            name,
+            exported,
+            params: params
+                .into_iter()
+                .map(|p| Param { name: p.name, ty: p.ty.unwrap_or(Ty::Unknown), span: p.span })
+                .collect(),
+            ret,
+            body,
+            span,
+        })
+    }
+
+    /// `require_types`: function declarations need annotations; lambdas may infer them.
+    fn params(&mut self, ps: &a::FormalParameters, require_types: bool) -> Vec<LambdaParam> {
+        let mut out = Vec::new();
+        if let Some(r) = &ps.rest {
+            self.err(
+                Diagnostic::new("MMX-E113", sp(r.span), "나머지 매개변수(...args)는 쓸 수 없습니다")
+                    .hint("배열 매개변수를 받으세요.")
+                    .fix("function f(items: string[]): ..."),
+            );
+        }
+        for p in &ps.items {
+            let span = sp(p.span);
+            if p.optional {
+                self.err(
+                    Diagnostic::new("MMX-E101", span, "선택 매개변수(x?: T)는 없습니다")
+                        .ts("값을 안 넘기면 undefined가 됩니다.")
+                        .hint("없을 수 있는 값은 Option<T>로 받습니다.")
+                        .fix("x: Option<string>"),
+                );
+            }
+            if p.initializer.is_some() {
+                self.err(
+                    Diagnostic::new("MMX-E113", span, "기본값 매개변수는 쓸 수 없습니다")
+                        .hint("호출하는 쪽에서 값을 넘기거나 Option<T>로 받습니다.")
+                        .fix("x: Option<int>  →  const n = unwrapOr(x, 10);"),
+                );
+            }
+            if !p.decorators.is_empty() || p.accessibility.is_some() || p.readonly {
+                self.err(Diagnostic::new("MMX-E110", span, "매개변수 꾸밈(데코레이터·접근 제한자)은 없습니다"));
+            }
+            let (name, nspan) = match &p.pattern {
+                a::BindingPattern::BindingIdentifier(id) => (id.name.as_str().to_string(), sp(id.span)),
+                other => {
+                    self.err(
+                        Diagnostic::new("MMX-E113", sp(other.span()), "매개변수 구조 분해는 쓸 수 없습니다")
+                            .fix("function f(input: Input) { const a = input.a; ... }"),
+                    );
+                    continue;
+                }
+            };
+            self.check_binding_name(&name, nspan);
+            let ty = match &p.type_annotation {
+                Some(t) => Some(self.ty(&t.type_annotation)),
+                None => {
+                    if require_types {
+                        self.err(
+                            Diagnostic::new("MMX-E211", nspan, format!("매개변수 `{name}`에 타입이 없습니다"))
+                                .hint("함수 매개변수의 타입은 항상 적습니다.")
+                                .fix(format!("{name}: string")),
+                        );
+                    }
+                    None
+                }
+            };
+            out.push(LambdaParam { name, ty, span: nspan });
+        }
+        out
+    }
+
+    // ---------- types ----------
+
+    fn ty(&mut self, t: &a::TSType) -> Ty {
+        let span = sp(t.span());
+        match t {
+            a::TSType::TSBooleanKeyword(_) => Ty::Bool,
+            a::TSType::TSStringKeyword(_) => Ty::Str,
+            a::TSType::TSNumberKeyword(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E105", span, "number 타입은 없습니다")
+                        .ts("정수·실수·돈을 모두 number로 씁니다.")
+                        .hint("정수는 int, 실수는 float, 돈·정확한 소수는 decimal입니다.")
+                        .fix("count: int"),
+                );
+                Ty::Unknown
+            }
+            a::TSType::TSAnyKeyword(_)
+            | a::TSType::TSUnknownKeyword(_)
+            | a::TSType::TSNeverKeyword(_)
+            | a::TSType::TSObjectKeyword(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E100", span, format!("`{}` 타입은 없습니다", self.text(span)))
+                        .ts("any·unknown으로 타입 검사를 끄거나 미룹니다.")
+                        .hint("정확한 타입을 적습니다. 검증 전 JSON은 Json 타입입니다.")
+                        .fix("value: Json"),
+                );
+                Ty::Unknown
+            }
+            a::TSType::TSNullKeyword(_) | a::TSType::TSUndefinedKeyword(_) | a::TSType::TSVoidKeyword(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E101", span, format!("`{}` 타입은 없습니다", self.text(span)))
+                        .ts("T | null 이나 void로 값 없음을 나타냅니다.")
+                        .hint("없을 수 있는 값은 Option<T>, 실패할 수 있는 일은 Result<T, E>입니다. 모든 함수는 값을 돌려줍니다.")
+                        .fix("Option<string>"),
+                );
+                Ty::Unknown
+            }
+            a::TSType::TSArrayType(arr) => Ty::arr(self.ty(&arr.element_type)),
+            a::TSType::TSTypeOperatorType(op) if op.operator == a::TSTypeOperatorOperator::Readonly => {
+                match &op.type_annotation {
+                    a::TSType::TSArrayType(_) => self.ty(&op.type_annotation),
+                    _ => {
+                        self.err(Diagnostic::new("MMX-E110", span, "readonly는 배열 타입 앞에만 씁니다"));
+                        Ty::Unknown
+                    }
+                }
+            }
+            a::TSType::TSParenthesizedType(p) => self.ty(&p.type_annotation),
+            a::TSType::TSUnionType(u) => {
+                let items: Vec<Ty> = u.types.iter().map(|t| self.ty(t)).collect();
+                Ty::union(items)
+            }
+            a::TSType::TSLiteralType(l) => match &l.literal {
+                a::TSLiteral::StringLiteral(s) => match s.value.as_str() {
+                    Some(v) => Ty::lit(v),
+                    None => {
+                        self.err(Diagnostic::new("MMX-E213", span, "짝 없는 서로게이트가 든 문자열은 쓸 수 없습니다"));
+                        Ty::Unknown
+                    }
+                },
+                _ => {
+                    self.err(
+                        Diagnostic::new("MMX-E110", span, "문자열이 아닌 리터럴 타입은 쓸 수 없습니다")
+                            .hint("리터럴 타입은 문자열만 됩니다 (\"A\" | \"B\").")
+                            .fix("type Mode = \"on\" | \"off\";"),
+                    );
+                    Ty::Unknown
+                }
+            },
+            a::TSType::TSTypeLiteral(lit) => {
+                let mut fields: Vec<(String, Ty)> = Vec::new();
+                for m in &lit.members {
+                    match m {
+                        a::TSSignature::TSPropertySignature(p) => {
+                            let fspan = sp(p.span);
+                            if p.optional {
+                                self.err(
+                                    Diagnostic::new("MMX-E101", fspan, "선택 속성(a?: T)은 없습니다")
+                                        .ts("속성이 없으면 undefined입니다.")
+                                        .hint("없을 수 있는 속성은 Option<T> 타입으로 적고 항상 채웁니다.")
+                                        .fix("note: Option<string>"),
+                                );
+                            }
+                            let Some(name) = self.prop_key(&p.key) else { continue };
+                            let ty = match &p.type_annotation {
+                                Some(t) => self.ty(&t.type_annotation),
+                                None => {
+                                    self.err(Diagnostic::new(
+                                        "MMX-E211",
+                                        fspan,
+                                        format!("속성 `{name}`에 타입이 없습니다"),
+                                    ));
+                                    Ty::Unknown
+                                }
+                            };
+                            if fields.iter().any(|(n, _)| *n == name) {
+                                self.err(Diagnostic::new("MMX-E214", fspan, format!("속성 `{name}`이 두 번 있습니다")));
+                                continue;
+                            }
+                            fields.push((name, ty));
+                        }
+                        other => self.err(
+                            Diagnostic::new("MMX-E110", sp(other.span()), "레코드 타입에는 `이름: 타입` 속성만 씁니다")
+                                .ts("메서드·인덱스 서명([k: string]: T)을 적습니다.")
+                                .hint("키가 정해지지 않은 모음은 Map<string, T>입니다.")
+                                .fix("Map<string, int>"),
+                        ),
+                    }
+                }
+                Ty::record(fields)
+            }
+            a::TSType::TSTypeReference(r) => {
+                let name = match &r.type_name {
+                    a::TSTypeName::IdentifierReference(id) => id.name.as_str().to_string(),
+                    _ => {
+                        self.err(Diagnostic::new("MMX-E110", span, "점이 든 타입 이름은 쓸 수 없습니다"));
+                        return Ty::Unknown;
+                    }
+                };
+                let args: Vec<Ty> = match &r.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                self.named_ty(&name, args, span)
+            }
+            a::TSType::TSFunctionType(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E113", span, "함수 타입은 쓸 수 없습니다")
+                        .ts("콜백을 매개변수로 받습니다.")
+                        .hint("함수 값은 표준 함수(map, filter, toSorted ...)에 넘기는 화살표 함수로만 씁니다.")
+                        .fix("items.map((x) => x.id)"),
+                );
+                Ty::Unknown
+            }
+            a::TSType::TSTupleType(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E110", span, "튜플 타입은 없습니다")
+                        .hint("이름 있는 필드의 레코드를 씁니다.")
+                        .fix("{ word: string; count: int }"),
+                );
+                Ty::Unknown
+            }
+            a::TSType::TSIntersectionType(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E110", span, "교차 타입(A & B)은 없습니다")
+                        .hint("필드를 모두 적은 레코드 타입을 새로 만듭니다.")
+                        .fix("type Both = { a: int; b: int };"),
+                );
+                Ty::Unknown
+            }
+            _ => {
+                self.err(
+                    Diagnostic::new("MMX-E110", span, format!("이 타입 문법은 쓸 수 없습니다: {}", self.text(span)))
+                        .ts("조건부·매핑·keyof·typeof·인덱스 타입으로 타입을 계산합니다.")
+                        .hint("타입은 int·float·decimal·boolean·string·리터럴·배열·Map·레코드·유니온·Option·Result·Json만 씁니다.")
+                        .fix("필요한 모양을 레코드나 유니온으로 직접 적으세요."),
+                );
+                Ty::Unknown
+            }
+        }
+    }
+
+    fn named_ty(&mut self, name: &str, args: Vec<Ty>, span: Span) -> Ty {
+        let want = |n: usize| n;
+        let arity = match name {
+            "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
+            "Result" | "Map" | "ReadonlyMap" => want(2),
+            "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Set" | "Promise" => {
+                self.err(
+                    Diagnostic::new("MMX-E110", span, format!("`{name}<...>` 타입은 없습니다"))
+                        .hint("키가 정해지지 않은 모음은 Map<K, V>, 모양이 정해진 값은 레코드 타입입니다.")
+                        .fix("Map<string, int>"),
+                );
+                return Ty::Unknown;
+            }
+            _ => 0,
+        };
+        if args.len() != arity {
+            if arity == 0 {
+                self.generics(span);
+            } else {
+                self.err(Diagnostic::new("MMX-E212", span, format!("`{name}`에는 타입 인자가 {arity}개 필요합니다")));
+            }
+            return Ty::Unknown;
+        }
+        let mut it = args.into_iter();
+        let mut next = || it.next().unwrap_or(Ty::Unknown);
+        match name {
+            "int" => Ty::Int,
+            "float" => Ty::Float,
+            "decimal" => Ty::Decimal,
+            "RegExp" => Ty::Regex,
+            "Option" => Ty::opt(next()),
+            "Array" | "ReadonlyArray" => Ty::arr(next()),
+            "Table" => Ty::Table(Box::new(next())),
+            "Result" => {
+                let t = next();
+                Ty::res(t, next())
+            }
+            "Map" | "ReadonlyMap" => {
+                let k = next();
+                Ty::map(k, next())
+            }
+            n => match Cap::from_name(n) {
+                Some(c) => Ty::Cap(c),
+                None => Ty::named(n),
+            },
+        }
+    }
+
+    fn prop_key(&mut self, k: &a::PropertyKey) -> Option<String> {
+        match k {
+            a::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str().to_string()),
+            a::PropertyKey::StringLiteral(s) => s.value.as_str().map(|v| v.to_string()),
+            other => {
+                self.err(
+                    Diagnostic::new("MMX-E114", sp(other.span()), "계산된 속성 이름은 쓸 수 없습니다")
+                        .hint("키가 정해지지 않은 모음은 Map입니다.")
+                        .fix("map.set(m, key, value)"),
+                );
+                None
+            }
+        }
+    }
+
+    // ---------- statements ----------
+
+    fn block(&mut self, stmts: &[Statement]) -> Block {
+        let mut out = Vec::new();
+        for s in stmts {
+            self.stmt(s, &mut out);
+        }
+        out
+    }
+
+    fn body(&mut self, s: &Statement) -> Block {
+        match s {
+            Statement::BlockStatement(b) => self.block(&b.body),
+            other => {
+                let mut out = Vec::new();
+                self.stmt(other, &mut out);
+                out
+            }
+        }
+    }
+
+    fn stmt(&mut self, s: &Statement, out: &mut Block) {
+        let span = sp(s.span());
+        let push = |out: &mut Block, kind: StmtKind| out.push(Stmt { kind, span });
+        match s {
+            Statement::VariableDeclaration(v) => self.var_decl(v, out),
+            Statement::ExpressionStatement(es) => self.expr_stmt(&es.expression, span, out),
+            Statement::IfStatement(i) => {
+                let cond = self.expr(&i.test);
+                let then = self.body(&i.consequent);
+                let els = i.alternate.as_ref().map(|e| self.body(e));
+                push(out, StmtKind::If { cond, then, els });
+            }
+            Statement::SwitchStatement(sw) => {
+                let kind = self.switch(sw);
+                push(out, kind);
+            }
+            Statement::ForOfStatement(f) => {
+                if f.r#await {
+                    self.err(Diagnostic::new("MMX-E109", span, "for await는 없습니다"));
+                }
+                let pat = self.for_of_pat(&f.left);
+                let iter = self.expr(&f.right);
+                let body = self.body(&f.body);
+                if let Some(pat) = pat {
+                    push(out, StmtKind::ForOf { pat, iter, body });
+                }
+            }
+            Statement::ForStatement(f) => {
+                if let Some(kind) = self.for_range(f, span) {
+                    push(out, kind);
+                }
+            }
+            Statement::ForInStatement(_) => self.err(
+                Diagnostic::new("MMX-E402", span, "for...in은 없습니다")
+                    .ts("for (const key in obj)로 객체 키를 돕니다.")
+                    .hint("Map은 for (const [k, v] of m), 배열은 for (const x of items)로 돕니다.")
+                    .fix("for (const key of map.keys(m)) { ... }"),
+            ),
+            Statement::WhileStatement(_) | Statement::DoWhileStatement(_) => self.err(
+                Diagnostic::new("MMX-E400", span, "while·do...while은 없습니다 (끝남 보장)")
+                    .ts("조건이 거짓이 될 때까지 반복합니다.")
+                    .hint("반복은 끝이 정해진 for...of나 for (let i = a; i < b; i++)만 됩니다.")
+                    .fix("for (const i of range(0, n)) { ... }"),
+            ),
+            Statement::ReturnStatement(r) => match &r.argument {
+                Some(e) => {
+                    let e = self.expr(e);
+                    push(out, StmtKind::Return(e));
+                }
+                None => self.err(
+                    Diagnostic::new("MMX-E201", span, "값 없는 return은 없습니다")
+                        .hint("모든 함수는 값을 돌려줍니다.")
+                        .fix("return ok(value);"),
+                ),
+            },
+            Statement::BreakStatement(b) => {
+                if b.label.is_some() {
+                    self.err(Diagnostic::new("MMX-E114", span, "이름표 붙은 break는 쓸 수 없습니다"));
+                }
+                push(out, StmtKind::Break);
+            }
+            Statement::ContinueStatement(c) => {
+                if c.label.is_some() {
+                    self.err(Diagnostic::new("MMX-E114", span, "이름표 붙은 continue는 쓸 수 없습니다"));
+                }
+                push(out, StmtKind::Continue);
+            }
+            Statement::ThrowStatement(_) | Statement::TryStatement(_) => self.err(
+                Diagnostic::new("MMX-E102", span, "throw·try는 없습니다")
+                    .ts("오류를 던지고 try/catch로 받습니다.")
+                    .hint("실패는 Result<T, E> 값으로 돌려주고, 부르는 쪽이 r.kind를 확인합니다.")
+                    .fix("return err(\"INVALID_INPUT\");"),
+            ),
+            Statement::BlockStatement(b) => self.err(
+                Diagnostic::new("MMX-E114", sp(b.span), "따로 떨어진 블록 { }은 쓸 수 없습니다")
+                    .hint("블록은 if·for·switch·함수 본문에만 둡니다.")
+                    .fix("중괄호를 지우거나 함수로 나누세요."),
+            ),
+            Statement::EmptyStatement(_) => {}
+            Statement::LabeledStatement(_) => self.err(unsupported(span, "이름표(label:)")),
+            Statement::WithStatement(_) => self.err(unsupported(span, "with")),
+            Statement::DebuggerStatement(_) => self.err(unsupported(span, "debugger")),
+            Statement::FunctionDeclaration(_) => self.err(
+                Diagnostic::new("MMX-E113", span, "함수 안에 함수를 선언할 수 없습니다")
+                    .hint("함수는 모듈 맨 위에 둡니다.")
+                    .fix("이 함수를 모듈 맨 위로 옮기세요."),
+            ),
+            Statement::ClassDeclaration(_) | Statement::TSInterfaceDeclaration(_) => self.err(
+                Diagnostic::new("MMX-E103", span, "class·interface는 없습니다").fix("모듈 맨 위에 type 별칭을 쓰세요."),
+            ),
+            Statement::TSTypeAliasDeclaration(_) => self.err(
+                Diagnostic::new("MMX-E114", span, "type 선언은 모듈 맨 위에만 둡니다")
+                    .fix("이 type을 모듈 맨 위로 옮기세요."),
+            ),
+            _ => self.err(unsupported(span, "이 문장")),
+        }
+    }
+
+    fn var_decl(&mut self, v: &a::VariableDeclaration, out: &mut Block) {
+        let rebindable = match v.kind {
+            a::VariableDeclarationKind::Const => false,
+            a::VariableDeclarationKind::Let => true,
+            a::VariableDeclarationKind::Var => {
+                self.err(
+                    Diagnostic::new("MMX-E112", sp(v.span), "var는 없습니다")
+                        .ts("var는 함수 전체에서 보이는 변수입니다.")
+                        .hint("바뀌지 않으면 const, 다시 묶으면 let입니다.")
+                        .fix("const x = ...;"),
+                );
+                true
+            }
+            _ => {
+                self.err(unsupported(sp(v.span), "using"));
+                return;
+            }
+        };
+        for d in &v.declarations {
+            let Some((name, nspan)) = self.binding_name(&d.id) else { continue };
+            self.check_binding_name(&name, nspan);
+            let ty = d.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
+            let Some(init) = &d.init else {
+                self.err(
+                    Diagnostic::new("MMX-E101", sp(d.span), format!("`{name}`에 처음 값이 없습니다"))
+                        .ts("let x; 는 undefined로 시작합니다.")
+                        .hint("모든 변수는 선언할 때 값을 줍니다.")
+                        .fix(format!("let {name} = 0;")),
+                );
+                continue;
+            };
+            let value = self.expr(init);
+            out.push(Stmt { kind: StmtKind::Let { name, rebindable, ty, value }, span: sp(d.span) });
+        }
+    }
+
+    fn expr_stmt(&mut self, e: &a::Expression, span: Span, out: &mut Block) {
+        match e {
+            a::Expression::AssignmentExpression(asg) => {
+                let Some((name, nspan)) = self.assign_target(&asg.left) else { return };
+                let rhs = self.expr(&asg.right);
+                let op = match asg.operator {
+                    AssignmentOperator::Assign => None,
+                    AssignmentOperator::Addition => Some(BinOp::Add),
+                    AssignmentOperator::Subtraction => Some(BinOp::Sub),
+                    AssignmentOperator::Multiplication => Some(BinOp::Mul),
+                    AssignmentOperator::Remainder => Some(BinOp::Rem),
+                    AssignmentOperator::Division => Some(BinOp::Div),
+                    AssignmentOperator::LogicalAnd => Some(BinOp::And),
+                    AssignmentOperator::LogicalOr => Some(BinOp::Or),
+                    AssignmentOperator::LogicalNullish => {
+                        self.err(Diagnostic::new("MMX-E101", span, "??= 는 없습니다").fix("Option을 쓰세요."));
+                        return;
+                    }
+                    _ => {
+                        self.err(unsupported(span, "이 대입 연산자"));
+                        return;
+                    }
+                };
+                let value = match op {
+                    None => rhs,
+                    Some(op) => Expr::new(
+                        ExprKind::Binary(op, Box::new(Expr::new(ExprKind::Var(name.clone()), nspan)), Box::new(rhs)),
+                        span,
+                    ),
+                };
+                out.push(Stmt { kind: StmtKind::Assign { name, value }, span });
+            }
+            a::Expression::UpdateExpression(u) => {
+                let Some((name, nspan)) = self.simple_target(&u.argument) else { return };
+                let op = if u.operator == UpdateOperator::Increment { BinOp::Add } else { BinOp::Sub };
+                let value = Expr::new(
+                    ExprKind::Binary(
+                        op,
+                        Box::new(Expr::new(ExprKind::Var(name.clone()), nspan)),
+                        Box::new(Expr::new(ExprKind::Int(1), span)),
+                    ),
+                    span,
+                );
+                out.push(Stmt { kind: StmtKind::Assign { name, value }, span });
+            }
+            other => {
+                let e = self.expr(other);
+                out.push(Stmt { kind: StmtKind::Expr(e), span });
+            }
+        }
+    }
+
+    fn mutation_diag(&self, span: Span) -> Diagnostic {
+        Diagnostic::new("MMX-E106", span, "값은 만든 뒤 고칠 수 없습니다 (기본 불변)")
+            .ts("obj.field = x; arr[i] = x; 로 그 자리에서 고칩니다.")
+            .hint("고친 새 값을 만듭니다. 지역 변수는 let으로 다시 묶을 수 있습니다.")
+            .fix("const updated = { ...note, title: \"새 제목\" };")
+    }
+
+    fn assign_target(&mut self, t: &a::AssignmentTarget) -> Option<(String, Span)> {
+        match t {
+            a::AssignmentTarget::AssignmentTargetIdentifier(id) => Some((id.name.as_str().to_string(), sp(id.span))),
+            a::AssignmentTarget::StaticMemberExpression(_)
+            | a::AssignmentTarget::ComputedMemberExpression(_)
+            | a::AssignmentTarget::PrivateFieldExpression(_) => {
+                let d = self.mutation_diag(sp(t.span()));
+                self.err(d);
+                None
+            }
+            other => {
+                self.err(unsupported(sp(other.span()), "이 대입 대상"));
+                None
+            }
+        }
+    }
+
+    fn simple_target(&mut self, t: &a::SimpleAssignmentTarget) -> Option<(String, Span)> {
+        match t {
+            a::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                Some((id.name.as_str().to_string(), sp(id.span)))
+            }
+            other => {
+                let d = self.mutation_diag(sp(other.span()));
+                self.err(d);
+                None
+            }
+        }
+    }
+
+    fn for_of_pat(&mut self, left: &a::ForStatementLeft) -> Option<ForPat> {
+        let a::ForStatementLeft::VariableDeclaration(v) = left else {
+            self.err(unsupported(sp(left.span()), "선언 없는 for...of 변수"));
+            return None;
+        };
+        if v.kind != a::VariableDeclarationKind::Const {
+            self.err(
+                Diagnostic::new("MMX-E403", sp(v.span), "for...of 변수는 const로 씁니다")
+                    .hint("반복 변수는 다시 묶지 않습니다.")
+                    .fix("for (const item of items) { ... }"),
+            );
+        }
+        let d = v.declarations.first()?;
+        match &d.id {
+            a::BindingPattern::BindingIdentifier(id) => {
+                let name = id.name.as_str().to_string();
+                self.check_binding_name(&name, sp(id.span));
+                Some(ForPat::One(name))
+            }
+            a::BindingPattern::ArrayPattern(ap) if ap.rest.is_none() && ap.elements.len() == 2 => {
+                let mut names = Vec::new();
+                for el in ap.elements.iter() {
+                    match el {
+                        a::ArrayPatternElement::BindingIdentifier(id) => names.push(id.name.as_str().to_string()),
+                        _ => {
+                            self.err(unsupported(sp(ap.span), "이 구조 분해"));
+                            return None;
+                        }
+                    }
+                }
+                Some(ForPat::Pair(names[0].clone(), names[1].clone()))
+            }
+            other => {
+                self.err(
+                    Diagnostic::new("MMX-E114", sp(other.span()), "for...of의 구조 분해는 [키, 값] 두 이름만 됩니다")
+                        .fix("for (const [word, count] of counts) { ... }"),
+                );
+                None
+            }
+        }
+    }
+
+    fn for_range(&mut self, f: &a::ForStatement, span: Span) -> Option<StmtKind> {
+        let bad = |l: &mut Self| {
+            l.err(
+                Diagnostic::new("MMX-E402", span, "for는 정해진 모양만 됩니다 (끝남 보장)")
+                    .ts("for (초기; 조건; 갱신)에 아무 식이나 씁니다.")
+                    .hint("for (let i = 시작; i < 끝; i++) 모양이나 for...of만 됩니다.")
+                    .fix("for (let i = 0; i < n; i++) { ... }  또는  for (const i of range(0, n)) { ... }"),
+            );
+            None
+        };
+        let Some(a::ForStatementInit::VariableDeclaration(init)) = &f.init else { return bad(self) };
+        if init.kind != a::VariableDeclarationKind::Let || init.declarations.len() != 1 {
+            return bad(self);
+        }
+        let d = &init.declarations[0];
+        let a::BindingPattern::BindingIdentifier(id) = &d.id else { return bad(self) };
+        let var = id.name.as_str().to_string();
+        let Some(start) = &d.init else { return bad(self) };
+        let Some(a::Expression::BinaryExpression(test)) = &f.test else { return bad(self) };
+        if test.operator != BinaryOperator::LessThan {
+            return bad(self);
+        }
+        let a::Expression::Identifier(tl) = &test.left else { return bad(self) };
+        if tl.name.as_str() != var {
+            return bad(self);
+        }
+        let upd_ok = match &f.update {
+            Some(a::Expression::UpdateExpression(u)) => {
+                u.operator == UpdateOperator::Increment
+                    && matches!(&u.argument, a::SimpleAssignmentTarget::AssignmentTargetIdentifier(i) if i.name.as_str() == var)
+            }
+            Some(a::Expression::AssignmentExpression(asg)) => {
+                asg.operator == AssignmentOperator::Addition
+                    && matches!(&asg.left, a::AssignmentTarget::AssignmentTargetIdentifier(i) if i.name.as_str() == var)
+                    && matches!(&asg.right, a::Expression::NumericLiteral(n) if n.value == 1.0)
+            }
+            _ => false,
+        };
+        if !upd_ok {
+            return bad(self);
+        }
+        if let Some(t) = &d.type_annotation {
+            let ty = self.ty(&t.type_annotation);
+            if ty != Ty::Int && ty != Ty::Unknown {
+                self.err(
+                    Diagnostic::new("MMX-E201", sp(t.span), "반복 변수는 int입니다").fix(format!("let {var} = 0")),
+                );
+            }
+        }
+        self.check_binding_name(&var, sp(id.span));
+        let start = self.expr(start);
+        let end = self.expr(&test.right);
+        let body = self.body(&f.body);
+        Some(StmtKind::ForRange { var, start, end, body })
+    }
+
+    fn switch(&mut self, sw: &a::SwitchStatement) -> StmtKind {
+        let on = self.expr(&sw.discriminant);
+        let mut cases: Vec<Case> = Vec::new();
+        let mut default: Option<Block> = None;
+        let mut pending: Vec<(String, Span)> = Vec::new();
+        let mut pending_default = false;
+        let n = sw.cases.len();
+        for (i, c) in sw.cases.iter().enumerate() {
+            let cspan = sp(c.span);
+            match &c.test {
+                Some(a::Expression::StringLiteral(s)) => match s.value.as_str() {
+                    Some(v) => pending.push((v.to_string(), sp(s.span))),
+                    None => self.err(Diagnostic::new("MMX-E213", sp(s.span), "짝 없는 서로게이트가 든 문자열")),
+                },
+                Some(other) => self.err(
+                    Diagnostic::new("MMX-E208", sp(other.span()), "case에는 문자열 리터럴만 씁니다")
+                        .ts("case에 아무 식이나 씁니다.")
+                        .hint(
+                            "switch는 문자열 리터럴 유니온이나 판별 유니온의 kind를 나눕니다. 다른 조건은 if로 씁니다.",
+                        )
+                        .fix("case \"paid\":"),
+                ),
+                None => pending_default = true,
+            }
+            if c.consequent.is_empty() {
+                if i + 1 == n {
+                    self.err(
+                        Diagnostic::new("MMX-E208", cspan, "마지막 case에 본문이 없습니다")
+                            .fix("case \"x\": return ...;"),
+                    );
+                }
+                continue;
+            }
+            let mut body =
+                if c.consequent.len() == 1 || matches!(c.consequent.get(1), Some(Statement::BreakStatement(_))) {
+                    match &c.consequent[0] {
+                        Statement::BlockStatement(b) => {
+                            let mut out = self.block(&b.body);
+                            if c.consequent.len() == 2 {
+                                out.push(Stmt { kind: StmtKind::Break, span: sp(c.consequent[1].span()) });
+                            }
+                            out
+                        }
+                        _ => self.block(&c.consequent),
+                    }
+                } else {
+                    self.block(&c.consequent)
+                };
+            if matches!(body.last(), Some(Stmt { kind: StmtKind::Break, .. })) {
+                body.pop();
+            } else if !block_exits(&body) && i + 1 != n {
+                self.err(
+                    Diagnostic::new("MMX-E208", cspan, "case가 아래로 흘러 내려갑니다")
+                        .ts("break를 빼면 다음 case로 이어집니다.")
+                        .hint("각 case는 return이나 break로 끝납니다. 같은 일을 하는 case는 case \"a\": case \"b\": 처럼 붙여 씁니다.")
+                        .fix("break;"),
+                );
+            }
+            if pending_default {
+                if !pending.is_empty() {
+                    self.err(Diagnostic::new("MMX-E208", cspan, "default와 case를 한 본문에 붙일 수 없습니다"));
+                }
+                if default.is_some() {
+                    self.err(Diagnostic::new("MMX-E208", cspan, "default가 두 번 있습니다"));
+                }
+                default = Some(body);
+                pending.clear();
+                pending_default = false;
+            } else {
+                cases.push(Case { labels: std::mem::take(&mut pending), body, span: cspan });
+            }
+        }
+        StmtKind::Switch { on, cases, default }
+    }
+
+    // ---------- expressions ----------
+
+    fn expr(&mut self, e: &a::Expression) -> Expr {
+        let span = sp(e.span());
+        let kind = match e {
+            a::Expression::BooleanLiteral(b) => ExprKind::Bool(b.value),
+            a::Expression::NumericLiteral(n) => {
+                return self.number(n.value, n.raw.map(|r| r.as_str()).unwrap_or(""), span, false)
+            }
+            a::Expression::StringLiteral(s) => match s.value.as_str() {
+                Some(v) => ExprKind::Str(v.to_string()),
+                None => {
+                    self.err(Diagnostic::new("MMX-E213", span, "짝 없는 서로게이트가 든 문자열은 쓸 수 없습니다"));
+                    ExprKind::Str(String::new())
+                }
+            },
+            a::Expression::TemplateLiteral(t) => {
+                let mut quasis = Vec::new();
+                for q in &t.quasis {
+                    match q.value.cooked.and_then(|c| c.as_str()) {
+                        Some(c) => quasis.push(c.to_string()),
+                        None => {
+                            self.err(Diagnostic::new(
+                                "MMX-E213",
+                                sp(q.span),
+                                "템플릿 문자열의 이스케이프가 잘못됐습니다",
+                            ));
+                            quasis.push(String::new());
+                        }
+                    }
+                }
+                let exprs = t.expressions.iter().map(|x| self.expr(x)).collect();
+                ExprKind::Template { quasis, exprs }
+            }
+            a::Expression::RegExpLiteral(r) => {
+                if !r.regex.flags.is_empty() {
+                    self.err(
+                        Diagnostic::new("MMX-E115", span, "정규식 플래그는 쓸 수 없습니다")
+                            .ts("/x/g, /x/i 처럼 플래그를 붙입니다.")
+                            .hint("플래그 없는 정규식만 됩니다. 대소문자는 먼저 toLowerCase()로 맞춥니다.")
+                            .fix("/^[a-z]+$/.test(s.toLowerCase())"),
+                    );
+                }
+                ExprKind::Regex { pattern: r.regex.pattern.text.as_str().to_string() }
+            }
+            a::Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                if FORBIDDEN_GLOBALS.contains(&name) {
+                    self.err(global_diag(name, span));
+                }
+                ExprKind::Var(name.to_string())
+            }
+            a::Expression::NullLiteral(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E101", span, "이 언어에는 null이 없습니다")
+                        .ts("값이 없으면 null을 씁니다.")
+                        .hint("없을 수 있는 값은 Option<T>입니다. 없음은 none(), 있음은 some(값)입니다.")
+                        .fix("return none();"),
+                );
+                ExprKind::Var("null".into())
+            }
+            a::Expression::ThisExpression(_) | a::Expression::Super(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E103", span, "this·super는 없습니다")
+                        .hint("값은 매개변수로 받습니다.")
+                        .fix("function rename(note: Note, title: string): Note { ... }"),
+                );
+                ExprKind::Var("this".into())
+            }
+            a::Expression::NewExpression(n) => {
+                let callee = self.text(sp(n.callee.span())).to_string();
+                let (hint, fix) = match callee.as_str() {
+                    "Map" => (
+                        "빈 사전은 map.empty()이고 타입은 변수에 적습니다.",
+                        "const counts: Map<string, int> = map.empty();",
+                    ),
+                    "Set" => (
+                        "집합 대신 Map<string, boolean>이나 배열의 includes를 씁니다.",
+                        "const seen: Map<string, boolean> = map.empty();",
+                    ),
+                    "Date" => ("시각은 clock: Clock 능력의 clock.nowMs()로 얻습니다.", "const now = clock.nowMs();"),
+                    "RegExp" => ("정규식은 리터럴로 씁니다.", "/^[a-z]+$/.test(s)"),
+                    "Error" => ("오류는 Result의 err(...)로 돌려줍니다.", "return err(\"INVALID\");"),
+                    _ => ("값은 레코드 리터럴로 만듭니다.", "const p: Point = { x: 1, y: 2 };"),
+                };
+                self.err(
+                    Diagnostic::new("MMX-E103", span, format!("new {callee}(...)는 없습니다"))
+                        .ts("new로 객체를 만듭니다.")
+                        .hint(hint)
+                        .fix(fix),
+                );
+                ExprKind::Var("new".into())
+            }
+            a::Expression::ArrayExpression(arr) => {
+                let mut items = Vec::new();
+                for el in &arr.elements {
+                    match el {
+                        a::ArrayExpressionElement::SpreadElement(s) => {
+                            items.push(ArrElem::Spread(self.expr(&s.argument)))
+                        }
+                        a::ArrayExpressionElement::Elision(el) => {
+                            self.err(unsupported(sp(el.span), "빈 칸 있는 배열([1, , 2])"))
+                        }
+                        other => {
+                            if let Some(x) = other.as_expression() {
+                                items.push(ArrElem::Item(self.expr(x)));
+                            }
+                        }
+                    }
+                }
+                ExprKind::Array(items)
+            }
+            a::Expression::ObjectExpression(o) => {
+                let mut fields = Vec::new();
+                for p in &o.properties {
+                    match p {
+                        a::ObjectPropertyKind::ObjectProperty(prop) => {
+                            let Some(name) = self.prop_key(&prop.key) else { continue };
+                            let value = self.expr(&prop.value);
+                            fields.push(RecField::Field(name, value));
+                        }
+                        a::ObjectPropertyKind::SpreadProperty(s) => {
+                            fields.push(RecField::Spread(self.expr(&s.argument)))
+                        }
+                        a::ObjectPropertyKind::MethodProperty(m) => self.err(
+                            Diagnostic::new("MMX-E113", sp(m.span), "레코드에 메서드·get·set을 둘 수 없습니다")
+                                .hint("동작은 모듈 맨 위 함수로 씁니다.")
+                                .fix("function area(s: Shape): float { ... }"),
+                        ),
+                    }
+                }
+                ExprKind::Record(fields)
+            }
+            a::Expression::StaticMemberExpression(m) => {
+                if m.optional {
+                    self.optional_chain(span);
+                }
+                let obj = self.expr(&m.object);
+                ExprKind::Field(Box::new(obj), m.property.name.as_str().to_string())
+            }
+            a::Expression::ComputedMemberExpression(m) => {
+                if m.optional {
+                    self.optional_chain(span);
+                }
+                let obj = self.expr(&m.object);
+                let idx = self.expr(&m.expression);
+                ExprKind::Index(Box::new(obj), Box::new(idx))
+            }
+            a::Expression::PrivateFieldExpression(_) => {
+                self.err(Diagnostic::new("MMX-E103", span, "#private 필드는 없습니다"));
+                ExprKind::Var("this".into())
+            }
+            a::Expression::CallExpression(c) => return self.call(c, span),
+            a::Expression::ChainExpression(_) => {
+                self.optional_chain(span);
+                ExprKind::Var("undefined".into())
+            }
+            a::Expression::BinaryExpression(b) => {
+                let op = match b.operator {
+                    BinaryOperator::Addition => BinOp::Add,
+                    BinaryOperator::Subtraction => BinOp::Sub,
+                    BinaryOperator::Multiplication => BinOp::Mul,
+                    BinaryOperator::Division => BinOp::Div,
+                    BinaryOperator::Remainder => BinOp::Rem,
+                    BinaryOperator::LessThan => BinOp::Lt,
+                    BinaryOperator::LessEqualThan => BinOp::Le,
+                    BinaryOperator::GreaterThan => BinOp::Gt,
+                    BinaryOperator::GreaterEqualThan => BinOp::Ge,
+                    BinaryOperator::StrictEquality => BinOp::Eq,
+                    BinaryOperator::StrictInequality => BinOp::Ne,
+                    BinaryOperator::Equality | BinaryOperator::Inequality => {
+                        let strict = if b.operator == BinaryOperator::Equality { "===" } else { "!==" };
+                        self.err(
+                            Diagnostic::new("MMX-E104", span, format!("`{}`는 없습니다", b.operator.as_str()))
+                                .ts("==는 타입을 바꿔 가며 비교합니다 (\"1\" == 1 이 참).")
+                                .hint(format!("항상 {strict}를 씁니다. 두 쪽 타입이 같아야 합니다."))
+                                .fix(format!("a {strict} b")),
+                        );
+                        if b.operator == BinaryOperator::Equality {
+                            BinOp::Eq
+                        } else {
+                            BinOp::Ne
+                        }
+                    }
+                    BinaryOperator::In | BinaryOperator::Instanceof => {
+                        self.err(
+                            Diagnostic::new("MMX-E114", span, format!("`{}` 연산자는 없습니다", b.operator.as_str()))
+                                .ts("값의 종류를 실행 중에 확인합니다.")
+                                .hint("타입이 이미 정해져 있습니다. 갈래는 판별 유니온의 kind로 나눕니다. 사전 키는 m.has(k)입니다.")
+                                .fix("if (shape.kind === \"circle\") { ... }"),
+                        );
+                        BinOp::Eq
+                    }
+                    other => {
+                        self.err(unsupported(span, &format!("`{}` 연산자", other.as_str())));
+                        BinOp::Add
+                    }
+                };
+                let l = self.expr(&b.left);
+                let r = self.expr(&b.right);
+                ExprKind::Binary(op, Box::new(l), Box::new(r))
+            }
+            a::Expression::LogicalExpression(lg) => {
+                let op = match lg.operator {
+                    LogicalOperator::And => BinOp::And,
+                    LogicalOperator::Or => BinOp::Or,
+                    LogicalOperator::Coalesce => {
+                        self.err(
+                            Diagnostic::new("MMX-E101", span, "`??`는 없습니다")
+                                .ts("null이나 undefined면 오른쪽 값을 씁니다.")
+                                .hint("Option<T>는 unwrapOr(o, 기본값)으로 엽니다.")
+                                .fix("unwrapOr(counts.get(word), 0)"),
+                        );
+                        BinOp::Or
+                    }
+                };
+                let l = self.expr(&lg.left);
+                let r = self.expr(&lg.right);
+                ExprKind::Binary(op, Box::new(l), Box::new(r))
+            }
+            a::Expression::UnaryExpression(u) => match u.operator {
+                UnaryOperator::UnaryNegation => {
+                    if let a::Expression::NumericLiteral(n) = &u.argument {
+                        return self.number(n.value, n.raw.map(|r| r.as_str()).unwrap_or(""), span, true);
+                    }
+                    ExprKind::Unary(UnOp::Neg, Box::new(self.expr(&u.argument)))
+                }
+                UnaryOperator::LogicalNot => ExprKind::Unary(UnOp::Not, Box::new(self.expr(&u.argument))),
+                UnaryOperator::UnaryPlus => {
+                    self.err(
+                        Diagnostic::new("MMX-E204", span, "단항 +로 숫자로 바꿀 수 없습니다")
+                            .ts("+\"42\"는 42가 됩니다.")
+                            .hint("글을 정수로 바꾸려면 toInt(s), 결과는 Option<int>입니다.")
+                            .fix("toInt(text)"),
+                    );
+                    return self.expr(&u.argument);
+                }
+                UnaryOperator::Typeof => {
+                    self.err(
+                        Diagnostic::new("MMX-E114", span, "typeof는 없습니다")
+                            .ts("typeof x === \"string\"으로 종류를 확인합니다.")
+                            .hint("타입이 이미 정해져 있습니다. 검증 전 JSON은 Json의 kind로 나눕니다.")
+                            .fix("if (v.kind === \"string\") { ... }"),
+                    );
+                    ExprKind::Str(String::new())
+                }
+                UnaryOperator::Void => {
+                    self.err(Diagnostic::new("MMX-E101", span, "void 연산자는 없습니다"));
+                    ExprKind::Var("undefined".into())
+                }
+                UnaryOperator::Delete => {
+                    let d = self.mutation_diag(span);
+                    self.err(d);
+                    ExprKind::Bool(true)
+                }
+                UnaryOperator::BitwiseNot => {
+                    self.err(unsupported(span, "`~` 연산자"));
+                    ExprKind::Int(0)
+                }
+            },
+            a::Expression::UpdateExpression(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E106", span, "식 안의 ++·--는 쓸 수 없습니다")
+                        .hint("다시 묶기는 문장으로 씁니다.")
+                        .fix("count = count + 1;"),
+                );
+                ExprKind::Int(0)
+            }
+            a::Expression::AssignmentExpression(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E114", span, "식 안의 대입은 쓸 수 없습니다")
+                        .hint("대입은 한 줄 문장으로 씁니다.")
+                        .fix("x = 1;"),
+                );
+                ExprKind::Int(0)
+            }
+            a::Expression::ConditionalExpression(c) => {
+                let t = self.expr(&c.test);
+                let a1 = self.expr(&c.consequent);
+                let b1 = self.expr(&c.alternate);
+                ExprKind::Cond(Box::new(t), Box::new(a1), Box::new(b1))
+            }
+            a::Expression::ParenthesizedExpression(p) => return self.expr(&p.expression),
+            a::Expression::ArrowFunctionExpression(_) | a::Expression::FunctionExpression(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E113", span, "함수 값은 표준 함수의 인자로만 씁니다")
+                        .ts("함수를 변수에 담거나 돌려줍니다.")
+                        .hint("이름 있는 함수는 모듈 맨 위에 function으로 선언합니다. 화살표 함수는 items.map(...) 같은 호출의 인자로만 씁니다.")
+                        .fix("function double(x: int): int { return x * 2; }"),
+                );
+                ExprKind::Int(0)
+            }
+            a::Expression::ClassExpression(_) => {
+                self.err(Diagnostic::new("MMX-E103", span, "class는 없습니다").fix("type 레코드와 함수를 쓰세요."));
+                ExprKind::Int(0)
+            }
+            a::Expression::AwaitExpression(_) | a::Expression::YieldExpression(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E109", span, "await·yield는 없습니다")
+                        .hint("I/O는 동기처럼 씁니다.")
+                        .fix("const text = fs.readText(path);"),
+                );
+                ExprKind::Int(0)
+            }
+            a::Expression::TSAsExpression(_)
+            | a::Expression::TSSatisfiesExpression(_)
+            | a::Expression::TSTypeAssertion(_)
+            | a::Expression::TSNonNullExpression(_)
+            | a::Expression::TSInstantiationExpression(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E110", span, "타입 단언(as, !, satisfies, <T>x)은 없습니다")
+                        .ts("as로 타입 검사기를 설득합니다.")
+                        .hint("타입은 바꿀 수 없습니다. 변수에 타입을 적거나 Option·Json을 kind로 나눠 엽니다.")
+                        .fix("const n: int = 0;"),
+                );
+                return match e {
+                    a::Expression::TSAsExpression(x) => self.expr(&x.expression),
+                    a::Expression::TSSatisfiesExpression(x) => self.expr(&x.expression),
+                    a::Expression::TSNonNullExpression(x) => self.expr(&x.expression),
+                    a::Expression::TSTypeAssertion(x) => self.expr(&x.expression),
+                    _ => Expr::new(ExprKind::Int(0), span),
+                };
+            }
+            a::Expression::SequenceExpression(_) => {
+                self.err(unsupported(span, "쉼표 연산자"));
+                ExprKind::Int(0)
+            }
+            a::Expression::TaggedTemplateExpression(_) => {
+                self.err(unsupported(span, "태그 템플릿"));
+                ExprKind::Int(0)
+            }
+            a::Expression::BigIntLiteral(_) => {
+                self.err(
+                    Diagnostic::new("MMX-E114", span, "BigInt 리터럴은 없습니다")
+                        .hint("정수는 int(±2^53−1), 큰 정확한 수는 decimal입니다.")
+                        .fix("dec.lit(\"123456789012345678901\")"),
+                );
+                ExprKind::Int(0)
+            }
+            _ => {
+                self.err(unsupported(span, "이 식"));
+                ExprKind::Int(0)
+            }
+        };
+        Expr::new(kind, span)
+    }
+
+    fn optional_chain(&mut self, span: Span) {
+        self.err(
+            Diagnostic::new("MMX-E101", span, "`?.`는 없습니다")
+                .ts("값이 null·undefined면 undefined가 됩니다.")
+                .hint("값은 항상 있습니다. 없을 수 있는 값은 Option<T>이고 kind로 엽니다.")
+                .fix("if (found.kind === \"some\") { use(found.value); }"),
+        );
+    }
+
+    fn number(&mut self, value: f64, raw: &str, span: Span, neg: bool) -> Expr {
+        let is_float = !raw.starts_with("0x")
+            && !raw.starts_with("0X")
+            && (raw.contains('.') || raw.contains('e') || raw.contains('E'));
+        let v = if neg { -value } else { value };
+        if is_float {
+            return Expr::new(ExprKind::Float(v), span);
+        }
+        const MAX: f64 = 9_007_199_254_740_991.0;
+        if v.fract() != 0.0 || v.abs() > MAX {
+            self.err(
+                Diagnostic::new("MMX-E213", span, "int는 ±(2^53−1) 안의 정수입니다")
+                    .hint("더 큰 정확한 수는 decimal을 씁니다.")
+                    .fix("dec.lit(\"12345678901234567890\")"),
+            );
+            return Expr::new(ExprKind::Int(0), span);
+        }
+        Expr::new(ExprKind::Int(v as i64), span)
+    }
+
+    fn call(&mut self, c: &a::CallExpression, span: Span) -> Expr {
+        if c.optional {
+            self.optional_chain(span);
+        }
+        if c.type_arguments.is_some() {
+            self.err(
+                Diagnostic::new("MMX-E116", span, "호출에 타입 인자(f<T>(...))를 쓸 수 없습니다")
+                    .hint("타입은 결과를 받는 변수에 적습니다.")
+                    .fix("const counts: Map<string, int> = map.empty();"),
+            );
+        }
+        let mut args = Vec::new();
+        for arg in &c.arguments {
+            match arg {
+                a::Argument::SpreadElement(s) => self.err(unsupported(sp(s.span), "인자 펼치기(...args)")),
+                a::Argument::ArrowFunctionExpression(f) => args.push(self.lambda(f)),
+                other => {
+                    if let Some(x) = other.as_expression() {
+                        args.push(self.expr(x));
+                    }
+                }
+            }
+        }
+        let kind = match &c.callee {
+            a::Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                if FORBIDDEN_GLOBALS.contains(&name) {
+                    self.err(global_diag(name, sp(id.span)));
+                }
+                ExprKind::Call { name: name.to_string(), args }
+            }
+            a::Expression::StaticMemberExpression(m) => {
+                if m.optional {
+                    self.optional_chain(span);
+                }
+                let recv = self.expr(&m.object);
+                ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args }
+            }
+            a::Expression::Super(_) => {
+                self.err(Diagnostic::new("MMX-E103", span, "super는 없습니다"));
+                ExprKind::Int(0)
+            }
+            other => {
+                self.err(
+                    Diagnostic::new("MMX-E113", sp(other.span()), "함수 값을 부를 수 없습니다")
+                        .hint("모듈 맨 위에 선언한 함수나 표준 함수만 부릅니다.")
+                        .fix("doThing(x)"),
+                );
+                ExprKind::Int(0)
+            }
+        };
+        Expr::new(kind, span)
+    }
+
+    fn lambda(&mut self, f: &a::ArrowFunctionExpression) -> Expr {
+        let span = sp(f.span);
+        if f.r#async {
+            self.err(Diagnostic::new("MMX-E109", span, "async 화살표 함수는 없습니다"));
+        }
+        if f.type_parameters.is_some() {
+            self.generics(span);
+        }
+        let params = self.params(&f.params, false);
+        let ret = f.return_type.as_ref().map(|t| self.ty(&t.type_annotation));
+        let body = match &f.body {
+            a::ArrowFunctionBody::FunctionBody(b) => LambdaBody::Block(self.block(&b.statements)),
+            other => match other.as_expression() {
+                Some(x) => LambdaBody::Expr(Box::new(self.expr(x))),
+                None => LambdaBody::Block(Vec::new()),
+            },
+        };
+        Expr::new(ExprKind::Lambda { params, ret, body }, span)
+    }
+}
+
+/// Does this block always leave by `return` or `continue` (syntactically)?
+pub fn block_exits(b: &Block) -> bool {
+    b.iter().any(stmt_exits)
+}
+
+fn stmt_exits(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Return(_) | StmtKind::Continue => true,
+        StmtKind::If { then, els: Some(e), .. } => block_exits(then) && block_exits(e),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(src: &str) -> Vec<&'static str> {
+        parse_and_lower("t.mmx.ts", src).diags.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn accepts_plain_subset() {
+        let src = r#"
+type State = "A" | "B";
+type Line = { sku: string; qty: int };
+export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
+  let total = 0;
+  for (const l of lines) { total = total + l.qty; }
+  for (let i = 0; i < 3; i++) { total += i; }
+  switch (s) { case "A": return ok(total); case "B": { return err("EMPTY"); } }
+}
+"#;
+        assert_eq!(codes(src), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn rejects_forbidden_syntax_with_codes() {
+        let cases: &[(&str, &str)] = &[
+            ("function f(x: any): int { return 1; }", "MMX-E100"),
+            ("function f(): int { const x = null; return 1; }", "MMX-E101"),
+            ("function f(x: Option<int>): int { return x?.value; }", "MMX-E101"),
+            ("function f(): int { throw 1; }", "MMX-E102"),
+            ("class A {}", "MMX-E103"),
+            ("interface A { x: int }", "MMX-E103"),
+            ("function f(a: int): boolean { return a == 1; }", "MMX-E104"),
+            ("function f(a: number): int { return 1; }", "MMX-E105"),
+            ("function f(a: int[]): int { a.push(1); return 1; }", ""),
+            ("type P = { x: int }; function f(p: P): int { p.x = 1; return 1; }", "MMX-E106"),
+            ("function f(): int { return parseInt(\"1\"); }", "MMX-E108"),
+            ("async function f(): int { return 1; }", "MMX-E109"),
+            ("enum E { A }", "MMX-E110"),
+            ("function f(a: int): int { return a as int; }", "MMX-E110"),
+            ("import { x } from \"y\";", "MMX-E111"),
+            ("function f(): int { var x = 1; return x; }", "MMX-E112"),
+            ("const g = (x: int) => x;", "MMX-E113"),
+            ("function f(): boolean { return /a/g.test(\"a\"); }", "MMX-E115"),
+            ("function f<T>(x: T): T { return x; }", "MMX-E116"),
+            ("function f(: int {", "MMX-E199"),
+            ("function f(): int { console.log(1); return 1; }", "MMX-E300"),
+            ("function f(): int { while (true) {} return 1; }", "MMX-E400"),
+            ("function f(): int { for (let i = 0; i < 3; i += 2) {} return 1; }", "MMX-E402"),
+        ];
+        for (src, want) in cases {
+            let got = codes(src);
+            if want.is_empty() {
+                continue;
+            }
+            assert!(got.contains(want), "{src}: want {want}, got {got:?}");
+        }
+    }
+
+    #[test]
+    fn switch_fallthrough_is_reported() {
+        let src = r#"type S = "a" | "b";
+function f(s: S): int { let n = 0; switch (s) { case "a": n = 1; case "b": return 2; } return n; }"#;
+        assert!(codes(src).contains(&"MMX-E208"));
+    }
+}

@@ -355,6 +355,8 @@ enum Expr { Lit, Var, Call, Field, Record, Array, Template, Binary, Unary, Lambd
 
 ### 4.5 저장소 구성 (crate 이름은 구현 때 조정할 수 있음)
 
+> **구현 (2026-12-12):** 처음에는 crate를 둘로만 나눴다 — `crates/mmx`(라이브러리: 모듈 `syntax`·`ir`·`check`·`diag`·`ts`가 아래 표의 `mmx-syntax`·`mmx-ir`·`mmx-check`·`mmx-diag`·`mmx-ts` 역할)와 `crates/mmx-cli`(실행 파일 `mmx`). crate 사이 공개 API를 맞추는 비용 없이 빨리 바꾸기 위해서다. 3단계에서 `mmx-native`·`mmx-rt`를 만들 때 필요하면 나눈다. TS 뒷단 런타임은 `std/ts/rt.ts`.
+
 ```
 Cargo.toml                (작업 공간)
 crates/

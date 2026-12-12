@@ -1,0 +1,17 @@
+//! The one-page rules summary and the verifier must list exactly the same error codes.
+
+#[test]
+fn rules_summary_lists_exactly_the_verifier_codes() {
+    let doc = include_str!("../../../docs/marmot-rules.md");
+    let mut in_doc: Vec<String> = Vec::new();
+    for (i, _) in doc.match_indices("MMX-E") {
+        let code: String = doc[i..].chars().take(8).collect();
+        if code[5..].chars().all(|c| c.is_ascii_digit()) && !in_doc.contains(&code) {
+            in_doc.push(code);
+        }
+    }
+    in_doc.sort();
+    let mut in_code: Vec<String> = mmx::diag::CODES.iter().map(|(c, _)| c.to_string()).collect();
+    in_code.sort();
+    assert_eq!(in_doc, in_code, "docs/marmot-rules.md 오류 코드 표와 diag::CODES가 다릅니다");
+}
