@@ -203,3 +203,64 @@ export function total(items: Item[], coupon: Option<string>): Result<decimal, Er
         assert_code(&good.replacen(from, to, 1), code);
     }
 }
+
+#[test]
+fn recursion_and_entry_shapes() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(n: int): int { return f(n - 1); }", "MMX-E401"),
+        ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", "MMX-E401"),
+        ("function a(xs: int[]): int[] { return xs.map((x) => a([x]).length); }", "MMX-E401"),
+        ("export function main(fs: Fs): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MMX-E215"),
+        ("export function main(cli: Cli): int { return 0; }", "MMX-E215"),
+        (
+            "export function main(cli: Cli, x: int): Exit { return { code: x, stdout: \"\", stderr: \"\" }; }",
+            "MMX-E215",
+        ),
+        ("export function handle(req: HttpRequest): Json { return { kind: \"null\" }; }", "MMX-E215"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+    let msg = mmx::check_source(
+        "t.mmx.ts",
+        "function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }",
+    )
+    .diags
+    .into_iter()
+    .find(|d| d.code == "MMX-E401")
+    .map(|d| d.message)
+    .unwrap_or_default();
+    assert!(msg.contains("a → b → a"), "cycle path missing: {msg}");
+    assert_clean(&with_prelude(
+        r#"
+export function main(cli: Cli, fs: Fs): Exit {
+  return { code: cli.args.length, stdout: "", stderr: "" };
+}
+function twice(n: int): int {
+  return n + n;
+}
+function four(n: int): int {
+  return twice(twice(n));
+}
+"#,
+    ));
+}
+
+#[test]
+fn effects_report_lists_capabilities_per_function() {
+    let src = r#"
+function pure(n: int): int {
+  return n + 1;
+}
+function save(db: Db, rand: Rand): string {
+  return rand.uuid();
+}
+export function main(cli: Cli, fs: Fs): Exit {
+  return { code: pure(0), stdout: "", stderr: "" };
+}
+"#;
+    let checked = mmx::check_source("t.mmx.ts", src);
+    assert!(checked.diags.is_empty());
+    let report = mmx::effects_report(&checked.module);
+    assert_eq!(report, "main(cli, fs): fs\npure(n): (순수)\nsave(db, rand): db, rand\n");
+}

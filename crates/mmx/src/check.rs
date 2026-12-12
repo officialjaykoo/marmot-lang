@@ -411,6 +411,71 @@ impl Checker {
             }
         }
         self.pop();
+        // 5. whole-module rules: entry shapes, no recursion
+        for it in &m.items {
+            if let Item::Fn(f) = it {
+                self.check_entry(f);
+            }
+        }
+        self.check_recursion();
+    }
+
+    /// `main(cli: Cli, caps...): Exit` and `handle(req: HttpRequest, caps...): HttpResponse`.
+    fn check_entry(&mut self, f: &FnDef) {
+        let (first, ret, example) = match (f.exported, f.name.as_str()) {
+            (true, "main") => ("Cli", "Exit", "export function main(cli: Cli, fs: Fs): Exit"),
+            (true, "handle") => {
+                ("HttpRequest", "HttpResponse", "export function handle(req: HttpRequest, db: Db): HttpResponse")
+            }
+            _ => return,
+        };
+        let first_ok = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Named(n)) if n == first);
+        let rest_ok = f.params.iter().skip(1).all(|p| matches!(p.ty, Ty::Cap(_)));
+        let ret_ok = matches!(&f.ret, Ty::Named(n) if n == ret);
+        if !(first_ok && rest_ok && ret_ok) {
+            self.err(
+                Diagnostic::new(
+                    "MMX-E215",
+                    f.span,
+                    format!(
+                        "진입 함수 `{}`는 첫 매개변수가 `{first}`, 나머지는 능력, 반환은 `{ret}`여야 합니다",
+                        f.name
+                    ),
+                )
+                .hint("능력 매개변수(Fs, Db, Net, Rand, Clock)는 필요한 것만, 순서 자유.")
+                .fix(example),
+            );
+        }
+    }
+
+    /// E401: any cycle in the call graph (direct or through other functions or lambdas).
+    fn check_recursion(&mut self) {
+        let graph: BTreeMap<String, Vec<(String, Span)>> = self
+            .facts
+            .calls
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().filter(|(c, _)| self.fns.contains_key(c)).cloned().collect()))
+            .collect();
+        let mut found = Vec::new();
+        for (caller, edges) in &graph {
+            for (callee, span) in edges {
+                // a path callee → ... → caller closes the cycle
+                if let Some(path) = shortest_path(&graph, callee, caller) {
+                    let mut cycle = vec![caller.clone()];
+                    cycle.extend(path);
+                    found.push((*span, cycle));
+                }
+            }
+        }
+        for (span, cycle) in found {
+            let shown = cycle.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" → ");
+            self.err(
+                Diagnostic::new("MMX-E401", span, format!("재귀 호출입니다: {shown}"))
+                    .ts("함수가 자기 자신을 (돌고 돌아) 부를 수 있습니다.")
+                    .hint("재귀가 없어서 모든 함수가 반드시 끝납니다. 범위가 정해진 for로 바꿉니다.")
+                    .fix("for (const x of items) { ... } 또는 for (let i = 0; i < n; i++) { ... }"),
+            );
+        }
     }
 
     fn check_fn(&mut self, f: &mut FnDef) {
@@ -2008,6 +2073,35 @@ fn regex_pos(span: Span) -> Diagnostic {
     Diagnostic::new("MMX-E115", span, "정규식은 re.test(s)나 s.split(re)에만 씁니다")
         .hint("정규식을 변수에 담거나 다른 함수에 넘기지 않습니다.")
         .fix("/^\\d+$/.test(text)")
+}
+
+/// Shortest call path from `from` to `to` (both included), in code-point order on ties.
+fn shortest_path(graph: &BTreeMap<String, Vec<(String, Span)>>, from: &str, to: &str) -> Option<Vec<String>> {
+    let mut prev: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([from]);
+    let mut seen = BTreeSet::from([from]);
+    while let Some(n) = queue.pop_front() {
+        if n == to {
+            let mut path = vec![to.to_string()];
+            let mut cur = to;
+            while let Some(p) = prev.get(cur) {
+                path.push(p.to_string());
+                cur = p;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        let mut next: Vec<&str> = graph.get(n).map(|v| v.iter().map(|(c, _)| c.as_str()).collect()).unwrap_or_default();
+        next.sort_unstable();
+        next.dedup();
+        for c in next {
+            if seen.insert(c) {
+                prev.insert(c, n);
+                queue.push_back(c);
+            }
+        }
+    }
+    None
 }
 
 pub fn cap_leak(span: Span, what: &str) -> Diagnostic {
