@@ -73,6 +73,7 @@ A spec-to-artifact tool (`fn` library + `command` CLI + sandboxed file I/O + SQL
 ## Documentation
 
 - **Specs (Korean, source of truth)**: [`docs/spec/`](docs/spec/README.md) — design v0.4, MMX-IR schema, implementation design, benchmark protocol, execution guide, general-purpose extension
+- **Redesign plan (draft, Korean, no code changed yet)**: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md) — TypeScript-subset syntax with pre-run verification, Rust compiler (oxc → MMX-IR → checks → TS / Cranelift), Perceus memory, staged plan with stop criteria
 - **Contributor & AI agent rules**: [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` / `GEMINI.md` only import it)
 - [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `dev`, `run`, `exec`, `compile`, `test`, exit codes `0–5`)](docs/cli-reference.md)
 - [MMX-IR v0.1 Schema & Semantics Reference](docs/mmx-ir-reference.md)
