@@ -5,6 +5,7 @@ pub mod diag;
 pub mod flow;
 pub mod ir;
 pub mod json;
+pub mod native;
 pub mod program;
 pub mod std;
 pub mod syntax;
@@ -72,6 +73,11 @@ pub fn effects_report(module: &ir::Module) -> String {
         .collect();
     lines.sort();
     lines.concat()
+}
+
+/// Native backend: the object file of a checked program (link it with `native::RUNTIME`).
+pub fn build_native(prog: &Program) -> Result<Vec<u8>, String> {
+    native::build_object(prog)
 }
 
 /// TS backend: (relative path, contents) of every generated file of a checked program.

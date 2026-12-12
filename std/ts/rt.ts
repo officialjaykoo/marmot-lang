@@ -94,7 +94,8 @@ export function intDiv(a: number, b: number): number {
   if (b === 0) {
     panic("division by zero in intDiv");
   }
-  return ichk(Math.trunc(a / b));
+  // Exact for safe integers (a / b rounded first could land on the next integer).
+  return ichk((a - (a % b)) / b);
 }
 export function imod(a: number, b: number): number {
   if (b === 0) {
@@ -969,8 +970,26 @@ export function parseArgv(argv: readonly string[]): Cli {
 }
 
 /** `mmx run`: main (CLI), handle (HTTP server), or `<function> '<json args>'`. Returns the exit code. */
+/** Runs the entry; a panic prints `mmx: <message>` to stderr and exits with 101 (as natively). */
 export function runEntry(meta: ModuleMeta, argv: readonly string[], cwd: string): number {
+  try {
+    return runEntryUnchecked(meta, argv, cwd);
+  } catch (e) {
+    if (e instanceof MmxPanic) {
+      process.stderr.write(`${e.message}\n`);
+      return 101;
+    }
+    throw e;
+  }
+}
+
+function runEntryUnchecked(meta: ModuleMeta, argv: readonly string[], cwd: string): number {
   const caps: Caps = { fs: new Fs(cwd), rand: new Rand(), clock: new Clock(), net: new Net() };
+  const main = meta.fns.main;
+  if (main !== undefined && main.params.length === 0) {
+    process.stdout.write(`${String(main.call([]))}\n`);
+    return 0;
+  }
   if (meta.fns.main !== undefined) {
     const exit = runMain(meta, parseArgv(argv), caps);
     process.stdout.write(exit.stdout);

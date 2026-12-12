@@ -2,7 +2,7 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. Rust 컴파일러 `mmx check`·`build`·`run`·`test`(TS 뒷단)가 돌아가고 여러 파일(import)을 다루며, t1~t7 예제(`examples/`)가 판정 테스트를 모두 통과한다. 남은 1단계 작업(`e0_example`, 1-5 재실행)과 언어 기능 기록은 `docs/spec/08-redesign.md` 8장 1단계의 구현 기록에 있다.
+- **현재 상태 (2026-12-13):** 1단계 진행 중. Rust 컴파일러 `mmx check`·`build`·`run`·`test`(TS 뒷단)가 돌아가고 여러 파일(import)·사용자 제네릭·최소 표준 라이브러리를 다루며, `mmx build --target native`(Cranelift, 첫 조각: int·bool·레코드·함수·if·for, Perceus)가 있고, t1~t7 예제(`examples/`)가 판정 테스트를 모두 통과한다. 남은 1단계 작업(`e0_example`, 1-5 재실행)과 언어 기능 기록은 `docs/spec/08-redesign.md` 8장 1단계의 구현 기록에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (새 설계, 결정 Q1~Q18). `docs/spec/`의 00~06은 이전 설계(JSON IR + TS 트랜스파일러, v0.4) 기록이다. 08과 다르면 **08이 우선**이다.
 - **기존 TS 구현 (`src/`, `tests/`, `fixtures/`):** v0.4 JSON IR 구현이다. 참고·비교용으로만 두며 **새 기능을 넣지 않는다**. 1단계가 끝나면 태그(`v0.4-json-ir`)를 붙이고 지운다 (08 Q12).
 
@@ -23,7 +23,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 3. **No Type Safety Bypass (타입 우회 금지):** marmot 언어에는 `any`가 없다. 생성 TS와 저장소의 TS 코드에도 `any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`를 쓰지 않고, `tsconfig.json`의 `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`를 완화하지 않는다.
 4. **범위 제한 (No Scope Creep):**
    - **언어 표면은 TS 문법의 부분집합이다.** 새 키워드·기호를 만들지 않는다. TS처럼 보이는데 다르게 실행되는 것은 금지(거부는 허용). 다른 점은 다른 이름으로 드러낸다. **검증기가 판단할 수 있는 것만** 추가한다 (08 3.1절).
-   - **뒷단:** 1·2단계는 TS 출력(정답 비교용 오라클). 최종 네이티브 출력은 **Cranelift**이며, 08 8장의 3단계 시작 조건(2단계 성공 + 실제로 속도가 필요함)을 넘은 뒤에만 만든다. LLVM은 Cranelift로 목표 속도가 안 나올 때만 검토한다. **자체 바이트코드 VM이나 IR 해석기는 만들지 않는다.**
+   - **뒷단:** 1·2단계는 TS 출력(정답 비교용 오라클). 최종 네이티브 출력은 **Cranelift**이며, 08 8장의 3단계 시작 조건(2단계 성공 + 실제로 속도가 필요함)을 넘은 뒤에만 넓힌다. 예외: 첫 조각은 소유자 결정(2026-12-13)으로 먼저 만들었다 (08 8장 3단계). 네이티브 결과는 언제나 TS 출력과 같아야 한다. LLVM은 Cranelift로 목표 속도가 안 나올 때만 검토한다. **자체 바이트코드 VM이나 IR 해석기는 만들지 않는다.**
    - **메모리:** Perceus 참조 카운트(08 5장). Rust식 소유권·빌림 검사와 GC는 넣지 않는다.
    - **부작용:** 능력 매개변수(`db: Db`, `fs: Fs` 등)로만. 전역 I/O(`fetch`, `process`, `Date.now`, `Math.random`)는 없다 (08 3.3.6절).
    - **1단계에 넣지 않는 것:** 재귀, `while`, 공유 가변 값(`mut`), `async`/동시성, `custom/` 탈출구, npm 패키지 `import` (08 Q3·Q4·Q10·Q11).

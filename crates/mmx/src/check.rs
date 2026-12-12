@@ -597,6 +597,10 @@ impl Checker {
             }
             _ => return,
         };
+        // `export function main(): int` (or boolean): prints the value.
+        if f.name == "main" && f.params.is_empty() && matches!(f.ret, Ty::Int | Ty::Bool) {
+            return;
+        }
         let first_ok = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Named(n)) if n == first);
         let rest_ok = f.params.iter().skip(1).all(|p| matches!(p.ty, Ty::Cap(_)));
         let ret_ok = matches!(&f.ret, Ty::Named(n) if n == ret);
@@ -610,7 +614,7 @@ impl Checker {
                         f.name
                     ),
                 )
-                .hint("능력 매개변수(Fs, Db, Net, Rand, Clock)는 필요한 것만, 순서 자유.")
+                .hint("능력 매개변수(Fs, Db, Net, Rand, Clock)는 필요한 것만, 순서 자유. 값만 내는 프로그램은 `export function main(): int`(또는 boolean)도 됩니다.")
                 .fix(example),
             );
         }

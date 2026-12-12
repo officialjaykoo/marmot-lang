@@ -1,0 +1,205 @@
+// Native backend (Cranelift): each program builds with --target native, and the executable
+// prints the same stdout and exits with the same code as the TS output; no record is leaked.
+import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { MMX_BIN } from "../../benchmarks/ai-authoring/harness/adapter-mmx.ts";
+import { TMP_ROOT, resetDir, runProc } from "../../benchmarks/ai-authoring/harness/util.ts";
+
+const DIR = resolve(TMP_ROOT, "mmx-native");
+
+const PROGRAMS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  records: {
+    "main.mmx.ts": `type Point = { x: int; y: int };
+type Seg = { a: Point; b: Point; tag: int };
+
+const BASE = 10;
+
+function add(p: Point, q: Point): Point {
+  return { x: p.x + q.x, y: p.y + q.y };
+}
+
+function len2(s: Seg): int {
+  const dx = s.b.x - s.a.x;
+  const dy = s.b.y - s.a.y;
+  return dx * dx + dy * dy;
+}
+
+function collatz(n: int): int {
+  let steps = 0;
+  let x = n;
+  for (let i = 0; i < 1000; i++) {
+    if (x === 1) {
+      break;
+    }
+    if (x % 2 === 0) {
+      x = intDiv(x, 2);
+    } else {
+      x = 3 * x + 1;
+    }
+    steps += 1;
+  }
+  return steps;
+}
+
+export function main(): int {
+  let p: Point = { x: 1, y: 2 };
+  let total = 0;
+  for (let i = 0; i < 100; i++) {
+    p = add(p, { x: i, y: BASE });
+    const s: Seg = { a: p, b: add(p, { x: 3, y: 4 }), tag: i };
+    const t = { ...s, tag: s.tag + 1 };
+    total += len2(t) + (t.tag > 50 ? 1 : 0);
+    if (i === 70 && total < 0) {
+      continue;
+    }
+  }
+  return total + collatz(27) + p.x + p.y;
+}
+`,
+  },
+  drops: {
+    "main.mmx.ts": `type P = { x: int; y: int };
+type Box = { p: P; q: P; n: int };
+
+function pick(b: Box, first: boolean): P {
+  return first ? b.p : b.q;
+}
+
+function find(limit: int): Box {
+  let best: Box = { p: { x: 0, y: 0 }, q: { x: 0, y: 0 }, n: 0 };
+  for (let i = 0; i < limit; i++) {
+    const cand: Box = { p: { x: i, y: -i }, q: best.p, n: i };
+    if (i > 7) {
+      return cand;
+    }
+    if (i % 3 === 0) {
+      best = cand;
+      continue;
+    }
+    const unused = { x: i, y: i };
+    if (i === 5) {
+      break;
+    }
+  }
+  return best;
+}
+
+function both(a: boolean, b: boolean): boolean {
+  return a && !b || (b && a);
+}
+
+export function main(): boolean {
+  const b = find(20);
+  const c = find(6);
+  const p = pick(b, true);
+  const q = pick(c, false);
+  const keep = { ...c, n: 1 };
+  return both(p.x === 3 && q.x === 0, keep.n === 1) && intDiv(-7, 2) === -3 && -7 % 2 === -1;
+}
+`,
+  },
+  overflow: {
+    "main.mmx.ts": `function grow(n: int): int {
+  let x = 1;
+  for (let i = 0; i < n; i++) {
+    x = x * 3;
+  }
+  return x;
+}
+
+export function main(): int {
+  return grow(40);
+}
+`,
+  },
+  divZero: {
+    "main.mmx.ts": `function avg(total: int, n: int): int {
+  return intDiv(total, n);
+}
+
+export function main(): int {
+  let n = 3;
+  let acc = 0;
+  for (let i = 0; i < 4; i++) {
+    acc += avg(30, n);
+    n -= 1;
+  }
+  return acc;
+}
+`,
+  },
+  imports: {
+    "lib/money.mmx.ts": `export type Money = { units: int; scale: int };
+export const ZERO: Money = { units: 0, scale: 2 };
+export function plus(a: Money, b: Money): Money {
+  return { units: a.units + b.units, scale: a.scale };
+}
+`,
+    "main.mmx.ts": `import { Money, ZERO, plus } from "./lib/money.mmx.ts";
+
+export function main(): int {
+  let sum: Money = ZERO;
+  for (let i = 1; i < 11; i++) {
+    sum = plus(sum, { units: i * 125, scale: 2 });
+  }
+  return sum.units;
+}
+`,
+  },
+};
+
+async function runNative(exe: string, cwd: string) {
+  const proc = Bun.spawn([exe], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, MMX_LEAK_CHECK: "1" },
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+}
+
+for (const [name, files] of Object.entries(PROGRAMS)) {
+  test(`native output matches TS output: ${name}`, async () => {
+    const dir = resolve(DIR, name);
+    resetDir(dir);
+    for (const [rel, src] of Object.entries(files)) {
+      mkdirSync(dirname(resolve(dir, rel)), { recursive: true });
+      writeFileSync(resolve(dir, rel), src, "utf8");
+    }
+    const main = resolve(dir, "main.mmx.ts");
+    const ts = await runProc([MMX_BIN, "run", main], dir);
+    const build = await runProc(
+      [MMX_BIN, "build", "--target", "native", main, "--out", "bin"],
+      dir,
+    );
+    expect(build.stderr).toBe("");
+    expect(build.exitCode).toBe(0);
+    const native = await runNative(resolve(dir, build.stdout.trim()), dir);
+    expect(native.stdout).toBe(ts.stdout);
+    expect(native.exitCode).toBe(ts.exitCode);
+    if (ts.exitCode === 0) {
+      expect(native.stderr).toBe("mmx: live records: 0\n");
+    } else {
+      expect(native.stderr).toBe(ts.stderr);
+    }
+  }, 120_000);
+}
+
+test("native build refuses what it does not cover, with the location", async () => {
+  const dir = resolve(DIR, "unsupported");
+  resetDir(dir);
+  const main = resolve(dir, "main.mmx.ts");
+  writeFileSync(
+    main,
+    'export function main(): int {\n  const s = "abc";\n  return str.len(s);\n}\n',
+  );
+  const build = await runProc([MMX_BIN, "build", "--target", "native", main, "--out", "bin"], dir);
+  expect(build.exitCode).toBe(1);
+  expect(build.stderr).toContain("main.mmx.ts:2:13: 네이티브 출력은 아직 문자열");
+}, 60_000);

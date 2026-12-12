@@ -7,6 +7,7 @@ const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
   mmx build <파일.mmx.ts> [--out 폴더]                          TS 출력 (기본 폴더: .mmx-out/<이름>)
+  mmx build --target native <파일.mmx.ts> [--out 폴더]          실행 파일 (Cranelift, rustc로 링크)
   mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 Bun으로 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
 ";
@@ -82,10 +83,11 @@ struct Opts {
     format_json: bool,
     effects: bool,
     out: Option<String>,
+    native: bool,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, u8> {
-    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None };
+    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None, native: false };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -101,6 +103,17 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                 }
             }
             "--effects" => o.effects = true,
+            "--target" => {
+                i += 1;
+                match args.get(i).map(|s| s.as_str()) {
+                    Some("native") => o.native = true,
+                    Some("ts") => o.native = false,
+                    _ => {
+                        eprintln!("--target 은 ts 또는 native 입니다");
+                        return Err(2);
+                    }
+                }
+            }
             "--out" => {
                 i += 1;
                 match args.get(i) {
@@ -188,6 +201,52 @@ fn stem(path: &str) -> String {
     name.trim_end_matches(".mmx.ts").to_string()
 }
 
+/// Native build: `<out>/<stem>.o` from Cranelift, linked with the runtime by `rustc` into
+/// `<out>/<stem>` (`.exe` on Windows).
+fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
+    let prog = load(file)?;
+    if report(&prog, true) > 0 {
+        return Err(1);
+    }
+    let obj = match mmx::build_native(&prog) {
+        Ok(o) => o,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return Err(1);
+        }
+    };
+    let name = stem(file);
+    let write = |p: &Path, bytes: &[u8]| -> Result<(), u8> {
+        std::fs::create_dir_all(out_dir).and_then(|_| std::fs::write(p, bytes)).map_err(|e| {
+            eprintln!("파일을 쓸 수 없습니다: {}: {e}", p.display());
+            2
+        })
+    };
+    let obj_path = out_dir.join(format!("{name}.o"));
+    let rt_path = out_dir.join("mmx_native_rt.rs");
+    write(&obj_path, &obj)?;
+    write(&rt_path, mmx::native::RUNTIME.as_bytes())?;
+    let exe = out_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let status = std::process::Command::new("rustc")
+        .args(["--edition", "2021", "-C", "opt-level=2", "-C", "panic=abort", "-o"])
+        .arg(&exe)
+        .arg(&rt_path)
+        .arg("-C")
+        .arg(format!("link-arg={}", obj_path.display()))
+        .status();
+    match status {
+        Ok(s) if s.success() => Ok(exe),
+        Ok(_) => {
+            eprintln!("링크 실패: rustc가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+            Err(3)
+        }
+        Err(e) => {
+            eprintln!("네이티브 출력의 링크에는 rustc가 필요합니다: {e}");
+            Err(2)
+        }
+    }
+}
+
 /// Builds `file` (and its imports) into `out_dir`; returns (entry module, runner) paths.
 fn build_to(file: &str, out_dir: &Path) -> Result<(PathBuf, PathBuf), u8> {
     let prog = load(file)?;
@@ -230,6 +289,15 @@ fn cmd_build(args: &[String]) -> u8 {
     };
     let f = &opts.files[0];
     let out = opts.out.clone().unwrap_or_else(|| format!(".mmx-out/{}", stem(f)));
+    if opts.native {
+        return match build_native(f, Path::new(&out)) {
+            Ok(exe) => {
+                println!("{}", display_path(&exe.to_string_lossy()));
+                0
+            }
+            Err(c) => c,
+        };
+    }
     match build_to(f, Path::new(&out)) {
         Ok((entry, _)) => {
             println!("{}", display_path(&entry.to_string_lossy()));
