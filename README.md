@@ -85,6 +85,7 @@ A spec-to-artifact tool (`fn` library + `command` CLI + sandboxed file I/O + SQL
 - [Offline AI Benchmark Trial Recorder (`benchmarks/record-trial.ts`)](benchmarks/record-trial.ts)
 - [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md) | [JSON](benchmarks/results/final_benchmark_report.json)
 - [General-Purpose Benchmark Report (Scenario 6)](benchmarks/results/general_benchmark_report.md) | [JSON](benchmarks/results/general_benchmark_report.json)
+- [AI Authoring Benchmark (marmot vs TypeScript, 7 tasks, Sonnet)](benchmarks/results/ai_authoring_report.md): first-try pass marmot 2/7 vs TypeScript 7/7; the claimed authoring advantage was not observed
 
 ---
 

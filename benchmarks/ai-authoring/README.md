@@ -34,7 +34,7 @@
 
 ## 3. 절차 (한 과제 × 한 언어 = 한 시행)
 
-1. **작성:** 보조 에이전트(Agent 도구, 모델 `sonnet`) 하나에 `prompts/author.md` 틀로 지시. 주는 것: 요구사항(`task.md`), 해당 언어 안내서(`context/<언어>/GUIDE.md`), 같은 예제 과제의 그 언어 풀이(`context/<언어>/example/`). 정답 코드·판정 테스트·다른 언어 자료는 주지 않는다. **에이전트는 명령을 실행하지 않는다**(검사기·tsc·테스트 금지) — 실행 전 오류와 실행 후 오류를 하네스가 따로 세기 위해서다.
+1. **작성:** 보조 에이전트(Agent 도구, 모델 `sonnet`) 하나에 `prompts/author.md` 틀(v2)로 지시. v1은 "두 파일만 읽어라"라고 해서 안내서가 가리키는 문서·예제를 건너뛰는 에이전트가 많았다 — 그 결과는 예비 측정으로 `runs-pilot/`·`results-pilot.jsonl`에 따로 둔다. 주는 것: 요구사항(`task.md`), 해당 언어 안내서(`context/<언어>/GUIDE.md`), 같은 예제 과제의 그 언어 풀이(`context/<언어>/example/`). 정답 코드·판정 테스트·다른 언어 자료는 주지 않는다. **에이전트는 명령을 실행하지 않는다**(검사기·tsc·테스트 금지) — 실행 전 오류와 실행 후 오류를 하네스가 따로 세기 위해서다.
 2. **채점:** `bun run benchmarks/ai-authoring/harness/run-attempt.ts <언어> <과제> <회차>`
    - 제출물을 `runs/<언어>/<과제>/attempt-<회차>/`에 복사해 남긴다.
    - **실행 전 검사:** marmot = `mmx verify` + `mmx build`(생성 코드의 tsc·Biome 포함), TS = 엄격 `tsc --noEmit` + 금지 패턴(`any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`).
@@ -69,6 +69,10 @@ bun run benchmarks/ai-authoring/harness/run-attempt.ts marmot t1_invoice_total 1
 bun run benchmarks/ai-authoring/harness/check-references.ts
 # 결과 표 다시 만들기 (results.jsonl → benchmarks/results/ai_authoring_report.md 의 표 부분)
 bun run benchmarks/ai-authoring/harness/score.ts
+# 예비 측정 표 보기 (보고서는 건드리지 않음)
+bun run benchmarks/ai-authoring/harness/score.ts results-pilot.jsonl
+# 언어별 안내 자료 토큰 수
+bun run benchmarks/ai-authoring/harness/context-tokens.ts
 ```
 
 새로 시행하려면 `results.jsonl`과 `runs/`를 비우고 3장 절차를 과제 × 언어마다 반복한다.
