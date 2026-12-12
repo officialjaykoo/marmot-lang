@@ -1,0 +1,6 @@
+golden_key	reason
+scenario7_quant_ledger/mutations/ir/endpoints/get_pit_bars.mmx.json	verify warns MMX-E004: a step reads the result of a step with a 'when' condition (scenario7 ingest_executions get_pos) (S1.R R7)
+scenario7_quant_ledger/mutations/ir/endpoints/record_execution.mmx.json	verify warns MMX-E004: a step reads the result of a step with a 'when' condition (scenario7 ingest_executions get_pos) (S1.R R7)
+scenario7_quant_ledger/mutations/ir/jobs/ingest_executions.mmx.json	verify warns MMX-E004: a step reads the result of a step with a 'when' condition (scenario7 ingest_executions get_pos) (S1.R R7)
+scenario7_quant_ledger/mutations/ir/models/quant_ledger.mmx.json	verify warns MMX-E004: a step reads the result of a step with a 'when' condition (scenario7 ingest_executions get_pos) (S1.R R7)
+scenario7_quant_ledger/verify.json	verify warns MMX-E004: a step reads the result of a step with a 'when' condition (scenario7 ingest_executions get_pos) (S1.R R7)

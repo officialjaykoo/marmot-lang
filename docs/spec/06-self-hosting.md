@@ -223,7 +223,7 @@ S1.0·M12~M16을 돌아본 부족한 점. 권장: **지금** = S1.R에서 고침
 | R4 | 식으로 컴파일된 형태의 실행 테스트가 없는 함수: `str.codeAt/indexOf/lastIndexOf/chars/isDigit/isAlpha/isSpace`, `arr.zip/indexOf/any/all`, `map.has/set/delete/fromEntries/values/entries`, `set.has/add/delete/union/intersect`, `select`의 순서·기본값, `path.dirname/relative` 경계값 | `tests/m14/stdlib.test.ts`는 런타임 함수를 직접 부름 | 식 → 함수 변환(인자 순서 등)이 검증·생성 단계에서만 확인됨 | 지금 | 중 |
 | R5 | 문서 어긋남: `README.md`(연산 18개, 문서 종류 5개), 00 문서 로드맵(S1.0·M15·M16 행 없음, "다음 후보"가 S0), 05 문서 2.3절(`select`·`stop_when`·`fn` 본문 `map`/`reduce` 없음), 05 문서 3장(`re`·`map`·`set` 함수 이름 없음), 이 문서 8장의 04·05 행 상태 | 각 파일 | 읽는 사람·에이전트가 옛 정보를 봄 | 지금 | 소 |
 | R6 | 알려진 한계를 문서에 적기: `ref` 필드는 정적 검사에서 `json`이라 M16이 `ref` 인자를 확인하지 못함, `when`으로 건너뛴 단계의 결과를 나중에 읽으면 실행 중 오류("produced no result"), 폴더를 `recursive` 없이 `fs_delete`하면 일반 `Error`(도메인 오류 아님) | `semantic-rules.ts` 94, `emit-hono.ts` 2298, `runtime-extras.ts` 392 | 사용자가 모르고 부딪힘 | 지금 (문서만) | 소 |
-| R7 | `when`으로 건너뛸 수 있는 단계의 결과를 읽으면 검사기가 경고 | `semantic-rules.ts`(`when`은 식 타입만 검사) | 실행해야만 드러나는 오류를 정적으로 잡음. 새 진단(경고 등급·코드)을 정해야 함 | 질문 | 중 |
+| R7 | `when`으로 건너뛸 수 있는 단계의 결과를 읽으면 검사기가 경고 | `semantic-rules.ts`(`when`은 식 타입만 검사) | 실행해야만 드러나는 오류를 정적으로 잡음. 새 진단(경고 등급·코드)을 정해야 함 | **고침** (경고로 추가, 2026-12-12). VM 설계 때 의미를 확정해 오류로 올릴지 결정 | 중 |
 | R8 | `reduce` 누적값 제자리 추가 (G10 ②) | M16 행 | 스캐너 16 KB 약 50 ms, 입력 4배에 시간 5~9배 | 미룸 (S3 실측) | 대 |
 | R9 | 파일럿: 락파일 모듈과 표현식 토큰화기를 marmot으로 작성해 작성 분량 비율 측정 (S1 완료 기준) | S1 표 마지막 행 | S1 완료 기준 중 남은 것. 비율에 따라 D4를 다시 판단 | 질문 (S1.R 다음 순서로 진행할지) | 대 |
 | R10 | `mmx prompt` 모듈 단위 번들의 나머지 (G13) | M15 행 | 수백 개 파일 규모에서 프롬프트가 커짐 | 미룸 (S2) | 중 |

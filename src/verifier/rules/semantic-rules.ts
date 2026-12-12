@@ -1810,6 +1810,73 @@ function verifyLeafStep(
   }
 }
 
+/**
+ * S1.R R7: warns when a step reads `steps.<id>` of an earlier step that has a `when` condition
+ * (the step may be skipped, so reading its result fails at run time). A reader with the identical
+ * `when` text is exempt. Work-list style, no recursion; ids are reported in code point order.
+ */
+function warnSkippedStepReads(
+  fileRelPath: string,
+  steps: TopLevelStep[],
+  diagnostics: MmxDiagnostic[],
+): void {
+  const leaves: LeafStep[] = [];
+  for (const step of steps) {
+    if (step.op === "transaction") {
+      leaves.push(...step.steps);
+    } else if (step.op === "parallel") {
+      leaves.push(...Object.values(step.branches));
+    } else {
+      leaves.push(step);
+    }
+  }
+  const whenById = new Map<string, string>();
+  for (const leaf of leaves) {
+    const reads = new Set<string>();
+    const work: unknown[] = [];
+    for (const [key, value] of Object.entries(leaf)) {
+      if (key !== "id" && key !== "op") {
+        work.push(value);
+      }
+    }
+    while (work.length > 0) {
+      const value = work.pop();
+      if (typeof value === "string") {
+        const guard = validateExpr(value);
+        if (guard.ok) {
+          for (const id of guard.referencedSteps) {
+            reads.add(id);
+          }
+        }
+      } else if (Array.isArray(value)) {
+        work.push(...value);
+      } else if (typeof value === "object" && value !== null) {
+        work.push(...Object.values(value));
+      }
+    }
+    const ownWhen = "when" in leaf ? leaf.when : undefined;
+    const ids = [...reads].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const id of ids) {
+      const skippedWhen = whenById.get(id);
+      if (skippedWhen === undefined || id === leaf.id || skippedWhen === ownWhen) {
+        continue;
+      }
+      diagnostics.push(
+        createDiagnostic({
+          code: "MMX-E004",
+          severity: "WARN",
+          file: fileRelPath,
+          node_id: leaf.id,
+          message: `Step '${leaf.id}' reads 'steps.${id}', but step '${id}' has a 'when' condition and may be skipped; its result is then missing.`,
+        }),
+      );
+    }
+    if (ownWhen !== undefined) {
+      whenById.set(leaf.id, ownWhen);
+    }
+  }
+}
+
 function verifyStepList(
   textFiles: ReadonlyMap<string, string>,
   fileRelPath: string,
@@ -1820,6 +1887,7 @@ function verifyStepList(
   diagnostics: MmxDiagnostic[],
 ): void {
   const stepEnv = new Map<string, StepValueType>();
+  warnSkippedStepReads(fileRelPath, steps, diagnostics);
 
   for (const step of steps) {
     if (step.op === "transaction") {

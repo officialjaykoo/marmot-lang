@@ -125,6 +125,7 @@ marmot-lang/
 | `MMX-E002` | (M13) 같은 `id`의 `type` 문서가 둘 |
 | `MMX-E001` | (M14) 모델 테이블 열이 `map` |
 | `MMX-E003` | (M15) `fs_exists`·`fs_delete`가 `fs`가 아닌 capability 참조, `fs_delete.not_found_error`가 연결된 모델에 선언되지 않음, `command.fs_roots` 키가 `fs` capability가 아님, `asset.text`가 `assets/`에 없는 파일을 가리킴, `export: false`인 `fn`·`type`을 다른 이름 공간에서 참조 |
+| `MMX-E004` | (S1.R R7, 경고 `WARN`) `when`이 있는 단계(건너뛸 수 있음)의 결과 `steps.<id>`를 나중 단계가 읽음. 읽는 단계의 `when` 문자열이 같으면 제외. 오류가 아니므로 `mmx verify`는 통과(`ok: true`, 종료 코드 0) |
 | `MMX-E004` | (M15) `asset.text`의 인자가 문자열 리터럴 하나가 아님, `command.fs_roots` 값이 선언된 문자열 플래그가 아님 |
 | `MMX-E002` | (M15) 이름 공간 폴더 이름이 `^[a-z][a-z0-9_]{0,48}$`가 아님, 한정 이름이 같은 `fn` 또는 `type`이 둘 |
 | `MMX-E015` | `endpoint`·`fn`·`command` 모두 마지막 최상위 스텝이 `return`인지, 문서 종류별 필수 필드 포함 |

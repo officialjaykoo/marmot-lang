@@ -172,7 +172,7 @@ Step 연산자(`op`)는 `endpoint`·`job`·`fn`·`command`의 `steps`에서 공�
 | `fs_exists` (M15) | 루트 폴더 안 경로가 있는지 확인 | `capability`(`fs`), `path` → `boolean` |
 | `fs_delete` (M15) | 루트 폴더 안 파일·폴더 삭제 | `capability`(`fs`), `path`, `recursive?: boolean`, `not_found_error?` → `{ path, deleted }` (`path`는 루트 기준 `/` 경로, `deleted`는 boolean) |
 
-`return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다. **알려진 한계:** `when`으로 건너뛴 단계에는 결과가 없다. 나중에 그 결과를 읽으면(예: `return`에서) 실행 중 "Step '<id>' produced no result" 오류가 나고, 검사기는 아직 이것을 잡지 못한다([06 문서](06-self-hosting.md) 5.2절 R7).
+`return`을 제외한 모든 leaf 스텝은 선택적 `when`(Expr)으로 조건부 실행할 수 있다. **알려진 한계:** `when`으로 건너뛴 단계에는 결과가 없다. 나중에 그 결과를 읽으면(예: `return`에서) 실행 중 "Step '<id>' produced no result" 오류가 나고, 검사기가 이것을 **경고**(`MMX-E004`, `WARN`)로 알려 준다. 읽는 단계의 `when`이 같은 문자열이면 경고하지 않는다. 오류가 아니라서 `mmx verify`는 통과한다([06 문서](06-self-hosting.md) 5.2절 R7).
 
 ### 3.3 Job 파일 스키마 (kind: "job")
 
