@@ -572,4 +572,4 @@ Q18 확정에 따라 아래와 같이 고쳤다. 00~06 문서는 내용을 지�
 
 **바뀌지 않는 것:** Zero-API / Zero-MCP(하드 제약 1), 결정론적 생성(하드 제약 5), `decimal`을 부동소수점으로 바꾸지 않기(하드 제약 6), MIT·이름(`marmot-lang`, `mmx`, `MMX-IR`), 타입 우회 금지(하드 제약 3)의 취지, "완료는 도구가 판정" 원칙.
 
-**알려진 영향 (코드는 고치지 않음):** 기존 테스트 `tests/agent-env/agent-neutrality.test.ts`는 `GEMINI.md`가 있다고 가정한다. `GEMINI.md`를 지웠으므로 이 테스트 한 건은 실패한다. 테스트를 고치는 것은 코드 변경이라 다음 구현 작업(1단계)에서 한다.
+**테스트 반영 (고침, 2026-12-12):** `tests/agent-env/agent-neutrality.test.ts`가 `GEMINI.md`를 요구하던 부분을 고쳤다. 이제 `CLAUDE.md`가 `AGENTS.md`를 가져오는 한 줄 포인터인지, `GEMINI.md` 같은 도구별 안내 파일이 없는지를 확인한다.

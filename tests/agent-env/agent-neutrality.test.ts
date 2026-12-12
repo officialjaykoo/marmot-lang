@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { recordBenchmarkTrial, summarizeAiTrials } from "../../benchmarks/record-trial.ts";
@@ -29,15 +29,18 @@ describe("Agent-neutral development environment", () => {
     expect(agents).toContain("Standard Execution Loop");
   });
 
-  for (const shim of ["CLAUDE.md", "GEMINI.md"]) {
-    test(`${shim} only imports AGENTS.md and carries no rules of its own`, () => {
-      const lines = readRoot(shim)
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0 && !l.startsWith("<!--"));
-      expect(lines).toEqual(["@AGENTS.md"]);
-    });
-  }
+  test("CLAUDE.md is only a pointer that imports AGENTS.md", () => {
+    const lines = readRoot("CLAUDE.md")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith("<!--"));
+    expect(lines).toEqual(["@AGENTS.md"]);
+  });
+
+  test("no other tool-specific instruction file duplicates AGENTS.md", () => {
+    // Other tools read AGENTS.md directly; tool-specific shims are not kept (docs/spec/08-redesign.md ch. 10).
+    expect(existsSync(resolve(ROOT, "GEMINI.md"))).toBe(false);
+  });
 });
 
 describe("Agent-independent verification gate", () => {
