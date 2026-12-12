@@ -1199,12 +1199,8 @@ pub extern "C" fn mmx_json_encode(v: V, ptr: V, len: i64) -> V {
 }
 
 fn j_kind(j: V) -> &'static str {
-    // `kind` is field 0 except for array/object, where it is field 1.
-    let k = if rec_len(j) == 2 && s(field(j, 0)) != "bool" && s(field(j, 0)) != "number" && s(field(j, 0)) != "string" {
-        field(j, 1)
-    } else {
-        field(j, 0)
-    };
+    // `kind` is field 0 except for array/object, whose field 0 is the items array or fields map.
+    let k = if tag(field(j, 0)) == T_STR { field(j, 0) } else { field(j, 1) };
     match s(k) {
         "null" => "null",
         "bool" => "bool",
