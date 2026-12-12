@@ -131,7 +131,7 @@ impl Ty {
                 format!("{{ {} }}", inner.join("; "))
             }
             Ty::Union(ts) => ts.iter().map(|t| t.show()).collect::<Vec<_>>().join(" | "),
-            Ty::Named(n) => n.clone(),
+            Ty::Named(n) => local_name(n).to_string(),
             Ty::Option(t) => format!("Option<{}>", t.show()),
             Ty::Result(t, e) => format!("Result<{}, {}>", t.show(), e.show()),
             Ty::Fn(ps, r) => {
@@ -151,7 +151,24 @@ impl Ty {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
     pub file: String,
+    pub imports: Vec<Import>,
     pub items: Vec<Item>,
+}
+
+/// `import { a, b } from "./other.mmx.ts";`
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    pub names: Vec<(String, Span)>,
+    pub from: String,
+    pub span: Span,
+}
+
+/// Separates a module id from a top-level name in qualified names (`lib/a.mmx.ts#Line`).
+pub const QUAL: char = '#';
+
+/// The name as written in source: `lib/a.mmx.ts#Line` → `Line`.
+pub fn local_name(q: &str) -> &str {
+    q.rsplit(QUAL).next().unwrap_or(q)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -397,8 +414,20 @@ pub fn ty_json(t: &Ty) -> Json {
 impl Module {
     pub fn to_json(&self) -> Json {
         let mut o = JsonObj::new();
-        o.str("mmx_ir", "0.1");
+        o.str("mmx_ir", "0.2");
         o.str("file", &self.file);
+        let imports = self
+            .imports
+            .iter()
+            .map(|i| {
+                let mut io = JsonObj::new();
+                io.str("from", &i.from);
+                io.put("names", Json::Arr(i.names.iter().map(|(n, _)| Json::Str(n.clone())).collect()));
+                io.put("span", span_json(i.span));
+                io.build()
+            })
+            .collect();
+        o.put("imports", Json::Arr(imports));
         o.put("items", Json::Arr(self.items.iter().map(item_json).collect()));
         o.build()
     }

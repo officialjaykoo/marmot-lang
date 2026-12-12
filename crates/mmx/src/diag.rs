@@ -23,6 +23,8 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E114", "지원하지 않는 문법"),
     ("MMX-E115", "정규식 제한"),
     ("MMX-E116", "사용자 제네릭 아직 없음"),
+    ("MMX-E117", "순환 import"),
+    ("MMX-E118", "가져올 파일·이름 없음"),
     ("MMX-E199", "TS 문법 오류"),
     // E2xx: names and types
     ("MMX-E200", "없는 이름"),

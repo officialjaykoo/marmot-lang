@@ -23,12 +23,15 @@ function isModuleMeta(v: unknown): v is ModuleMeta {
   return isRecord(v) && isRecord(v.rt) && isRecord(v.types) && isRecord(v.fns);
 }
 
-/** Builds every source into `outDir` (one shared runtime) and type-checks the output strictly. */
+/** Builds every source into `outDir/<stem>/` and type-checks all output strictly in one tsc run. */
 export async function buildMmx(files: readonly string[], outDir: string): Promise<string[]> {
   resetDir(outDir);
   const errors: string[] = [];
   for (const file of files) {
-    const res = await runProc([MMX_BIN, "build", file, "--out", outDir], REPO_ROOT);
+    const res = await runProc(
+      [MMX_BIN, "build", file, "--out", resolve(outDir, mmxStem(file))],
+      REPO_ROOT,
+    );
     if (res.exitCode !== 0) {
       errors.push(`mmx build ${toPosix(file)} (exit ${res.exitCode}): ${res.stderr.trim()}`);
     }
@@ -66,7 +69,7 @@ export function mmxInstances(outDir: string, stem: string): () => Promise<TaskIn
   let metaPromise: Promise<ModuleMeta> | undefined;
   let counter = 0;
   return async () => {
-    metaPromise ??= import(pathToFileURL(resolve(outDir, `${stem}.ts`)).href).then(
+    metaPromise ??= import(pathToFileURL(resolve(outDir, stem, `${stem}.ts`)).href).then(
       (mod: unknown) => {
         const meta = isRecord(mod) ? mod.__mmx : undefined;
         if (!isModuleMeta(meta)) {

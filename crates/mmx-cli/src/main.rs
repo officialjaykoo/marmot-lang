@@ -39,15 +39,40 @@ fn display_path(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-fn read_source(path: &str) -> Result<String, u8> {
+fn read_file(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// Loads and checks `path` with everything it imports.
+fn load(path: &str) -> Result<mmx::program::Program, u8> {
     if !path.ends_with(".mmx.ts") {
         eprintln!("소스 파일은 .mmx.ts 로 끝나야 합니다: {path}");
         return Err(2);
     }
-    std::fs::read_to_string(path).map_err(|e| {
+    mmx::check_program(&display_path(path), &read_file).map_err(|e| {
         eprintln!("파일을 읽을 수 없습니다: {path}: {e}");
         2
     })
+}
+
+/// Prints every file's diagnostics (text) to stderr or stdout; returns the error count.
+fn report(prog: &mmx::program::Program, to_stderr: bool) -> usize {
+    let mut text = String::new();
+    for (f, diags) in prog.files.iter().zip(prog.diags.iter()) {
+        if !diags.is_empty() {
+            text.push_str(&mmx::diag::render_text(&f.path, &f.src, diags));
+        }
+    }
+    let n = prog.error_count();
+    if n > 0 {
+        text.push_str(&format!("{}: 오류 {n}개\n", prog.files[prog.entry].path));
+    }
+    if to_stderr {
+        eprint!("{text}");
+    } else {
+        print!("{text}");
+    }
+    n
 }
 
 struct Opts {
@@ -107,23 +132,28 @@ fn cmd_check(args: &[String]) -> u8 {
     let mut failed = false;
     let mut reports = Vec::new();
     for f in &opts.files {
-        let src = match read_source(f) {
-            Ok(s) => s,
+        let prog = match load(f) {
+            Ok(p) => p,
             Err(c) => return c,
         };
-        let shown = display_path(f);
-        let checked = mmx::check_source(&shown, &src);
-        failed |= !checked.diags.is_empty();
+        failed |= prog.error_count() > 0;
         if opts.format_json {
-            reports.push(mmx::diag::to_json(&shown, &src, &checked.diags));
-        } else if checked.diags.is_empty() {
-            println!("{shown}: 문제 없음");
+            for (file, diags) in prog.files.iter().zip(prog.diags.iter()) {
+                reports.push(mmx::diag::to_json(&file.path, &file.src, diags));
+            }
+        } else if prog.error_count() == 0 {
+            println!("{}: 문제 없음", prog.files[prog.entry].path);
             if opts.effects {
-                print!("{}", mmx::effects_report(&checked.module));
+                let many = prog.modules.len() > 1;
+                for (file, module) in prog.files.iter().zip(prog.modules.iter()) {
+                    if many {
+                        println!("[{}]", file.path);
+                    }
+                    print!("{}", mmx::effects_report(module));
+                }
             }
         } else {
-            print!("{}", mmx::diag::render_text(&shown, &src, &checked.diags));
-            println!("{shown}: 오류 {}개", checked.diags.len());
+            report(&prog, false);
         }
     }
     if opts.format_json {
@@ -138,18 +168,16 @@ fn cmd_ir(args: &[String]) -> u8 {
         Ok(o) => o,
         Err(c) => return c,
     };
-    let f = &opts.files[0];
-    let src = match read_source(f) {
-        Ok(s) => s,
+    let prog = match load(&opts.files[0]) {
+        Ok(p) => p,
         Err(c) => return c,
     };
-    let shown = display_path(f);
-    let checked = mmx::check_source(&shown, &src);
-    if !checked.diags.is_empty() {
-        eprint!("{}", mmx::diag::render_text(&shown, &src, &checked.diags));
+    if report(&prog, true) > 0 {
         return 1;
     }
-    print!("{}", checked.module.to_json().pretty());
+    let mut dumps: Vec<mmx::json::Json> = prog.modules.iter().map(|m| m.to_json()).collect();
+    let out = if dumps.len() == 1 { dumps.remove(0) } else { mmx::json::Json::Arr(dumps) };
+    print!("{}", out.pretty());
     0
 }
 
@@ -158,36 +186,34 @@ fn stem(path: &str) -> String {
     name.trim_end_matches(".mmx.ts").to_string()
 }
 
-/// Builds `file` into `out_dir`; returns the entry module path on success.
-fn build_to(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
-    let src = read_source(file)?;
-    let shown = display_path(file);
-    let checked = mmx::check_source(&shown, &src);
-    if !checked.diags.is_empty() {
-        eprint!("{}", mmx::diag::render_text(&shown, &src, &checked.diags));
-        eprintln!("{shown}: 오류 {}개", checked.diags.len());
+/// Builds `file` (and its imports) into `out_dir`; returns (entry module, runner) paths.
+fn build_to(file: &str, out_dir: &Path) -> Result<(PathBuf, PathBuf), u8> {
+    let prog = load(file)?;
+    if report(&prog, true) > 0 {
         return Err(1);
     }
-    let name = stem(file);
-    let files = match mmx::build_ts(&checked.module, &name) {
+    let files = match mmx::build_ts(&prog) {
         Ok(f) => f,
         Err(msg) => {
             eprintln!("컴파일러 내부 오류 (우리 잘못입니다): {msg}");
             return Err(3);
         }
     };
-    if let Err(e) = std::fs::create_dir_all(out_dir) {
-        eprintln!("폴더를 만들 수 없습니다: {}: {e}", out_dir.display());
-        return Err(2);
-    }
     for (rel, text) in &files {
         let p = out_dir.join(rel);
+        if let Some(dir) = p.parent() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                eprintln!("폴더를 만들 수 없습니다: {}: {e}", dir.display());
+                return Err(2);
+            }
+        }
         if let Err(e) = std::fs::write(&p, text) {
             eprintln!("파일을 쓸 수 없습니다: {}: {e}", p.display());
             return Err(2);
         }
     }
-    Ok(out_dir.join(format!("{name}.ts")))
+    let id = &prog.files[prog.entry].id;
+    Ok((out_dir.join(mmx::ts::out_path(id)), out_dir.join(mmx::ts::run_path(id))))
 }
 
 fn cmd_build(args: &[String]) -> u8 {
@@ -198,7 +224,7 @@ fn cmd_build(args: &[String]) -> u8 {
     let f = &opts.files[0];
     let out = opts.out.clone().unwrap_or_else(|| format!(".mmx-out/{}", stem(f)));
     match build_to(f, Path::new(&out)) {
-        Ok(entry) => {
+        Ok((entry, _)) => {
             println!("{}", display_path(&entry.to_string_lossy()));
             0
         }
@@ -212,11 +238,10 @@ fn cmd_run(args: &[String]) -> u8 {
         return 2;
     };
     let out = std::env::temp_dir().join("mmx-run").join(stem(file));
-    let entry = match build_to(file, &out) {
-        Ok(e) => e,
+    let runner = match build_to(file, &out) {
+        Ok((_, r)) => r,
         Err(c) => return c,
     };
-    let runner = entry.with_file_name(format!("{}.run.ts", stem(file)));
     let status = std::process::Command::new("bun").arg(&runner).args(&args[1..]).status();
     match status {
         Ok(s) => s.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1),

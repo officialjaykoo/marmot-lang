@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::diag::{Diagnostic, Span};
 use crate::ir::*;
+use crate::program::{NameKind, Program};
 use crate::std::{self as stdlib, Sig};
 use crate::syntax::FORBIDDEN_GLOBALS;
 
@@ -40,7 +41,10 @@ pub struct Facts {
 }
 
 pub struct Checker {
-    pub diags: Vec<Diagnostic>,
+    /// (module index, diagnostic)
+    pub diags: Vec<(usize, Diagnostic)>,
+    cur: usize,
+    local_fns: HashSet<String>,
     types: HashMap<String, Ty>,
     fns: HashMap<String, FnSig>,
     scopes: Vec<HashMap<String, VarInfo>>,
@@ -117,6 +121,8 @@ impl Checker {
     pub fn new() -> Self {
         Checker {
             diags: Vec::new(),
+            cur: 0,
+            local_fns: HashSet::new(),
             types: HashMap::new(),
             fns: HashMap::new(),
             scopes: Vec::new(),
@@ -130,7 +136,7 @@ impl Checker {
     }
 
     fn err(&mut self, d: Diagnostic) {
-        self.diags.push(d);
+        self.diags.push((self.cur, d));
     }
 
     // ---------- types ----------
@@ -329,95 +335,146 @@ impl Checker {
 
     // ---------- module ----------
 
-    pub fn check_module(&mut self, m: &mut Module) {
-        // 1. collect type aliases
-        for it in &m.items {
-            if let Item::Type(t) = it {
-                if stdlib::STD_TYPE_NAMES.contains(&t.name.as_str())
-                    || matches!(t.name.as_str(), "int" | "float" | "decimal" | "Map" | "RegExp")
-                    || Cap::from_name(&t.name).is_some()
-                {
-                    self.err(
-                        Diagnostic::new("MMX-E214", t.span, format!("`{}`는 표준 타입 이름입니다", t.name))
+    pub fn check_program(&mut self, p: &mut Program) {
+        let n = p.modules.len();
+        let quals: Vec<String> = p.files.iter().map(|f| f.id.clone()).collect();
+        let q = |m: usize, name: &str| format!("{}{QUAL}{name}", quals[m]);
+        // 1. type aliases of every module
+        for m in 0..n {
+            self.cur = m;
+            for it in &p.modules[m].items {
+                if let Item::Type(t) = it {
+                    if stdlib::STD_TYPE_NAMES.contains(&t.name.as_str())
+                        || matches!(t.name.as_str(), "int" | "float" | "decimal" | "Map" | "RegExp")
+                        || Cap::from_name(&t.name).is_some()
+                    {
+                        self.err(
+                            Diagnostic::new("MMX-E214", t.span, format!("`{}`는 표준 타입 이름입니다", t.name))
+                                .fix("다른 이름을 고르세요."),
+                        );
+                        continue;
+                    }
+                    if self.types.insert(q(m, &t.name), t.ty.clone()).is_some() {
+                        self.err(Diagnostic::new("MMX-E214", t.span, format!("type `{}`가 두 번 있습니다", t.name)));
+                    }
+                }
+            }
+        }
+        for m in 0..n {
+            self.cur = m;
+            for it in &p.modules[m].items {
+                if let Item::Type(t) = it {
+                    let ty = t.ty.clone();
+                    self.validate_ty(&ty, t.span, false);
+                }
+            }
+        }
+        // 2. function signatures of every module
+        for m in 0..n {
+            self.cur = m;
+            for it in &p.modules[m].items {
+                if let Item::Fn(f) = it {
+                    let qn = q(m, &f.name);
+                    if self.fns.contains_key(&qn)
+                        || stdlib::global_fn(&f.name).is_some()
+                        || stdlib::NAMESPACES.contains(&f.name.as_str())
+                    {
+                        self.err(
+                            Diagnostic::new(
+                                "MMX-E214",
+                                f.span,
+                                format!("함수 이름 `{}`가 이미 있습니다 (표준 함수 포함)", f.name),
+                            )
                             .fix("다른 이름을 고르세요."),
-                    );
-                    continue;
-                }
-                if self.types.insert(t.name.clone(), t.ty.clone()).is_some() {
-                    self.err(Diagnostic::new("MMX-E214", t.span, format!("type `{}`가 두 번 있습니다", t.name)));
-                }
-            }
-        }
-        for it in &m.items {
-            if let Item::Type(t) = it {
-                let ty = t.ty.clone();
-                self.validate_ty(&ty, t.span, false);
-            }
-        }
-        // 2. collect function signatures
-        for it in &m.items {
-            if let Item::Fn(f) = it {
-                if self.fns.contains_key(&f.name)
-                    || stdlib::global_fn(&f.name).is_some()
-                    || stdlib::NAMESPACES.contains(&f.name.as_str())
-                {
-                    self.err(
-                        Diagnostic::new(
-                            "MMX-E214",
-                            f.span,
-                            format!("함수 이름 `{}`가 이미 있습니다 (표준 함수 포함)", f.name),
-                        )
-                        .fix("다른 이름을 고르세요."),
-                    );
-                    continue;
-                }
-                self.fns.insert(
-                    f.name.clone(),
-                    FnSig { params: f.params.iter().map(|p| p.ty.clone()).collect(), ret: f.ret.clone(), span: f.span },
-                );
-            }
-        }
-        // 3. module constants, in order
-        self.push();
-        for it in m.items.iter_mut() {
-            if let Item::Const(c) = it {
-                if self.fns.contains_key(&c.name) {
-                    self.err(Diagnostic::new("MMX-E214", c.span, format!("`{}`가 함수 이름과 겹칩니다", c.name)));
-                }
-                if let Some(t) = &c.ty {
-                    let t = t.clone();
-                    self.validate_ty(&t, c.span, false);
-                }
-                self.in_const_init = true;
-                let ty = match c.ty.clone() {
-                    Some(t) => {
-                        self.expect(&mut c.value, &t);
-                        t
+                        );
+                        continue;
                     }
-                    None => {
-                        let t = self.infer(&mut c.value, None);
-                        self.final_let_ty(&t, false, c.value.span)
+                    self.fns.insert(
+                        qn,
+                        FnSig {
+                            params: f.params.iter().map(|p| p.ty.clone()).collect(),
+                            ret: f.ret.clone(),
+                            span: f.span,
+                        },
+                    );
+                }
+            }
+        }
+        // 3. module constants, imports first
+        let mut globals: Vec<HashMap<String, VarInfo>> = vec![HashMap::new(); n];
+        for &m in &p.order.clone() {
+            self.cur = m;
+            self.scopes.clear();
+            self.push();
+            for (name, (t, kind)) in &p.imports[m] {
+                if *kind == NameKind::Const {
+                    if let Some(v) = globals[*t].get(name).cloned() {
+                        self.scopes[0].insert(name.clone(), v);
                     }
-                };
-                self.in_const_init = false;
-                c.ty = Some(ty.clone());
-                self.declare(&c.name.clone(), ty, VarKind::Global, c.span);
+                }
+            }
+            self.local_fns = self.module_fns(p, m);
+            for it in p.modules[m].items.iter_mut() {
+                if let Item::Const(c) = it {
+                    if self.local_fns.contains(&c.name) {
+                        self.err(Diagnostic::new("MMX-E214", c.span, format!("`{}`가 함수 이름과 겹칩니다", c.name)));
+                    }
+                    if let Some(t) = &c.ty {
+                        let t = t.clone();
+                        self.validate_ty(&t, c.span, false);
+                    }
+                    self.in_const_init = true;
+                    let ty = match c.ty.clone() {
+                        Some(t) => {
+                            self.expect(&mut c.value, &t);
+                            t
+                        }
+                        None => {
+                            let t = self.infer(&mut c.value, None);
+                            self.final_let_ty(&t, false, c.value.span)
+                        }
+                    };
+                    self.in_const_init = false;
+                    c.ty = Some(ty.clone());
+                    self.declare(&c.name.clone(), ty.clone(), VarKind::Global, c.span);
+                    globals[m].insert(c.name.clone(), VarInfo { ty, kind: VarKind::Global });
+                }
+            }
+            // 4. function bodies
+            for it in p.modules[m].items.iter_mut() {
+                if let Item::Fn(f) = it {
+                    self.current_fn = q(m, &f.name);
+                    self.check_fn(f);
+                }
+            }
+            self.pop();
+            // 5. entry shapes
+            for it in &p.modules[m].items {
+                if let Item::Fn(f) = it {
+                    self.check_entry(f);
+                }
             }
         }
-        // 4. function bodies
-        for it in m.items.iter_mut() {
-            if let Item::Fn(f) = it {
-                self.check_fn(f);
+        // 6. no recursion, across files
+        self.check_recursion(&quals);
+    }
+
+    /// Local names of the functions visible in module `m` (its own and imported ones).
+    fn module_fns(&self, p: &Program, m: usize) -> HashSet<String> {
+        let mut out: HashSet<String> = p.modules[m]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fn(f) => Some(f.name.clone()),
+                _ => None,
+            })
+            .collect();
+        for (name, (_, kind)) in &p.imports[m] {
+            if *kind == NameKind::Fn {
+                out.insert(name.clone());
             }
         }
-        self.pop();
-        // 5. whole-module rules: entry shapes, no recursion
-        for it in &m.items {
-            if let Item::Fn(f) = it {
-                self.check_entry(f);
-            }
-        }
-        self.check_recursion();
+        out
     }
 
     /// `main(cli: Cli, caps...): Exit` and `handle(req: HttpRequest, caps...): HttpResponse`.
@@ -449,7 +506,7 @@ impl Checker {
     }
 
     /// E401: any cycle in the call graph (direct or through other functions or lambdas).
-    fn check_recursion(&mut self) {
+    fn check_recursion(&mut self, modules: &[String]) {
         let graph: BTreeMap<String, Vec<(String, Span)>> = self
             .facts
             .calls
@@ -468,7 +525,9 @@ impl Checker {
             }
         }
         for (span, cycle) in found {
-            let shown = cycle.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" → ");
+            let caller_mod = cycle[0].rsplit_once(QUAL).map(|(m, _)| m).unwrap_or("");
+            self.cur = modules.iter().position(|m| m == caller_mod).unwrap_or(0);
+            let shown = cycle.iter().map(|n| local_name(n)).collect::<Vec<_>>().join(" → ");
             self.err(
                 Diagnostic::new("MMX-E401", span, format!("재귀 호출입니다: {shown}"))
                     .ts("함수가 자기 자신을 (돌고 돌아) 부를 수 있습니다.")
@@ -479,7 +538,6 @@ impl Checker {
     }
 
     fn check_fn(&mut self, f: &mut FnDef) {
-        self.current_fn = f.name.clone();
         self.facts.calls.entry(f.name.clone()).or_default();
         self.push();
         for p in &f.params {
@@ -1036,7 +1094,7 @@ impl Checker {
                             || matches!(name.as_str(), "null" | "this" | "new")
                         {
                             Ty::Unknown
-                        } else if self.fns.contains_key(&name) || stdlib::global_fn(&name).is_some() {
+                        } else if self.local_fns.contains(&name) || stdlib::global_fn(&name).is_some() {
                             self.err(
                                 Diagnostic::new("MMX-E113", span, format!("함수 `{name}`를 값으로 쓸 수 없습니다"))
                                     .hint("함수는 부르기만 합니다. 넘길 때는 화살표 함수로 감쌉니다.")
@@ -1595,7 +1653,7 @@ impl Checker {
                         );
                     }
                     if args.len() != f.params.len() {
-                        self.err(arity(span, &name, f.params.len(), args.len()));
+                        self.err(arity(span, local_name(&name), f.params.len(), args.len()));
                     }
                     for (a, p) in args.iter_mut().zip(f.params.iter()) {
                         if matches!(p, Ty::Cap(_)) {

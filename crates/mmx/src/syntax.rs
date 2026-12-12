@@ -109,13 +109,23 @@ pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
                     .hint("파일은 TypeScript 문법이어야 합니다."),
             );
         }
-        return Lowered { module: Module { file: file.to_string(), items: Vec::new() }, diags: l.diags };
+        return Lowered {
+            module: Module { file: file.to_string(), imports: Vec::new(), items: Vec::new() },
+            diags: l.diags,
+        };
     }
     let mut items = Vec::new();
+    let mut imports = Vec::new();
     for stmt in &ret.program.body {
+        if let Statement::ImportDeclaration(d) = stmt {
+            if let Some(i) = l.import(d) {
+                imports.push(i);
+            }
+            continue;
+        }
         l.top(stmt, &mut items);
     }
-    Lowered { module: Module { file: file.to_string(), items }, diags: l.diags }
+    Lowered { module: Module { file: file.to_string(), imports, items }, diags: l.diags }
 }
 
 fn sp(s: oxc_span::Span) -> Span {
@@ -154,12 +164,6 @@ impl<'s> Lower<'s> {
     fn top(&mut self, stmt: &Statement, items: &mut Vec<Item>) {
         match stmt {
             Statement::ExportDeclaration(e) => self.decl(&e.declaration, true, items),
-            Statement::ImportDeclaration(d) => self.err(
-                Diagnostic::new("MMX-E111", sp(d.span), "import는 아직 쓸 수 없습니다")
-                    .ts("다른 파일이나 npm 패키지를 import 합니다.")
-                    .hint("지금은 파일 하나가 프로그램 하나입니다. 표준 함수(str, dec, json, map, http, some, ok ...)는 import 없이 보입니다.")
-                    .fix("import 줄을 지우세요."),
-            ),
             Statement::ExportDefaultDeclaration(d) => self.err(
                 Diagnostic::new("MMX-E111", sp(d.span), "export default는 쓸 수 없습니다")
                     .hint("이름 있는 export만 씁니다.")
@@ -171,10 +175,12 @@ impl<'s> Lower<'s> {
                     .fix("export function name(...) { ... }"),
             ),
             Statement::ExportAllDeclaration(d) => self.err(
-                Diagnostic::new("MMX-E111", sp(d.span), "export * 는 쓸 수 없습니다").fix("선언 앞에 export를 붙이세요."),
+                Diagnostic::new("MMX-E111", sp(d.span), "export * 는 쓸 수 없습니다")
+                    .fix("선언 앞에 export를 붙이세요."),
             ),
             Statement::ExportFromDeclaration(d) => self.err(
-                Diagnostic::new("MMX-E111", sp(d.span), "export ... from 은 쓸 수 없습니다").fix("선언 앞에 export를 붙이세요."),
+                Diagnostic::new("MMX-E111", sp(d.span), "export ... from 은 쓸 수 없습니다")
+                    .fix("선언 앞에 export를 붙이세요."),
             ),
             Statement::TSExportAssignment(d) => {
                 self.err(Diagnostic::new("MMX-E111", sp(d.span), "export = 는 쓸 수 없습니다"))
@@ -207,6 +213,55 @@ impl<'s> Lower<'s> {
                 )
             }
         }
+    }
+
+    /// `import { a, type B } from "./x.mmx.ts";` — names only, no renaming, no default or `* as`.
+    fn import(&mut self, d: &a::ImportDeclaration) -> Option<Import> {
+        let span = sp(d.span);
+        let from = d.source.value.as_str().unwrap_or("").to_string();
+        let shape = |msg: &str| {
+            Diagnostic::new("MMX-E111", span, msg.to_string())
+                .hint(
+                    "다른 파일의 이름은 { } 안에 그대로 가져옵니다. 경로는 ./ 또는 ../로 시작하고 .mmx.ts로 끝납니다.",
+                )
+                .fix("import { parseLine, Line } from \"./lines.mmx.ts\";")
+        };
+        if !(from.starts_with("./") || from.starts_with("../")) || !from.ends_with(".mmx.ts") {
+            self.err(
+                shape(&format!("import 경로 `{from}`는 쓸 수 없습니다"))
+                    .ts("npm 패키지나 확장자 없는 경로를 import 합니다."),
+            );
+            return None;
+        }
+        let Some(specs) = &d.specifiers else {
+            self.err(shape("이름 없는 import(부작용 import)는 쓸 수 없습니다"));
+            return None;
+        };
+        let mut names = Vec::new();
+        for s in specs {
+            match s {
+                a::ImportDeclarationSpecifier::ImportSpecifier(x) => {
+                    let imported = x.imported.name().as_str().to_string();
+                    let local = x.local.name.as_str().to_string();
+                    if imported != local {
+                        self.err(shape(&format!("`{imported} as {local}`처럼 이름을 바꿔 가져올 수 없습니다")));
+                        continue;
+                    }
+                    names.push((local, sp(x.span)));
+                }
+                a::ImportDeclarationSpecifier::ImportDefaultSpecifier(x) => {
+                    self.err(
+                        shape("default import는 쓸 수 없습니다").ts("import x from \"...\" 로 기본값을 가져옵니다."),
+                    );
+                    let _ = x;
+                }
+                a::ImportDeclarationSpecifier::ImportNamespaceSpecifier(x) => {
+                    self.err(shape("import * as 는 쓸 수 없습니다"));
+                    let _ = x;
+                }
+            }
+        }
+        Some(Import { names, from, span })
     }
 
     fn decl(&mut self, d: &a::Declaration, exported: bool, items: &mut Vec<Item>) {

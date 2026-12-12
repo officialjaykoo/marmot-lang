@@ -19,26 +19,32 @@ fn examples() -> Vec<(String, String)> {
     out
 }
 
+fn read(p: &str) -> Result<String, String> {
+    std::fs::read_to_string(p).map_err(|e| e.to_string())
+}
+
 #[test]
 fn examples_check_clean_and_build_deterministically() {
     let all = examples();
     assert_eq!(all.len(), 7);
-    for (name, src) in &all {
-        let file = format!("examples/{name}");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for (name, _) in &all {
+        let path = dir.join(name).to_string_lossy().replace('\\', "/");
         let stem = name.trim_end_matches(".mmx.ts");
-        let a = mmx::check_source(&file, src);
-        assert!(a.diags.is_empty(), "{name}: {:?}", a.diags.iter().map(|d| &d.message).collect::<Vec<_>>());
-        let b = mmx::check_source(&file, src);
-        assert_eq!(a.module.to_json().pretty(), b.module.to_json().pretty(), "{name}: IR dump differs");
-        let ta = mmx::build_ts(&a.module, stem).expect("builds");
-        let tb = mmx::build_ts(&b.module, stem).expect("builds");
+        let a = mmx::check_program(&path, &read).expect("loads");
+        assert_eq!(a.error_count(), 0, "{name}: {:?}", a.diags);
+        let b = mmx::check_program(&path, &read).expect("loads");
+        assert_eq!(a.modules[0].to_json().pretty(), b.modules[0].to_json().pretty(), "{name}: IR dump differs");
+        let ta = mmx::build_ts(&a).expect("builds");
+        let tb = mmx::build_ts(&b).expect("builds");
         assert_eq!(ta, tb, "{name}: TS output differs");
         let names: Vec<&str> = ta.iter().map(|(p, _)| p.as_str()).collect();
         let main_file = format!("{stem}.ts");
         let run_file = format!("{stem}.run.ts");
-        assert_eq!(names, vec!["mmx_rt.ts", run_file.as_str(), main_file.as_str()]);
-        let main = &ta[2].1;
-        assert!(!main.contains(": any"), "{name}: `any` in output");
-        assert!(!main.contains("as unknown as") && !main.contains("@ts-"), "{name}: type bypass in output");
+        assert_eq!(names, vec!["mmx_rt.ts", "mmx_types.ts", run_file.as_str(), main_file.as_str()]);
+        for (_, text) in &ta[1..] {
+            assert!(!text.contains(": any"), "{name}: `any` in output");
+            assert!(!text.contains("as unknown as") && !text.contains("@ts-"), "{name}: type bypass in output");
+        }
     }
 }

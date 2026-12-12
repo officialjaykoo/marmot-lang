@@ -5,30 +5,48 @@ pub mod diag;
 pub mod flow;
 pub mod ir;
 pub mod json;
+pub mod program;
 pub mod std;
 pub mod syntax;
 pub mod ts;
 
 use diag::Diagnostic;
+use program::Program;
 
-/// Result of checking one source file.
+/// Result of checking one source file on its own (imports cannot be resolved).
 pub struct Checked {
     pub module: ir::Module,
     pub diags: Vec<Diagnostic>,
 }
 
-/// Runs every verification stage that exists so far on one `.mmx.ts` source.
-pub fn check_source(file: &str, src: &str) -> Checked {
-    let lowered = syntax::parse_and_lower(file, src);
-    let mut module = lowered.module;
-    let mut diags = lowered.diags;
+/// Loads `entry` and everything it imports through `read`, and runs every verification stage.
+/// Diagnostics end up in `Program::diags`, sorted, per file. `Err` if `entry` cannot be read.
+pub fn check_program(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Result<Program, String> {
+    let mut prog = program::load(entry, read)?;
     let mut checker = check::Checker::new();
-    checker.check_module(&mut module);
-    diags.extend(checker.diags);
-    diags.dedup();
-    diag::sort(&mut diags);
-    diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
-    Checked { module, diags }
+    checker.check_program(&mut prog);
+    for (m, d) in checker.diags {
+        prog.diags[m].push(d);
+    }
+    for diags in &mut prog.diags {
+        diags.dedup();
+        diag::sort(diags);
+        diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
+    }
+    Ok(prog)
+}
+
+/// Checks one source text as a program of one file.
+pub fn check_source(file: &str, src: &str) -> Checked {
+    let wanted = program::normalize(file);
+    let read =
+        |p: &str| if p == wanted { Ok(src.to_string()) } else { Err("파일 하나만 검사하는 중".to_string()) };
+    match check_program(file, &read) {
+        Ok(mut prog) => {
+            Checked { module: prog.modules.swap_remove(prog.entry), diags: prog.diags.swap_remove(prog.entry) }
+        }
+        Err(_) => Checked { module: syntax::parse_and_lower(file, src).module, diags: Vec::new() },
+    }
 }
 
 /// `mmx check --effects`: each function's capabilities. Capabilities only arrive as parameters
@@ -56,7 +74,7 @@ pub fn effects_report(module: &ir::Module) -> String {
     lines.concat()
 }
 
-/// TS backend: (relative path, contents) of every generated file for module `stem`.
-pub fn build_ts(module: &ir::Module, stem: &str) -> Result<Vec<(String, String)>, String> {
-    ts::build(module, stem)
+/// TS backend: (relative path, contents) of every generated file of a checked program.
+pub fn build_ts(prog: &Program) -> Result<Vec<(String, String)>, String> {
+    ts::build(prog)
 }
