@@ -579,6 +579,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 화살표 함수는 표준 함수의 인자로만 오므로 **그 자리에 펼쳐 넣는다**(클로저를 만들지 않음). 매개변수와 바깥 변수는 빌린다. `toSorted`는 비교 함수를 펼친 안정 병합 정렬이다(JS와 같은 결과, 비교 순서는 다름).
 - 문자열(1): 리터럴·템플릿·`+`·`===`, `trim`·`toLowerCase`·`toUpperCase`·`startsWith`·`endsWith`·`includes`·`split(문자열)`·`replaceAll`(JS의 `$$`·`$&`·`` $` ``·`$'` 포함), `str.*`, `toInt`. `trim`은 JS의 공백 집합을 쓴다(Rust와 다름: U+FEFF는 지우고 U+0085는 두기). 남은 차이: 빈 구분자 `split("")`은 네이티브가 코드 포인트로 나눈다(JS는 UTF-16 단위라 이모지를 쪼갬). 정규식은 아직 거부.
 - 숫자(2): `float`는 비트로 들고 다니며 계산할 때만 실수로 바꾼다. 연산·비교는 IEEE 그대로(JS와 같음), `%`는 런타임의 fmod, 글로 바꾸기는 JS `Number.prototype.toString` 규칙(가장 짧은 자릿수, 21자리부터 지수 표기 `1e+21`, `1e-7`)을 런타임에 옮겼다. `str.toFloat`·`floatToInt`·`toFloat`도 같은 뜻. `decimal`은 TS처럼 정확한 값이지만 네이티브는 i128 단위로 들고, 그 범위를 넘으면 `decimal out of range (native)`로 멈춘다(TS는 BigInt라 멈추지 않음 — 남은 차이, 큰 정수 구현은 나중).
+- 배열·Map(3): 배열 리터럴·펼치기·`xs[i]`(Option)·`.length`, `map`·`filter`·`some`·`every`·`includes`·`join`·`slice`·`toSorted`, `range`, `list.*`, `map.*`, `m.get`·`m.has`·`m.size`, 배열과 Map의 `for...of`(`[k, v]`). Map은 넣은 순서를 지키는 표(정수 키·문자열 키 따로)다. 값은 바뀌지 않는 것으로 보이지만, `[...acc, x]`·`map.set(m, …)`·`list.set`에서 넘겨받은 쪽이 참조 수 1이면 런타임이 제자리에서 고친다(밖에서 보면 새 값과 같음). `for...of`는 도는 동안 모음을 붙잡아 두고 끝(또는 `break`·`return`)에서 놓는다. `json.parse` 실패 글은 TS·네이티브 모두 `invalid JSON`으로 고정했다(전에는 TS 엔진의 오류 글이라 엔진마다 달랐음).
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 

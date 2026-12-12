@@ -616,8 +616,8 @@ export const json = {
   parse(text: string): Result<Json, string> {
     try {
       return ok(jsFromJs(JSON.parse(text)));
-    } catch (e) {
-      return err(e instanceof Error ? e.message : "invalid JSON");
+    } catch {
+      return err("invalid JSON");
     }
   },
   stringify(v: Json): string {
