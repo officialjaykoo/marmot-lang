@@ -1,5 +1,9 @@
 # MarmotLang (`mmx`) CLI Reference (`v0.1.0`)
 
+> **⚠ Legacy reference (v0.4 TypeScript implementation).** Superseded by the redesign in [`docs/spec/08-redesign.md`](spec/08-redesign.md) (2026-12-12). The new `mmx` (Rust) will have different commands (`mmx check`, `test`, `build`, `run`). Kept only to read the existing `src/` code.
+>
+> **이전 설계 참고용.** 기존 TS 구현(`src/`)의 명령 레퍼런스다. 새 `mmx`의 명령은 08 문서 3.3.8절을 따른다.
+
 `mmx` is an offline standalone CLI toolchain (`Zero-API / Zero-MCP`) that statically verifies `.mmx.json` IR modules and deterministically transpiles them to **Bun + Hono + Drizzle ORM + Zod + Biome** TypeScript: HTTP servers, batch jobs, reusable function libraries, CLI programs, and (via `mmx compile`) standalone executables.
 
 ---

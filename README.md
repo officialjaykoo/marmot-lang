@@ -1,97 +1,62 @@
-# MarmotLang (`mmx`) v0.1.0
+# MarmotLang (`mmx`)
 
-**MarmotLang (`mmx`)** is a general-purpose declarative language for AI-assisted software development. Programs are written as a semantic intermediate representation (**MMX-IR**, `.mmx.json`), statically verified, and deterministically transpiled to TypeScript.
+> **AI가 짠 코드를 실행 전에 보장하는 언어: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.**
+>
+> *A language that verifies AI-written code before it runs: written like TypeScript, as dependable as Rust, about as fast as Go.*
 
-- **What you can build**: HTTP APIs (`endpoint`), batch/ETL jobs (`job`), reusable typed function libraries (`fn`), CLI programs (`command`), sandboxed file tools (`fs` capability), and standalone executables (`mmx compile`). Backend APIs and ETL were the first validated domain (v0.3); the general-purpose extension landed in v0.4 (M11).
-- **Deliberate limits**: flat step lists only (no nested `if`/`for`; use `when`, `map`, `reduce`, `let`), no recursion between `fn`s, TypeScript + Bun as the only runtime. Complex algorithms go to pure `custom/*.ts` helpers. See [design spec §7](docs/spec/00-project-design.md).
+## 현재 상태 (2026-12-12)
 
-- **Target Output Stack**: **Bun + Hono + Drizzle ORM + Zod + Biome**
-- **AI Integration Principle**: **Zero-API / Zero-MCP** — 100% offline standalone CLI toolchain
-- **Precision Arithmetic**: `decimal` types map to `NUMERIC`/`TEXT` + `decimal.js`, never JS `number` floats
-- **License**: MIT ([LICENSE](LICENSE))
+- **새 설계 확정, 구현 전.** 기준 문서는 [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md)이다.
+- 다음 작업은 08 문서 8장의 **1단계**: 한 장짜리 언어 규칙 요약, 최소 Rust 컴파일러(`mmx check` + TS 출력), AI 작성 벤치마크 7개 재실행.
+- 저장소의 TypeScript 코드(`src/`, `tests/`, `fixtures/`)는 **이전 설계(v0.4, JSON IR) 구현**이다. 참고·비교용으로만 두며 새 기능은 넣지 않는다. 1단계가 끝나면 태그를 붙이고 지운다.
 
----
+## 왜 다시 설계했나
 
-## Quickstart
+이전 설계는 프로그램을 JSON 문서(`.mmx.json`)로 쓰게 했다. 같은 AI 모델로 7개 과제를 marmot과 TypeScript로 각각 쓰게 해 본 결과([보고서](benchmarks/results/ai_authoring_report.md)):
 
-```bash
-# 1. Install dependencies & build standalone binary
-bun install
-bun build --compile src/cli/index.ts --outfile dist/mmx
+| | marmot (JSON IR) | TypeScript |
+|---|---|---|
+| 첫 시도 통과 | 2/7 | 7/7 |
+| 소스 분량 | 1.57배 | 1 |
 
-# 2. Initialize a new MarmotLang project (includes AGENTS.md & .agents skill)
-mmx init my-service
-cd my-service
+실패 원인은 대부분 낯선 문법, 문서에 없는 규칙, 생성된 TS를 가리키는 오류였다. 그래서 **문법은 TypeScript의 부분집합을 그대로 빌리고, 차별점은 실행 전 검증에 둔다.**
 
-# 3. Export a compact prompt context bundle for interactive Zero-API authoring
-mmx prompt --scope ir/endpoints/transfer_funds.mmx.json --with-examples
+## 새 설계 한눈에
 
-# 4. Run L3 static semantic & security verification (MMX-E001–MMX-E015)
-mmx verify
+```ts
+type NoteError = "NOT_FOUND" | "VERSION_CONFLICT";
 
-# 5. Deterministically transpile MMX-IR -> generated/ TypeScript & OpenAPI 3.1 + check tsc/biome
-mmx build
-
-# 6. Execute declarative contract tests (or run local server via `mmx dev`)
-mmx test
-
-# 7. Run a declared CLI command, or compile it into a standalone executable
-mmx exec gen_artifact --args '{"spec_path":"input/spec.json"}'
-mmx compile --target cli --outfile dist/my-tool
+// 받은 능력(db)이 곧 부작용 목록: 이 함수는 DB 읽기만 할 수 있다
+export function getNote(db: DbRead, id: string): Result<Note, NoteError> {
+  const found = db.get(notes, id);          // Option<Note> — null이 없다
+  switch (found.kind) {                      // 갈래를 빠뜨리면 실행 전 오류
+    case "some": return ok(found.value);
+    case "none": return err("NOT_FOUND");
+  }
+}
 ```
 
----
+- **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·클래스·상속이 없다. TS처럼 보이는데 다르게 동작하는 것은 없다.
+- **검증 (`mmx check`, 몇 초 안에):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 불변, 부작용(능력 매개변수), 종료. 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 준다.
+- **컴파일러:** Rust. oxc 파서 → MMX-IR(내부 표현) → 검증 → TS 출력(정답 비교용) → 최종 Cranelift 네이티브 실행 파일.
+- **메모리:** Perceus 참조 카운트. 기본 불변이라 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다.
+- **원칙:** 오프라인 도구(LLM API·MCP 없음), 결정론적 출력, `decimal`은 부동소수점으로 바꾸지 않음, MIT 라이선스.
 
-## Architecture & Pipeline
+## 문서
 
-1. **L1 (`MMX-IR`, `.mmx.json`)**: Declarative JSON schemas for `model`, `endpoint`, `job`, `fn`, `command`, and `type` documents with 21 step ops ([MMX-IR Reference](docs/mmx-ir-reference.md)).
-2. **L2/L3 Static Verifier (`src/verifier/`)**: Enforces 15 rules (`MMX-E001`–`MMX-E015`), `{ "$env": "..." }` secret separation, non-nestable containers, `Expr` expression whitelisting, `decimal.js` arithmetic safety, Escape Hatch `custom_call` resolution, and `--changed` impact analysis ([CLI Reference](docs/cli-reference.md)).
-3. **L4 Deterministic Transpiler (`src/transpiler/`)**: Emits reproducible `generated/` TypeScript modules (Zod validators, Drizzle PostgreSQL + SQLite schemas, Hono routers with canonical deadlock-safe `for_update` lock ordering & idempotency, streaming CSV ETL jobs, Bun contract tests) with `mmx.lock.json` pinning and `// @mmx-node` sourcemaps.
-4. **L5 Verification & Guardrails (`src/runner/`)**: Validates generated code with strict `tsc --noEmit`, `biome check .` (isolating `custom/` from I/O, `process.env`, and `drizzle-orm`), and `bun test`.
+- [08 새 설계 계획 (기준)](docs/spec/08-redesign.md) — 정의, 문법, 컴파일러 구조, 메모리, 단계와 중단 기준, 결정 Q1~Q18
+- [작업 규칙 `AGENTS.md`](AGENTS.md) — 모든 AI 도구와 사람이 따르는 하드 제약과 작업 순서 (`CLAUDE.md`는 이 파일을 가리키기만 함)
+- [명세 목차 `docs/spec/`](docs/spec/README.md) — 00~06은 이전 설계 기록, 06은 보류
+- [AI 작성 벤치마크 보고서](benchmarks/results/ai_authoring_report.md) — 이번 재설계의 근거
+- 이전 설계 참고용: [CLI 레퍼런스](docs/cli-reference.md), [MMX-IR v0.1 레퍼런스](docs/mmx-ir-reference.md), [4자 비교 벤치마크](benchmarks/results/final_benchmark_report.md), [범용 벤치마크](benchmarks/results/general_benchmark_report.md)
 
----
-
-## 4-Way Benchmark Summary (Scenarios 1–5)
-
-All 5 backend/ETL benchmark scenarios pass identically across all 4 comparison groups (**A1** Raw TS, **A2** Opinionated Hono+Drizzle+Zod, **B** Naive JSON Spec, **C** MarmotLang `MMX-IR`):
-
-- **Blackbox Suites (`bun test benchmarks/suites`)**: **76 passed, 0 failed** across Scenarios 1–5
-- **Compact `mmx prompt` Context Bundle**: `3,811` – `4,710` estimated tokens across all 5 scenario endpoints/jobs
-- **10,000-Row CSV Stream ETL (Scenario 4)**: `857 ms` (`11,669 rows/s`) end-to-end with `decimal.js` currency conversion and JSONL DLQ isolation
-- Full breakdown & limitations (`M1–M4`, `M7` pending interactive Zero-API LLM trials; `--pg` untested without Docker): see [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md).
-
-## General-Purpose Benchmark (Scenario 6, Step 0 Baseline)
-
-A spec-to-artifact tool (`fn` library + `command` CLI + sandboxed file I/O + SQLite) built by all 4 groups:
-
-- **Blackbox Suite**: **32 passed, 0 failed** (8 per group)
-- **Authored size**: A1 1380 / A2 1452 / B 1738 / C 1691 estimated tokens (C ≈1411 without its embedded contract tests)
-- **Honest result**: in this domain C has no size or speed advantage; any benefit must show up as first-try accuracy in real AI trials (recorded with `benchmarks/record-trial.ts`). See [General-Purpose Benchmark Report](benchmarks/results/general_benchmark_report.md).
-
----
-
-## Documentation
-
-- **Specs (Korean, source of truth)**: [`docs/spec/`](docs/spec/README.md) — design v0.4, MMX-IR schema, implementation design, benchmark protocol, execution guide, general-purpose extension
-- **Redesign plan (draft, Korean, no code changed yet)**: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md) — TypeScript-subset syntax with pre-run verification, Rust compiler (oxc → MMX-IR → checks → TS / Cranelift), Perceus memory, staged plan with stop criteria
-- **Contributor & AI agent rules**: [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` / `GEMINI.md` only import it)
-- [CLI Reference (`mmx init`, `prompt`, `verify`, `build`, `dev`, `run`, `exec`, `compile`, `test`, exit codes `0–5`)](docs/cli-reference.md)
-- [MMX-IR v0.1 Schema & Semantics Reference](docs/mmx-ir-reference.md)
-- [AI Gateway Reference Fixture (`fixtures/scenario6_ai_gateway`)](fixtures/scenario6_ai_gateway/ir/models/ai_gateway.mmx.json)
-- [Quant Ledger Reference Fixture (`fixtures/scenario7_quant_ledger`)](fixtures/scenario7_quant_ledger/ir/models/quant_ledger.mmx.json)
-- [Matgo Engine & Kibo Reference Fixture (`fixtures/scenario8_matgo_engine`)](fixtures/scenario8_matgo_engine/ir/models/matgo_arena.mmx.json)
-- [PixelMind Studio & Binary PNG Reference Fixture (`fixtures/scenario9_pixelmind_studio`)](fixtures/scenario9_pixelmind_studio/ir/models/pixel_studio.mmx.json)
-- [TetherForge Signed Release Control-Plane Fixture (`fixtures/scenario10_tetherforge_control`)](fixtures/scenario10_tetherforge_control/ir/models/tetherforge_control.mmx.json)
-- [General-Purpose Tool Fixture: `fn` + `command` + `fs` + REST (`fixtures/scenario11_general_purpose`)](fixtures/scenario11_general_purpose/ir/models/workspace.mmx.json)
-- [Offline AI Benchmark Trial Recorder (`benchmarks/record-trial.ts`)](benchmarks/record-trial.ts)
-- [Final 4-Way Benchmark Report](benchmarks/results/final_benchmark_report.md) | [JSON](benchmarks/results/final_benchmark_report.json)
-- [General-Purpose Benchmark Report (Scenario 6)](benchmarks/results/general_benchmark_report.md) | [JSON](benchmarks/results/general_benchmark_report.json)
-- [AI Authoring Benchmark (marmot vs TypeScript, 7 tasks, Sonnet)](benchmarks/results/ai_authoring_report.md): first-try pass marmot 2/7 vs TypeScript 7/7; the claimed authoring advantage was not observed
-
----
-
-## Development Checks
+## 이전 구현 실행 (참고용)
 
 ```bash
+bun install
 bun run check   # bunx tsc --noEmit && bunx biome check . && bun test
 ```
+
+## 라이선스
+
+MIT ([LICENSE](LICENSE))

@@ -1,5 +1,9 @@
 # MMX-IR v0.1 Reference
 
+> **⚠ Legacy reference (v0.4 JSON IR).** Superseded by the redesign in [`docs/spec/08-redesign.md`](spec/08-redesign.md) (2026-12-12): programs are now written in a TypeScript subset (`.mmx.ts`), and MMX-IR is an internal compiler representation. Kept only to read the existing `src/` code and `fixtures/`.
+>
+> **이전 설계 참고용.** v0.4 JSON IR(`.mmx.json`) 레퍼런스다. 새 언어 규칙은 08 문서 3장을 따른다.
+
 **MMX-IR** (`.mmx.json`) is the declarative intermediate representation compiled by `mmx` into **Hono + Drizzle ORM + Zod + Biome** TypeScript. Since v0.4 (M11) it is a general-purpose declarative language: besides HTTP APIs and batch jobs it builds reusable function libraries, CLI programs, sandboxed file tools, and standalone executables (see [`docs/spec/00-project-design.md`](spec/00-project-design.md) §7 for its deliberate limits).
 
 ---

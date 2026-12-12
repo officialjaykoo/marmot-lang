@@ -1,5 +1,7 @@
 # [MarmotLang] 05. 범용 언어 확장 상세 개발 명세서 (v0.4)
 
+> **⚠ 08 문서로 대체됨 (2026-12-12) — 이전 설계 기록.** 이 문서는 v0.4 범용 확장(M11: `fn`·`command`·`fs`·표준 라이브러리)의 JSON IR 명세다. 1.2절 비목표 중 "LLVM·VM 금지", "중첩 `Branch`/`Loop` 금지", "`custom/` 순수성 분석기 금지"는 [08 문서](08-redesign.md)와 `AGENTS.md` 하드 제약 4로 대체됐다(VM 금지는 유지, 네이티브 출력은 Cranelift, 중첩 블록 허용, `custom/` 없음). 3장 표준 함수 목록은 새 `std`를 만들 때 참고 자료로만 쓴다.
+
 > **상위 기준 문서**: [00. 설계서 v0.4](00-project-design.md) — 범용의 범위와 한계는 00 문서 7장 참조  
 > **상태**: M11로 구현 완료 (2026-12-11), 참조 픽스처 `fixtures/scenario11_general_purpose`  
 > **버전 기준**: `MMX-IR schema_version: "0.1"` 하위 호환 확장 (M11 / General-Purpose Extension)  
