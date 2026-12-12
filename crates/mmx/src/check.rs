@@ -449,9 +449,13 @@ impl Checker {
             }
             self.pop();
             // 5. entry shapes
+            let test_file = p.files[m].id.ends_with(".test.mmx.ts");
             for it in &p.modules[m].items {
                 if let Item::Fn(f) = it {
                     self.check_entry(f);
+                    if test_file && f.name.starts_with("test") {
+                        self.check_test_fn(f);
+                    }
                 }
             }
         }
@@ -475,6 +479,23 @@ impl Checker {
             }
         }
         out
+    }
+
+    /// In `*.test.mmx.ts`, functions named `test...` are tests: `function testName(): Check[]`.
+    fn check_test_fn(&mut self, f: &FnDef) {
+        let ret_ok = matches!(&f.ret, Ty::Array(x) if matches!(&**x, Ty::Named(n) if n == "Check"));
+        if !f.params.is_empty() || !ret_ok {
+            self.err(
+                Diagnostic::new(
+                    "MMX-E215",
+                    f.span,
+                    format!("테스트 함수 `{}`는 매개변수가 없고 Check[]를 돌려줘야 합니다", f.name),
+                )
+                .ts("테스트 함수가 expect(...)로 예외를 던집니다.")
+                .hint("검사는 assertEqual(실제, 기대)·assertTrue(조건)이 돌려주는 Check를 배열로 모아 돌려줍니다. test로 시작하지 않는 함수는 도우미입니다.")
+                .fix(format!("function {}(): Check[] {{ return [assertEqual(add(1, 2), 3)]; }}", f.name)),
+            );
+        }
     }
 
     /// `main(cli: Cli, caps...): Exit` and `handle(req: HttpRequest, caps...): HttpResponse`.

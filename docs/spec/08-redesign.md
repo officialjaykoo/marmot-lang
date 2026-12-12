@@ -514,7 +514,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 |------|------|
 | 1-1 | 됨. `docs/marmot-rules.md`, 오류 코드 목록과 검증기를 맞대는 테스트 `crates/mmx/tests/rules_sync.rs` |
 | 1-2 | 됨 (t1~t7에 필요한 만큼). 런타임 `std/ts/rt.ts` |
-| 1-3 | `mmx check`(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx, `--effects`), `mmx ir`, `mmx build`, `mmx run` 됨. **`mmx test`는 아직 없음** |
+| 1-3 | `mmx check`(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx, `--effects`), `mmx ir`, `mmx build`, `mmx run`, `mmx test`(2026-12-13 추가, 아래 언어 기능 기록) 됨 |
 | 1-4 | 참고 풀이 7개를 `examples/t1~t7*.mmx.ts`로 다시 씀. 새 어댑터 `harness/adapter-mmx.ts`로 판정 테스트 **88/88 통과** (`tests/mmx/examples.test.ts`, 생성 TS는 엄격 `tsc` 통과). **`e0_example` 풀이는 아직 없음** |
 | 1-5 | 하지 않음 (벤치마크 재실행은 따로 정한다) |
 
@@ -532,7 +532,22 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - `export`한 맨 위 `type`·`function`·`const`만 가져온다. 없는 파일·없는 이름·export 안 된 이름은 E118, 가져온 이름이 그 파일의 이름과 겹치면 E214.
 - **순환 import는 오류(E117)**, 경로를 `a.mmx.ts → b.mmx.ts → a.mmx.ts`로 보여 준다. 그래서 함수 호출의 고리는 파일 하나 안에서만 생길 수 있고, 재귀 검사(E401)는 프로그램 전체 호출 그래프에서 한다.
 - 구현: 프로그램 = 진입 파일과 그 파일이 (이어서) 가져오는 모든 파일. 모듈 id는 모든 파일을 담는 가장 깊은 폴더 기준의 상대 경로(`lib/a.mmx.ts`). 연결 단계에서 사용자 타입·함수 이름을 `모듈id#이름`으로 바꿔 한 이름 공간에서 검사한다 — 다른 파일의 같은 이름 타입은 다른 타입이다. 오류 메시지에는 원래 이름만 보인다. 모듈 const는 가져온 파일을 먼저 검사해 타입을 넘긴다.
-- TS 출력: 모듈마다 `lib/a.ts`(폴더 구조 유지), 공용 `mmx_rt.ts`·`mmx_types.ts`(프로그램 전체 타입 설명표), 진입 파일 옆 `<이름>.run.ts`. 가져온 값은 `import { f }`, 다른 파일의 타입은 `import type * as __mK`로 쓴다. 생성 파일 머리말에는 절대 경로 대신 모듈 id를 쓴다(결정론).
+- (이어서) TS 출력: 모듈마다 `lib/a.ts`(폴더 구조 유지), 공용 `mmx_rt.ts`·`mmx_types.ts`(프로그램 전체 타입 설명표), 진입 파일 옆 `<이름>.run.ts`. 가져온 값은 `import { f }`, 다른 파일의 타입은 `import type * as __mK`로 쓴다. 생성 파일 머리말에는 절대 경로 대신 모듈 id를 쓴다(결정론).
+
+*`mmx test`* (1-3의 남은 명령)
+- 테스트 파일은 `*.test.mmx.ts`, 테스트는 그 파일에서 이름이 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음, 다르면 E215). 다른 이름의 함수는 도우미다. 테스트 파일도 보통 파일처럼 import 한다.
+- 검사는 예외가 아니라 **값**이다: `assertEqual(실제, 기대)`(같은 타입, `equals`로 비교), `assertTrue(조건)`이 `Check = { ok; message; at }`를 돌려주고, 테스트는 그 배열을 돌려준다. 컴파일러가 각 assert 호출의 위치(모듈 id:줄:열)를 넣는다. 그래서 테스트도 순수 함수이고, 한 테스트의 검사가 하나 실패해도 나머지를 모두 본다. 능력이 필요한 테스트는 아직 없다.
+- `mmx test [파일·폴더...]`(기본 현재 폴더): 숨김·`node_modules`·`target` 폴더를 빼고 `*.test.mmx.ts`를 코드 포인트 순으로 찾아, 파일마다 TS로 빌드해 Bun으로 실행한다. 출력 형식:
+  ```
+  math.test.mmx.ts
+    통과  testAdd
+    실패  testWrong
+          math.test.mmx.ts:6:38  assertEqual: 기대 5, 실제 4
+    실패  testStop
+          실행 중 멈춤: mmx: int overflow (beyond ±(2^53-1))
+  결과: 통과 1 · 실패 2 · 컴파일 실패 파일 0
+  ```
+  종료 코드: 모두 통과 0, 실패나 컴파일 오류가 있으면 1, 테스트 파일이 없거나 사용법 오류면 2. 실행기와 `mmx` 사이는 한 줄 형식(`PASS`/`FAIL`/`AT` + 탭)으로 주고받는다.
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 

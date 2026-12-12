@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::diag::Span;
 use crate::ir::*;
 use crate::json::quote;
 use crate::program::{NameKind, Program};
@@ -97,6 +98,8 @@ struct Emitter {
     /// Module ids, by index; `module` is the one being written.
     ids: Vec<String>,
     module: usize,
+    /// Source of the module, for assertion locations.
+    src: std::rc::Rc<str>,
     out: String,
     indent: usize,
     scopes: Vec<HashMap<String, Ty>>,
@@ -151,10 +154,17 @@ impl Emitter {
             aliases,
             ids: prog.files.iter().map(|f| f.id.clone()).collect(),
             module,
+            src: prog.files[module].src.as_str().into(),
             out: String::new(),
             indent: 0,
             scopes: vec![HashMap::new()],
         }
+    }
+
+    /// `module-id:line:column` of a source position (assertion locations in `mmx test`).
+    fn at(&self, span: Span) -> String {
+        let (line, col) = crate::diag::LineIndex::new(&self.src).pos(span.start);
+        quote(&format!("{}:{line}:{col}", self.ids[self.module]))
     }
 
     /// TS spelling of a qualified user type name: local, or through the module's namespace import.
@@ -322,6 +332,18 @@ impl Emitter {
             }
         }
         self.meta(m);
+        if id.ends_with(".test.mmx.ts") {
+            let tests: Vec<String> = m
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Fn(f) if f.name.starts_with("test") => Some(format!("[{}, {}]", quote(&f.name), f.name)),
+                    _ => None,
+                })
+                .collect();
+            self.line("");
+            self.line(&format!("export const __tests: __rt.Tests = [{}];", tests.join(", ")));
+        }
         let body = std::mem::take(&mut self.out);
         // header: runtime, type table, values imported by name, foreign types by namespace
         let mut head = vec![
@@ -578,7 +600,7 @@ impl Emitter {
             ExprKind::Var(n) => n.clone(),
             ExprKind::Field(r, f) => format!("{}.{f}", self.operand(r)),
             ExprKind::Index(r, i) => format!("__rt.at({}, {})", self.expr(r), self.expr(i)),
-            ExprKind::Call { name, args } => self.call(name, args, &e.ty),
+            ExprKind::Call { name, args } => self.call(name, args, &e.ty, e.span),
             ExprKind::StdCall { name, args } => self.std_call(name, args, &e.ty),
             ExprKind::Method { recv, name, args } => {
                 if matches!(self.expand(&recv.ty), Ty::Map(..)) && name == "get" {
@@ -650,6 +672,7 @@ impl Emitter {
                             aliases: self.aliases.clone(),
                             ids: self.ids.clone(),
                             module: self.module,
+                            src: self.src.clone(),
                             out: String::new(),
                             indent: self.indent + 1,
                             scopes: self.scopes.clone(),
@@ -671,9 +694,22 @@ impl Emitter {
         }
     }
 
-    fn call(&self, name: &str, args: &[Expr], ty: &Ty) -> String {
+    fn call(&self, name: &str, args: &[Expr], ty: &Ty, span: Span) -> String {
         if name.contains(QUAL) || stdlib::global_fn(name).is_none() {
             return format!("{}({})", local_name(name), self.args(args));
+        }
+        match (name, args) {
+            ("assertEqual", [a, b]) => {
+                return format!(
+                    "__rt.assertEqual({}, {}, {}, __types, {})",
+                    self.expr(a),
+                    self.expr(b),
+                    self.desc(&b.ty),
+                    self.at(span)
+                );
+            }
+            ("assertTrue", [c]) => return format!("__rt.assertTrue({}, {})", self.expr(c), self.at(span)),
+            _ => {}
         }
         let targs = match (name, ty) {
             ("some" | "none", Ty::Option(t)) => self.type_args(&[t]),

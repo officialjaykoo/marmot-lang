@@ -22,7 +22,7 @@ fn v(i: u32) -> Ty {
 pub const NAMESPACES: &[&str] = &["dec", "http", "json", "map", "str"];
 
 pub const STD_TYPE_NAMES: &[&str] =
-    &["Cli", "DbError", "Exit", "FsError", "HttpRequest", "HttpResponse", "Json", "Option", "Result", "Table"];
+    &["Check", "Cli", "DbError", "Exit", "FsError", "HttpRequest", "HttpResponse", "Json", "Option", "Result", "Table"];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
 pub fn std_type(name: &str) -> Option<Ty> {
@@ -41,6 +41,7 @@ pub fn std_type(name: &str) -> Option<Ty> {
         }
         "DbError" => Ty::union(vec![Ty::lit("DUPLICATE_ID"), Ty::lit("NOT_FOUND")]),
         "Cli" => rec(vec![("args", Ty::arr(Ty::Str)), ("flags", Ty::map(Ty::Str, Ty::Str))]),
+        "Check" => rec(vec![("ok", Ty::Bool), ("message", Ty::Str), ("at", Ty::Str)]),
         "Exit" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
         "HttpRequest" => {
             rec(vec![("method", Ty::Str), ("path", Ty::Str), ("query", Ty::map(Ty::Str, Ty::Str)), ("body", Ty::Str)])
@@ -65,6 +66,8 @@ pub fn global_fn(name: &str) -> Option<Sig> {
         "floatToInt" => sig(0, vec![Ty::Float], Ty::opt(Ty::Int)),
         "intDiv" => sig(0, vec![Ty::Int, Ty::Int], Ty::Int),
         "table" => sig(1, vec![Ty::Str], Ty::Table(Box::new(v(0)))),
+        "assertEqual" => sig(1, vec![v(0), v(0)], Ty::named("Check")),
+        "assertTrue" => sig(0, vec![Ty::Bool], Ty::named("Check")),
         _ => None,
     }
 }

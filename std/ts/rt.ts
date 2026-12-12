@@ -28,6 +28,8 @@ export type HttpRequest = {
   readonly query: ReadonlyMap<string, string>;
   readonly body: string;
 };
+export type Check = { readonly ok: boolean; readonly message: string; readonly at: string };
+export type Tests = readonly (readonly [string, () => readonly Check[]])[];
 export type HttpResponse = { readonly status: number; readonly body: Json };
 
 /** Stops the program: a guarantee the language does not make (overflow, division by zero). */
@@ -864,3 +866,64 @@ export type Runtime = {
 };
 
 export const runtime: Runtime = { callExport, runMain, handleFetch, Fs, Db, Rand, Clock, Net };
+
+// ---------- tests (`mmx test`) ----------
+
+function showValue(v: unknown, d: Desc, types: Types): string {
+  try {
+    return JSON.stringify(toJs(v, d, types)) ?? String(v);
+  } catch {
+    return String(v);
+  }
+}
+
+export function assertEqual<T>(actual: T, expected: T, d: Desc, types: Types, at: string): Check {
+  return equals(actual, expected)
+    ? { ok: true, message: "", at }
+    : {
+        ok: false,
+        message: `assertEqual: 기대 ${showValue(expected, d, types)}, 실제 ${showValue(actual, d, types)}`,
+        at,
+      };
+}
+
+export function assertTrue(cond: boolean, at: string): Check {
+  return cond
+    ? { ok: true, message: "", at }
+    : { ok: false, message: "assertTrue: 조건이 거짓입니다", at };
+}
+
+function oneLine(s: string): string {
+  return s.replaceAll("\\", "\\\\").replaceAll("\t", "\\t").replaceAll("\n", "\\n");
+}
+
+/**
+ * Runs the tests of one file and prints one line per event, read by `mmx test`:
+ * `PASS\tname`, `FAIL\tname`, then `AT\tmodule:line:col\tmessage` per failed check.
+ * A runtime stop (int overflow, division by zero) fails the test with `AT\t\tmessage`.
+ */
+export function runTests(tests: Tests): number {
+  let failed = 0;
+  for (const [name, fn] of tests) {
+    let checks: readonly Check[];
+    try {
+      checks = fn();
+    } catch (e) {
+      failed++;
+      const msg = e instanceof Error ? e.message : String(e);
+      process.stdout.write(`FAIL\t${name}\nAT\t\t${oneLine(`실행 중 멈춤: ${msg}`)}\n`);
+      continue;
+    }
+    const bad = checks.filter((c) => !c.ok);
+    if (bad.length === 0) {
+      process.stdout.write(`PASS\t${name}\n`);
+      continue;
+    }
+    failed++;
+    process.stdout.write(`FAIL\t${name}\n`);
+    for (const c of bad) {
+      process.stdout.write(`AT\t${c.at}\t${oneLine(c.message)}\n`);
+    }
+  }
+  return failed;
+}
