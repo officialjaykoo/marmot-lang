@@ -21,7 +21,8 @@
     "tests/**/*.ts",
     "benchmarks/**/*.ts",
     "generated/**/*.ts",
-    "custom/**/*.ts"
+    "custom/**/*.ts",
+    "std/**/*.ts"
   ],
   "exclude": [
     "node_modules",

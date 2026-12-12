@@ -7,6 +7,7 @@ pub mod ir;
 pub mod json;
 pub mod std;
 pub mod syntax;
+pub mod ts;
 
 use diag::Diagnostic;
 
@@ -55,7 +56,7 @@ pub fn effects_report(module: &ir::Module) -> String {
     lines.concat()
 }
 
-/// TS backend: (relative path, contents) of every generated file.
-pub fn build_ts(_module: &ir::Module, _name: &str) -> Result<Vec<(String, String)>, String> {
-    Err("TS 뒷단은 아직 없습니다 (4단계)".to_string())
+/// TS backend: (relative path, contents) of every generated file for module `stem`.
+pub fn build_ts(module: &ir::Module, stem: &str) -> Result<Vec<(String, String)>, String> {
+    ts::build(module, stem)
 }

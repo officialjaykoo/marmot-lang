@@ -216,9 +216,8 @@ fn cmd_run(args: &[String]) -> u8 {
         Ok(e) => e,
         Err(c) => return c,
     };
-    let runner = out.join("__run.ts");
+    let runner = entry.with_file_name(format!("{}.run.ts", stem(file)));
     let status = std::process::Command::new("bun").arg(&runner).args(&args[1..]).status();
-    let _ = entry;
     match status {
         Ok(s) => s.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1),
         Err(e) => {

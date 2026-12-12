@@ -4,9 +4,9 @@
 >
 > *A language that verifies AI-written code before it runs: written like TypeScript, as dependable as Rust, about as fast as Go.*
 
-## 현재 상태 (2026-12-12)
+## 현재 상태 (2026-12-13)
 
-- **새 설계 확정, 구현 전.** 기준 문서는 [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md)이다.
+- **새 설계로 1단계 진행 중.** Rust 컴파일러 `mmx`(`check`·`build`·`run`, TS 뒷단)가 돌아가고 `examples/`의 과제 7개가 판정 테스트를 통과한다. 기준 문서는 [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md)이다.
 - 다음 작업은 08 문서 8장의 **1단계**: 한 장짜리 언어 규칙 요약, 최소 Rust 컴파일러(`mmx check` + TS 출력), AI 작성 벤치마크 7개 재실행.
 - 저장소의 TypeScript 코드(`src/`, `tests/`, `fixtures/`)는 **이전 설계(v0.4, JSON IR) 구현**이다. 참고·비교용으로만 두며 새 기능은 넣지 않는다. 1단계가 끝나면 태그를 붙이고 지운다.
 
