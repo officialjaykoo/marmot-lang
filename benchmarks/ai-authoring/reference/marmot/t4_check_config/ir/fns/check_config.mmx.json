@@ -1,0 +1,226 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "check_config",
+  "uses": ["ir/models/config.mmx.json"],
+  "input": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "valid": {
+        "type": "boolean"
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "json",
+          "schema": {
+            "path": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "parsed",
+      "op": "let",
+      "value": "json.tryParse(input.text)"
+    },
+    {
+      "id": "head_code",
+      "op": "select",
+      "cases": [
+        {
+          "condition": "!steps.parsed.ok",
+          "value": "'INVALID_JSON'"
+        },
+        {
+          "condition": "json.kind(steps.parsed.value) !== 'object'",
+          "value": "'NOT_OBJECT'"
+        }
+      ],
+      "default": "''"
+    },
+    {
+      "id": "active",
+      "op": "let",
+      "value": "steps.head_code === ''"
+    },
+    {
+      "id": "doc",
+      "op": "let",
+      "value": "steps.parsed.value"
+    },
+    {
+      "id": "head_errs",
+      "op": "map",
+      "items": "[steps.head_code]",
+      "item_var": "c",
+      "filter": "c !== ''",
+      "fn": "field_error",
+      "args": {
+        "path": "''",
+        "code": "c"
+      }
+    },
+    {
+      "id": "name_code",
+      "op": "select",
+      "cases": [
+        {
+          "condition": "!steps.active",
+          "value": "''"
+        },
+        {
+          "condition": "!json.has(steps.doc, ['name'])",
+          "value": "'MISSING_FIELD'"
+        },
+        {
+          "condition": "json.kind(json.get(steps.doc, ['name'])) !== 'string'",
+          "value": "'WRONG_TYPE'"
+        },
+        {
+          "condition": "str.trim(`${json.get(steps.doc, ['name'])}`) === ''",
+          "value": "'EMPTY_STRING'"
+        }
+      ],
+      "default": "''"
+    },
+    {
+      "id": "name_errs",
+      "op": "map",
+      "items": "[steps.name_code]",
+      "item_var": "c",
+      "filter": "c !== ''",
+      "fn": "field_error",
+      "args": {
+        "path": "'name'",
+        "code": "c"
+      }
+    },
+    {
+      "id": "port_text",
+      "op": "let",
+      "value": "`${json.get(steps.doc, ['port'])}`"
+    },
+    {
+      "id": "port_code",
+      "op": "select",
+      "cases": [
+        {
+          "condition": "!steps.active",
+          "value": "''"
+        },
+        {
+          "condition": "!json.has(steps.doc, ['port'])",
+          "value": "'MISSING_FIELD'"
+        },
+        {
+          "condition": "json.kind(json.get(steps.doc, ['port'])) !== 'number'",
+          "value": "'WRONG_TYPE'"
+        },
+        {
+          "condition": "!re.test('^-?[0-9]+$', steps.port_text)",
+          "value": "'NOT_INTEGER'"
+        },
+        {
+          "condition": "!re.test('^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$', steps.port_text)",
+          "value": "'OUT_OF_RANGE'"
+        }
+      ],
+      "default": "''"
+    },
+    {
+      "id": "port_errs",
+      "op": "map",
+      "items": "[steps.port_code]",
+      "item_var": "c",
+      "filter": "c !== ''",
+      "fn": "field_error",
+      "args": {
+        "path": "'port'",
+        "code": "c"
+      }
+    },
+    {
+      "id": "tags_kind",
+      "op": "let",
+      "value": "steps.active && json.has(steps.doc, ['tags']) ? json.kind(json.get(steps.doc, ['tags'])) : 'absent'"
+    },
+    {
+      "id": "tags_whole",
+      "op": "map",
+      "items": "['tags']",
+      "item_var": "p",
+      "filter": "steps.tags_kind !== 'absent' && steps.tags_kind !== 'array'",
+      "fn": "field_error",
+      "args": {
+        "path": "p",
+        "code": "'WRONG_TYPE'"
+      }
+    },
+    {
+      "id": "tag_items",
+      "op": "let",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "json_any"
+        }
+      },
+      "value": "steps.tags_kind === 'array' ? json.get(steps.doc, ['tags']) : []"
+    },
+    {
+      "id": "tag_errs",
+      "op": "map",
+      "items": "arr.enumerate(steps.tag_items)",
+      "item_var": "pair",
+      "filter": "json.kind(pair[1]) !== 'string'",
+      "fn": "field_error",
+      "args": {
+        "path": "`tags.${pair[0]}`",
+        "code": "'WRONG_TYPE'"
+      }
+    },
+    {
+      "id": "extra_keys",
+      "op": "let",
+      "value": "steps.active ? arr.sortAsc(json.keys(steps.doc)) : []"
+    },
+    {
+      "id": "unknown_errs",
+      "op": "map",
+      "items": "steps.extra_keys",
+      "item_var": "k",
+      "filter": "k !== 'name' && k !== 'port' && k !== 'tags'",
+      "fn": "field_error",
+      "args": {
+        "path": "k",
+        "code": "'UNKNOWN_FIELD'"
+      }
+    },
+    {
+      "id": "all_errs",
+      "op": "let",
+      "value": "arr.concat(arr.concat(steps.head_errs, steps.name_errs), arr.concat(arr.concat(steps.port_errs, steps.tags_whole), arr.concat(steps.tag_errs, steps.unknown_errs)))"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "valid": "arr.len(steps.all_errs) === 0",
+        "errors": "steps.all_errs"
+      }
+    }
+  ]
+}

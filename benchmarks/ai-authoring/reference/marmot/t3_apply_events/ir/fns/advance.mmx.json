@@ -1,0 +1,34 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "advance",
+  "uses": ["ir/models/orders.mmx.json"],
+  "description": "Apply one event to the last state of a history and append the new state",
+  "input": {
+    "history": { "type": "array", "items": { "type": "string" } },
+    "event": { "type": "string" }
+  },
+  "output": { "type": "array", "items": { "type": "string" } },
+  "steps": [
+    { "id": "key", "op": "let", "value": "`${arr.last(input.history)}:${input.event}`" },
+    {
+      "id": "next",
+      "op": "select",
+      "cases": [
+        { "condition": "steps.key === 'PENDING:pay'", "value": "'PAID'" },
+        { "condition": "steps.key === 'PAID:ship'", "value": "'SHIPPED'" },
+        { "condition": "steps.key === 'SHIPPED:deliver'", "value": "'DELIVERED'" },
+        { "condition": "steps.key === 'PENDING:cancel'", "value": "'CANCELLED'" },
+        { "condition": "steps.key === 'PAID:cancel'", "value": "'CANCELLED'" }
+      ],
+      "default": "''"
+    },
+    {
+      "id": "valid",
+      "op": "guard",
+      "condition": "steps.next !== ''",
+      "error": "INVALID_TRANSITION"
+    },
+    { "id": "done", "op": "return", "value": "arr.concat(input.history, [steps.next])" }
+  ]
+}

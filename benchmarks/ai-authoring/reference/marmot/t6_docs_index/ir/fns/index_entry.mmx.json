@@ -1,0 +1,33 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "index_entry",
+  "uses": ["ir/models/docs_index.mmx.json"],
+  "description": "Read one Markdown file and render its index line",
+  "input": {
+    "dir": { "type": "string" },
+    "rel": { "type": "string" }
+  },
+  "output": { "type": "string" },
+  "steps": [
+    {
+      "id": "source",
+      "op": "fs_read",
+      "capability": "workspace",
+      "path": "path.join(input.dir, input.rel)"
+    },
+    { "id": "lines", "op": "let", "value": "str.split(steps.source.content, '\\n')" },
+    {
+      "id": "headings",
+      "op": "map",
+      "items": "steps.lines",
+      "item_var": "l",
+      "filter": "str.startsWith(l, '# ')",
+      "expr": "str.trim(str.slice(l, 2))"
+    },
+    { "id": "base", "op": "let", "value": "path.basename(input.rel)" },
+    { "id": "fallback", "op": "let", "value": "str.slice(steps.base, 0, str.len(steps.base) - 3)" },
+    { "id": "title", "op": "let", "value": "arr.first(steps.headings) ?? steps.fallback" },
+    { "id": "done", "op": "return", "value": "`- [${steps.title}](${input.rel})\\n`" }
+  ]
+}

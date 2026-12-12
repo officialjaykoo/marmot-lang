@@ -1,0 +1,25 @@
+{
+  "marmot": {
+    "tokens": 7419,
+    "files": {
+      "benchmarks/ai-authoring/context/marmot/GUIDE.md": 1361,
+      "benchmarks/ai-authoring/context/marmot/example/ir/commands/count_lines.mmx.json": 307,
+      "benchmarks/ai-authoring/context/marmot/example/ir/endpoints/create_bookmark.mmx.json": 214,
+      "benchmarks/ai-authoring/context/marmot/example/ir/endpoints/get_bookmark.mmx.json": 195,
+      "benchmarks/ai-authoring/context/marmot/example/ir/endpoints/list_bookmarks.mmx.json": 141,
+      "benchmarks/ai-authoring/context/marmot/example/ir/fns/count_text.mmx.json": 239,
+      "benchmarks/ai-authoring/context/marmot/example/ir/fns/normalize_tags.mmx.json": 256,
+      "benchmarks/ai-authoring/context/marmot/example/ir/models/bookmarks.mmx.json": 253,
+      "docs/mmx-ir-reference.md": 4453
+    },
+    "missing": []
+  },
+  "ts": {
+    "tokens": 2173,
+    "files": {
+      "benchmarks/ai-authoring/context/ts/GUIDE.md": 790,
+      "benchmarks/ai-authoring/context/ts/example/index.ts": 1383
+    },
+    "missing": []
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "get_note",
+  "uses": ["ir/models/notes.mmx.json"],
+  "route": { "method": "GET", "path": "/v1/notes/:id" },
+  "input": { "params": { "id": { "type": "uuid" } } },
+  "output": {
+    "200": {
+      "id": { "type": "uuid" },
+      "title": { "type": "string" },
+      "body": { "type": "string" },
+      "version": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "found",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "notes",
+      "where": { "id": "input.params.id" },
+      "not_found_error": "NOTE_NOT_FOUND"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "id": "steps.found.id",
+        "title": "steps.found.title",
+        "body": "steps.found.body",
+        "version": "steps.found.version"
+      }
+    }
+  ]
+}

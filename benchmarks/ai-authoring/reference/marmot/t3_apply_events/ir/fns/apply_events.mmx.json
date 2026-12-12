@@ -1,0 +1,60 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "apply_events",
+  "uses": ["ir/models/orders.mmx.json"],
+  "input": {
+    "initial": { "type": "string" },
+    "events": { "type": "array", "items": { "type": "string" } }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "state": { "type": "string" },
+      "history": { "type": "array", "items": { "type": "string" } },
+      "steps": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "state_ok",
+      "op": "guard",
+      "condition": "arr.includes(['PENDING', 'PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED'], input.initial)",
+      "error": "INVALID_STATE"
+    },
+    {
+      "id": "unknown",
+      "op": "map",
+      "items": "input.events",
+      "item_var": "e",
+      "filter": "!arr.includes(['pay', 'ship', 'deliver', 'cancel'], e)",
+      "expr": "e"
+    },
+    {
+      "id": "events_ok",
+      "op": "guard",
+      "condition": "arr.len(steps.unknown) === 0",
+      "error": "UNKNOWN_EVENT"
+    },
+    {
+      "id": "walk",
+      "op": "reduce",
+      "items": "input.events",
+      "item_var": "e",
+      "acc_var": "hist",
+      "initial": "[input.initial]",
+      "returns": { "type": "array", "items": { "type": "string" } },
+      "fn": "advance",
+      "args": { "history": "hist", "event": "e" }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "state": "arr.last(steps.walk) ?? input.initial",
+        "history": "arr.slice(steps.walk, 1)",
+        "steps": "arr.len(input.events)"
+      }
+    }
+  ]
+}
