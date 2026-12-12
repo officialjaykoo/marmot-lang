@@ -9,7 +9,8 @@
       "dist/**",
       ".mmx-tmp/**",
       "schemas/**",
-      "benchmarks/ai-authoring/runs/**"
+      "benchmarks/ai-authoring/runs/**",
+      "benchmarks/ai-authoring/runs-pilot/**"
     ]
   },
   "formatter": {

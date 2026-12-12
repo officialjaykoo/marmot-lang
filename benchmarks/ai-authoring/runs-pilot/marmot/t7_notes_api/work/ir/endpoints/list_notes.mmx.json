@@ -1,0 +1,42 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "list_notes",
+  "uses": ["ir/models/notes.mmx.json", "ir/fns/note_summary.mmx.json"],
+  "route": { "method": "GET", "path": "/v1/notes" },
+  "input": { "query": { "q": { "type": "string", "nullable": true } } },
+  "output": {
+    "200": { "items": { "type": "array", "items": { "type": "json" } } }
+  },
+  "steps": [
+    {
+      "id": "rows",
+      "op": "db_query",
+      "capability": "main_db",
+      "table": "notes",
+      "order_by": { "column": "id", "direction": "asc" }
+    },
+    {
+      "id": "matched",
+      "op": "map",
+      "items": "steps.rows",
+      "item_var": "n",
+      "filter": "input.query.q == null || str.includes(n.title, input.query.q)",
+      "expr": "n"
+    },
+    {
+      "id": "sorted",
+      "op": "let",
+      "value": "arr.sortBy(steps.matched, x => x.title)"
+    },
+    {
+      "id": "summaries",
+      "op": "map",
+      "items": "steps.sorted",
+      "item_var": "s",
+      "fn": "note_summary",
+      "args": { "id": "s.id", "title": "s.title", "version": "s.version" }
+    },
+    { "id": "done", "op": "return", "status": 200, "body": { "items": "steps.summaries" } }
+  ]
+}

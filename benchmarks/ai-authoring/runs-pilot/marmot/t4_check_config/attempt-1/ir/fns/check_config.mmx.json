@@ -1,0 +1,180 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "check_config",
+  "uses": ["ir/models/config.mmx.json"],
+  "description": "Validate a JSON config document and list its errors",
+  "input": {
+    "text": { "type": "string" }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "valid": { "type": "boolean" },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "json",
+          "schema": {
+            "path": { "type": "string" },
+            "code": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    { "id": "parsed", "op": "let", "value": "json.tryParse(input.text)" },
+    {
+      "id": "doc_code",
+      "op": "let",
+      "value": "steps.parsed.ok ? (json.kind(steps.parsed.value) === 'object' ? '' : 'NOT_OBJECT') : 'INVALID_JSON'"
+    },
+    {
+      "id": "obj",
+      "op": "let",
+      "value": "steps.doc_code === '' ? steps.parsed.value : json.parse('{}')"
+    },
+    {
+      "id": "doc_entries",
+      "op": "map",
+      "items": "['x']",
+      "item_var": "u",
+      "filter": "steps.doc_code !== ''",
+      "expr": "'{\"path\":\"\",\"code\":' + str.quoteJson(steps.doc_code) + '}'"
+    },
+
+    { "id": "name_has", "op": "let", "value": "json.has(steps.obj, ['name'])" },
+    { "id": "name_kind", "op": "let", "value": "json.kind(json.get(steps.obj, ['name']))" },
+    {
+      "id": "name_str",
+      "op": "let",
+      "type": { "type": "string" },
+      "value": "steps.name_kind === 'string' ? json.get(steps.obj, ['name']) : ''"
+    },
+    {
+      "id": "name_code",
+      "op": "let",
+      "value": "!steps.name_has ? 'MISSING_FIELD' : (steps.name_kind !== 'string' ? 'WRONG_TYPE' : (str.len(str.trim(steps.name_str)) === 0 ? 'EMPTY_STRING' : ''))"
+    },
+    {
+      "id": "name_entries",
+      "op": "map",
+      "items": "['x']",
+      "item_var": "u",
+      "filter": "steps.doc_code === '' && steps.name_code !== ''",
+      "expr": "'{\"path\":\"name\",\"code\":' + str.quoteJson(steps.name_code) + '}'"
+    },
+
+    { "id": "port_has", "op": "let", "value": "json.has(steps.obj, ['port'])" },
+    { "id": "port_kind", "op": "let", "value": "json.kind(json.get(steps.obj, ['port']))" },
+    {
+      "id": "port_text",
+      "op": "let",
+      "value": "steps.port_kind === 'number' ? json.stringify(json.get(steps.obj, ['port'])) : '0'"
+    },
+    {
+      "id": "port_exp_plus",
+      "op": "let",
+      "value": "str.includes(steps.port_text, 'e+')"
+    },
+    {
+      "id": "port_frac",
+      "op": "let",
+      "value": "str.includes(steps.port_text, '.') || str.includes(steps.port_text, 'e-')"
+    },
+    {
+      "id": "port_int",
+      "op": "let",
+      "type": { "type": "int" },
+      "value": "(!steps.port_frac && !steps.port_exp_plus && str.len(steps.port_text) <= 9) ? json.parse(steps.port_text) : 0"
+    },
+    {
+      "id": "port_code",
+      "op": "let",
+      "value": "!steps.port_has ? 'MISSING_FIELD' : (steps.port_kind !== 'number' ? 'WRONG_TYPE' : (steps.port_frac ? 'NOT_INTEGER' : ((steps.port_exp_plus || steps.port_int < 1 || steps.port_int > 65535) ? 'OUT_OF_RANGE' : '')))"
+    },
+    {
+      "id": "port_entries",
+      "op": "map",
+      "items": "['x']",
+      "item_var": "u",
+      "filter": "steps.doc_code === '' && steps.port_code !== ''",
+      "expr": "'{\"path\":\"port\",\"code\":' + str.quoteJson(steps.port_code) + '}'"
+    },
+
+    { "id": "tags_has", "op": "let", "value": "json.has(steps.obj, ['tags'])" },
+    { "id": "tags_kind", "op": "let", "value": "json.kind(json.get(steps.obj, ['tags']))" },
+    {
+      "id": "tags_wrong_entries",
+      "op": "map",
+      "items": "['x']",
+      "item_var": "u",
+      "filter": "steps.doc_code === '' && steps.tags_has && steps.tags_kind !== 'array'",
+      "expr": "'{\"path\":\"tags\",\"code\":\"WRONG_TYPE\"}'"
+    },
+    {
+      "id": "tag_items",
+      "op": "let",
+      "type": { "type": "array", "items": { "type": "json_any" } },
+      "value": "steps.tags_kind === 'array' ? json.get(steps.obj, ['tags']) : json.parse('[]')"
+    },
+    {
+      "id": "tag_item_entries",
+      "op": "map",
+      "items": "arr.enumerate(steps.tag_items)",
+      "item_var": "pair",
+      "filter": "json.kind(pair[1]) !== 'string'",
+      "expr": "'{\"path\":' + str.quoteJson(`tags.${pair[0]}`) + ',\"code\":\"WRONG_TYPE\"}'"
+    },
+
+    { "id": "all_keys", "op": "let", "value": "json.keys(steps.obj)" },
+    {
+      "id": "unknown_keys",
+      "op": "map",
+      "items": "steps.all_keys",
+      "item_var": "key",
+      "filter": "key !== 'name' && key !== 'port' && key !== 'tags'",
+      "expr": "key"
+    },
+    { "id": "unknown_sorted", "op": "let", "value": "arr.sortAsc(steps.unknown_keys)" },
+    {
+      "id": "unknown_entries",
+      "op": "map",
+      "items": "steps.unknown_sorted",
+      "item_var": "key",
+      "expr": "'{\"path\":' + str.quoteJson(key) + ',\"code\":\"UNKNOWN_FIELD\"}'"
+    },
+
+    {
+      "id": "entries",
+      "op": "let",
+      "value": "arr.concat(arr.concat(arr.concat(arr.concat(arr.concat(steps.doc_entries, steps.name_entries), steps.port_entries), steps.tags_wrong_entries), steps.tag_item_entries), steps.unknown_entries)"
+    },
+    {
+      "id": "errors_json",
+      "op": "let",
+      "value": "'[' + str.join(steps.entries, ',') + ']'"
+    },
+    {
+      "id": "errors",
+      "op": "let",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "json",
+          "schema": {
+            "path": { "type": "string" },
+            "code": { "type": "string" }
+          }
+        }
+      },
+      "value": "json.parse(steps.errors_json)"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": { "valid": "arr.len(steps.errors) === 0", "errors": "steps.errors" }
+    }
+  ]
+}

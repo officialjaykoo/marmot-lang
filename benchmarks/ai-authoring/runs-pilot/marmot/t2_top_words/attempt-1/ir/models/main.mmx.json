@@ -1,0 +1,10 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "id": "main",
+  "errors": [
+    { "code": "INVALID_LIMIT", "http_status": 400, "message": "limit must be between 1 and 50" }
+  ],
+  "env": [],
+  "capabilities": []
+}

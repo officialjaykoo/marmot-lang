@@ -23,5 +23,10 @@
     "generated/**/*.ts",
     "custom/**/*.ts"
   ],
-  "exclude": ["node_modules", "dist", "benchmarks/ai-authoring/runs"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "benchmarks/ai-authoring/runs",
+    "benchmarks/ai-authoring/runs-pilot"
+  ]
 }

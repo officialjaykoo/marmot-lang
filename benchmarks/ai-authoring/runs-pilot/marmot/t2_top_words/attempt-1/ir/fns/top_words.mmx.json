@@ -1,0 +1,49 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "top_words",
+  "input": {
+    "text": { "type": "string" },
+    "limit": { "type": "int" }
+  },
+  "steps": [
+    {
+      "id": "check_limit",
+      "op": "guard",
+      "condition": "input.limit >= 1 && input.limit <= 50",
+      "error": "INVALID_LIMIT"
+    },
+    {
+      "id": "found",
+      "op": "let",
+      "value": "re.matchAll(str.lower(input.text), '[a-z0-9]+')"
+    },
+    {
+      "id": "words",
+      "op": "let",
+      "value": "steps.found.filter(w => str.len(w) >= 2)"
+    },
+    {
+      "id": "distinct",
+      "op": "let",
+      "value": "set.from(steps.words)"
+    },
+    {
+      "id": "counted",
+      "op": "map",
+      "items": "steps.distinct",
+      "as": "d",
+      "expr": "({ word: d, count: steps.words.filter(w => w === d).length })"
+    },
+    {
+      "id": "sorted",
+      "op": "let",
+      "value": "arr.sort(steps.counted, (a, b) => a.count !== b.count ? b.count - a.count : (a.word < b.word ? -1 : 1))"
+    },
+    {
+      "id": "result",
+      "op": "return",
+      "body": "{ total_words: steps.words.length, unique_words: steps.distinct.length, top: steps.sorted.slice(0, input.limit) }"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "sum_category",
+  "uses": ["ir/models/csv_summary.mmx.json"],
+  "description": "Count and exactly sum the amounts of one category",
+  "input": {
+    "category": { "type": "string" },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "json",
+        "schema": {
+          "ok": { "type": "boolean" },
+          "category": { "type": "string" },
+          "amount": { "type": "string" }
+        }
+      }
+    }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "category": { "type": "string" },
+      "count": { "type": "int" },
+      "total": { "type": "string" }
+    }
+  },
+  "steps": [
+    {
+      "id": "amounts",
+      "op": "map",
+      "items": "input.rows",
+      "item_var": "r",
+      "filter": "r.category === input.category",
+      "expr": "r.amount"
+    },
+    {
+      "id": "sum",
+      "op": "reduce",
+      "items": "steps.amounts",
+      "initial": "'0.00'",
+      "acc_var": "acc",
+      "item_var": "x",
+      "expr": "dec.add(acc, x)",
+      "returns": { "type": "string" }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "category": "input.category",
+        "count": "arr.len(steps.amounts)",
+        "total": "steps.sum"
+      }
+    }
+  ]
+}

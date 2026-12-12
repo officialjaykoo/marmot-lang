@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "digits_only",
+  "uses": ["ir/models/csv_summary.mmx.json"],
+  "description": "True when the text is non-empty and made only of the digits 0-9",
+  "input": {
+    "text": { "type": "string" }
+  },
+  "output": { "type": "boolean" },
+  "steps": [
+    {
+      "id": "result",
+      "op": "return",
+      "value": "str.len(input.text) > 0 && str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(str.replaceAll(input.text, '0', ''), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), '6', ''), '7', ''), '8', ''), '9', '') === ''"
+    }
+  ]
+}

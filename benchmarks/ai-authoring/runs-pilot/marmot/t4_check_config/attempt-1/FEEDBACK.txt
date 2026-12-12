@@ -1,0 +1,3 @@
+Attempt 1: FAILED at the static check (2 errors). Fix these errors:
+- MMX-E004 ir/fns/check_config.mmx.json#tag_items: Type mismatch: expected 'array', got 'json' from 'steps.tags_kind === 'array' ? json.get(steps.obj, ['tags']) : json.parse('[]')'.
+- MMX-E004 ir/fns/check_config.mmx.json#errors: Type mismatch: expected 'array', got 'json' from 'json.parse(steps.errors_json)'.

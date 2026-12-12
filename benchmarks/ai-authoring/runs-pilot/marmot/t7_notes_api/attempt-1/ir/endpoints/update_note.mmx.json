@@ -1,0 +1,63 @@
+{
+  "schema_version": "0.1",
+  "kind": "endpoint",
+  "id": "update_note",
+  "uses": ["ir/models/notes.mmx.json"],
+  "route": { "method": "PATCH", "path": "/v1/notes/:id" },
+  "input": {
+    "params": { "id": { "type": "string" } },
+    "body": {
+      "title": { "type": "string", "min": 1, "max": 80 },
+      "body": { "type": "string", "min": 0, "max": 2000 },
+      "expected_version": { "type": "int" }
+    }
+  },
+  "output": {
+    "200": {
+      "id": { "type": "uuid" },
+      "title": { "type": "string" },
+      "body": { "type": "string" },
+      "version": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "found",
+      "op": "db_get",
+      "capability": "main_db",
+      "table": "notes",
+      "where": { "id": "input.params.id" },
+      "not_found_error": "NOTE_NOT_FOUND"
+    },
+    {
+      "id": "check",
+      "op": "guard",
+      "condition": "steps.found.version === input.body.expected_version",
+      "error": "VERSION_CONFLICT"
+    },
+    {
+      "id": "updated",
+      "op": "db_update",
+      "capability": "main_db",
+      "table": "notes",
+      "where": { "id": "input.params.id", "version": "input.body.expected_version" },
+      "set": {
+        "title": "input.body.title",
+        "body": "input.body.body",
+        "version": "input.body.expected_version + 1"
+      },
+      "conflict_error": "VERSION_CONFLICT"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "status": 200,
+      "body": {
+        "id": "steps.found.id",
+        "title": "input.body.title",
+        "body": "input.body.body",
+        "version": "input.body.expected_version + 1"
+      }
+    }
+  ]
+}
