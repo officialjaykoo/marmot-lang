@@ -1,0 +1,13 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "csv_summary",
+  "env": [{ "name": "WORKSPACE_DIR", "type": "string", "required": true }],
+  "capabilities": [{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }],
+  "errors": [
+    { "code": "FILE_NOT_FOUND", "http_status": 404, "message": "File not found in workspace" },
+    { "code": "INVALID_HEADER", "http_status": 422, "message": "Header must be category,amount" },
+    { "code": "INVALID_ROW", "http_status": 422, "message": "Malformed data row" }
+  ],
+  "tables": []
+}

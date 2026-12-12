@@ -4,7 +4,7 @@
 // (prints the tables when the report or its markers do not exist).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AI_DIR, isRecord, type Lang, REPO_ROOT } from "./util.ts";
+import { AI_DIR, type Lang, REPO_ROOT, isRecord } from "./util.ts";
 
 interface AttemptRow {
   readonly lang: Lang;
@@ -133,7 +133,9 @@ function render(trials: readonly TrialSummary[]): string {
   return out.join("\n");
 }
 
-const resultsPath = resolve(AI_DIR, "results.jsonl");
+// Optional argument: another results file (e.g. results-pilot.jsonl); then only print the tables.
+const resultsArg = process.argv[2];
+const resultsPath = resolve(AI_DIR, resultsArg ?? "results.jsonl");
 if (!existsSync(resultsPath)) {
   console.error("no results.jsonl yet");
   process.exit(1);
@@ -150,6 +152,10 @@ for (const r of rows) {
 const keys = [...groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 const trials = keys.map((k) => summarize(groups.get(k) ?? []));
 
+if (resultsArg !== undefined) {
+  console.log(render(trials));
+  process.exit(0);
+}
 writeFileSync(
   resolve(REPO_ROOT, "benchmarks/results/ai_authoring_results.json"),
   `${JSON.stringify({ trials }, null, 2)}\n`,

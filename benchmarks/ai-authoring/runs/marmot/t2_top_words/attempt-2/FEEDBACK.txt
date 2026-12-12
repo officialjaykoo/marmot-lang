@@ -1,0 +1,8 @@
+Attempt 2: static check ok; 7 of 12 tests FAILED:
+- top_words counts words case-insensitively and sorts by count descending: result: expected {"top":[{"count":3,"word":"the"},{"count":2,"word":"and"},{"count":1,"word":"bird"},{"count":1,"word":"cat"},{"count":1,"word":"dog"}],"total_words":8,"unique_words":5}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words breaks count ties by word ascending: result: expected {"top":[{"count":2,"word":"apple"},{"count":2,"word":"mango"},{"count":2,"word":"pear"},{"count":1,"word":"zz"}],"total_words":7,"unique_words":4}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words truncates top to limit but still counts all words: result: expected {"top":[{"count":3,"word":"cc"},{"count":2,"word":"bb"}],"total_words":7,"unique_words":4}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words drops words shorter than 2 characters: result: expected {"top":[{"count":2,"word":"ok"},{"count":1,"word":"42"}],"total_words":3,"unique_words":2}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words splits on punctuation and underscore and keeps digits in words: result: expected {"top":[{"count":3,"word":"foo"},{"count":2,"word":"bar"},{"count":2,"word":"v2"},{"count":1,"word":"2v"}],"total_words":8,"unique_words":4}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words treats non-ASCII letters as separators: result: expected {"top":[{"count":2,"word":"hello"},{"count":1,"word":"caf"},{"count":1,"word":"na"},{"count":1,"word":"ve"}],"total_words":5,"unique_words":4}, got {"top":[],"total_words":0,"unique_words":0}
+- top_words accepts limits 1 and 50: limit 1: expected {"top":[{"count":2,"word":"yy"}],"total_words":3,"unique_words":2}, got {"top":[],"total_words":0,"unique_words":0}

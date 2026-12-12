@@ -1,0 +1,88 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "summarize",
+  "uses": ["ir/models/csv.mmx.json", "ir/fns/category_total.mmx.json"],
+  "description": "Validate CSV text and sum amounts per category",
+  "input": {
+    "text": { "type": "string" }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "rows": { "type": "int" },
+      "categories": { "type": "array", "items": { "type": "json" } }
+    }
+  },
+  "steps": [
+    { "id": "parts", "op": "let", "value": "str.split(input.text, '\\n')" },
+    {
+      "id": "stripped",
+      "op": "map",
+      "items": "steps.parts",
+      "item_var": "line",
+      "expr": "str.endsWith(line, '\\r') ? str.slice(line, 0, line.length - 1) : line"
+    },
+    {
+      "id": "lines",
+      "op": "map",
+      "items": "steps.stripped",
+      "item_var": "l",
+      "filter": "str.trim(l).length > 0",
+      "expr": "l"
+    },
+    {
+      "id": "header_ok",
+      "op": "guard",
+      "condition": "arr.len(steps.lines) > 0 && steps.lines[0] === 'category,amount'",
+      "error": "INVALID_HEADER"
+    },
+    {
+      "id": "data",
+      "op": "let",
+      "value": "arr.slice(steps.lines, 1, arr.len(steps.lines))"
+    },
+    {
+      "id": "bad",
+      "op": "map",
+      "items": "steps.data",
+      "item_var": "p",
+      "filter": "arr.len(str.split(p, ',')) !== 2 || str.trim(str.slice(p, 0, str.indexOf(p, ','))).length === 0 || !re.test(str.trim(str.slice(p, str.indexOf(p, ',') + 1, p.length)), '^-?[0-9]+([.][0-9]{1,2})?$')",
+      "expr": "p"
+    },
+    {
+      "id": "rows_ok",
+      "op": "guard",
+      "condition": "arr.len(steps.bad) === 0",
+      "error": "INVALID_ROW"
+    },
+    {
+      "id": "entries",
+      "op": "map",
+      "items": "steps.data",
+      "item_var": "q",
+      "expr": "`${str.trim(str.slice(q, 0, str.indexOf(q, ',')))},${str.trim(str.slice(q, str.indexOf(q, ',') + 1, q.length))}`"
+    },
+    {
+      "id": "cats",
+      "op": "map",
+      "items": "steps.entries",
+      "item_var": "en",
+      "expr": "str.slice(en, 0, str.indexOf(en, ','))"
+    },
+    { "id": "names", "op": "let", "value": "arr.sortAsc(arr.unique(steps.cats))" },
+    {
+      "id": "categories",
+      "op": "map",
+      "items": "steps.names",
+      "item_var": "name",
+      "fn": "category_total",
+      "args": { "category": "name", "entries": "steps.entries" }
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": { "rows": "arr.len(steps.entries)", "categories": "steps.categories" }
+    }
+  ]
+}

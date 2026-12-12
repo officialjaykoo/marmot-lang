@@ -1,0 +1,10 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "config_check",
+  "env": [],
+  "capabilities": [],
+  "errors": [
+    { "code": "UNUSED_ERROR", "http_status": 500, "message": "Unused placeholder error" }
+  ]
+}

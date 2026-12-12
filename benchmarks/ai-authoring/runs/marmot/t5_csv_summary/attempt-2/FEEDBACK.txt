@@ -1,0 +1,3 @@
+Attempt 2: FAILED at the static check (2 errors). Fix these errors:
+- MMX-E004 ir/fns/category_total.mmx.json#total: Type mismatch: expected 'string', got 'decimal' from ''0.0''.
+- MMX-E004 ir/fns/category_total.mmx.json#total: Type mismatch: expected 'string', got 'decimal' from 'dec.add(acc, amt)'.

@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "notes",
+  "env": [{ "name": "DATABASE_URL", "type": "string", "required": true }],
+  "capabilities": [{ "id": "main_db", "type": "sqlite", "url": { "$env": "DATABASE_URL" } }],
+  "errors": [
+    { "code": "NOTE_NOT_FOUND", "http_status": 404, "message": "Note not found" },
+    { "code": "VERSION_CONFLICT", "http_status": 409, "message": "Note version does not match" }
+  ],
+  "tables": [
+    {
+      "id": "notes",
+      "columns": {
+        "id": { "type": "uuid", "pk": true, "default": "gen_random_uuid" },
+        "title": { "type": "string", "min": 1, "max": 80 },
+        "body": { "type": "string", "min": 0, "max": 2000 },
+        "version": { "type": "int", "min": 1 }
+      }
+    }
+  ]
+}

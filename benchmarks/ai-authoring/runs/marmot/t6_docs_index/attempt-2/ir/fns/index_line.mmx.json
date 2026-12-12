@@ -1,0 +1,44 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "index_line",
+  "uses": ["ir/models/docs.mmx.json"],
+  "description": "Build the index line of one Markdown file",
+  "input": {
+    "dir": { "type": "string" },
+    "rel": { "type": "string" }
+  },
+  "output": { "type": "string" },
+  "steps": [
+    {
+      "id": "source",
+      "op": "fs_read",
+      "capability": "workspace",
+      "path": "path.join(input.dir, input.rel)"
+    },
+    { "id": "rows", "op": "let", "value": "str.split(str.normalizeLf(steps.source.content), '\\n')" },
+    {
+      "id": "heads",
+      "op": "map",
+      "items": "steps.rows",
+      "item_var": "row",
+      "filter": "str.startsWith(row, '# ')",
+      "expr": "str.trim(str.slice(row, 2, str.len(row)))"
+    },
+    {
+      "id": "name",
+      "op": "let",
+      "value": "str.slice(path.basename(input.rel), 0, str.len(path.basename(input.rel)) - 3)"
+    },
+    {
+      "id": "title",
+      "op": "let",
+      "value": "arr.len(steps.heads) > 0 ? arr.first(steps.heads) : steps.name"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "value": "`- [${steps.title}](${input.rel})\\n`"
+    }
+  ]
+}

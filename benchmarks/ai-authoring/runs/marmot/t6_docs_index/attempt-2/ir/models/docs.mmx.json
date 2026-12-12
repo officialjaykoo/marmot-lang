@@ -1,0 +1,8 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "docs",
+  "env": [{ "name": "WORKSPACE_DIR", "type": "string", "required": true }],
+  "capabilities": [{ "id": "workspace", "type": "fs", "url": { "$env": "WORKSPACE_DIR" } }],
+  "errors": [{ "code": "DIR_NOT_FOUND", "http_status": 404, "message": "Folder not found in workspace" }]
+}

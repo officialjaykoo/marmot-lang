@@ -1,0 +1,49 @@
+{
+  "schema_version": "0.1",
+  "kind": "command",
+  "id": "csv_summary",
+  "uses": ["ir/models/csv.mmx.json", "ir/fns/summarize.mmx.json"],
+  "cli": {
+    "name": "csv-summary",
+    "description": "Sum amounts per category of a CSV file"
+  },
+  "input": {
+    "args": { "input_path": { "type": "string", "min": 1 } },
+    "flags": { "out": { "type": "string", "min": 1, "nullable": true } }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "output_path": { "type": "string" },
+      "rows": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "source",
+      "op": "fs_read",
+      "capability": "workspace",
+      "path": "input.args.input_path",
+      "not_found_error": "FILE_NOT_FOUND"
+    },
+    {
+      "id": "result",
+      "op": "call",
+      "fn": "summarize",
+      "args": { "text": "steps.source.content" }
+    },
+    {
+      "id": "written",
+      "op": "fs_write",
+      "capability": "workspace",
+      "path": "input.flags.out ?? 'summary.json'",
+      "content": "json.stringify(steps.result)"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "exit_code": 0,
+      "body": { "output_path": "steps.written.path", "rows": "steps.result.rows" }
+    }
+  ]
+}

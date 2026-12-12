@@ -1,0 +1,59 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "apply_events",
+  "uses": ["ir/models/orders.mmx.json"],
+  "description": "Apply events to an order state machine",
+  "input": {
+    "initial": { "type": "string" },
+    "events": { "type": "array", "items": { "type": "string" } }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "state": { "type": "string" },
+      "history": { "type": "array", "items": { "type": "string" } },
+      "steps": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "check_initial",
+      "op": "guard",
+      "condition": "arr.includes(['PENDING', 'PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED'], input.initial)",
+      "error": "INVALID_STATE"
+    },
+    {
+      "id": "check_events",
+      "op": "guard",
+      "condition": "arr.all(input.events, e => arr.includes(['pay', 'ship', 'deliver', 'cancel'], e))",
+      "error": "UNKNOWN_EVENT"
+    },
+    {
+      "id": "run",
+      "op": "reduce",
+      "items": "input.events",
+      "initial": "[input.initial]",
+      "acc_var": "acc",
+      "item_var": "ev",
+      "returns": { "type": "array", "items": { "type": "string" } },
+      "expr": "arr.concat(acc, [(arr.last(acc) ?? 'INVALID') === 'PENDING' && ev === 'pay' ? 'PAID' : (arr.last(acc) ?? 'INVALID') === 'PAID' && ev === 'ship' ? 'SHIPPED' : (arr.last(acc) ?? 'INVALID') === 'SHIPPED' && ev === 'deliver' ? 'DELIVERED' : (arr.last(acc) ?? 'INVALID') === 'PENDING' && ev === 'cancel' ? 'CANCELLED' : (arr.last(acc) ?? 'INVALID') === 'PAID' && ev === 'cancel' ? 'CANCELLED' : 'INVALID'])",
+      "stop_when": "(arr.last(acc) ?? 'INVALID') === 'INVALID'"
+    },
+    {
+      "id": "check_transitions",
+      "op": "guard",
+      "condition": "arr.last(steps.run) !== 'INVALID'",
+      "error": "INVALID_TRANSITION"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "state": "arr.last(steps.run) ?? input.initial",
+        "history": "arr.slice(steps.run, 1, arr.len(steps.run))",
+        "steps": "arr.len(input.events)"
+      }
+    }
+  ]
+}

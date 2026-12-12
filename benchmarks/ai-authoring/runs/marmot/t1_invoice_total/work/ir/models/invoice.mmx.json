@@ -1,0 +1,11 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "invoice",
+  "errors": [
+    { "code": "EMPTY_INVOICE", "http_status": 422, "message": "Invoice has no lines" },
+    { "code": "INVALID_QUANTITY", "http_status": 422, "message": "Quantity must be at least 1" },
+    { "code": "DUPLICATE_SKU", "http_status": 422, "message": "Duplicate sku on invoice" },
+    { "code": "UNKNOWN_COUPON", "http_status": 422, "message": "Unknown coupon" }
+  ]
+}

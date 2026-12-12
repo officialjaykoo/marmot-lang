@@ -1,0 +1,11 @@
+{
+  "schema_version": "0.1",
+  "kind": "model",
+  "domain": "words",
+  "env": [],
+  "capabilities": [],
+  "errors": [
+    { "code": "INVALID_LIMIT", "http_status": 422, "message": "limit must be between 1 and 50" }
+  ],
+  "tables": []
+}

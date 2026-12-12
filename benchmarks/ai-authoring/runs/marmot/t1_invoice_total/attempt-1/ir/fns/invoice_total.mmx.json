@@ -1,0 +1,118 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "invoice_total",
+  "uses": ["ir/models/invoice.mmx.json"],
+  "description": "Compute subtotal, discount, total and item count of an invoice",
+  "input": {
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "json",
+        "schema": {
+          "sku": { "type": "string" },
+          "qty": { "type": "int" },
+          "unit_price": { "type": "decimal", "gte": "0" }
+        }
+      }
+    },
+    "coupon": { "type": "string", "nullable": true }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "subtotal": { "type": "decimal" },
+      "discount": { "type": "decimal" },
+      "total": { "type": "decimal" },
+      "item_count": { "type": "int" }
+    }
+  },
+  "steps": [
+    {
+      "id": "check_empty",
+      "op": "guard",
+      "condition": "arr.len(input.lines) > 0",
+      "error": "EMPTY_INVOICE"
+    },
+    {
+      "id": "bad_qty",
+      "op": "map",
+      "items": "input.lines",
+      "item_var": "line",
+      "filter": "line.qty < 1",
+      "expr": "line.sku"
+    },
+    {
+      "id": "check_qty",
+      "op": "guard",
+      "condition": "arr.len(steps.bad_qty) === 0",
+      "error": "INVALID_QUANTITY"
+    },
+    {
+      "id": "skus",
+      "op": "map",
+      "items": "input.lines",
+      "item_var": "line",
+      "expr": "line.sku"
+    },
+    {
+      "id": "check_dup",
+      "op": "guard",
+      "condition": "arr.len(arr.unique(steps.skus)) === arr.len(steps.skus)",
+      "error": "DUPLICATE_SKU"
+    },
+    {
+      "id": "check_coupon",
+      "op": "guard",
+      "condition": "input.coupon === null || input.coupon === 'SAVE10' || input.coupon === 'FLAT5'",
+      "error": "UNKNOWN_COUPON"
+    },
+    {
+      "id": "subtotal",
+      "op": "reduce",
+      "items": "input.lines",
+      "initial": "'0.00'",
+      "acc_var": "acc",
+      "item_var": "line",
+      "expr": "dec.add(acc, dec.mul(`${line.qty}`, line.unit_price, 2), 2)",
+      "returns": { "type": "decimal" }
+    },
+    {
+      "id": "item_count",
+      "op": "reduce",
+      "items": "input.lines",
+      "initial": "0",
+      "acc_var": "acc",
+      "item_var": "line",
+      "expr": "acc + line.qty",
+      "returns": { "type": "int" }
+    },
+    {
+      "id": "discount",
+      "op": "select",
+      "cases": [
+        { "condition": "input.coupon === 'SAVE10'", "value": "dec.mul(steps.subtotal, '0.1', 3)" },
+        {
+          "condition": "input.coupon === 'FLAT5'",
+          "value": "dec.lt(steps.subtotal, '5.00') ? steps.subtotal : '5.00'"
+        }
+      ],
+      "default": "'0.00'"
+    },
+    {
+      "id": "total",
+      "op": "let",
+      "value": "dec.sub(steps.subtotal, steps.discount, 3)"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "subtotal": "steps.subtotal",
+        "discount": "steps.discount",
+        "total": "steps.total",
+        "item_count": "steps.item_count"
+      }
+    }
+  ]
+}

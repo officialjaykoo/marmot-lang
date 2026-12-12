@@ -1,0 +1,3 @@
+Attempt 1: FAILED at the static check (2 errors). Fix these errors:
+- MMX-E002 ir/fns/check_config.mmx.json#p: Invalid step ID 'p'. Must match ^[a-z][a-z0-9_]{1,48}$.
+- MMX-E002 ir/fns/check_config.mmx.json#v: Invalid step ID 'v'. Must match ^[a-z][a-z0-9_]{1,48}$.

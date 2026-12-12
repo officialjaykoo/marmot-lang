@@ -1,0 +1,48 @@
+{
+  "schema_version": "0.1",
+  "kind": "fn",
+  "id": "category_total",
+  "uses": ["ir/models/csv.mmx.json"],
+  "description": "Count and exact decimal total of one category",
+  "input": {
+    "category": { "type": "string" },
+    "entries": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+  },
+  "output": {
+    "type": "json",
+    "schema": {
+      "category": { "type": "string" },
+      "count": { "type": "int" },
+      "total": { "type": "string" }
+    }
+  },
+  "steps": [
+    {
+      "id": "mine",
+      "op": "map",
+      "items": "input.entries",
+      "item_var": "e",
+      "filter": "e[0] === input.category",
+      "expr": "e[1]"
+    },
+    {
+      "id": "total",
+      "op": "reduce",
+      "items": "steps.mine",
+      "initial": "'0.0'",
+      "acc_var": "acc",
+      "item_var": "amt",
+      "returns": { "type": "string" },
+      "expr": "dec.add(acc, amt)"
+    },
+    {
+      "id": "done",
+      "op": "return",
+      "body": {
+        "category": "input.category",
+        "count": "arr.len(steps.mine)",
+        "total": "steps.total"
+      }
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+Attempt 1: FAILED at the static check (1 errors). Fix these errors:
+- generated/fns/top_words.ts: error TS2345: Argument of type 'string[] | null' is not assignable to parameter of type 'readonly unknown[]'.
