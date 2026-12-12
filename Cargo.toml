@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mmx", "crates/mmx-cli"]
+members = ["crates/mmx", "crates/mmx-cli", "crates/mmx-rt"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,16 @@ cranelift-frontend = "0.138.1"
 cranelift-module = "0.138.1"
 cranelift-native = "0.138.1"
 cranelift-object = "0.138.1"
+
+# The native runtime is linked into user programs: keep it fast in debug builds too.
+[profile.dev.package.mmx-rt]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.indexmap]
+opt-level = 2
+
+[profile.dev.package.hashbrown]
+opt-level = 2

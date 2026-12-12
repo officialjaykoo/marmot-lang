@@ -7,7 +7,7 @@ const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
   mmx build <파일.mmx.ts> [--out 폴더]                          TS 출력 (기본 폴더: .mmx-out/<이름>)
-  mmx build --target native <파일.mmx.ts> [--out 폴더]          실행 파일 (Cranelift, rustc로 링크)
+  mmx build --target native <파일.mmx.ts> [--out 폴더]          실행 파일 (Cranelift, C 링커로 링크)
   mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 Bun으로 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
 ";
@@ -201,9 +201,9 @@ fn stem(path: &str) -> String {
     name.trim_end_matches(".mmx.ts").to_string()
 }
 
-/// Native build: `<out>/<stem>.o` from Cranelift, linked by `rustc` with the runtime library
-/// (compiled once per runtime and rustc version, see `runtime_lib`) into `<out>/<stem>`
-/// (`.exe` on Windows).
+/// Native build: `<out>/<stem>.o` from Cranelift, linked by the C linker with the runtime static
+/// library (`mmx-rt`, built by cargo next to `mmx`) into `<out>/<stem>` (`.exe` on Windows).
+/// No rustc runs here.
 fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
     let prog = load(file)?;
     if report(&prog, true) > 0 {
@@ -217,83 +217,51 @@ fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
         }
     };
     let name = stem(file);
-    let write = |p: &Path, bytes: &[u8]| -> Result<(), u8> {
-        std::fs::create_dir_all(out_dir).and_then(|_| std::fs::write(p, bytes)).map_err(|e| {
-            eprintln!("파일을 쓸 수 없습니다: {}: {e}", p.display());
-            2
-        })
-    };
     let obj_path = out_dir.join(format!("{name}.o"));
-    let main_path = out_dir.join("mmx_native_main.rs");
-    write(&obj_path, &obj)?;
-    write(&main_path, b"fn main() {\n    mmx_rt::run();\n}\n")?;
+    if let Err(e) = std::fs::create_dir_all(out_dir).and_then(|_| std::fs::write(&obj_path, &obj)) {
+        eprintln!("파일을 쓸 수 없습니다: {}: {e}", obj_path.display());
+        return Err(2);
+    }
     let lib = runtime_lib()?;
     let exe = out_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let status = std::process::Command::new("rustc")
-        .args(["--edition", "2021", "-C", "panic=abort", "--extern"])
-        .arg(format!("mmx_rt={}", lib.display()))
+    if env!("MMX_TARGET").ends_with("msvc") {
+        eprintln!("네이티브 출력의 링크는 아직 MSVC 대상을 다루지 않습니다 (gnu 대상의 mmx를 쓰세요)");
+        return Err(2);
+    }
+    // MMX_LINKER: a C linker driver (gcc, clang, cc) to use instead of the recorded one.
+    let linker = std::env::var("MMX_LINKER").unwrap_or_else(|_| env!("MMX_DEFAULT_LINKER").to_string());
+    let split = |args: &'static str| args.split('|').filter(|a| !a.is_empty());
+    let status = std::process::Command::new(&linker)
+        .args(split(env!("MMX_LINK_PRE")))
+        .arg(&obj_path)
+        .arg(&lib)
+        .args(split(env!("MMX_LINK_POST")))
         .arg("-o")
         .arg(&exe)
-        .arg(&main_path)
-        .arg("-C")
-        .arg(format!("link-arg={}", obj_path.display()))
         .status();
-    rustc_done(status, "링크 실패")?;
-    Ok(exe)
-}
-
-/// The native runtime as a Rust library, compiled on first use into a cache folder named by a
-/// hash of the runtime source and `rustc -vV` (`MMX_CACHE_DIR`, default `<temp>/mmx-cache`).
-fn runtime_lib() -> Result<PathBuf, u8> {
-    let version = match std::process::Command::new("rustc").arg("-vV").output() {
-        Ok(o) if o.status.success() => o.stdout,
-        Ok(_) | Err(_) => {
-            eprintln!("네이티브 출력의 링크에는 rustc가 필요합니다");
-            return Err(2);
-        }
-    };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in mmx::native::RUNTIME.as_bytes().iter().chain(&version) {
-        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    let root =
-        std::env::var_os("MMX_CACHE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("mmx-cache"));
-    let dir = root.join(format!("native-rt-{h:016x}"));
-    let lib = dir.join("libmmx_rt.rlib");
-    if lib.is_file() {
-        return Ok(lib);
-    }
-    // Build in a private folder, then move into place: parallel builds never see half a file.
-    let tmp = dir.join(format!("tmp-{}", std::process::id()));
-    let src = tmp.join("mmx_rt.rs");
-    if let Err(e) = std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&src, mmx::native::RUNTIME)) {
-        eprintln!("파일을 쓸 수 없습니다: {}: {e}", src.display());
-        return Err(2);
-    }
-    let status = std::process::Command::new("rustc")
-        .args(["--edition", "2021", "--crate-type", "rlib", "--crate-name", "mmx_rt"])
-        .args(["-C", "opt-level=2", "-C", "panic=abort", "-C", "codegen-units=1", "--out-dir"])
-        .arg(&tmp)
-        .arg(&src)
-        .status();
-    rustc_done(status, "런타임 빌드 실패")?;
-    if std::fs::rename(tmp.join("libmmx_rt.rlib"), &lib).is_err() && !lib.is_file() {
-        eprintln!("파일을 쓸 수 없습니다: {}", lib.display());
-        return Err(2);
-    }
-    let _ = std::fs::remove_dir_all(&tmp);
-    Ok(lib)
-}
-
-fn rustc_done(status: std::io::Result<std::process::ExitStatus>, what: &str) -> Result<(), u8> {
     match status {
-        Ok(s) if s.success() => Ok(()),
+        Ok(s) if s.success() => Ok(exe),
         Ok(_) => {
-            eprintln!("{what}: rustc가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+            eprintln!("링크 실패: {linker}가 실패했습니다 (컴파일러 버그일 수 있습니다)");
             Err(3)
         }
         Err(e) => {
-            eprintln!("네이티브 출력의 링크에는 rustc가 필요합니다: {e}");
+            eprintln!("네이티브 출력의 링크에는 C 링커가 필요합니다 ({linker}, MMX_LINKER로 바꿀 수 있음): {e}");
+            Err(2)
+        }
+    }
+}
+
+/// The runtime static library: `MMX_RT_LIB`, else next to the `mmx` executable.
+fn runtime_lib() -> Result<PathBuf, u8> {
+    if let Some(p) = std::env::var_os("MMX_RT_LIB") {
+        return Ok(PathBuf::from(p));
+    }
+    let lib = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("libmmx_rt.a")));
+    match lib {
+        Some(l) if l.is_file() => Ok(l),
+        _ => {
+            eprintln!("네이티브 런타임 라이브러리(libmmx_rt.a)를 mmx 옆에서 찾지 못했습니다 (cargo build로 함께 만들거나 MMX_RT_LIB로 알려 주세요)");
             Err(2)
         }
     }

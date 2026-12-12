@@ -18,7 +18,8 @@ use crate::program::NameKind;
 type R<T> = Result<T, String>;
 
 const INT_MAX: i64 = (1 << 53) - 1;
-const HEADER: i32 = 4;
+/// Words before a record's fields: `[0 | n << 8, heap-field mask, shape]`.
+const HEADER: i32 = 3;
 const P_OVERFLOW: i64 = 1;
 const P_DIV0: i64 = 2;
 const P_REM0: i64 = 3;
@@ -382,8 +383,8 @@ impl FnGen<'_, '_, '_> {
         let NTy::Rec(old_layout) = self.res(&self.vars[&name].1) else { unreachable!() };
         self.held.remove(&name);
         let p = self.b.use_var(self.vars[&name].0);
-        let rc = self.load(p, 0);
-        let unique = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let one = self.rt("mmx_unique", &[p]);
+        let unique = self.b.ins().icmp_imm_s(IntCC::NotEqual, one, 0);
         let (reuse, fresh, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
         self.b.ins().brif(unique, reuse, &[], fresh, &[]);
@@ -401,8 +402,8 @@ impl FnGen<'_, '_, '_> {
             let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
             let mk = self.b.ins().iconst(I64, mask);
             let sh = self.b.ins().iconst(I64, shape(&names));
-            self.b.ins().store(MemFlagsData::trusted(), mk, p, 2 * 8);
-            self.b.ins().store(MemFlagsData::trusted(), sh, p, 3 * 8);
+            self.b.ins().store(MemFlagsData::trusted(), mk, p, 8);
+            self.b.ins().store(MemFlagsData::trusted(), sh, p, 2 * 8);
         }
         for (i, v) in vals.iter().enumerate() {
             self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
@@ -451,7 +452,7 @@ impl FnGen<'_, '_, '_> {
                 if cands.iter().all(|c| c.1 == first) {
                     return Ok(self.load(p, HEADER + first as i32));
                 }
-                let sh = self.load(p, 3);
+                let sh = self.load(p, 2);
                 let mut idx = self.b.ins().iconst(I64, first as i64);
                 for (s, i) in cands.iter().skip(1) {
                     let hit = self.b.ins().icmp_imm_s(IntCC::Equal, sh, *s);
@@ -468,7 +469,7 @@ impl FnGen<'_, '_, '_> {
 
     /// `true` when a value is the `Option` variant `some` / `Result` variant `ok`.
     fn is_value_variant(&mut self, p: Value) -> Value {
-        let sh = self.load(p, 3);
+        let sh = self.load(p, 2);
         let c = self.b.ins().icmp_imm_s(IntCC::Equal, sh, shape(&["kind", "value"]));
         self.bool_of(c)
     }
@@ -1061,8 +1062,8 @@ impl FnGen<'_, '_, '_> {
             return Ok((self.alloc_rec(&layout, &vals), t));
         }
         self.held.remove(name);
-        let rc = self.load(p, 0);
-        let unique = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let one = self.rt("mmx_unique", &[p]);
+        let unique = self.b.ins().icmp_imm_s(IntCC::NotEqual, one, 0);
         let (reuse, copy, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
         self.b.ins().brif(unique, reuse, &[], copy, &[]);

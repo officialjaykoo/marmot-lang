@@ -1,17 +1,18 @@
-//! MarmotLang native runtime, linked into every `mmx build --target native` program. It is a
-//! library (`mmx_rt`) compiled once per runtime and rustc version and cached by the CLI.
-//! The TS runtime (`std/ts/rt.ts`) is the reference: every function here must give the same
-//! result, message and exit code.
+//! MarmotLang native runtime: a static library linked into every `mmx build --target native`
+//! program, a thin layer over the Rust standard library (and `serde_json` for parsing JSON).
 //!
-//! Every heap value starts with `[rc, tag]` (64-bit words). `rc < 0` marks an immortal value
-//! (string literals). Tags: 0 record `[rc, 0 | n << 8, heap-field mask, shape, fields...]`,
-//! 1 string, 2 array, 3 Map, 4 decimal. Unless a function says it consumes an argument, it
-//! borrows its arguments and returns a new reference.
+//! Every heap value is an `Rc` (`Rc::into_raw` pointer) whose first word is its tag: 0 record
+//! (`Rc<[i64]>`: `[0 | n << 8, heap-field mask, shape, fields...]`, laid out by the compiler),
+//! 1 string, 2 array, 3 Map, 4 decimal. String literals are immortal (one reference is never
+//! released). Unless a function says it consumes an argument, it borrows its arguments and
+//! returns a new reference; consuming functions update in place through `Rc::make_mut` when
+//! they hold the only reference.
 #![allow(dead_code, clippy::missing_safety_doc)]
 
-use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 use std::collections::HashMap;
 use std::io::Write;
+use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 type V = i64;
@@ -21,7 +22,9 @@ const T_STR: i64 = 1;
 const T_ARR: i64 = 2;
 const T_MAP: i64 = 3;
 const T_DEC: i64 = 4;
-const REC_HEADER: usize = 4;
+const REC_HEADER: usize = 3;
+/// Tag bit of an immortal value (string literals): `dup` and `drop` leave it alone.
+const IMMORTAL: i64 = 1 << 16;
 const INT_MAX: i64 = (1 << 53) - 1;
 
 static LIVE: AtomicI64 = AtomicI64::new(0);
@@ -32,20 +35,14 @@ extern "C" {
 }
 
 #[repr(C)]
-struct Head {
-    rc: i64,
-    tag: i64,
-}
-
-#[repr(C)]
 struct StrObj {
-    h: Head,
+    tag: i64,
     s: String,
 }
 
 #[repr(C)]
 struct ArrObj {
-    h: Head,
+    tag: i64,
     /// 1 when elements are heap values.
     heap: i64,
     v: Vec<V>,
@@ -53,7 +50,7 @@ struct ArrObj {
 
 #[repr(C)]
 struct MapObj {
-    h: Head,
+    tag: i64,
     /// 1 when keys are strings (else raw ints).
     skeys: i64,
     /// 1 when values are heap values.
@@ -66,52 +63,102 @@ struct MapObj {
 
 #[repr(C)]
 struct DecObj {
-    h: Head,
+    tag: i64,
     units: i128,
     scale: i64,
+}
+
+// Copies made by `Rc::make_mut` own new references to their elements; every object freed
+// leaves the live count.
+impl Clone for StrObj {
+    fn clone(&self) -> Self {
+        LIVE.fetch_add(1, Ordering::Relaxed);
+        StrObj { tag: T_STR, s: self.s.clone() }
+    }
+}
+
+impl Clone for ArrObj {
+    fn clone(&self) -> Self {
+        LIVE.fetch_add(1, Ordering::Relaxed);
+        let v = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
+        ArrObj { tag: T_ARR, heap: self.heap, v }
+    }
+}
+
+impl Clone for MapObj {
+    fn clone(&self) -> Self {
+        LIVE.fetch_add(1, Ordering::Relaxed);
+        MapObj {
+            tag: T_MAP,
+            skeys: self.skeys,
+            heap: self.heap,
+            keys: self.keys.iter().map(|k| dup_if(self.skeys == 1, *k)).collect(),
+            vals: self.vals.iter().map(|v| dup_if(self.heap == 1, *v)).collect(),
+            ints: self.ints.clone(),
+            strs: self.strs.clone(),
+        }
+    }
+}
+
+impl Drop for StrObj {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for DecObj {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for ArrObj {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+        if self.heap == 1 {
+            self.v.iter().for_each(|x| mmx_drop(*x));
+        }
+    }
+}
+
+impl Drop for MapObj {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+        if self.skeys == 1 {
+            self.keys.iter().for_each(|x| mmx_drop(*x));
+        }
+        if self.heap == 1 {
+            self.vals.iter().for_each(|x| mmx_drop(*x));
+        }
+    }
 }
 
 // ---------- memory ----------
 
 fn tag(p: V) -> i64 {
-    // SAFETY: every heap value starts with a Head.
-    unsafe { (*(p as *const Head)).tag & 0xff }
-}
-
-fn rc(p: V) -> i64 {
-    // SAFETY: as above.
-    unsafe { (*(p as *const Head)).rc }
+    // SAFETY: every heap value starts with its tag word.
+    unsafe { *(p as *const i64) & 0xff }
 }
 
 fn new_obj<T>(o: T) -> V {
     LIVE.fetch_add(1, Ordering::Relaxed);
-    Box::into_raw(Box::new(o)) as V
+    Rc::into_raw(Rc::new(o)) as V
 }
 
-fn rec_layout(n: i64) -> Layout {
-    match Layout::from_size_align((REC_HEADER + n as usize) * 8, 8) {
-        Ok(l) => l,
-        Err(_) => panic_msg("out of memory"),
-    }
+/// A record's `Rc<[i64]>` pointer (its length is in the first word).
+fn rec_ptr(p: V) -> *const [i64] {
+    std::ptr::slice_from_raw_parts(p as *const i64, REC_HEADER + rec_len(p))
 }
 
 #[no_mangle]
 pub extern "C" fn mmx_alloc(n: i64, mask: i64, shape: i64) -> V {
-    let l = rec_layout(n);
-    // SAFETY: `l` is non-zero sized.
-    let p = unsafe { alloc(l) } as *mut i64;
-    if p.is_null() {
-        handle_alloc_error(l);
-    }
-    // SAFETY: the block has REC_HEADER + n words.
-    unsafe {
-        *p = 1;
-        *p.add(1) = T_REC | (n << 8);
-        *p.add(2) = mask;
-        *p.add(3) = shape;
-    }
+    let mut words = vec![0i64; REC_HEADER + n as usize];
+    words[0] = T_REC | (n << 8);
+    words[1] = mask;
+    words[2] = shape;
+    let rc: Rc<[i64]> = Rc::from(words);
     LIVE.fetch_add(1, Ordering::Relaxed);
-    p as V
+    Rc::into_raw(rc) as *const i64 as V
 }
 
 fn field(p: V, i: usize) -> V {
@@ -120,81 +167,106 @@ fn field(p: V, i: usize) -> V {
 }
 
 fn set_field(p: V, i: usize, v: V) {
-    // SAFETY: callers index within the record.
+    // SAFETY: callers index within a record they alone hold (just made).
     unsafe { *(p as *mut i64).add(REC_HEADER + i) = v }
 }
 
 fn rec_len(p: V) -> usize {
     // SAFETY: p is a record.
-    (unsafe { *(p as *const i64).add(1) } >> 8) as usize
+    (unsafe { *(p as *const i64) } >> 8) as usize
+}
+
+fn rec_mask(p: V) -> i64 {
+    // SAFETY: p is a record.
+    unsafe { *(p as *const i64).add(1) }
 }
 
 fn rec_shape(p: V) -> i64 {
     // SAFETY: p is a record.
-    unsafe { *(p as *const i64).add(3) }
+    unsafe { *(p as *const i64).add(2) }
+}
+
+/// The number of references to heap value `p`.
+fn strong(p: V) -> usize {
+    /// SAFETY: `q` comes from `Rc::into_raw` of an `Rc<T>` that is still alive.
+    unsafe fn count<T: ?Sized>(q: *const T) -> usize {
+        Rc::strong_count(&ManuallyDrop::new(Rc::from_raw(q)))
+    }
+    // SAFETY: the tag says which `Rc` made `p`.
+    unsafe {
+        match tag(p) {
+            T_REC => count(rec_ptr(p)),
+            T_STR => count(p as *const StrObj),
+            T_ARR => count(p as *const ArrObj),
+            T_MAP => count(p as *const MapObj),
+            _ => count(p as *const DecObj),
+        }
+    }
+}
+
+/// 1 when the caller holds the only reference to `p` (the compiler then updates a record in
+/// place).
+#[no_mangle]
+pub extern "C" fn mmx_unique(p: V) -> i64 {
+    i64::from(strong(p) == 1)
 }
 
 #[no_mangle]
 pub extern "C" fn mmx_dup(p: V) {
-    let h = p as *mut Head;
-    // SAFETY: p is a live heap value.
+    if is_immortal(p) {
+        return;
+    }
+    // SAFETY: p is a live heap value; the tag says which `Rc` made it.
     unsafe {
-        if (*h).rc >= 0 {
-            (*h).rc += 1;
+        match tag(p) {
+            T_REC => Rc::increment_strong_count(rec_ptr(p)),
+            T_STR => Rc::increment_strong_count(p as *const StrObj),
+            T_ARR => Rc::increment_strong_count(p as *const ArrObj),
+            T_MAP => Rc::increment_strong_count(p as *const MapObj),
+            _ => Rc::increment_strong_count(p as *const DecObj),
         }
     }
 }
 
 #[no_mangle]
 pub extern "C" fn mmx_drop(p: V) {
-    let h = p as *mut Head;
-    // SAFETY: p is a live heap value; each reference is dropped once.
-    unsafe {
-        if (*h).rc < 0 {
-            return;
-        }
-        (*h).rc -= 1;
-        if (*h).rc != 0 {
-            return;
-        }
+    if is_immortal(p) {
+        return;
     }
-    free(p);
-}
-
-fn free(p: V) {
-    LIVE.fetch_sub(1, Ordering::Relaxed);
-    // SAFETY: rc reached 0, so this is the last reference; the tag says how it was made.
+    // SAFETY: p is a live heap value and each reference is dropped once. Records have no
+    // `Drop` of their own: the last reference drops their heap fields first.
     unsafe {
         match tag(p) {
             T_REC => {
-                let n = rec_len(p);
-                let mask = *(p as *const i64).add(2);
-                for i in 0..n {
-                    if (mask >> i) & 1 == 1 {
-                        mmx_drop(field(p, i));
+                if strong(p) == 1 {
+                    LIVE.fetch_sub(1, Ordering::Relaxed);
+                    let mask = rec_mask(p);
+                    for i in 0..rec_len(p) {
+                        if (mask >> i) & 1 == 1 {
+                            mmx_drop(field(p, i));
+                        }
                     }
                 }
-                dealloc(p as *mut u8, rec_layout(n as i64));
+                Rc::decrement_strong_count(rec_ptr(p));
             }
-            T_STR => drop(Box::from_raw(p as *mut StrObj)),
-            T_ARR => {
-                let a = Box::from_raw(p as *mut ArrObj);
-                if a.heap == 1 {
-                    a.v.iter().for_each(|x| mmx_drop(*x));
-                }
-            }
-            T_MAP => {
-                let m = Box::from_raw(p as *mut MapObj);
-                if m.skeys == 1 {
-                    m.keys.iter().for_each(|x| mmx_drop(*x));
-                }
-                if m.heap == 1 {
-                    m.vals.iter().for_each(|x| mmx_drop(*x));
-                }
-            }
-            _ => drop(Box::from_raw(p as *mut DecObj)),
+            T_STR => Rc::decrement_strong_count(p as *const StrObj),
+            T_ARR => Rc::decrement_strong_count(p as *const ArrObj),
+            T_MAP => Rc::decrement_strong_count(p as *const MapObj),
+            _ => Rc::decrement_strong_count(p as *const DecObj),
         }
     }
+}
+
+/// Consumes `p` (an `Rc<T>` pointer) and returns the value to update in place: the same one
+/// when it was the only reference (counted as reused), else a copy (`Rc::make_mut`).
+fn make_mut<T: Clone>(p: V) -> V {
+    // SAFETY: `p` comes from `Rc::into_raw` of an `Rc<T>`, and the caller gives up its reference.
+    let mut rc = unsafe { Rc::from_raw(p as *const T) };
+    if Rc::strong_count(&rc) == 1 {
+        REUSED.fetch_add(1, Ordering::Relaxed);
+    }
+    Rc::make_mut(&mut rc);
+    Rc::into_raw(rc) as V
 }
 
 fn dup_if(heap: bool, v: V) -> V {
@@ -261,8 +333,18 @@ fn lit(s: &'static str) -> V {
     LITS.with(|m| *m.borrow_mut().entry(s).or_insert_with(|| immortal(s.to_string())))
 }
 
+/// A string that is never freed (literals): `dup` and `drop` skip it, one extra reference
+/// keeps it from being updated in place, and it is not counted as live.
 fn immortal(s: String) -> V {
-    Box::into_raw(Box::new(StrObj { h: Head { rc: -1, tag: T_STR }, s })) as V
+    let p = Rc::into_raw(Rc::new(StrObj { tag: T_STR | IMMORTAL, s })) as V;
+    // SAFETY: just made from `Rc::into_raw`.
+    unsafe { Rc::increment_strong_count(p as *const StrObj) };
+    p
+}
+
+fn is_immortal(p: V) -> bool {
+    // SAFETY: every heap value starts with its tag word.
+    unsafe { *(p as *const i64) & IMMORTAL != 0 }
 }
 
 fn some(v: V, heap: bool) -> V {
@@ -289,7 +371,7 @@ fn s<'a>(p: V) -> &'a str {
 }
 
 fn new_str(s: String) -> V {
-    new_obj(StrObj { h: Head { rc: 1, tag: T_STR }, s })
+    new_obj(StrObj { tag: T_STR, s })
 }
 
 fn bytes<'a>(ptr: V, len: i64) -> &'a str {
@@ -625,7 +707,7 @@ fn d<'a>(p: V) -> &'a DecObj {
 }
 
 fn new_dec(units: i128, scale: i64) -> V {
-    new_obj(DecObj { h: Head { rc: 1, tag: T_DEC }, units, scale })
+    new_obj(DecObj { tag: T_DEC, units, scale })
 }
 
 fn pow10(n: i64) -> i128 {
@@ -726,7 +808,7 @@ fn arr<'a>(p: V) -> &'a mut ArrObj {
 }
 
 fn new_arr(heap: i64, v: Vec<V>) -> V {
-    new_obj(ArrObj { h: Head { rc: 1, tag: T_ARR }, heap, v })
+    new_obj(ArrObj { tag: T_ARR, heap, v })
 }
 
 #[no_mangle]
@@ -747,15 +829,7 @@ pub extern "C" fn mmx_arr_get(a: V, i: i64) -> V {
 
 /// Consumes `a`: the same array when it is the only reference (reused), else a copy.
 fn unique_arr(a: V) -> V {
-    if rc(a) == 1 {
-        REUSED.fetch_add(1, Ordering::Relaxed);
-        return a;
-    }
-    let o = arr(a);
-    let v: Vec<V> = o.v.iter().map(|x| dup_if(o.heap == 1, *x)).collect();
-    let copy = new_arr(o.heap, v);
-    mmx_drop(a);
-    copy
+    make_mut::<ArrObj>(a)
 }
 
 /// Consumes `a` and `x`.
@@ -812,7 +886,11 @@ pub extern "C" fn mmx_arr_slice(a: V, start: i64, end: i64) -> V {
     let n = o.v.len() as i64;
     let rel = |x: i64| if x < 0 { (n + x).max(0) } else { x.min(n) };
     let (from, to) = (rel(start), rel(end));
-    let v = if from < to { o.v[from as usize..to as usize].iter().map(|x| dup_if(o.heap == 1, *x)).collect() } else { Vec::new() };
+    let v = if from < to {
+        o.v[from as usize..to as usize].iter().map(|x| dup_if(o.heap == 1, *x)).collect()
+    } else {
+        Vec::new()
+    };
     new_arr(o.heap, v)
 }
 
@@ -839,7 +917,10 @@ pub extern "C" fn mmx_arr_join(a: V, sep: V) -> V {
 #[no_mangle]
 pub extern "C" fn mmx_arr_includes(a: V, x: V, kind: i64) -> i64 {
     i64::from(arr(a).v.iter().any(|y| match kind {
-        1 => f64::from_bits(*y as u64) == f64::from_bits(x as u64) || (f64::from_bits(*y as u64).is_nan() && f64::from_bits(x as u64).is_nan()),
+        1 => {
+            f64::from_bits(*y as u64) == f64::from_bits(x as u64)
+                || (f64::from_bits(*y as u64).is_nan() && f64::from_bits(x as u64).is_nan())
+        }
         2 => s(*y) == s(x),
         _ => *y == x,
     }))
@@ -860,7 +941,7 @@ fn map<'a>(p: V) -> &'a mut MapObj {
 #[no_mangle]
 pub extern "C" fn mmx_map_new(skeys: i64, heap: i64) -> V {
     new_obj(MapObj {
-        h: Head { rc: 1, tag: T_MAP },
+        tag: T_MAP,
         skeys,
         heap,
         keys: Vec::new(),
@@ -881,19 +962,7 @@ fn map_find(m: &MapObj, k: V) -> Option<usize> {
 /// Consumes `m`, `k` and `v`.
 #[no_mangle]
 pub extern "C" fn mmx_map_set(m: V, k: V, v: V) -> V {
-    let m = if rc(m) == 1 {
-        REUSED.fetch_add(1, Ordering::Relaxed);
-        m
-    } else {
-        let o = map(m);
-        let copy = mmx_map_new(o.skeys, o.heap);
-        for i in 0..o.keys.len() {
-            let (k, v) = (dup_if(o.skeys == 1, o.keys[i]), dup_if(o.heap == 1, o.vals[i]));
-            map_insert(copy, k, v);
-        }
-        mmx_drop(m);
-        copy
-    };
+    let m = make_mut::<MapObj>(m);
     map_insert(m, k, v);
     m
 }
@@ -1213,21 +1282,8 @@ fn j_kind(j: V) -> &'static str {
 }
 
 fn quote_json(x: &str, out: &mut String) {
-    out.push('"');
-    for c in x.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    // `JSON.stringify` and serde_json escape a string the same way.
+    out.push_str(&serde_json::Value::from(x).to_string());
 }
 
 fn stringify(j: V, out: &mut String) {
@@ -1252,7 +1308,8 @@ fn stringify(j: V, out: &mut String) {
         _ => {
             let m = map(field(j, 0));
             let mut idx: Vec<usize> = (0..m.keys.len()).collect();
-            let (mut a, b): (Vec<usize>, Vec<usize>) = idx.drain(..).partition(|i| array_index(s(m.keys[*i])).is_some());
+            let (mut a, b): (Vec<usize>, Vec<usize>) =
+                idx.drain(..).partition(|i| array_index(s(m.keys[*i])).is_some());
             a.sort_by_key(|i| array_index(s(m.keys[*i])));
             out.push('{');
             for (n, i) in a.into_iter().chain(b).enumerate() {
@@ -1275,188 +1332,24 @@ pub extern "C" fn mmx_json_stringify(j: V) -> V {
     new_str(out)
 }
 
-struct JP<'a> {
-    b: &'a [u8],
-    i: usize,
-}
-
-impl JP<'_> {
-    fn ws(&mut self) {
-        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
-            self.i += 1;
-        }
-    }
-    fn eat(&mut self, w: &str) -> Option<()> {
-        if self.b[self.i..].starts_with(w.as_bytes()) {
-            self.i += w.len();
-            Some(())
-        } else {
-            None
-        }
-    }
-    fn value(&mut self) -> Option<V> {
-        self.ws();
-        let c = *self.b.get(self.i)?;
-        match c {
-            b'n' => self.eat("null").map(|_| j_null()),
-            b't' => self.eat("true").map(|_| j_bool(true)),
-            b'f' => self.eat("false").map(|_| j_bool(false)),
-            b'"' => self.string().map(|x| j_str(new_str(x))),
-            b'[' => {
-                self.i += 1;
-                let mut items = Vec::new();
-                self.ws();
-                if self.eat("]").is_some() {
-                    return Some(j_arr(items));
-                }
-                loop {
-                    match self.value() {
-                        Some(v) => items.push(v),
-                        None => {
-                            items.into_iter().for_each(|x| mmx_drop(x));
-                            return None;
-                        }
-                    }
-                    self.ws();
-                    if self.eat(",").is_some() {
-                        continue;
-                    }
-                    if self.eat("]").is_some() {
-                        return Some(j_arr(items));
-                    }
-                    items.into_iter().for_each(|x| mmx_drop(x));
-                    return None;
-                }
-            }
-            b'{' => {
-                self.i += 1;
-                let mut pairs: Vec<(String, V)> = Vec::new();
-                self.ws();
-                if self.eat("}").is_some() {
-                    return Some(j_obj(pairs));
-                }
-                loop {
-                    self.ws();
-                    let k = if self.b.get(self.i) == Some(&b'"') { self.string() } else { None };
-                    self.ws();
-                    let v = match (k, self.eat(":")) {
-                        (Some(k), Some(())) => self.value().map(|v| (k, v)),
-                        _ => None,
-                    };
-                    match v {
-                        Some(p) => pairs.push(p),
-                        None => {
-                            pairs.into_iter().for_each(|p| mmx_drop(p.1));
-                            return None;
-                        }
-                    }
-                    self.ws();
-                    if self.eat(",").is_some() {
-                        continue;
-                    }
-                    if self.eat("}").is_some() {
-                        return Some(j_obj(pairs));
-                    }
-                    pairs.into_iter().for_each(|p| mmx_drop(p.1));
-                    return None;
-                }
-            }
-            _ => self.number().map(j_num),
-        }
-    }
-    fn number(&mut self) -> Option<f64> {
-        let start = self.i;
-        let digits = |p: &mut Self| {
-            let s = p.i;
-            while p.i < p.b.len() && p.b[p.i].is_ascii_digit() {
-                p.i += 1;
-            }
-            p.i - s
-        };
-        let _ = self.eat("-");
-        if self.eat("0").is_none() && digits(self) == 0 {
-            return None;
-        }
-        if self.eat(".").is_some() && digits(self) == 0 {
-            return None;
-        }
-        if self.eat("e").is_some() || self.eat("E").is_some() {
-            if self.eat("+").is_none() {
-                let _ = self.eat("-");
-            }
-            if digits(self) == 0 {
-                return None;
-            }
-        }
-        std::str::from_utf8(&self.b[start..self.i]).ok()?.parse().ok()
-    }
-    fn hex4(&mut self) -> Option<u32> {
-        let h = std::str::from_utf8(self.b.get(self.i..self.i + 4)?).ok()?;
-        self.i += 4;
-        u32::from_str_radix(h, 16).ok()
-    }
-    fn string(&mut self) -> Option<String> {
-        self.i += 1;
-        let mut out = String::new();
-        loop {
-            let c = *self.b.get(self.i)?;
-            self.i += 1;
-            match c {
-                b'"' => return Some(out),
-                b'\\' => {
-                    let e = *self.b.get(self.i)?;
-                    self.i += 1;
-                    match e {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let mut u = self.hex4()?;
-                            if (0xd800..0xdc00).contains(&u) && self.eat("\\u").is_some() {
-                                let lo = self.hex4()?;
-                                u = 0x10000 + ((u - 0xd800) << 10) + (lo.wrapping_sub(0xdc00) & 0x3ff);
-                            }
-                            out.push(char::from_u32(u).unwrap_or('\u{fffd}'));
-                        }
-                        _ => return None,
-                    }
-                }
-                c if c < 0x20 => return None,
-                _ => {
-                    let start = self.i - 1;
-                    let len = match c {
-                        0..=0x7f => 1,
-                        0xc0..=0xdf => 2,
-                        0xe0..=0xef => 3,
-                        _ => 4,
-                    };
-                    self.i = start + len;
-                    out.push_str(std::str::from_utf8(self.b.get(start..self.i)?).ok()?);
-                }
-            }
-        }
+/// A Json value from a parsed `serde_json` value (object keys in JS property order).
+fn from_serde(v: serde_json::Value) -> V {
+    match v {
+        serde_json::Value::Null => j_null(),
+        serde_json::Value::Bool(b) => j_bool(b),
+        serde_json::Value::Number(n) => j_num(n.as_f64().unwrap_or(f64::NAN)),
+        serde_json::Value::String(x) => j_str(new_str(x)),
+        serde_json::Value::Array(xs) => j_arr(xs.into_iter().map(from_serde).collect()),
+        serde_json::Value::Object(o) => j_obj(o.into_iter().map(|(k, v)| (k, from_serde(v))).collect()),
     }
 }
 
+/// `JSON.parse`; any failure is the fixed message `invalid JSON`.
 #[no_mangle]
 pub extern "C" fn mmx_json_parse(a: V) -> V {
-    let mut p = JP { b: s(a).as_bytes(), i: 0 };
-    match p.value() {
-        Some(v) => {
-            p.ws();
-            if p.i == p.b.len() {
-                ok(v, true)
-            } else {
-                mmx_drop(v);
-                err(new_str("invalid JSON".into()), true)
-            }
-        }
-        None => err(new_str("invalid JSON".into()), true),
+    match serde_json::from_str::<serde_json::Value>(s(a)) {
+        Ok(v) => ok(from_serde(v), true),
+        Err(_) => err(new_str("invalid JSON".into()), true),
     }
 }
 
@@ -1620,8 +1513,14 @@ pub extern "C" fn mmx_print_bool(v: i64) {
     println!("{}", v != 0);
 }
 
-/// The program's start: the executable's `main` (a two-line stub the build writes) calls this.
-pub fn run() {
+/// The program's start, called by the C runtime.
+#[no_mangle]
+pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
+    run();
+    0
+}
+
+fn run() {
     // SAFETY: `mmx_main` is the compiled program's entry, defined in the linked object.
     let code = unsafe { mmx_main(0, 0) };
     let _ = std::io::stdout().flush();

@@ -75,7 +75,7 @@ pub fn effects_report(module: &ir::Module) -> String {
     lines.concat()
 }
 
-/// Native backend: the object file of a checked program (link it with `native::RUNTIME`).
+/// Native backend: the object file of a checked program (link it with the runtime library `mmx-rt`).
 pub fn build_native(prog: &Program) -> Result<Vec<u8>, String> {
     native::build_object(prog)
 }

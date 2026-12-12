@@ -5,7 +5,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 ## 1. 파일·명령
 
 - 소스는 `.mmx.ts` 파일. 다른 파일은 `import { a, B } from "./x.mmx.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.mmx.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
-- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` TS 출력 · `mmx build --target native f.mmx.ts` 실행 파일(아래 6절, rustc 필요 — 런타임은 처음 한 번만 컴파일해 캐시) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 실행 (Bun 필요): `main`은 인자·플래그를 받고, `handle`은 HTTP 서버(`--port`, `--db`), 그 밖에는 `mmx run f.mmx.ts 함수 '{"인자": 값}'`.
+- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` TS 출력 · `mmx build --target native f.mmx.ts` 실행 파일(아래 6절, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 실행 (Bun 필요): `main`은 인자·플래그를 받고, `handle`은 HTTP 서버(`--port`, `--db`), 그 밖에는 `mmx run f.mmx.ts 함수 '{"인자": 값}'`.
 - 모듈 맨 위에는 `type`, `function`, `const`만 둔다. 함수는 매개변수·반환 타입을 꼭 적는다.
 
 ## 2. 타입

@@ -1,4 +1,4 @@
-//! Native backend: MMX-IR → Cranelift → object file, linked with `std/native/rt.rs`.
+//! Native backend: MMX-IR → Cranelift → object file, linked with the runtime (`crates/mmx-rt`).
 //!
 //! The TS backend is the reference: a native program prints the same text and exits with the
 //! same code. What is not covered yet is refused with its location.
@@ -33,9 +33,6 @@ use crate::diag::{LineIndex, Span};
 use crate::ir::{local_name, Cap, Expr, FnDef, Item, Ty};
 use crate::program::Program;
 use crate::std as stdlib;
-
-/// The runtime linked into every native program.
-pub const RUNTIME: &str = include_str!("../../../../std/native/rt.rs");
 
 /// A value's native type. Type parameters are substituted; recursive aliases stay `Ref`.
 #[derive(Clone, Debug, PartialEq)]
