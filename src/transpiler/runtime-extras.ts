@@ -8,7 +8,7 @@
 /** Namespaces that exist only when one of their members is used. */
 export const EXTRA_NAMESPACES = ["map", "re", "set", "path"] as const;
 
-type Helper = "codePoints" | "sortKey";
+type Helper = "sortKey";
 
 interface RuntimeExtra {
   readonly ns: "str" | "arr" | "fsHelpers" | (typeof EXTRA_NAMESPACES)[number];
@@ -22,26 +22,6 @@ interface RuntimeExtra {
 }
 
 const HELPER_LINES: Record<Helper, readonly string[]> = {
-  codePoints: [
-    "/** Unicode code point order (= UTF-8 byte order), independent of the locale. */",
-    "function compareCodePoints(a: string, b: string): number {",
-    "  let i = 0;",
-    "  let j = 0;",
-    "  while (i < a.length && j < b.length) {",
-    "    const ca = a.codePointAt(i) ?? 0;",
-    "    const cb = b.codePointAt(j) ?? 0;",
-    "    if (ca !== cb) {",
-    "      return ca < cb ? -1 : 1;",
-    "    }",
-    "    i += ca > 0xffff ? 2 : 1;",
-    "    j += cb > 0xffff ? 2 : 1;",
-    "  }",
-    "  if (i < a.length) {",
-    "    return 1;",
-    "  }",
-    "  return j < b.length ? -1 : 0;",
-    "}",
-  ],
   sortKey: [
     "/** Numbers before strings; numbers by value, strings by code point. */",
     "function compareSortKeys(a: string | number, b: string | number): number {",
@@ -128,7 +108,7 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "arr",
     name: "sortBy",
-    helpers: ["codePoints", "sortKey"],
+    helpers: ["sortKey"],
     lines: [
       "  sortBy<T>(items: readonly T[], key: (item: T) => string | number): T[] {",
       "    return items",
@@ -247,7 +227,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "map",
     name: "keys",
-    helpers: ["codePoints"],
     lines: [
       "  keys<T>(m: Readonly<Record<string, T>>): string[] { return Object.keys(m).sort(compareCodePoints); },",
     ],
@@ -255,7 +234,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "map",
     name: "values",
-    helpers: ["codePoints"],
     lines: [
       "  values<T>(m: Readonly<Record<string, T>>): T[] {",
       "    return Object.entries(m)",
@@ -267,7 +245,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "map",
     name: "entries",
-    helpers: ["codePoints"],
     lines: [
       "  entries<T>(m: Readonly<Record<string, T>>): [string, T][] {",
       "    return Object.entries(m).sort(([a], [b]) => compareCodePoints(a, b));",
@@ -308,7 +285,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "set",
     name: "of",
-    helpers: ["codePoints"],
     lines: [
       "  of(items: readonly string[]): string[] { return [...new Set(items)].sort(compareCodePoints); },",
     ],
@@ -321,7 +297,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "set",
     name: "add",
-    helpers: ["codePoints"],
     lines: [
       "  add(s: readonly string[], val: string): string[] { return [...new Set([...s, val])].sort(compareCodePoints); },",
     ],
@@ -336,7 +311,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "set",
     name: "union",
-    helpers: ["codePoints"],
     lines: [
       "  union(a: readonly string[], b: readonly string[]): string[] { return [...new Set([...a, ...b])].sort(compareCodePoints); },",
     ],
@@ -344,7 +318,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "set",
     name: "intersect",
-    helpers: ["codePoints"],
     lines: [
       "  intersect(a: readonly string[], b: readonly string[]): string[] {",
       "    return [...new Set(a.filter((x) => b.includes(x)))].sort(compareCodePoints);",
@@ -354,7 +327,6 @@ const EXTRAS: readonly RuntimeExtra[] = [
   {
     ns: "set",
     name: "diff",
-    helpers: ["codePoints"],
     lines: [
       "  diff(a: readonly string[], b: readonly string[]): string[] {",
       "    return [...new Set(a.filter((x) => !b.includes(x)))].sort(compareCodePoints);",
@@ -537,7 +509,7 @@ export function applyRuntimeExtras(lines: string[], extras: readonly RuntimeExtr
   }
   const tail: string[] = [];
   const helpers = new Set(extras.flatMap((extra) => extra.helpers ?? []));
-  for (const helper of ["codePoints", "sortKey"] as const) {
+  for (const helper of ["sortKey"] as const) {
     if (helpers.has(helper)) {
       tail.push(...HELPER_LINES[helper], "");
     }

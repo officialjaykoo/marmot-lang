@@ -189,7 +189,8 @@ describe("M14: string, regex, map and set library", () => {
       expect(runtime).toContain("export const re = {");
       expect(runtime).not.toContain("matchAll(");
       expect(runtime).not.toContain("export const map = {");
-      expect(runtime).not.toContain("function compareCodePoints");
+      expect(runtime).not.toContain("function compareSortKeys");
+      expect(runtime.split("function compareCodePoints(").length - 1).toBe(1);
       expect(file("generated/fns/one.ts")).toContain(", re, runMap,");
       expect(file("generated/index.ts")).toContain(", math, re, sec,");
       expect(file("generated/fns/one.ts")).not.toContain(" map,");

@@ -29,7 +29,7 @@ describe("compareCodePoints (S0.2)", () => {
     expect(compareCodePoints("￿", "\u{1F600}")).toBe(-1);
   });
 
-  test("compiler source no longer calls localeCompare outside generated-runtime templates", () => {
+  test("compiler source never calls localeCompare, not even inside generated-code templates", () => {
     const srcDir = resolve(import.meta.dir, "../../src");
     const offenders: string[] = [];
     const walk = (dir: string): void => {
@@ -41,10 +41,7 @@ describe("compareCodePoints (S0.2)", () => {
         }
         const lines = readFileSync(full, "utf8").split("\n");
         lines.forEach((line, index) => {
-          const trimmed = line.trim();
-          // Lines that start with a quote or backtick are code emitted into generated programs.
-          const isRuntimeTemplate = trimmed.startsWith('"') || trimmed.startsWith("`");
-          if (line.includes("localeCompare") && !isRuntimeTemplate) {
+          if (line.includes("localeCompare")) {
             offenders.push(`${relative(srcDir, full).replace(/\\/g, "/")}:${index + 1}`);
           }
         });

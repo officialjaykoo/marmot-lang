@@ -228,7 +228,7 @@ ETL 배치 및 비동기 워커를 선언한다.
 | `json.has(v, path)` | boolean | 값이 `null`이어도 키가 있으면 `true` |
 | `json.flatten(v)` | `{ id, parent, key, path, kind, value }[]` | 전위 순서 노드 표. 뿌리는 `id: 0`, `parent: null`, `key: null`, `path: ""`. 배열 번호는 문자열 키, `path`는 키를 `.`으로 이은 것(`tags.0`). `value`는 스칼라만, 배열·객체는 `null` |
 
-**문자열·정규식·사전·집합 함수 (M14, 2026-12-12, G4·G5·G11).** 아래 함수도 프로젝트가 호출한 것만 `runtime.ts`에 생성한다(`map`·`re`·`set` 네임스페이스와 그 import도 쓸 때만). 문자열 위치는 기존 `str.slice`처럼 UTF-16 코드 단위다. 새로 넣은 모든 정렬은 코드 포인트 순서(로캘 무관)이고, 시계·난수를 쓰지 않는다. 기존 `arr.sortAsc`는 그대로다(S1.R에서 따로 다룸).
+**문자열·정규식·사전·집합 함수 (M14, 2026-12-12, G4·G5·G11).** 아래 함수도 프로젝트가 호출한 것만 `runtime.ts`에 생성한다(`map`·`re`·`set` 네임스페이스와 그 import도 쓸 때만). 문자열 위치는 기존 `str.slice`처럼 UTF-16 코드 단위다. 새로 넣은 모든 정렬은 코드 포인트 순서(로캘 무관)이고, 시계·난수를 쓰지 않는다. `arr.sortAsc`·`fs_list`·`for_update` 잠금 순서도 S1.R(2026-12-12)부터 코드 포인트 순서다(생성 `runtime.ts`의 `compareCodePoints`).
 
 | 네임스페이스 | 함수 |
 | --- | --- |

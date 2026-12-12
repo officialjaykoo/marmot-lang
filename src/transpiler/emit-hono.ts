@@ -197,6 +197,29 @@ export function collectCustomCallImports(steps: TopLevelStep[]): { module: strin
 }
 
 /** True when a `reduce` step compiles to a typed loop (M12 `fn` body or `stop_when`), which needs `z`. */
+/** A transaction with two or more same-table `for_update` reads sorts its lock targets (runtime order). */
+function needsLockOrdering(steps: TopLevelStep[]): boolean {
+  for (const step of steps) {
+    if (step.op !== "transaction") {
+      continue;
+    }
+    const perTable = new Map<string, number>();
+    for (const inner of step.steps) {
+      if (
+        inner.op === "db_get" &&
+        inner.lock === "for_update" &&
+        Object.keys(inner.where).length === 1
+      ) {
+        perTable.set(inner.table, (perTable.get(inner.table) ?? 0) + 1);
+      }
+    }
+    if ([...perTable.values()].some((count) => count >= 2)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function usesReduceLoop(steps: TopLevelStep[]): boolean {
   const leaves: LeafStep[] = [];
   for (const s of steps) {
@@ -360,6 +383,25 @@ export function emitRuntimeFile(
     'import Decimal from "decimal.js";',
     'import type { z } from "zod";',
     'import { MmxSandboxError, MmxUpstreamError } from "./errors.ts";',
+    "",
+    "/** Unicode code point order (= UTF-8 byte order), independent of the locale. */",
+    "export function compareCodePoints(a: string, b: string): number {",
+    "  let i = 0;",
+    "  let j = 0;",
+    "  while (i < a.length && j < b.length) {",
+    "    const ca = a.codePointAt(i) ?? 0;",
+    "    const cb = b.codePointAt(j) ?? 0;",
+    "    if (ca !== cb) {",
+    "      return ca < cb ? -1 : 1;",
+    "    }",
+    "    i += ca > 0xffff ? 2 : 1;",
+    "    j += cb > 0xffff ? 2 : 1;",
+    "  }",
+    "  if (i < a.length) {",
+    "    return 1;",
+    "  }",
+    "  return j < b.length ? -1 : 0;",
+    "}",
     "",
     "export const time = {",
     "  nowIso(): string {",
@@ -536,7 +578,7 @@ export function emitRuntimeFile(
     "  last<T>(items: readonly T[]): T | undefined { return items[items.length - 1]; },",
     "  slice<T>(items: readonly T[], start: number, end?: number): T[] { return items.slice(start, end); },",
     "  unique<T>(items: readonly T[]): T[] { return Array.from(new Set(items)); },",
-    "  sortAsc(items: readonly string[]): string[] { return [...items].sort((a, b) => a.localeCompare(b)); },",
+    "  sortAsc(items: readonly string[]): string[] { return [...items].sort(compareCodePoints); },",
     "  concat<T>(a: readonly T[], b: readonly T[]): T[] { return [...a, ...b]; },",
     "  flatten<T>(items: readonly (readonly T[])[]): T[] { return items.flat(); },",
     "  range(start: number, end: number): number[] {",
@@ -678,7 +720,7 @@ export function emitRuntimeFile(
     "    }",
     "    const out: string[] = [];",
     "    const walk = (dir: string): void => {",
-    "      const entries = fsReaddirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));",
+    "      const entries = fsReaddirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodePoints(a.name, b.name));",
     "      for (const entry of entries) {",
     "        const full = pathResolve(dir, entry.name);",
     "        if (entry.isDirectory() && recursive) {",
@@ -692,7 +734,7 @@ export function emitRuntimeFile(
     "      }",
     "    };",
     "    walk(targetDir);",
-    "    return out.sort((a, b) => a.localeCompare(b));",
+    "    return out.sort(compareCodePoints);",
     "  },",
     "};",
     "",
@@ -1957,7 +1999,8 @@ export function emitEndpointFile(
     stepsJson.includes('"http_call"') ||
     needsQueryOps ||
     Boolean(endpoint.retry) ||
-    calledExtraNamespaces(stepsJson).length > 0;
+    calledExtraNamespaces(stepsJson).length > 0 ||
+    needsLockOrdering(endpoint.steps);
   const needsSchema =
     stepsJson.includes('"db_get"') ||
     stepsJson.includes('"db_insert"') ||
@@ -1998,7 +2041,7 @@ export function emitEndpointFile(
   }
   if (needsRuntime) {
     lines.push(
-      'import { arr, bint, dec, executeHttpCall, type FetchLike, type FsReadResult, type FsWriteResult, fsHelpers, type HttpCallResult, json, math, runMap, runReduce, runWithConcurrency, runWithRetry, sec, str, time, ver } from "../runtime.ts";',
+      `import { arr, bint, ${needsLockOrdering(endpoint.steps) ? "compareCodePoints, " : ""}dec, executeHttpCall, type FetchLike, type FsReadResult, type FsWriteResult, fsHelpers, type HttpCallResult, json, math, runMap, runReduce, runWithConcurrency, runWithRetry, sec, str, time, ver } from "../runtime.ts";`,
     );
   } else {
     lines.push('import type { FetchLike } from "../runtime.ts";');
@@ -2154,7 +2197,7 @@ export function emitEndpointFile(
             }
             executeBodyLines.push(
               `${bodyIndent}  ];`,
-              `${bodyIndent}  _lockTargets_${inner.table}.sort((a, b) => a.key.localeCompare(b.key));`,
+              `${bodyIndent}  _lockTargets_${inner.table}.sort((a, b) => compareCodePoints(a.key, b.key));`,
               `${bodyIndent}  for (const _target of _lockTargets_${inner.table}) {`,
               `${bodyIndent}    const _rows = await tx.select().from(sqliteSchema.${inner.table}).where(eq(sqliteSchema.${inner.table}.${pkCol}, _target.key));`,
               `${bodyIndent}    const _row = _rows[0];`,
