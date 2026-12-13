@@ -2,7 +2,7 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. Rust 컴파일러 `mmx check`·`build`·`run`·`test`(TS 뒷단)가 돌아가고 여러 파일(import)·사용자 제네릭·최소 표준 라이브러리를 다루며, `mmx build --target native`(Cranelift, Perceus 참조 카운트·제자리 재사용)가 언어 전체와 `Fs`·`Rand`·`Clock`을 다루며(정규식·`Net`·`Db`·HTTP 진입점·테스트는 아직 TS 출력만), t1~t7 예제(`examples/`)가 판정 테스트를 모두 통과한다. 남은 1단계 작업(`e0_example`, 1-5 재실행)과 언어 기능 기록은 `docs/spec/08-redesign.md` 8장 1단계의 구현 기록에 있다.
+- **현재 상태 (2026-12-13):** 1단계 진행 중. Rust 컴파일러 `mmx check`·`build`·`run`·`test`(TS 뒷단)가 돌아가고 여러 파일(import)·사용자 제네릭·최소 표준 라이브러리를 다루며, `mmx build --target native`(Cranelift, Perceus 참조 카운트·제자리 재사용)가 언어 전체와 정규식·`Fs`·`Rand`·`Clock`·`Net`·`Db`를 다루며(HTTP 진입점·함수 진입점·테스트는 아직 TS 출력만), t1~t7 예제(`examples/`)가 판정 테스트를 모두 통과한다. 남은 1단계 작업(`e0_example`, 1-5 재실행)과 언어 기능 기록은 `docs/spec/08-redesign.md` 8장 1단계의 구현 기록에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (새 설계, 결정 Q1~Q18). `docs/spec/`의 00~06은 이전 설계(JSON IR + TS 트랜스파일러, v0.4) 기록이다. 08과 다르면 **08이 우선**이다.
 - **기존 TS 구현 (`src/`, `tests/`, `fixtures/`):** v0.4 JSON IR 구현이다. 참고·비교용으로만 두며 **새 기능을 넣지 않는다**. 1단계가 끝나면 태그(`v0.4-json-ir`)를 붙이고 지운다 (08 Q12).
 

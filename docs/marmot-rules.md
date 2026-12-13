@@ -74,10 +74,10 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 ## 6. 진입점
 
 - 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온).
-- CLI: `export function main(cli: Cli, fs: Fs): Exit` — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
+- CLI: `export function main(cli: Cli, fs: Fs): Exit` (능력은 필요한 것만; `db: Db`는 `--db` 파일, 없으면 메모리) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
 - HTTP: `export function handle(req: HttpRequest, db: Db, rand: Rand): HttpResponse` — `HttpRequest = { method: string; path: string; query: Map<string, string>; body: string }`, `HttpResponse = { status: int; body: Json }`. 능력 매개변수는 필요한 것만, 순서 자유.
 
-- 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다. 네이티브 출력(`--target native`)은 이 진입점과 `main(cli: Cli, …능력): Exit`를 다루고, 언어 전체(문자열·`float`·`decimal`·배열·Map·레코드·유니온·`switch`·제네릭·화살표 함수)와 능력 `Fs`·`Rand`·`Clock`을 TS 출력과 같은 결과로 만든다. 아직 안 되는 것 — 정규식, `Net`·`Db`, `handle`·함수 진입점, `http.match`, `assertEqual`·`assertTrue`(`mmx test`) — 은 위치와 함께 거부한다(TS 출력은 된다). `decimal`이 i128 범위를 넘으면 네이티브만 멈춘다.
+- 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다. 네이티브 출력(`--target native`)은 이 진입점과 `main(cli: Cli, …능력): Exit`를 다루고, 언어 전체(문자열·`float`·`decimal`·배열·Map·레코드·유니온·`switch`·제네릭·화살표 함수)·정규식과 능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 TS 출력과 같은 결과로 만든다. 아직 안 되는 것 — `handle`·함수 진입점, `http.match`, `assertEqual`·`assertTrue`(`mmx test`) — 은 위치와 함께 거부한다(TS 출력은 된다). `decimal`이 i128 범위를 넘으면 네이티브만 멈춘다.
 - 실행 중 멈춤(int 넘침, 0으로 나누기)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다(TS·네이티브 같음).
 - 테스트: `*.test.mmx.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음). `mmx test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
 

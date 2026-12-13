@@ -285,6 +285,11 @@ impl FnGen<'_, '_, '_> {
 
     /// Calls a runtime function that borrows every argument.
     fn rt_borrowed(&mut self, name: &'static str, args: &[&Expr]) -> R<Value> {
+        self.rt_borrowed_with(name, args, &[])
+    }
+
+    /// `rt_borrowed` with `extra` values after the arguments.
+    fn rt_borrowed_with(&mut self, name: &'static str, args: &[&Expr], extra: &[Value]) -> R<Value> {
         let mut vals = Vec::new();
         let mut temps = Vec::new();
         for a in args {
@@ -294,6 +299,7 @@ impl FnGen<'_, '_, '_> {
                 temps.push(v);
             }
         }
+        vals.extend_from_slice(extra);
         let r = self.rt(name, &vals);
         for t in temps {
             self.drop_val(t);
@@ -1329,6 +1335,7 @@ impl FnGen<'_, '_, '_> {
                 Ok((self.rt("mmx_range", &[a, b]), t?))
             }
             ("toInt", [s]) => Ok((self.rt_borrowed("mmx_to_int", &[s])?, t?)),
+            ("table", [n]) => Ok((self.rt_borrowed("mmx_table", &[n])?, NTy::Str)),
             ("toFloat", [x]) => {
                 let v = int(self, x)?;
                 let f = self.b.ins().fcvt_from_sint(F64, v);
@@ -1343,6 +1350,21 @@ impl FnGen<'_, '_, '_> {
     }
 
     fn method(&mut self, e: &Expr, recv: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
+        // Regular expressions are literals where they are used: the pattern travels as bytes.
+        if let (ExprKind::Regex { pattern }, "test", [x]) = (&recv.kind, name, args) {
+            let (addr, len) = self.blob(pattern);
+            let mut vals = vec![addr, len];
+            let (v, _, owned) = self.borrow(x)?;
+            vals.push(v);
+            let r = self.rt("mmx_re_test", &vals);
+            self.release(v, owned);
+            return Ok((r, NTy::Bool));
+        }
+        if let ("split", [Expr { kind: ExprKind::Regex { pattern }, .. }]) = (name, args) {
+            let (addr, len) = self.blob(pattern);
+            let r = self.rt_borrowed_with("mmx_re_split", &[recv], &[addr, len])?;
+            return Ok((r, self.ty_of(e)?));
+        }
         let t = self.ty_of(e);
         let rt = self.res(&self.ty_of(recv)?);
         let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
@@ -1365,6 +1387,24 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Fs), "listFiles") => simple("mmx_fs_list"),
             (NTy::Cap(Cap::Clock), "nowMs") => simple("mmx_clock_now"),
             (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
+            (NTy::Cap(Cap::Net), "get") => simple("mmx_net_get"),
+            (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update") => {
+                // The row type's description goes along, to write and read rows as JSON.
+                let Some(Ty::Table(row)) = args.first().map(|a| subst_ty(&a.ty, &self.subst)) else {
+                    return Err(self.err(e.span, &format!("메서드 `.{name}`")));
+                };
+                let rt_row = self.ty(&row).ok_or_else(|| self.err(e.span, "이 표의 행 타입"))?;
+                let d = self.g.desc(&rt_row);
+                let (addr, len) = self.blob(&d);
+                let f = match name {
+                    "get" => "mmx_db_get",
+                    "all" => "mmx_db_all",
+                    "insert" => "mmx_db_insert",
+                    _ => "mmx_db_update",
+                };
+                let r = self.rt_borrowed_with(f, &all, &[addr, len])?;
+                return Ok((r, t?));
+            }
             _ => None,
         };
         if let Some(f) = f {

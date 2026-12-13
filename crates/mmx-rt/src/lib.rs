@@ -1501,6 +1501,331 @@ pub extern "C" fn mmx_cli_exit(e: V) -> i64 {
     code
 }
 
+// ---------- regular expressions (ECMAScript, `regress`) ----------
+
+thread_local! {
+    static REGEXES: std::cell::RefCell<HashMap<V, std::rc::Rc<regress::Regex>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// The compiled literal `/pattern/` (cached by the address of its bytes).
+fn regex(ptr: V, len: i64) -> std::rc::Rc<regress::Regex> {
+    REGEXES.with(|c| {
+        c.borrow_mut()
+            .entry(ptr)
+            .or_insert_with(|| match regress::Regex::new(bytes(ptr, len)) {
+                Ok(r) => std::rc::Rc::new(r),
+                Err(e) => panic_msg(&format!("invalid regular expression /{}/: {e}", bytes(ptr, len))),
+            })
+            .clone()
+    })
+}
+
+/// `/pattern/.test(s)`.
+#[no_mangle]
+pub extern "C" fn mmx_re_test(ptr: V, len: i64, a: V) -> i64 {
+    i64::from(regex(ptr, len).find(s(a)).is_some())
+}
+
+/// `s.split(/pattern/)`: the ECMAScript algorithm (an empty match never splits at the start
+/// of a piece; captured groups go into the result, a group that took no part as "").
+#[no_mangle]
+pub extern "C" fn mmx_re_split(a: V, ptr: V, len: i64) -> V {
+    let re = regex(ptr, len);
+    let text = s(a);
+    let mut out: Vec<V> = Vec::new();
+    if text.is_empty() {
+        if re.find(text).is_none() {
+            out.push(new_str(String::new()));
+        }
+        return new_arr(1, out);
+    }
+    let (mut p, mut q) = (0usize, 0usize);
+    while q < text.len() {
+        let Some(m) = re.find_from(text, q).next() else { break };
+        let (start, end) = (m.start(), m.end());
+        if start >= text.len() {
+            break;
+        }
+        if end == p {
+            q = start + text[start..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        out.push(new_str(text[p..start].to_string()));
+        for g in m.groups().skip(1) {
+            out.push(new_str(g.map(|r| text[r].to_string()).unwrap_or_default()));
+        }
+        p = end;
+        q = end;
+    }
+    out.push(new_str(text[p..].to_string()));
+    new_arr(1, out)
+}
+
+// ---------- network (`net.get`: ureq + rustls) ----------
+
+#[no_mangle]
+pub extern "C" fn mmx_net_get(_net: V, url: V) -> V {
+    let u = s(url);
+    let lower = u.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return err(lit("INVALID_URL"), true);
+    }
+    // The pure-Rust `ring` provider (no C toolchain beyond the one Rust uses); it has no
+    // post-quantum key exchange, which is why it is marked deprecated.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    let failed = |e: &ureq::Error| {
+        err(
+            lit(match e {
+                ureq::Error::BadUri(_) => "INVALID_URL",
+                ureq::Error::Timeout(_) => "TIMEOUT",
+                _ => "NETWORK_ERROR",
+            }),
+            true,
+        )
+    };
+    match agent.get(u).call() {
+        Ok(mut r) => {
+            let status = i64::from(r.status().as_u16());
+            match r.body_mut().with_config().limit(u64::MAX).read_to_vec() {
+                Ok(b) => {
+                    let body = new_str(String::from_utf8_lossy(&b).into_owned());
+                    ok(record(&[("body", body, true), ("status", status, false)]), true)
+                }
+                Err(e) => failed(&e),
+            }
+        }
+        Err(e) => failed(&e),
+    }
+}
+
+// ---------- database (`db: Db`: SQLite through rusqlite, a table per name) ----------
+
+thread_local! {
+    static DB: std::cell::RefCell<Option<rusqlite::Connection>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The program's database: the `--db` flag (a file), else in memory; opened on first use.
+fn with_db<R>(f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> R {
+    DB.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            let argv: Vec<String> = std::env::args().skip(1).collect();
+            let mut path = String::from(":memory:");
+            let mut i = 0;
+            while i < argv.len() {
+                if let Some(rest) = argv[i].strip_prefix("--") {
+                    match rest.split_once('=') {
+                        Some(("db", v)) => path = v.to_string(),
+                        Some(_) => {}
+                        None => {
+                            if rest == "db" {
+                                path = argv.get(i + 1).cloned().unwrap_or_default();
+                            }
+                            i += 1;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            match rusqlite::Connection::open(&path) {
+                Ok(conn) => *c = Some(conn),
+                Err(e) => panic_msg(&format!("cannot open database {path}: {e}")),
+            }
+        }
+        match c.as_ref() {
+            Some(conn) => f(conn).unwrap_or_else(|e| panic_msg(&format!("database error: {e}"))),
+            None => panic_msg("database error"),
+        }
+    })
+}
+
+/// `table(name)`: the name, checked.
+#[no_mangle]
+pub extern "C" fn mmx_table(name: V) -> V {
+    let n = s(name);
+    let mut cs = n.chars();
+    let first_ok = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !first_ok || !cs.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        panic_msg(&format!("bad table name {n}"));
+    }
+    mmx_dup(name);
+    name
+}
+
+fn ensure_table(conn: &rusqlite::Connection, t: &str) -> rusqlite::Result<()> {
+    conn.execute(&format!("CREATE TABLE IF NOT EXISTS \"{t}\" (id TEXT PRIMARY KEY, data TEXT NOT NULL)"), [])?;
+    Ok(())
+}
+
+/// A row read back from its JSON text.
+fn decode_row(t: &str, data: &str, ds: &Descs) -> V {
+    serde_json::from_str::<serde_json::Value>(data)
+        .ok()
+        .and_then(|v| decode(&v, &ds.main, ds))
+        .unwrap_or_else(|| panic_msg(&format!("bad row in table {t}")))
+}
+
+/// (id, JSON text) of a row record.
+fn encode_row(row: V, ds: &Descs) -> (String, String) {
+    let D::Rec(fs, _) = deref(&ds.main, ds) else { panic_msg("a table row must be a record") };
+    let id = fs.iter().position(|(n, _)| n == "id").map(|i| s(field(row, i)).to_string()).unwrap_or_default();
+    let j = encode(row, &ds.main, ds);
+    let mut out = String::new();
+    stringify(j, &mut out);
+    mmx_drop(j);
+    (id, out)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_db_get(_db: V, t: V, id: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let data: Option<String> = with_db(|c| {
+        ensure_table(c, name)?;
+        let mut st = c.prepare(&format!("SELECT data FROM \"{name}\" WHERE id = ?1"))?;
+        let mut rows = st.query([s(id)])?;
+        match rows.next()? {
+            Some(r) => Ok(Some(r.get(0)?)),
+            None => Ok(None),
+        }
+    });
+    match data {
+        Some(d) => some(decode_row(name, &d, &ds), heap(&ds.main, &ds)),
+        None => none(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_db_all(_db: V, t: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let rows: Vec<String> = with_db(|c| {
+        ensure_table(c, name)?;
+        let mut st = c.prepare(&format!("SELECT data FROM \"{name}\" ORDER BY id"))?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    });
+    let heap = i64::from(heap(&ds.main, &ds));
+    new_arr(heap, rows.iter().map(|d| decode_row(name, d, &ds)).collect())
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_db_insert(_db: V, t: V, row: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let (id, data) = encode_row(row, &ds);
+    let added = with_db(|c| {
+        ensure_table(c, name)?;
+        let n = c.execute(&format!("INSERT OR IGNORE INTO \"{name}\" (id, data) VALUES (?1, ?2)"), [&id, &data])?;
+        Ok(n == 1)
+    });
+    if !added {
+        return err(lit("DUPLICATE_ID"), true);
+    }
+    mmx_dup(row);
+    ok(row, true)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_db_update(_db: V, t: V, row: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let (id, data) = encode_row(row, &ds);
+    let changed = with_db(|c| {
+        ensure_table(c, name)?;
+        c.execute(&format!("UPDATE \"{name}\" SET data = ?1 WHERE id = ?2"), [&data, &id])
+    });
+    if changed == 0 {
+        return err(lit("NOT_FOUND"), true);
+    }
+    mmx_dup(row);
+    ok(row, true)
+}
+
+/// A value of type `t` from JSON written by `encode` (`None` when it does not fit). A union
+/// takes its first variant that fits.
+fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
+    let drop_all = |xs: &[V], heap: bool| {
+        if heap {
+            xs.iter().for_each(|x| mmx_drop(*x));
+        }
+    };
+    match deref(t, ds) {
+        D::Int => v.as_f64().filter(|x| x.fract() == 0.0 && x.abs() <= INT_MAX as f64).map(|x| x as i64),
+        D::Float => v.as_f64().map(|x| x.to_bits() as i64),
+        D::Bool => v.as_bool().map(i64::from),
+        D::Str => v.as_str().map(|x| new_str(x.to_string())),
+        D::Dec => v.as_str().and_then(parse_dec).map(|(u, sc)| new_dec(u, sc)),
+        D::Arr(e) => {
+            let h = heap(e, ds);
+            let mut out = Vec::new();
+            for x in v.as_array()? {
+                match decode(x, e, ds) {
+                    Some(y) => out.push(y),
+                    None => {
+                        drop_all(&out, h);
+                        return None;
+                    }
+                }
+            }
+            Some(new_arr(i64::from(h), out))
+        }
+        D::Map(k, vt) => {
+            let skeys = matches!(deref(k, ds), D::Str);
+            let m = mmx_map_new(i64::from(skeys), i64::from(heap(vt, ds)));
+            for (key, x) in v.as_object()? {
+                let kv = if skeys { Some(new_str(key.clone())) } else { key.parse::<i64>().ok() };
+                let val = kv.and_then(|kv| match decode(x, vt, ds) {
+                    Some(y) => Some((kv, y)),
+                    None => {
+                        drop_all(&[kv], skeys);
+                        None
+                    }
+                });
+                match val {
+                    Some((kv, y)) => map_insert(m, kv, y),
+                    None => {
+                        mmx_drop(m);
+                        return None;
+                    }
+                }
+            }
+            Some(m)
+        }
+        D::Rec(fs, sh) => {
+            let o = v.as_object()?;
+            if o.len() != fs.len() {
+                return None;
+            }
+            let mut vals: Vec<(V, bool)> = Vec::new();
+            for (n, ft) in fs {
+                let y = o.get(n).and_then(|x| decode(x, ft, ds));
+                match y {
+                    Some(y) => vals.push((y, heap(ft, ds))),
+                    None => {
+                        vals.iter().for_each(|(x, h)| drop_all(&[*x], *h));
+                        return None;
+                    }
+                }
+            }
+            let mask = vals.iter().enumerate().filter(|(_, (_, h))| *h).map(|(i, _)| 1i64 << i).sum();
+            let p = mmx_alloc(vals.len() as i64, mask, *sh);
+            for (i, (x, _)) in vals.iter().enumerate() {
+                set_field(p, i, *x);
+            }
+            Some(p)
+        }
+        D::Union(vs) => vs.iter().find_map(|x| decode(v, x, ds)),
+        D::Ref(_) => None,
+    }
+}
+
 // ---------- printing and entry ----------
 
 #[no_mangle]

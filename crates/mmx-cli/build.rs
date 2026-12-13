@@ -11,7 +11,12 @@ fn main() {
     println!("cargo:rustc-env=MMX_TARGET={target}");
     println!("cargo:rustc-env=MMX_DEFAULT_LINKER={}", linker(&rustc, &target));
     // Arguments before the program's object and after the runtime library, separated by `|`.
-    let libs = native_libs(&rustc, &target, &out);
+    let mut libs = native_libs(&rustc, &target, &out);
+    // The probe above has no dependencies; the runtime's (getrandom, ring, rustls, SQLite) also
+    // need these on Windows.
+    if target.contains("windows") {
+        libs.extend(["-ladvapi32", "-lbcrypt", "-lcrypt32", "-lsecur32"].map(String::from));
+    }
     let (pre, post) = match self_contained(&rustc, &target) {
         // What rustc itself gives the mingw gcc that ships with Rust: no LTO plugin, Rust's
         // start and end objects, and the mingw libraries that ship with it.

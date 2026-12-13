@@ -483,7 +483,7 @@ export function toJs(v: unknown, d: Desc, types: Types): unknown {
       }
       return o.kind === "ok"
         ? { kind: "ok", value: toJs(o.value, r.ok, types) }
-        : { kind: "err", error: toJs(o.error, r.err, types) };
+        : { error: toJs(o.error, r.err, types), kind: "err" }; // fields in name order, as records
     }
     default:
       return panic(`cannot convert ${r.t} to JSON`);
@@ -552,8 +552,25 @@ export function fromJs(x: unknown, d: Desc, types: Types): unknown {
       }
       return bad();
     }
-    case "opt":
+    case "opt": {
+      // `{ kind, value }` as `toJs` writes it (rows read back from Db), else null or the value.
+      if (isPlainObject(x) && x.kind === "none" && Object.keys(x).length === 1) {
+        return none();
+      }
+      if (isPlainObject(x) && x.kind === "some" && "value" in x && Object.keys(x).length === 2) {
+        return some(fromJs(x.value, r.e, types));
+      }
       return x === null || x === undefined ? none() : some(fromJs(x, r.e, types));
+    }
+    case "res": {
+      if (isPlainObject(x) && x.kind === "ok" && "value" in x) {
+        return ok(fromJs(x.value, r.ok, types));
+      }
+      if (isPlainObject(x) && x.kind === "err" && "error" in x) {
+        return err(fromJs(x.error, r.err, types));
+      }
+      return bad();
+    }
     default:
       return bad();
   }
@@ -991,7 +1008,13 @@ function runEntryUnchecked(meta: ModuleMeta, argv: readonly string[], cwd: strin
     return 0;
   }
   if (meta.fns.main !== undefined) {
-    const exit = runMain(meta, parseArgv(argv), caps);
+    const cli = parseArgv(argv);
+    // A `db: Db` parameter gets the `--db` file (default: in memory), as for `handle`.
+    const wantsDb = meta.fns.main.params.some((p) => p.type.t === "cap" && p.type.c === "Db");
+    const withDb: Caps = wantsDb
+      ? { ...caps, db: new Db(new Database(cli.flags.get("db") ?? ":memory:")) }
+      : caps;
+    const exit = runMain(meta, cli, withDb);
     process.stdout.write(exit.stdout);
     process.stderr.write(exit.stderr);
     return exit.code;

@@ -497,6 +497,56 @@ export function main(): int {
 }
 `,
   },
+  regexDb: {
+    "main.mmx.ts": `type Tag = { kind: "plain" } | { kind: "color"; hex: string };
+type Note = { id: string; title: string; votes: int; price: decimal; tags: string[]; tag: Tag; seen: Option<int> };
+
+function show(n: Note): string {
+  const tag = n.tag;
+  let t = "-";
+  if (tag.kind === "color") {
+    t = tag.hex;
+  }
+  return \`\${n.id}:\${n.title}:\${n.votes}:\${dec.toString(n.price)}:\${n.tags.join("+")}:\${t}:\${unwrapOr(n.seen, -1)}\`;
+}
+
+export function main(cli: Cli, db: Db): Exit {
+  const notes: Table<Note> = table("notes");
+  const a: Note = { id: "b2", title: "Ünïcode ✓", votes: 3, price: dec.lit("19.990"), tags: ["x", "y"], tag: { kind: "color", hex: "#f00" }, seen: some(4) };
+  const b: Note = { id: "a1", title: "plain", votes: 0, price: dec.fromInt(2), tags: [], tag: { kind: "plain" }, seen: none() };
+  const r1 = db.insert(notes, a);
+  const r2 = db.insert(notes, b);
+  const dup = db.insert(notes, b);
+  const up = db.update(notes, { ...b, votes: 9 });
+  const missing = db.update(notes, { ...b, id: "zz" });
+  const got = db.get(notes, "b2");
+  const none1 = db.get(notes, "nope");
+  const all = db.all(notes).map((n) => show(n));
+  let gotText = "";
+  if (got.kind === "some") {
+    gotText = show(got.value);
+  }
+  const words = "one, two;three  four".split(/[,; ]+/);
+  const caps = "a1b22c".split(/(\\d+)/);
+  const empty = "abc".split(/(?:)/);
+  const look = "price: 42 USD".split(/(?<=\\d) (?=[A-Z])/);
+  const tests = [/^\\d+$/.test("123"), /^\\d+$/.test("12a"), /colou?r/.test("my color"), /(?<!x)y/.test("xy"), /\\bcat\\b/.test("a cat!")];
+  const lines = [
+    \`\${r1.kind} \${r2.kind} \${json.stringify(json.encode(dup))} \${up.kind} \${json.stringify(json.encode(missing))}\`,
+    gotText,
+    none1.kind,
+    all.join(" | "),
+    words.join("/"),
+    caps.join("/"),
+    empty.join("/"),
+    look.join("/"),
+    tests.map((x) => \`\${x}\`).join(","),
+    \`\${"".split(/x/).length} \${"".split(/(?:)/).length}\`,
+  ];
+  return { code: 0, stdout: \`\${lines.join("\\n")}\\n\`, stderr: "" };
+}
+`,
+  },
   imports: {
     "lib/money.mmx.ts": `export type Money = { units: int; scale: int };
 export const ZERO: Money = { units: 0, scale: 2 };
@@ -581,9 +631,62 @@ test("native build refuses what it does not cover, with the location", async () 
   const main = resolve(dir, "main.mmx.ts");
   writeFileSync(
     main,
-    'export function main(): boolean {\n  const ok = /^a+$/.test("aa");\n  return ok;\n}\n',
+    "export function main(): boolean {\n  const c = assertTrue(true);\n  return c.ok;\n}\n",
   );
   const build = await runProc([MMX_BIN, "build", "--target", "native", main, "--out", "bin"], dir);
   expect(build.exitCode).toBe(1);
-  expect(build.stderr).toContain("main.mmx.ts:2:14: 네이티브 출력은 아직");
+  expect(build.stderr).toContain("main.mmx.ts:2:13: 네이티브 출력은 아직");
 }, 60_000);
+
+const NET_PROGRAM = `function line(net: Net, url: string): string {
+  const r = net.get(url);
+  switch (r.kind) {
+    case "ok":
+      return \`\${r.value.status} \${r.value.body}\`;
+    case "err":
+      return r.error;
+  }
+}
+
+export function main(cli: Cli, net: Net): Exit {
+  const base = unwrapOr(cli.args[0], "");
+  const urls = [\`\${base}/ok\`, \`\${base}/missing\`, \`\${base}/moved\`, "ftp://example.com/", "not a url", "http://127.0.0.1:1/"];
+  return { code: 0, stdout: \`\${urls.map((u) => line(net, u)).join("\\n")}\\n\`, stderr: "" };
+}
+`;
+
+test("native net.get matches TS against a local server", async () => {
+  const server = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/ok") {
+        return new Response("héllo ✓");
+      }
+      if (path === "/moved") {
+        return Response.redirect("/ok", 302);
+      }
+      return new Response("nope", { status: 404 });
+    },
+  });
+  try {
+    const dir = resolve(DIR, "net");
+    resetDir(dir);
+    const main = resolve(dir, "main.mmx.ts");
+    writeFileSync(main, NET_PROGRAM, "utf8");
+    const base = `http://127.0.0.1:${server.port}`;
+    const ts = await runProc([MMX_BIN, "run", main, base], dir);
+    const build = await runProc(
+      [MMX_BIN, "build", "--target", "native", main, "--out", "bin"],
+      dir,
+    );
+    expect(build.stderr).toBe("");
+    const native = await runNative(resolve(dir, build.stdout.trim()), dir, [base]);
+    expect(ts.stdout).toContain("200 héllo ✓");
+    expect(native.stdout).toBe(ts.stdout);
+    expect(native.exitCode).toBe(0);
+    expect(native.stderr).toMatch(/^mmx: live objects: 0\nmmx: reused: \d+\n$/);
+  } finally {
+    server.stop(true);
+  }
+}, 120_000);

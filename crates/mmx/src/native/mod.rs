@@ -217,6 +217,8 @@ impl<'p> Gen<'p> {
             Ty::Str | Ty::StrLit(_) => NTy::Str,
             Ty::Decimal => NTy::Dec,
             Ty::Cap(c) => NTy::Cap(*c),
+            // A table is its name; its row type travels with each `db` call.
+            Ty::Table(_) => NTy::Str,
             Ty::Array(x) => NTy::Arr(Rc::new(self.nty_in(x, stack)?)),
             Ty::Map(k, v) => {
                 let k = self.nty_in(k, stack)?;
