@@ -125,3 +125,81 @@ fn todo_api_scenario() {
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A crash in one request (division by zero) gets 500 and is logged; the server goes on with
+/// the same in-memory database. Also: request headers come in lower case, and a response
+/// header with a line break is refused (500) rather than sent.
+#[test]
+fn server_survives_a_crash() {
+    let dir = std::env::temp_dir().join(format!("mmx-crash-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let src = dir.join("crash.mmx.ts");
+    std::fs::write(
+        &src,
+        r#"type Hit = { id: string; n: int };
+const hits: Table<Hit> = table("hits");
+
+export function handle(req: HttpRequest, db: Db): HttpResponse {
+  if (req.path === "/add") {
+    const saved = db.insert(hits, { id: `${db.all(hits).length}`, n: 1 });
+    return http.json(200, json.encode({ ok: saved.kind === "ok" }));
+  }
+  if (req.path === "/count") {
+    return http.json(200, json.encode({ count: db.all(hits).length }));
+  }
+  if (req.path === "/crash") {
+    return http.json(200, json.encode({ x: intDiv(10, req.query.size) }));
+  }
+  if (req.path === "/agent") {
+    return http.text(200, unwrapOr(req.headers.get("x-agent"), "none"));
+  }
+  const res = http.empty(204);
+  return { ...res, headers: map.set(res.headers, "x-bad", "a\r\nset-cookie: x=1") };
+}
+"#,
+    )
+    .expect("write program");
+    let out = Command::new(env!("CARGO_BIN_EXE_mmx"))
+        .arg("build")
+        .arg(&src)
+        .arg("--out")
+        .arg(&dir)
+        .output()
+        .expect("mmx build");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let exe = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let mut child = Command::new(&exe)
+        .args(["--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("server starts");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("first line");
+    let port: u16 = line.trim().rsplit(':').next().and_then(|p| p.parse().ok()).expect("port");
+    let mut stderr = child.stderr.take().expect("stderr");
+    let server = Server { child, port };
+
+    assert_eq!(call(port, "GET", "/add", ""), (200, json!({ "ok": true })));
+    let internal = json!({ "error": "internal error" });
+    assert_eq!(call(port, "GET", "/crash", ""), (500, internal.clone()));
+    assert_eq!(call(port, "GET", "/crash?a=1", ""), (200, json!({ "x": 10 })));
+    assert_eq!(call(port, "GET", "/crash", ""), (500, internal.clone()));
+    assert_eq!(call(port, "GET", "/add", ""), (200, json!({ "ok": true })));
+    assert_eq!(call(port, "GET", "/count", ""), (200, json!({ "count": 2 })));
+    assert_eq!(call(port, "GET", "/bad", ""), (500, internal));
+
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    s.write_all(b"GET /agent HTTP/1.1\r\nHost: x\r\nX-Agent: probe\r\nConnection: close\r\n\r\n").expect("send");
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).expect("read");
+    assert!(raw.ends_with("\r\n\r\nprobe"), "{raw}");
+    assert!(raw.to_ascii_lowercase().contains("content-type: text/plain; charset=utf-8"), "{raw}");
+
+    drop(server);
+    let mut err = String::new();
+    stderr.read_to_string(&mut err).expect("stderr text");
+    assert_eq!(err.matches("GET /crash crashed: division by zero in intDiv").count(), 2, "{err}");
+    assert!(err.contains("bad header \"x-bad\""), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

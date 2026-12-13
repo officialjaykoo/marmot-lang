@@ -281,6 +281,7 @@ fn dup_if(heap: bool, v: V) -> V {
 
 fn panic_msg(msg: &str) -> ! {
     let _ = std::io::stdout().flush();
+    handler_crashed(msg);
     eprintln!("mmx: {msg}");
     std::process::exit(101);
 }
@@ -1995,43 +1996,30 @@ pub extern "C" fn mmx_net_get(_net: V, url: V) -> V {
 
 // ---------- database (`db: Db`: SQLite through rusqlite, a table per name) ----------
 
-thread_local! {
-    static DB: std::cell::RefCell<Option<rusqlite::Connection>> = const { std::cell::RefCell::new(None) };
-}
+/// One connection for the whole program; a global (not per thread) so that the HTTP server's
+/// replacement worker (after a crash) keeps an in-memory database.
+static DB: std::sync::Mutex<Option<rusqlite::Connection>> = std::sync::Mutex::new(None);
 
 /// The program's database: the `--db` flag (a file), else in memory; opened on first use.
 fn with_db<R>(f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> R {
-    DB.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.is_none() {
-            let argv: Vec<String> = std::env::args().skip(1).collect();
-            let mut path = String::from(":memory:");
-            let mut i = 0;
-            while i < argv.len() {
-                if let Some(rest) = argv[i].strip_prefix("--") {
-                    match rest.split_once('=') {
-                        Some(("db", v)) => path = v.to_string(),
-                        Some(_) => {}
-                        None => {
-                            if rest == "db" {
-                                path = argv.get(i + 1).cloned().unwrap_or_default();
-                            }
-                            i += 1;
-                        }
-                    }
-                }
-                i += 1;
-            }
-            match rusqlite::Connection::open(&path) {
-                Ok(conn) => *c = Some(conn),
-                Err(e) => panic_msg(&format!("cannot open database {path}: {e}")),
+    let mut slot = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot.is_none() {
+        let path = flag("db").unwrap_or_else(|| ":memory:".into());
+        match rusqlite::Connection::open(&path) {
+            Ok(conn) => *slot = Some(conn),
+            Err(e) => {
+                drop(slot);
+                panic_msg(&format!("cannot open database {path}: {e}"))
             }
         }
-        match c.as_ref() {
-            Some(conn) => f(conn).unwrap_or_else(|e| panic_msg(&format!("database error: {e}"))),
-            None => panic_msg("database error"),
-        }
-    })
+    }
+    let r = match slot.as_ref() {
+        Some(conn) => f(conn),
+        None => Err(rusqlite::Error::InvalidQuery),
+    };
+    // Released before a possible crash, so that the next request can still use the database.
+    drop(slot);
+    r.unwrap_or_else(|e| panic_msg(&format!("database error: {e}")))
 }
 
 /// `table(name)`: the name, checked.
@@ -2782,9 +2770,74 @@ fn response_parts(res: V) -> Result<(i64, Vec<tiny_http::Header>, String), Strin
     Ok((status, headers, s(field(res, 0)).to_string()))
 }
 
+/// A request as plain Rust data, for the worker thread that runs `handle`.
+struct Job {
+    method: String,
+    path: String,
+    query: Vec<(String, String)>,
+    headers: std::collections::BTreeMap<String, String>,
+    body: String,
+}
+
+/// What the worker answers: the response, or the crash message.
+type Reply = Result<Result<(i64, Vec<tiny_http::Header>, String), String>, String>;
+
+thread_local! {
+    /// Set on the server's worker thread while `handle` runs: where a crash is reported.
+    static CRASH: std::cell::RefCell<Option<std::sync::mpsc::Sender<Reply>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// On the server's worker thread inside `handle`: reports the crash to the server and stops
+/// this thread for good (compiled code has no unwinding, so the thread cannot go on; its
+/// values stay allocated). Elsewhere returns and the program stops as usual.
+fn handler_crashed(msg: &str) {
+    if let Some(tx) = CRASH.with(|c| c.borrow_mut().take()) {
+        let _ = tx.send(Err(msg.to_string()));
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+/// A thread that runs `handle` for each job it receives, one at a time.
+fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, std::sync::mpsc::Sender<Reply>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<(Job, std::sync::mpsc::Sender<Reply>)>();
+    let spawned = std::thread::Builder::new().name("mmx-handle".into()).stack_size(8 << 20).spawn(move || {
+        for (job, reply) in rx {
+            CRASH.with(|c| *c.borrow_mut() = Some(reply.clone()));
+            let query = mmx_map_new(1, 1);
+            for (k, v) in job.query {
+                map_insert(query, new_str(k), new_str(v));
+            }
+            let headers = mmx_map_new(1, 1);
+            for (k, v) in job.headers {
+                map_insert(headers, new_str(k), new_str(v));
+            }
+            let req = record(&[
+                ("body", new_str(job.body), true),
+                ("headers", headers, true),
+                ("method", new_str(job.method), true),
+                ("path", new_str(job.path), true),
+                ("query", query, true),
+            ]);
+            let res = handle(req);
+            let parts = response_parts(res);
+            mmx_drop(res);
+            CRASH.with(|c| *c.borrow_mut() = None);
+            let _ = reply.send(Ok(parts));
+        }
+    });
+    if let Err(e) = spawned {
+        panic_msg(&format!("cannot start the request thread: {e}"));
+    }
+    tx
+}
+
 /// Serves HTTP on `--port` (default 8080, 0 = any free port) of `--host` (default 127.0.0.1),
 /// one request at a time: each becomes an `HttpRequest` record for `handler` (the compiled
-/// `handle`, which consumes it), whose `HttpResponse` is sent as it is. Prints
+/// `handle`, which consumes it), whose `HttpResponse` is sent as it is. `handle` runs on a
+/// worker thread: when it crashes (overflow, division by zero, …) the request gets 500, the
+/// message goes to stderr, and a new worker takes the next request. Prints
 /// `listening on http://host:port` first. Returns only when the server cannot start (code 2).
 #[no_mangle]
 pub extern "C" fn mmx_serve(handler: i64) -> i64 {
@@ -2802,6 +2855,19 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
     let _ = std::io::stdout().flush();
     // SAFETY: `handler` is the address of the compiled `fn(HttpRequest) -> HttpResponse` wrapper.
     let handle: extern "C" fn(V) -> V = unsafe { std::mem::transmute::<i64, extern "C" fn(V) -> V>(handler) };
+    // A Rust panic inside the runtime during `handle` is a crash of that request too.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|m| m.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "runtime panic".into());
+        handler_crashed(&msg);
+        default_hook(info);
+    }));
+    let mut worker = spawn_worker(handle);
     for mut rq in server.incoming_requests() {
         let mut body = String::new();
         if std::io::Read::read_to_string(rq.as_reader(), &mut body).is_err() {
@@ -2810,36 +2876,36 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
         }
         let url = rq.url().to_string();
         let (path, q) = url.split_once('?').unwrap_or((&url, ""));
-        let query = mmx_map_new(1, 1);
-        for (k, v) in form_urlencoded::parse(q.as_bytes()) {
-            map_insert(query, new_str(k.into_owned()), new_str(v.into_owned()));
-        }
         // Header names in lower case; a repeated header joined with ", ".
-        let mut hs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        let mut headers = std::collections::BTreeMap::<String, String>::new();
         for h in rq.headers() {
             let k = h.field.as_str().as_str().to_ascii_lowercase();
             let v = h.value.as_str();
-            hs.entry(k).and_modify(|x| *x = format!("{x}, {v}")).or_insert_with(|| v.to_string());
+            headers.entry(k).and_modify(|x| *x = format!("{x}, {v}")).or_insert_with(|| v.to_string());
         }
-        let headers = mmx_map_new(1, 1);
-        for (k, v) in hs {
-            map_insert(headers, new_str(k), new_str(v));
-        }
-        let req = record(&[
-            ("body", new_str(body), true),
-            ("headers", headers, true),
-            ("method", new_str(rq.method().as_str().to_string()), true),
-            ("path", new_str(path.to_string()), true),
-            ("query", query, true),
-        ]);
-        let res = handle(req);
-        let parts = response_parts(res);
-        mmx_drop(res);
-        match parts {
-            Ok((status, headers, body)) => respond(rq, status, headers, body),
-            Err(m) => {
+        let job = Job {
+            method: rq.method().as_str().to_string(),
+            path: path.to_string(),
+            query: form_urlencoded::parse(q.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect(),
+            headers,
+            body,
+        };
+        let what = format!("{} {}", job.method, job.path);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reply = match worker.send((job, tx)) {
+            Ok(()) => rx.recv().unwrap_or_else(|_| Err("the request thread stopped".into())),
+            Err(_) => Err("the request thread stopped".into()),
+        };
+        match reply {
+            Ok(Ok((status, headers, body))) => respond(rq, status, headers, body),
+            Ok(Err(m)) => {
                 eprintln!("mmx: {m}");
                 respond_error(rq, 500, "internal error");
+            }
+            Err(m) => {
+                eprintln!("mmx: {what} crashed: {m}");
+                respond_error(rq, 500, "internal error");
+                worker = spawn_worker(handle);
             }
         }
     }
