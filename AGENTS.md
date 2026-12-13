@@ -18,7 +18,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 2. **개발 스택:**
    - 컴파일러(`mmx`)는 **Rust**(cargo 작업 공간 `crates/`)로 만든다. TS 파서는 **oxc**를 쓰고 파서를 직접 만들지 않는다 (08 Q1).
    - 출력은 **네이티브 실행 파일 하나**다(Windows gnu·Linux·macOS, README "지원 대상"; CI가 5개 대상에서 검증 명령을 돌림): Cranelift가 만든 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`)와 묶는다. TS 출력·Bun·Node는 쓰지 않는다.
-   - 런타임은 Rust 표준 라이브러리 위에 얇게 만든다. 자료구조·알고리즘을 직접 만들지 않고 표준이나 검증된 크레이트를 쓴다: 정규식 `regress`(ECMAScript, Rust `regex`·`fancy-regex` 금지), HTTP 클라이언트 `ureq`+`rustls`(OpenSSL 금지), DB `rusqlite`(bundled), JSON `serde_json`. HTTP 서버 `tiny_http`(동기, 요청 하나씩).
+   - 런타임은 Rust 표준 라이브러리 위에 얇게 만든다. 자료구조·알고리즘을 직접 만들지 않고 표준이나 검증된 크레이트를 쓴다: 정규식 `regress`(ECMAScript, Rust `regex`·`fancy-regex` 금지), HTTP 클라이언트 `ureq`+`rustls`(OpenSSL 금지), DB `rusqlite`(bundled), JSON `serde_json`. HTTP 서버 `tiny_http`(동기, 요청 하나씩), UUID `uuid`.
 3. **No Type Safety Bypass (타입 우회 금지):** marmot 언어에는 `any`·`unknown`·타입 단언(`as`)·`@ts-ignore`가 없고, 검증기는 이것을 거부한다(E100·E114). 검증기를 통과한 프로그램이 런타임에서 타입이 어긋나면 **컴파일러 버그**다. 런타임·컴파일러의 Rust 코드에서 `unsafe`는 값 표현(포인터 ↔ `Rc`) 경계에만 쓴다.
 4. **범위 제한 (No Scope Creep):**
    - **언어 표면은 TS 문법의 부분집합이다.** 새 키워드·기호를 만들지 않는다. TS처럼 보이는데 다르게 실행되는 것은 금지(거부는 허용). 다른 점은 다른 이름으로 드러낸다. **검증기가 판단할 수 있는 것만** 추가한다 (08 3.1절).
