@@ -1,0 +1,49 @@
+{
+  "name": "marmot-lang",
+  "displayName": "MarmotLang",
+  "description": "MarmotLang (.mmx.ts): diagnostics, hover types, go to definition and completion from the mmx verifier",
+  "version": "0.1.0",
+  "publisher": "marmot-lang",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/officialjaykoo/marmot-lang" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages", "Linters"],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "marmot",
+        "aliases": ["MarmotLang", "marmot"],
+        "filenamePatterns": ["*.mmx.ts"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "marmot", "scopeName": "source.mmx", "path": "./syntaxes/marmot.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "MarmotLang",
+      "properties": {
+        "marmot.serverPath": {
+          "type": "string",
+          "default": "mmx",
+          "description": "The mmx command (on PATH, or a full path). The extension runs `mmx lsp`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "package": "tsc -p . && vsce package --out marmot-lang.vsix"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}

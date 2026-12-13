@@ -52,6 +52,15 @@ target/debug/mmx test tests/test-command
 
 네이티브 링크에는 C 링커(gcc·clang)가 필요하다(`MMX_LINKER`로 바꿀 수 있음).
 
+### VS Code
+
+`mmx lsp`(언어 서버, 표준 입출력만 씀)를 띄우는 확장이 [`editors/vscode`](editors/vscode/README.md)에 있다: 입력하는 동안 오류(TS 습관·여기 규칙·고친 코드), 마우스를 올리면 타입·시그니처, 정의로 가기(import 너머까지), 완성(`x.` 뒤 필드·메서드, `str.` 같은 이름공간). 색칠은 VS Code 내장 TypeScript 문법. 마켓에는 올리지 않고 로컬 `.vsix`로 설치한다:
+
+```bash
+cd editors/vscode && npm install && npm run package      # marmot-lang.vsix
+code --install-extension marmot-lang.vsix                 # mmx가 PATH에 있거나 설정 marmot.serverPath
+```
+
 ### 지원 대상
 
 `mmx`는 **자기가 도는 컴퓨터용** 실행 파일을 만든다(다른 운영체제용으로 만들기는 아직 없음). 아래 대상은 GitHub Actions(`.github/workflows/check.yml`)가 커밋마다 완료 판정 명령 전체를 돌려 확인한다.

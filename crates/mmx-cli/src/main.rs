@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod lsp;
 mod packages;
 
 const USAGE: &str = "사용법:
@@ -15,6 +16,7 @@ const USAGE: &str = "사용법:
   mmx doc [--out 폴더]                                          API 레퍼런스 생성 (기본: docs/reference)
   mmx add <git 주소>@<태그> [--as 이름]                         패키지 추가 (mmx.json·mmx.lock)
   mmx fetch                                                     mmx.lock의 패키지를 받아 둠 (내용 해시 확인)
+  mmx lsp                                                       언어 서버 (표준 입출력, VS Code 확장이 띄움)
 ";
 
 fn main() -> ExitCode {
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
         "doc" => cmd_doc(rest),
         "add" => packages::cmd_add(rest),
         "fetch" => packages::cmd_fetch(rest),
+        "lsp" => lsp::run(),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             0
