@@ -1,0 +1,109 @@
+# 능력
+
+> 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
+
+부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`).
+
+## fs.readText
+
+```ts
+fs.readText(path: string): Result<string, FsError>
+```
+
+작업 폴더 안 파일 읽기.
+
+- TS와 다른 점: 전역 `fs` 대신 능력 매개변수.
+- 예: `fs.readText("notes.txt")`
+
+## fs.writeText
+
+```ts
+fs.writeText(path: string, text: string): Result<int, FsError>
+```
+
+파일 쓰기(폴더는 만듦). 쓴 글자 수.
+
+- 예: `fs.writeText("out/a.txt", "hi")`
+
+## fs.listFiles
+
+```ts
+fs.listFiles(dir: string): Result<string[], FsError>
+```
+
+아래 모든 파일의 `/` 구분 상대 경로(코드 포인트 순).
+
+- 예: `fs.listFiles("docs")`
+
+## db.get
+
+```ts
+db.get<T>(table: Table<T>, id: string): Option<T>
+```
+
+id로 행 하나.
+
+- 예: `db.get(notes, "n1")`
+
+## db.all
+
+```ts
+db.all<T>(table: Table<T>): T[]
+```
+
+모든 행(id 순).
+
+- 예: `db.all(notes)`
+
+## db.insert
+
+```ts
+db.insert<T>(table: Table<T>, row: T): Result<T, DbError>
+```
+
+행 넣기. 같은 id가 있으면 `DUPLICATE_ID`.
+
+- 예: `db.insert(notes, { id: "n1", text: "hi" })`
+
+## db.update
+
+```ts
+db.update<T>(table: Table<T>, row: T): Result<T, DbError>
+```
+
+행 바꾸기. 없으면 `NOT_FOUND`.
+
+- 예: `db.update(notes, { id: "n1", text: "bye" })`
+
+## rand.uuid
+
+```ts
+rand.uuid(): string
+```
+
+무작위 UUID v4.
+
+- TS와 다른 점: `crypto.randomUUID()` 대신 능력.
+- 예: `rand.uuid()`
+
+## clock.nowMs
+
+```ts
+clock.nowMs(): int
+```
+
+1970년부터의 밀리초.
+
+- TS와 다른 점: `Date.now()` 대신 능력.
+- 예: `clock.nowMs()`
+
+## net.get
+
+```ts
+net.get(url: string): Result<NetResponse, NetError>
+```
+
+HTTP GET 하나(리다이렉트 따라감, 10초 제한). 404 등도 `ok`.
+
+- TS와 다른 점: `fetch` 대신 능력, 동기.
+- 예: `net.get("https://example.com")`

@@ -75,7 +75,7 @@ cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build
 
 ## 문서
 
-- [08 설계 (기준)](docs/spec/08-redesign.md) · [규칙 한 장 요약](docs/marmot-rules.md) · [TS 내장 함수 표](docs/builtins.md)
+- [08 설계 (기준)](docs/spec/08-redesign.md) · [규칙 한 장 요약](docs/marmot-rules.md) · [API 레퍼런스](docs/reference/README.md) · [TS 내장 함수 표](docs/builtins.md)
 - [작업 규칙 `AGENTS.md`](AGENTS.md) — 모든 AI 도구와 사람이 따르는 하드 제약과 작업 순서 (`CLAUDE.md`는 이 파일을 가리키기만 함)
 - AI 작성 벤치마크(재설계의 근거): 보고서·하네스는 지웠고 태그 `legacy-ts`의 `benchmarks/`에 남아 있다
 - 옛 설계 기록: [`docs/archive/`](docs/archive/)

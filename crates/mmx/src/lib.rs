@@ -7,6 +7,7 @@ pub mod ir;
 pub mod json;
 pub mod native;
 pub mod program;
+pub mod reference;
 pub mod std;
 pub mod syntax;
 

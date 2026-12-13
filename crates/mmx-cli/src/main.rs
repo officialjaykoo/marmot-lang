@@ -10,6 +10,7 @@ const USAGE: &str = "사용법:
   mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 실행
   mmx run <파일.mmx.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
+  mmx doc [--out 폴더]                                          API 레퍼런스 생성 (기본: docs/reference)
 ";
 
 fn main() -> ExitCode {
@@ -25,6 +26,7 @@ fn main() -> ExitCode {
         "build" => cmd_build(rest),
         "run" => cmd_run(rest),
         "test" => cmd_test(rest),
+        "doc" => cmd_doc(rest),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             0
@@ -35,6 +37,37 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code)
+}
+
+/// `mmx doc [--out dir]`: writes the API reference generated from the std definitions.
+fn cmd_doc(args: &[String]) -> u8 {
+    let out = match args {
+        [] => PathBuf::from("docs/reference"),
+        [flag, dir] if flag == "--out" => PathBuf::from(dir),
+        _ => {
+            eprint!("{USAGE}");
+            return 2;
+        }
+    };
+    let pages = match mmx::reference::pages() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("레퍼런스를 만들 수 없습니다 (컴파일러 버그):\n{e}");
+            return 1;
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(&out) {
+        eprintln!("폴더를 만들 수 없습니다: {}: {e}", out.display());
+        return 2;
+    }
+    for (name, text) in &pages {
+        if let Err(e) = std::fs::write(out.join(name), text) {
+            eprintln!("파일을 쓸 수 없습니다: {name}: {e}");
+            return 2;
+        }
+    }
+    println!("{}개 파일: {}", pages.len(), display_path(&out.to_string_lossy()));
+    0
 }
 
 /// Path as shown in diagnostics and generated files: forward slashes only.

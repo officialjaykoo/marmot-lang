@@ -2,6 +2,7 @@
 
 marmot은 TS 내장 함수 가운데 **검증기가 판단할 수 있는 것**만 받아들이고, 받아들인 것은 **같은 이름이면 같은 동작**이다(ECMAScript 명세, AGENTS.md 하드 제약 4). 목록 기준은 TypeScript `lib.es5.d.ts`~`lib.es2023.*.d.ts`이고, 구성은 AssemblyScript 표준 라이브러리를 선례로 참고했다(아이디어만).
 
+- **시그니처·설명·예:** [API 레퍼런스](reference/README.md) (`mmx doc`이 컴파일러 정의에서 만듦). 이 문서는 TS 내장 함수마다의 **상태와 결정**만 다룬다.
 - **상태:** 지원 / 금지(오류 코드 + 대안을 오류 메시지에 보여 줌) / 제외(지금은 없음, 이유).
 - **동작 확인:** `tests/native/builtinStrings`·`builtinArrays`·`builtinMath`·`builtinRange`. test262(`built-ins/String/prototype/*`, `Array/prototype/*`, `Math/*`, `Number/*`)의 경계 사례를 옮겼고, 기대 출력은 같은 프로그램을 JS 엔진(Bun·Node)으로 돌린 결과와 바이트 단위로 같다.
 - **구현:** 런타임(`crates/mmx-rt`)에서 Rust 표준 라이브러리 위에 얇게(정렬 `sort_by`(안정 정렬), 수학 `f64` 메서드, UTF-16 `encode_utf16`/`from_utf16_lossy`, 반올림은 정확한 10진 전개 `format!`).
