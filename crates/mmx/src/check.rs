@@ -432,9 +432,9 @@ impl Checker {
         let quals: Vec<String> = p.files.iter().map(|f| f.id.clone()).collect();
         let q = |m: usize, name: &str| format!("{}{QUAL}{name}", quals[m]);
         // 1. type aliases of every module
-        for m in 0..n {
+        for (m, module) in p.modules.iter().enumerate() {
             self.cur = m;
-            for it in &p.modules[m].items {
+            for it in &module.items {
                 if let Item::Type(t) = it {
                     if stdlib::STD_TYPE_NAMES.contains(&t.name.as_str())
                         || matches!(t.name.as_str(), "int" | "float" | "decimal" | "Map" | "RegExp")
@@ -453,9 +453,9 @@ impl Checker {
                 }
             }
         }
-        for m in 0..n {
+        for (m, module) in p.modules.iter().enumerate() {
             self.cur = m;
-            for it in &p.modules[m].items {
+            for it in &module.items {
                 if let Item::Type(t) = it {
                     let ty = t.ty.clone();
                     self.validate_ty(&ty, t.span, false);
