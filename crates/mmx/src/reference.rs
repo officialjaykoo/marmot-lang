@@ -104,6 +104,7 @@ pub const ENTRIES: &[Entry] = &[
     e(G, "table", "name", "DB 표 이름. 변수에 `Table<T>`를 적고, `T`에는 `id: string`이 필요.", "", "table<Note>(\"notes\")"),
     e(G, "assertEqual", "actual, expected", "테스트: `equals`로 비교한 결과.", "", "assertEqual(1 + 1, 2)"),
     e(G, "assertTrue", "condition", "테스트: 조건이 참인지.", "", "assertTrue(1 < 2)"),
+    e(G, "decreases", "measure", "재귀 함수 본문의 첫 문장으로만 쓴다: 자기 호출마다 1 이상 줄고 호출하는 자리에서 0 이상인 정수(`int` 매개변수·`.length`·정수의 `+`·`-`·상수배). 검증기가 줄어드는 인자를 스스로 찾지 못할 때 적는 표기이고 증명이 아니다(못 보이면 E405). 실행 때는 아무것도 하지 않는다. 쓰는 곳: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`", "TS에는 없다(Dafny의 `decreases`).", ""),
     // ---- string
     e(P(Str), "length", "int", "UTF-16 단위 수(`\"😀\".length`는 2). 위치(`slice`·`indexOf` …)와 같은 단위라 글을 자르고 찾을 때 쓴다. 사람이 보는 글자 수 제한(\"제목 1~200자\")에는 `str.len`.", "같음.", "\"😀\".length"),
     e(M(Str), "at", "i", "`i`번째(음수는 뒤에서) UTF-16 단위.", "`undefined` 대신 `Option`.", "\"abc\".at(-1)"),

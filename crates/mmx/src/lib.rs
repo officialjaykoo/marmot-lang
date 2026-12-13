@@ -1,6 +1,7 @@
 //! MarmotLang compiler library: parse (oxc) → MMX-IR → verify → native code (Cranelift).
 
 pub mod check;
+pub mod decreases;
 pub mod diag;
 pub mod flow;
 pub mod ir;

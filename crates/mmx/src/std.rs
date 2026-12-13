@@ -158,6 +158,7 @@ pub fn global_fn(name: &str) -> Option<Sig> {
         "table" => sig(1, vec![Ty::Str], Ty::Table(Box::new(v(0)))),
         "assertEqual" => sig(1, vec![v(0), v(0)], Ty::named("Check")),
         "assertTrue" => sig(0, vec![Ty::Bool], Ty::named("Check")),
+        "decreases" => sig(0, vec![Ty::Int], Ty::Int),
         _ => None,
     }
 }

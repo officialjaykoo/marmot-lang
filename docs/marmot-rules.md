@@ -55,7 +55,8 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, 템플릿·`x.toString()`, `Map<K, boolean>`, `map.keys(m)` (전체 표: `docs/builtins.md`) |
 | `console`, `process`, `fetch`, `Date.now`, `Math.random` | 능력 매개변수 (5절) |
 | `async`/`await`, `Promise` | 없음. I/O는 동기처럼 |
-| `while`, `do`, `for...in`, 재귀 | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
+| `while`, `do`, `for...in` | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
+| 끝을 보일 수 없는 재귀, 서로 부르는 재귀 | 인자 하나가 매번 줄어드는 자기 재귀 (아래) |
 | 화살표 함수를 변수에 담기, 함수 안 함수 | 화살표 함수는 표준 함수의 인자로만, 함수는 맨 위에 |
 | `case`가 아래로 흘러감, 닫힌 유니온에 `default` | 각 `case`는 `return`·`break`로 끝남, 닫힌 유니온엔 `default` 금지, 열린 `string`엔 `default` 필수 |
 | `T extends U`, 기본 타입 인자, 제네릭 화살표 함수, `as`, `!`, 튜플, `&` | 없음 (단순 제네릭만) |
@@ -64,10 +65,11 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 - 지역 `let`은 다시 묶을 수 있다(`x = x + 1`, `x += 1`, `x++`). `const`·매개변수·반복 변수는 안 된다. 화살표 함수 안에서는 그 안에서 선언한 `let`만 다시 묶는다(바깥 변수는 E210: 모으기는 `reduce`·`for...of`).
 - `Result`를 돌려주는 호출의 결과를 버리면 오류다.
 - 함수의 모든 경로가 `return` 해야 한다.
+- **재귀:** 함수는 자기 자신을 부를 수 있다. 단, 모든 자기 호출에서 같은 측정값이 줄어들어야 한다(E405). 검사기가 스스로 찾는 것: (1) 매개변수의 일부 — 필드, `switch`·`if`로 좁힌 유니온의 필드, `Option`의 `.value`, `for...of`나 배열 메서드(`map`·`filter`·`reduce` …)의 화살표 함수가 받는 원소(값은 바뀌지 않고 순환이 없으니 일부는 언제나 더 작다); (2) 정수 측정값 — `int` 매개변수 `n`, `xs.length`, `hi - i`처럼 한계에서 뺀 값: 호출하는 자리에서 0 이상이고(앞의 조건 `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`로 보임) 호출 뒤 1 이상 작아야 한다. 인자로 `n - 1`, `i + 1`, `xs.slice(1)`·`slice(0, -1)`·`substring(1)`(길이를 확인한 뒤), `intDiv(n, 2)`(`n >= 1`일 때), `a % b`(`b >= 1`일 때), `const mid = lo + intDiv(hi - lo, 2)`를 이해한다. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적는다(Dafny의 `decreases`; 식은 `int` 매개변수·`.length`·정수의 `+`, `-`, 상수배; 증명은 적지 않는다): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases`는 실행 때 아무것도 하지 않는다. 오류는 줄지 않는 인자를 이름으로 알려 준다. 서로 부르는 재귀(`a → b → a`)와 자기를 워커로 시작하기는 없다(E401). 깊은 재귀는 큰 스택(256 MiB)에서 돈다; 그보다 깊으면 Windows에서 `mmx: stack overflow (recursion too deep)`, 종료 코드 101.
 
 ## 4. 표준 함수 (인자 순서 그대로)
 
-- 전역: `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`(`-?숫자`만, 64비트 범위 밖은 `none`), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
+- 전역: `decreases(측정식)`(재귀 함수 본문의 첫 문장, 3절), `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`(`-?숫자`만, 64비트 범위 밖은 `none`), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
 - `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`, `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)`(코드 포인트 a 이상 b 미만, 범위 밖은 잘라 맞춤), `str.toFloat(s): Option<float>`(`-1.5`, `2e3` 꼴만), `str.fromInt(n)`, `str.fromFloat(x)`.
 - TS 내장 함수는 **같은 이름이면 같은 동작**(ECMAScript 명세)이다. 지원·금지·제외 전체 표는 `docs/builtins.md`. JS에서 RangeError인 경우(`repeat(-1)`, 범위 밖 `with`, `toFixed(101)`)는 실행 중 멈춘다(종료 코드 101).
 - 문자열 메서드(위치는 UTF-16 단위): `length`, `at(i): Option<string>`, `charAt(i)`, `codePointAt(i): Option<int>`, `indexOf(s)`, `lastIndexOf(s)`, `includes(s)`, `startsWith(s)`, `endsWith(s)`, `slice(a, b?)`, `substring(a, b?)`, `padStart(n, s?)`, `padEnd(n, s?)`, `repeat(n)`, `concat(...s)`, `trim()`, `trimStart()`, `trimEnd()`, `toLowerCase()`, `toUpperCase()`, `split(구분자 또는 정규식)`, `replace(a, b)`(첫 번째만, `$&` 등 치환 패턴은 JS와 같음), `replaceAll(a, b)`, `toString()`. 서로게이트 반쪽만 잘라 낸 글자는 U+FFFD가 된다(JS와 유일하게 다른 점).
@@ -105,8 +107,8 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 
 ## 7. 보장하는 것 / 하지 않는 것
 
-- 보장: 타입이 맞음, null·undefined 없음, 처리 안 한 `Result` 없음, 빠진 `switch` 갈래 없음, 부작용은 시그니처의 능력으로만, 모든 함수가 끝남(재귀·`while` 없음).
-- 보장 안 함 (실행 중 멈춤): `int` 넘침(64비트), 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 요구사항과 다른 논리.
+- 보장: 타입이 맞음, null·undefined 없음, 처리 안 한 `Result` 없음, 빠진 `switch` 갈래 없음, 부작용은 시그니처의 능력으로만, 모든 함수가 끝남(`while` 없음, `for`는 범위가 정해짐, 재귀는 매번 줄어드는 인자가 있을 때만, 서로 부르는 재귀 없음).
+- 보장 안 함 (실행 중 멈춤): `int` 넘침(64비트), 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 스택보다 깊은 재귀, 요구사항과 다른 논리. "끝남"은 언젠가 끝난다는 뜻이지 빨리 끝난다는 뜻은 아니다(`fib(90)`처럼 지수 시간인 재귀도 받는다).
 
 ## 8. 오류 코드
 
@@ -154,7 +156,8 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | MMX-E302 | 능력 타입은 함수 매개변수에만 |
 | MMX-E303 | C 함수 선언(`declare function`): 첫 매개변수 `ffi: Ffi`, 값은 int·float·boolean·string만 |
 | MMX-E400 | `while`·`do` 없음 |
-| MMX-E401 | 재귀 없음 |
+| MMX-E401 | 상호 재귀(서로 부르는 재귀) 없음 |
 | MMX-E402 | `for` 형태 제한 |
 | MMX-E403 | 반복 변수·반복 범위를 본문에서 바꿈 |
 | MMX-E404 | 모든 경로가 `return` 하지 않음 |
+| MMX-E405 | 재귀 호출에서 줄어드는 인자를 보이지 못함, `decreases(…)`가 첫 문장이 아니거나 읽을 수 없음 |

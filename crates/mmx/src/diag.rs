@@ -51,10 +51,11 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E303", "C 함수 선언(declare function) 모양"),
     // E4xx: termination
     ("MMX-E400", "while·do 없음"),
-    ("MMX-E401", "재귀 없음"),
+    ("MMX-E401", "상호 재귀 없음"),
     ("MMX-E402", "for 형태 제한"),
     ("MMX-E403", "반복 변수·범위 바꾸기"),
     ("MMX-E404", "모든 경로가 return 하지 않음"),
+    ("MMX-E405", "재귀 호출에서 줄어드는 인자를 보이지 못함"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]

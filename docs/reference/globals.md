@@ -152,3 +152,13 @@ assertTrue(condition: boolean): Check
 테스트: 조건이 참인지.
 
 - 예: `assertTrue(1 < 2)`
+
+## decreases
+
+```ts
+decreases(measure: int): int
+```
+
+재귀 함수 본문의 첫 문장으로만 쓴다: 자기 호출마다 1 이상 줄고 호출하는 자리에서 0 이상인 정수(`int` 매개변수·`.length`·정수의 `+`·`-`·상수배). 검증기가 줄어드는 인자를 스스로 찾지 못할 때 적는 표기이고 증명이 아니다(못 보이면 E405). 실행 때는 아무것도 하지 않는다. 쓰는 곳: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`
+
+- TS와 다른 점: TS에는 없다(Dafny의 `decreases`).

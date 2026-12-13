@@ -1462,6 +1462,8 @@ impl FnGen<'_, '_, '_> {
                 let v = int(self, c)?;
                 Ok((self.rt("mmx_assert_true", &[v, at]), t?))
             }
+            // a termination measure for the checker: nothing at run time (its argument is pure)
+            ("decreases", [_]) => Ok((self.b.ins().iconst(I64, 0), t?)),
             ("range", [a, b]) => {
                 let (a, b) = (int(self, a)?, int(self, b)?);
                 Ok((self.rt("mmx_range", &[a, b]), t?))

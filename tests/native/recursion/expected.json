@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "sum 6\ncount 4\nroot/a.txt root/src/main.ts root/src/util.ts root/doc/img/x.png\nlength 3\ntotal 10 0\nreverse 글한 olléh\nfactorial 3628800 1\ndigits 345678\nbits 10 0\nsearch 3 -1\ngcd 12 1 8\nmerge 1,2,3,4,9,10,11\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

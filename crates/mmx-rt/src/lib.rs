@@ -2923,6 +2923,81 @@ pub extern "C" fn mmx_print_bool(v: i64) {
     println!("{}", v != 0);
 }
 
+/// Stack of the thread that runs `main`, and of server and worker threads. Only reserved: the
+/// memory is used as the stack grows.
+const MAIN_STACK: usize = 256 << 20;
+const THREAD_STACK: usize = 64 << 20;
+
+/// On Windows a stack overflow (recursion deeper than the stack) stops the program with a
+/// message and exit code 101, like the runtime's other stops, instead of a silent crash. The
+/// handler writes and exits without allocating: the overflow may have happened anywhere, even
+/// inside the allocator, so it does not try to end only the one request or worker. Elsewhere
+/// the OS stops the program (a signal).
+#[cfg(not(test))]
+fn catch_stack_overflow() {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Record {
+            code: u32,
+        }
+        #[repr(C)]
+        struct Pointers {
+            record: *const Record,
+            context: *mut std::ffi::c_void,
+        }
+        type Handle = *mut std::ffi::c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn AddVectoredExceptionHandler(
+                first: u32,
+                handler: unsafe extern "system" fn(*mut Pointers) -> i32,
+            ) -> *mut std::ffi::c_void;
+            fn GetStdHandle(which: u32) -> Handle;
+            fn WriteFile(file: Handle, buf: *const u8, len: u32, written: *mut u32, overlapped: Handle) -> i32;
+            fn GetCurrentProcess() -> Handle;
+            fn TerminateProcess(process: Handle, code: u32) -> i32;
+        }
+        const STACK_OVERFLOW: u32 = 0xC000_00FD;
+        const STD_ERROR: u32 = -12i32 as u32;
+        unsafe extern "system" fn on_exception(p: *mut Pointers) -> i32 {
+            // SAFETY: Windows passes valid exception pointers to a vectored handler.
+            if unsafe { (*(*p).record).code } == STACK_OVERFLOW {
+                let msg = b"mmx: stack overflow (recursion too deep)\n";
+                let mut written = 0;
+                // SAFETY: plain kernel32 calls with a static buffer; nothing runs after them.
+                unsafe {
+                    WriteFile(
+                        GetStdHandle(STD_ERROR),
+                        msg.as_ptr(),
+                        msg.len() as u32,
+                        &mut written,
+                        std::ptr::null_mut(),
+                    );
+                    TerminateProcess(GetCurrentProcess(), 101);
+                }
+            }
+            0 // EXCEPTION_CONTINUE_SEARCH
+        }
+        // SAFETY: registers a handler that lives as long as the program.
+        unsafe { AddVectoredExceptionHandler(1, on_exception) };
+    }
+}
+
+/// Room for the stack overflow handler once a thread's stack is used up (Windows).
+fn stack_guarantee() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadStackGuarantee(size: *mut u32) -> i32;
+        }
+        let mut size: u32 = 64 << 10;
+        // SAFETY: sets this thread's own guarantee; `size` is a valid out-parameter.
+        unsafe { SetThreadStackGuarantee(&mut size) };
+    }
+}
+
 /// The program's start, called by the C runtime.
 #[cfg(not(test))]
 #[no_mangle]
@@ -2934,8 +3009,19 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
 #[cfg(not(test))]
 fn run() {
     RC_CHECK.store(std::env::var_os("MMX_RC_CHECK").is_some(), Ordering::Relaxed);
-    // SAFETY: `mmx_main` is the compiled program's entry, defined in the linked object.
-    let code = unsafe { mmx_main(0, 0) };
+    catch_stack_overflow();
+    // the program runs on a thread with a big stack: recursion is allowed (when it shrinks an
+    // argument), so it can go deep on big inputs
+    let main = std::thread::Builder::new().name("mmx-main".into()).stack_size(MAIN_STACK).spawn(|| {
+        stack_guarantee();
+        // SAFETY: `mmx_main` is the compiled program's entry, defined in the linked object.
+        unsafe { mmx_main(0, 0) }
+    });
+    let code = match main.map(|t| t.join()) {
+        Ok(Ok(code)) => code,
+        Ok(Err(_)) => std::process::exit(101),
+        Err(e) => panic_msg(&format!("cannot start the program's thread: {e}")),
+    };
     stop_workers();
     let _ = std::io::stdout().flush();
     if std::env::var_os("MMX_LEAK_CHECK").is_some() {
@@ -3116,7 +3202,8 @@ fn install_crash_hook() {
 /// A thread that runs `handle` for each job it receives, one at a time.
 fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, std::sync::mpsc::Sender<Reply>)> {
     let (tx, rx) = std::sync::mpsc::channel::<(Job, std::sync::mpsc::Sender<Reply>)>();
-    let spawned = std::thread::Builder::new().name("mmx-handle".into()).stack_size(8 << 20).spawn(move || {
+    let spawned = std::thread::Builder::new().name("mmx-handle".into()).stack_size(THREAD_STACK).spawn(move || {
+        stack_guarantee();
         for (job, reply) in rx {
             CRASH.with(|c| *c.borrow_mut() = Some(reply.clone()));
             let before = here_live();
@@ -3402,7 +3489,8 @@ pub extern "C" fn mmx_worker_start(entry: i64, out_heap: i64) -> i64 {
     install_crash_hook();
     let (tx, inbox) = std::sync::mpsc::channel::<Plain>();
     let (atx, rx) = std::sync::mpsc::channel::<Answer>();
-    let spawned = std::thread::Builder::new().name("mmx-worker".into()).stack_size(8 << 20).spawn(move || {
+    let spawned = std::thread::Builder::new().name("mmx-worker".into()).stack_size(THREAD_STACK).spawn(move || {
+        stack_guarantee();
         WORKER_CRASH.with(|c| *c.borrow_mut() = Some(atx.clone()));
         for msg in inbox {
             let before = here_live();

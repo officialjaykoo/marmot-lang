@@ -206,9 +206,10 @@ export function total(items: Item[], coupon: Option<string>): Result<decimal, Er
 #[test]
 fn recursion_and_entry_shapes() {
     let cases: &[(&str, &str)] = &[
-        ("function f(n: int): int { return f(n - 1); }", "MMX-E401"),
+        // self-recursion needs a shrinking argument (E405); mutual recursion stays out (E401)
+        ("function f(n: int): int { return f(n - 1); }", "MMX-E405"),
         ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", "MMX-E401"),
-        ("function a(xs: int[]): int[] { return xs.map((x) => a([x]).length); }", "MMX-E401"),
+        ("function a(xs: int[]): int[] { return xs.map((x) => a([x]).length); }", "MMX-E405"),
         ("export function main(fs: Fs): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MMX-E215"),
         ("export function main(cli: Cli): int { return 0; }", "MMX-E215"),
         (
@@ -245,6 +246,70 @@ function four(n: int): int {
 }
 "#,
     ));
+}
+
+/// Self-recursion is accepted when one argument shrinks on every self-call (found by the checker,
+/// or written as `decreases(…)`), and rejected (E405) with the argument named otherwise.
+#[test]
+fn decreasing_recursion() {
+    let tree = "type Tree = { kind: \"leaf\"; value: int } | { kind: \"node\"; left: Tree; right: Tree };\n\
+                type Dir = { name: string; subdirs: Dir[] };\n\
+                type List = { head: int; tail: Option<List> };\n";
+    let accepted = [
+        // a child of a union, narrowed by switch / if
+        "function sum(t: Tree): int { switch (t.kind) { case \"leaf\": return t.value; case \"node\": return sum(t.left) + sum(t.right); } }",
+        "function depth(t: Tree): int { if (t.kind === \"node\") { return 1 + depth(t.left); } return 0; }",
+        // elements of an array field: arrow function, for...of, reduce
+        "function count(d: Dir): int { return 1 + d.subdirs.map((s) => count(s)).reduce((a, b) => a + b, 0); }",
+        "function names(d: Dir): string[] { let out = [d.name]; for (const s of d.subdirs) { out = [...out, ...names(s)]; } return out; }",
+        "function count2(d: Dir): int { return d.subdirs.reduce((acc, s) => acc + count2(s), 1); }",
+        // an Option field's value, through a const
+        "function len(l: List): int { const t = l.tail; if (t.kind === \"some\") { return 1 + len(t.value); } return 1; }",
+        // shorter array / string after a length check
+        "function total(xs: int[]): int { if (xs.length === 0) { return 0; } return unwrapOr(xs.at(0), 0) + total(xs.slice(1)); }",
+        "function rev(s: string): string { return s === \"\" ? \"\" : `${rev(s.slice(1))}${s.charAt(0)}`; }",
+        "function initLen(xs: int[]): int { return xs.length > 0 ? 1 + initLen(xs.slice(0, -1)) : 0; }",
+        // int guarded >= 0 / > 0, then n - 1 / n - 2
+        "function fact(n: int): int { if (n <= 0) { return 1; } return n * fact(n - 1); }",
+        "function fib(n: int): int { return n < 2 ? n : fib(n - 1) + fib(n - 2); }",
+        "function even(n: int): boolean { return n <= 0 || !even(n - 1); }",
+        // counting up to a bound
+        "function upto(i: int, hi: int): int { if (i >= hi) { return 0; } return 1 + upto(i + 1, hi); }",
+        "function lenFrom(xs: int[], i: int): int { return i < xs.length ? 1 + lenFrom(xs, i + 1) : 0; }",
+        // halving, splitting a range, remainder
+        "function bits(n: int): int { return n >= 1 ? 1 + bits(intDiv(n, 2)) : 0; }",
+        "function find(xs: int[], t: int, lo: int, hi: int): int { if (lo >= hi) { return -1; } const mid = lo + intDiv(hi - lo, 2); const v = unwrapOr(xs.at(mid), 0); if (v === t) { return mid; } return v < t ? find(xs, t, mid + 1, hi) : find(xs, t, lo, mid); }",
+        "function gcd(a: int, b: int): int { if (b <= 0) { return a; } return gcd(b, a % b); }",
+        // a written measure the checker does not guess (two indexes move)
+        "function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); if (i >= xs.length || j >= ys.length) { return []; } return unwrapOr(xs.at(i), 0) < unwrapOr(ys.at(j), 0) ? merge(xs, ys, i + 1, j) : merge(xs, ys, i, j + 1); }",
+    ];
+    for src in accepted {
+        assert_clean(&with_prelude(&format!("{tree}{src}")));
+    }
+    // (source, words the message must contain: the call and the argument)
+    let rejected: &[(&str, &[&str])] = &[
+        ("function f(n: int): int { return n === 0 ? 0 : f(n - 1); }", &["f(n - 1)", "`n`", "n >= 0"]),
+        ("function f(n: int): int { if (n > 10) { return 0; } return f(n + 1); }", &["f(n + 1)", "`n`", "줄지 않습니다"]),
+        ("function f(n: int, s: string): int { return f(n, s); }", &["f(n, s)", "`n`", "`s`", "그대로"]),
+        ("function f(xs: int[]): int { return f(xs.slice(1)); }", &["f(xs.slice(1))", "`xs`", "xs.length >= 1"]),
+        ("function f(t: Tree): int { return t.kind === \"node\" ? f(t) : 0; }", &["f(t)", "`t`", "그대로"]),
+        ("function f(a: Tree, b: Tree): int { return a.kind === \"node\" ? f(b, a.left) : 0; }", &["f(b, a.left)", "`b`", "`a.left`"]),
+        ("function f(a: int, b: int): int { if (a <= 0 || b <= 0) { return 0; } return f(a - 1, b + 1) + f(a + 1, b - 1); }", &["서로 다른 인자"]),
+        ("function f(lo: int, hi: int): int { decreases(hi - lo); if (lo >= hi) { return 0; } return f(lo, hi + 1); }", &["f(lo, hi + 1)", "decreases(hi - lo)"]),
+        ("function f(n: int): int { decreases(n); return f(n - 1); }", &["f(n - 1)", "n >= 0"]),
+        ("function f(n: int): int { if (n <= 0) { return 0; } decreases(n); return f(n - 1); }", &["첫 문장"]),
+        ("function g(n: int): int { return decreases(n); }", &["첫 문장"]),
+        ("function f(xs: int[]): int { decreases(xs.at(0)); return 0; }", &["읽을 수 없습니다"]),
+        ("function ack(m: int, n: int): int { if (m <= 0) { return n + 1; } if (n <= 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }", &["서로 다른 인자"]),
+    ];
+    for (src, words) in rejected {
+        let diags = mmx::check_source("t.mmx.ts", &with_prelude(&format!("{tree}{src}"))).diags;
+        let msg = diags.iter().find(|d| d.code == "MMX-E405").map(|d| d.message.clone());
+        let Some(msg) = msg else { panic!("no MMX-E405 for {src}: {diags:?}") };
+        for w in *words {
+            assert!(msg.contains(w), "message for {src} lacks {w}: {msg}");
+        }
+    }
 }
 
 #[test]
@@ -503,7 +568,7 @@ export function main(cli: Cli): Exit {
         ("function f(p: P): int { return p.missing(); }", "MMX-E205"),
         ("function f(): int { return new P(1).get(2); }", "MMX-E212"),
         ("type W = { y: int };\nclass A implements W { x: int = 1; }", "MMX-E201"),
-        ("class A { n(): int { return this.n(); } }", "MMX-E401"),
+        ("class A { n(): int { return this.n(); } }", "MMX-E405"),
     ];
     for (src, code) in cases {
         assert_code(&format!("{base}{src}"), code);

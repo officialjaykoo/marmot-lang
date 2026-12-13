@@ -46,6 +46,9 @@ pub struct Checker {
     pub diags: Vec<(usize, Diagnostic)>,
     cur: usize,
     local_fns: HashSet<String>,
+    /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
+    /// starts itself is not a self-call `decreases` can check (E401 even for itself).
+    worker_starts: HashSet<Span>,
     types: HashMap<String, Ty>,
     /// Qualified names of class types: their values come only from `new` (nominal).
     classes: HashSet<String>,
@@ -192,6 +195,7 @@ impl Checker {
             diags: Vec::new(),
             cur: 0,
             local_fns: HashSet::new(),
+            worker_starts: HashSet::new(),
             types: HashMap::new(),
             classes: HashSet::new(),
             type_params: HashMap::new(),
@@ -714,7 +718,8 @@ impl Checker {
         }
     }
 
-    /// E401: any cycle in the call graph (direct or through other functions or lambdas).
+    /// E401: a cycle in the call graph through other functions (mutual recursion). A function
+    /// calling itself (directly or in its own arrow functions) is checked by E405 instead.
     fn check_recursion(&mut self, modules: &[String]) {
         let graph: BTreeMap<String, Vec<(String, Span)>> = self
             .facts
@@ -724,7 +729,8 @@ impl Checker {
             .collect();
         let mut found = Vec::new();
         for (caller, edges) in &graph {
-            for (callee, span) in edges {
+            // a direct self-call is checked by `decreases` (E405)
+            for (callee, span) in edges.iter().filter(|(c, s)| c != caller || self.worker_starts.contains(s)) {
                 // a path callee → ... → caller closes the cycle
                 if let Some(path) = shortest_path(&graph, callee, caller) {
                     let mut cycle = vec![caller.clone()];
@@ -739,9 +745,9 @@ impl Checker {
             let shown = cycle.iter().map(|n| local_name(n)).collect::<Vec<_>>().join(" → ");
             self.err(
                 Diagnostic::new("MMX-E401", span, format!("재귀 호출입니다: {shown}"))
-                    .ts("함수가 자기 자신을 (돌고 돌아) 부를 수 있습니다.")
-                    .hint("재귀가 없어서 모든 함수가 반드시 끝납니다. 범위가 정해진 for로 바꿉니다.")
-                    .fix("for (const x of items) { ... } 또는 for (let i = 0; i < n; i++) { ... }"),
+                    .ts("함수들이 서로를 돌고 돌아 부를 수 있습니다.")
+                    .hint("서로 부르는 재귀(상호 재귀)는 없습니다: 모든 함수가 끝남을 보이기 위해서입니다. 한 함수 안의 자기 호출(줄어드는 인자가 있으면 됨)로 합치거나 범위가 정해진 for로 바꿉니다.")
+                    .fix("function walk(t: Tree): int { … walk(t.left) … }  또는  for (const x of items) { ... }"),
             );
         }
     }
@@ -775,6 +781,10 @@ impl Checker {
         if !exits && f.ret != Ty::Unknown {
             let end = Span::new(f.span.end.saturating_sub(1), f.span.end);
             self.err(missing_return(end, &f.name));
+        }
+        // E405: every call of `f` to itself must make a measure smaller
+        for d in crate::decreases::check(f, &self.current_fn.clone()) {
+            self.err(d);
         }
     }
 
@@ -2242,6 +2252,7 @@ impl Checker {
         }
         // the caller depends on the handler (effects, recursion)
         self.facts.calls.entry(self.current_fn.clone()).or_default().push((f, span));
+        self.worker_starts.insert(span);
         if self.in_const_init {
             self.err(Diagnostic::new("MMX-E114", span, "모듈 맨 위 const에서는 워커를 시작할 수 없습니다"));
         }
