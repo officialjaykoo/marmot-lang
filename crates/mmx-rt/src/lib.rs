@@ -2059,9 +2059,17 @@ pub extern "C" fn mmx_net_get(_net: V, url: V) -> V {
 /// replacement worker (after a crash) keeps an in-memory database.
 static DB: std::sync::Mutex<Option<rusqlite::Connection>> = std::sync::Mutex::new(None);
 
-/// The program's database: the `--db` flag (a file), else in memory; opened on first use.
-fn with_db<R>(f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> R {
-    let mut slot = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+type DbGuard = std::sync::MutexGuard<'static, Option<rusqlite::Connection>>;
+
+thread_local! {
+    /// While an HTTP request or a worker message runs (a unit): `Some`, holding the database
+    /// lock from the unit's first `db` call (which also begins a transaction) to its end.
+    static UNIT: std::cell::RefCell<Option<Option<DbGuard>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The locked database: the `--db` flag (a file), else in memory; opened on first use.
+fn lock_db() -> DbGuard {
+    let mut slot = lock(&DB);
     if slot.is_none() {
         let path = flag("db").unwrap_or_else(|| ":memory:".into());
         match rusqlite::Connection::open(&path) {
@@ -2072,13 +2080,76 @@ fn with_db<R>(f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> R
             }
         }
     }
-    let r = match slot.as_ref() {
-        Some(conn) => f(conn),
-        None => Err(rusqlite::Error::InvalidQuery),
+    slot
+}
+
+/// Runs `f` on the database. In a unit the lock is taken once and kept (with `BEGIN`), so the
+/// unit's reads and writes are one transaction that no other request or worker interleaves
+/// with: a `get` then `update` cannot lose another request's write. Elsewhere each call
+/// locks on its own.
+fn with_db<R>(f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> R {
+    let in_unit = UNIT.with(|u| u.borrow().is_some());
+    let r = if in_unit {
+        let holding = UNIT.with(|u| matches!(&*u.borrow(), Some(Some(_))));
+        if !holding {
+            let g = lock_db();
+            let begun = g.as_ref().map(|c| c.execute_batch("BEGIN"));
+            UNIT.with(|u| *u.borrow_mut() = Some(Some(g)));
+            if let Some(Err(e)) = begun {
+                panic_msg(&format!("database error: {e}"));
+            }
+        }
+        UNIT.with(|u| match &*u.borrow() {
+            Some(Some(g)) => match g.as_ref() {
+                Some(conn) => f(conn),
+                None => Err(rusqlite::Error::InvalidQuery),
+            },
+            _ => Err(rusqlite::Error::InvalidQuery),
+        })
+    } else {
+        let slot = lock_db();
+        let r = match slot.as_ref() {
+            Some(conn) => f(conn),
+            None => Err(rusqlite::Error::InvalidQuery),
+        };
+        // Released before a possible crash, so that the next request can still use the database.
+        drop(slot);
+        r
     };
-    // Released before a possible crash, so that the next request can still use the database.
-    drop(slot);
     r.unwrap_or_else(|e| panic_msg(&format!("database error: {e}")))
+}
+
+fn unit_begin() {
+    UNIT.with(|u| *u.borrow_mut() = Some(None));
+}
+
+/// Ends the unit's transaction: `COMMIT` when `keep`, else `ROLLBACK`; releases the lock.
+/// The unit goes on (`still`) or ends.
+fn unit_release(keep: bool, still: bool) -> Result<(), String> {
+    let held = UNIT.with(|u| {
+        let mut u = u.borrow_mut();
+        let g = u.as_mut().and_then(Option::take);
+        if !still {
+            *u = None;
+        }
+        g
+    });
+    let Some(g) = held else { return Ok(()) };
+    let r = match g.as_ref() {
+        Some(conn) => conn.execute_batch(if keep { "COMMIT" } else { "ROLLBACK" }).map_err(|e| e.to_string()),
+        None => Ok(()),
+    };
+    if r.is_err() && keep {
+        if let Some(conn) = g.as_ref() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+    }
+    drop(g);
+    r.map_err(|e| format!("database error: {e}"))
+}
+
+fn unit_end() -> Result<(), String> {
+    unit_release(true, false)
 }
 
 /// `table(name)`: the name, checked.
@@ -2851,6 +2922,8 @@ thread_local! {
 /// this thread for good (compiled code has no unwinding, so the thread cannot go on; its
 /// values stay allocated). Elsewhere returns and the program stops as usual.
 fn handler_crashed(msg: &str) {
+    // a crashed request or message changes nothing in the database
+    let _ = unit_release(false, false);
     if let Some(tx) = CRASH.with(|c| c.borrow_mut().take()) {
         let _ = tx.send(Err(msg.to_string()));
         loop {
@@ -2905,9 +2978,14 @@ fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, 
                 ("path", new_str(job.path), true),
                 ("query", query, true),
             ]);
+            unit_begin();
             let res = handle(req);
             let parts = response_parts(res);
             mmx_drop(res);
+            let parts = match unit_end() {
+                Ok(()) => parts,
+                Err(m) => Err(m),
+            };
             CRASH.with(|c| *c.borrow_mut() = None);
             let _ = reply.send(Ok(parts));
         }
@@ -2919,7 +2997,8 @@ fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, 
 }
 
 /// Serves HTTP on `--port` (default 8080, 0 = any free port) of `--host` (default 127.0.0.1),
-/// one request at a time: each becomes an `HttpRequest` record for `handler` (the compiled
+/// several requests at once (`--threads n`, default the CPU count within 2..16), each request
+/// thread taking one at a time: each becomes an `HttpRequest` record for `handler` (the compiled
 /// `handle`, which consumes it), whose `HttpResponse` is sent as it is. `handle` runs on a
 /// worker thread: when it crashes (overflow, division by zero, …) the request gets 500, the
 /// message goes to stderr, and a new worker takes the next request. Prints
@@ -2941,6 +3020,26 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
     // SAFETY: `handler` is the address of the compiled `fn(HttpRequest) -> HttpResponse` wrapper.
     let handle: extern "C" fn(V) -> V = unsafe { std::mem::transmute::<i64, extern "C" fn(V) -> V>(handler) };
     install_crash_hook();
+    // Several requests at once: each request thread has its own `handle` thread (own heap).
+    let threads = flag("threads")
+        .and_then(|t| t.parse::<usize>().ok())
+        .filter(|n| (1..=256).contains(n))
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16));
+    let server = std::sync::Arc::new(server);
+    for _ in 1..threads {
+        let s = server.clone();
+        let spawned = std::thread::Builder::new().name("mmx-request".into()).spawn(move || take_requests(&s, handle));
+        if let Err(e) = spawned {
+            panic_msg(&format!("cannot start a request thread: {e}"));
+        }
+    }
+    take_requests(&server, handle);
+    0
+}
+
+/// Takes requests from `server` one at a time and answers each with `handle` (run on this
+/// thread's own `handle` thread, which is replaced when it crashes).
+fn take_requests(server: &tiny_http::Server, handle: extern "C" fn(V) -> V) {
     let mut worker = spawn_worker(handle);
     for mut rq in server.incoming_requests() {
         let mut body = String::new();
@@ -2983,7 +3082,6 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
             }
         }
     }
-    0
 }
 
 /// `http.match(req, method, pattern)`: the `:name` segments of `pattern` (percent-decoded) as a
@@ -3148,12 +3246,20 @@ pub extern "C" fn mmx_worker_start(entry: i64, out_heap: i64) -> i64 {
     let spawned = std::thread::Builder::new().name("mmx-worker".into()).stack_size(8 << 20).spawn(move || {
         WORKER_CRASH.with(|c| *c.borrow_mut() = Some(atx.clone()));
         for msg in inbox {
+            unit_begin();
             let answer = f(from_plain(msg));
             let p = to_plain(answer, out_heap == 1);
             if out_heap == 1 {
                 mmx_drop(answer);
             }
-            if atx.send(Ok(p)).is_err() {
+            let sent = match unit_end() {
+                Ok(()) => atx.send(Ok(p)),
+                Err(m) => {
+                    let _ = atx.send(Err(m));
+                    break;
+                }
+            };
+            if sent.is_err() {
                 break;
             }
         }
@@ -3197,6 +3303,12 @@ pub extern "C" fn mmx_worker_receive(w: i64, heap: i64) -> V {
     sl.pending -= 1;
     if let Some(m) = &sl.dead {
         return err(new_str(format!("worker crashed: {m}")), true);
+    }
+    // Waiting must not hold the database: the worker may need it. What this unit did so far
+    // is committed; its next `db` call begins a new transaction.
+    if let Err(m) = unit_release(true, true) {
+        drop(sl);
+        panic_msg(&m);
     }
     match sl.rx.recv() {
         Ok(Ok(p)) => ok(from_plain(p), heap == 1),
