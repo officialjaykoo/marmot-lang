@@ -243,9 +243,13 @@ fn cmd_fix(args: &[String]) -> u8 {
                 Ok(p) => p,
                 Err(c) => return c,
             };
-            let (text, n) = mmx::diag::apply_edits(&prog.files[prog.entry].src, &prog.diags[prog.entry]);
+            let (file, diags) = (&prog.files[prog.entry], &prog.diags[prog.entry]);
+            let (text, n) = mmx::diag::apply_edits(&file.src, diags);
             if n == 0 {
                 break;
+            }
+            for note in mmx::diag::ts_changes(&file.path, &file.src, diags) {
+                println!("주의: {note}");
             }
             if let Err(e) = std::fs::write(f, text) {
                 eprintln!("파일을 쓸 수 없습니다: {f}: {e}");

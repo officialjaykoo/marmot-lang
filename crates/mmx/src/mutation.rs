@@ -300,6 +300,36 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether a value of type `outer` can contain (or be) a value of type `inner`: a std
+    /// function's result may keep an argument only then (`some(xs)`, `unwrapOr(o, xs)`).
+    fn contains(&self, outer: &Ty, inner: &Ty, depth: u32) -> bool {
+        let (o, i) = ((self.resolve)(outer), (self.resolve)(inner));
+        if o == i {
+            return true;
+        }
+        if depth > 8 {
+            return true;
+        }
+        let c = |t: &Ty| self.contains(t, &i, depth + 1);
+        match &o {
+            Ty::Array(t) | Ty::Option(t) => c(t),
+            Ty::Result(a, b) | Ty::Map(a, b) => c(a) || c(b),
+            Ty::Record(fs) => fs.iter().any(|(_, t)| c(t)),
+            Ty::Union(ts) => ts.iter().any(c),
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::StrLit(_) | Ty::Decimal | Ty::Unknown => false,
+            _ => true,
+        }
+    }
+
+    /// `e` whose elements (or fields) are copied into a new value — a spread, or the receiver of
+    /// `filter`, `slice` …: the elements of an array or record written here are kept.
+    fn elems(&mut self, e: &Expr, holds: bool) {
+        match &e.kind {
+            ExprKind::Array(_) | ExprKind::Record(_) => self.expr(e, holds),
+            _ => self.expr(e, false),
+        }
+    }
+
     fn block(&mut self, b: &Block) {
         for s in b {
             self.seq += 1;
@@ -398,7 +428,10 @@ impl Walk<'_> {
             .hint("바꿀 변수는 새 값으로 시작합니다: 리터럴, 복사(`[...xs]`, `{ ...p }`, `new Map(m)`), map·filter·slice처럼 새 배열을 주는 메서드.")
             .fix(format!("const {name} = {open}…{close};"));
         if value.span.start < value.span.end {
-            d = d.edit(Edit::new(value.span).t(open).s(value.span).t(close));
+            d =
+                d.edit(Edit::new(value.span).t(open).s(value.span).t(close).changing_ts(
+                    "복사하므로 처음 값을 붙잡은 다른 곳은 이제 바뀌지 않습니다 (marmot에서 원래 그렇듯)",
+                ));
         }
         self.out.push(d);
     }
@@ -454,8 +487,8 @@ impl Walk<'_> {
                 self.expr(i, false);
             }
             ExprKind::Method { recv, name, args, .. } => {
-                self.expr(recv, false);
                 let keeps = holds && self.is_ref(&e.ty);
+                self.elems(recv, keeps);
                 for a in args {
                     // `xs.concat(ys)` copies the elements of an array argument
                     let flat = name == "concat" && a.ty == recv.ty;
@@ -463,16 +496,19 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Call { name, args, .. } => {
-                // a user function's result may contain its arguments; a std function
-                // (`some`, `unwrapOr` …) is marmot's own and gives a value
-                let keeps = holds && self.is_ref(&e.ty) && name.contains(QUAL);
+                // a user function's result may contain any argument; a std function's
+                // (`some`, `ok`, `unwrapOr` …) one whose type it can hold
+                let keeps = holds && self.is_ref(&e.ty);
                 for a in args {
-                    self.arg(a, keeps);
+                    let k = keeps && (name.contains(QUAL) || self.contains(&e.ty, &a.ty, 0));
+                    self.arg(a, k);
                 }
             }
             ExprKind::StdCall { args, .. } => {
+                let keeps = holds && self.is_ref(&e.ty);
                 for a in args {
-                    self.arg(a, false);
+                    let k = keeps && self.contains(&e.ty, &a.ty, 0);
+                    self.arg(a, k);
                 }
             }
             ExprKind::Lambda { .. } => self.arg(e, holds),
@@ -491,7 +527,7 @@ impl Walk<'_> {
                 for f in fs {
                     match f {
                         RecField::Field(_, x) => self.expr(x, holds),
-                        RecField::Spread(x) => self.expr(x, false),
+                        RecField::Spread(x) => self.elems(x, holds),
                     }
                 }
             }
@@ -499,7 +535,7 @@ impl Walk<'_> {
                 for i in items {
                     match i {
                         ArrElem::Item(x) => self.expr(x, holds),
-                        ArrElem::Spread(x) => self.expr(x, false),
+                        ArrElem::Spread(x) => self.elems(x, holds),
                     }
                 }
             }

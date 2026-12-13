@@ -331,6 +331,9 @@ fn local_changes_agree_with_ts() {
         "function f(): int { const xs = [1]; xs.push(2); const ys = xs; return ys.length; }",
         "function f(): int { const xs: int[] = []; let t = 0; for (const i of range(0, 3)) { xs.push(i); t = t + sum(xs); } return t; }",
         "function f(): string { const xs = [\"b\", \"a\"]; xs.sort(); return `${xs.join(\",\")}${xs.length}`; }",
+        // copies of the elements, or results that cannot hold the array, are not aliases
+        "function f(): int { const xs = [1, 2]; const ys = xs.filter((x) => x > 1); const zs = [...xs]; xs.push(3); return ys.length + zs.length; }",
+        "function f(): int { const m = new Map<string, int[]>(); const ks = map.keys(m); const t = equals(ks, []); m.set(\"a\", [1]); return t ? m.size : 0; }",
         // a function whose every return is a new value gives a value nobody else holds
         "function mk(n: int): int[] { const out: int[] = []; if (n > 0) { out.push(n); return out; } return [0]; }\nfunction f(): int { const xs = mk(2); xs.push(1); return xs.length; }",
     ];
@@ -346,6 +349,11 @@ fn local_changes_agree_with_ts() {
         ("function g(a: int[]): int[] { if (a.length > 0) { return a; } return []; }\nfunction f(a: int[]): int { const xs = g(a); xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
         ("function g(n: int): int[] { decreases(n); if (n <= 0) { return []; } return g(n - 1); }\nfunction f(): int { const xs = g(2); xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
         ("function f(): int { const xs = [1]; const ys = xs; xs.push(2); return ys.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const o = some(xs); xs.push(2); return o.kind === \"some\" ? o.value.length : 0; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const r: Result<int[], string> = ok(xs); xs.push(2); return 0; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const n: Option<int[]> = none(); const ys = unwrapOr(n, xs); xs.push(2); return ys.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const ys = [xs, [5]].filter((a) => a.length > 0); xs.push(2); return ys.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const ys = [...[xs]]; xs.push(2); return ys.length; }", "MMX-E217", "담은 뒤에도"),
         ("function f(): int { const xs = [1]; const box = { items: xs }; xs.push(2); return box.items.length; }", "MMX-E217", "담은 뒤에도"),
         ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MMX-E217", "담은 뒤에도"),
         ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MMX-E217", "담은 뒤에도"),

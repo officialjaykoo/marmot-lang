@@ -1,0 +1,27 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "6004799503160663 -6004799503160663 3 -3 4503599627370495\n1000000000000000.2 1000000000000000.8 999999999999999.9 4503599627370496 0.30000000000000004\n[1000000000000000.2,2.5e-7,1e+21]\nerr $: expected an integer TS reads exactly, got 9007199254740993 (TS rounds it to 9007199254740992)\nok 9007199254740992\nok 42\nerr $: expected an integer, got a number\n2\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "for"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "range"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
+      "code": 101
+    }
+  ]
+}

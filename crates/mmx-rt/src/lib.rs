@@ -621,8 +621,15 @@ fn js_num(x: f64) -> String {
     }
     let e = format!("{:e}", x.abs());
     let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let mut exp: i32 = exp.parse().unwrap_or(0);
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
+    // Rust and JS both give the shortest digits that read back as `x`; when two such are equally
+    // close (`x` lies exactly halfway, possible only from 16 digits on), JS takes the even one
+    if digits.len() >= 16 {
+        if let Some((d, e2)) = even_tie(x.abs(), digits.len()) {
+            (digits, exp) = (d, e2);
+        }
+    }
     let k = digits.len() as i32;
     let n = exp + 1;
     let body = if k <= n && n <= 21 {
@@ -645,6 +652,47 @@ fn js_num(x: f64) -> String {
     } else {
         body
     }
+}
+
+/// When `x` (positive) lies exactly halfway between two `k`-digit decimals, the even one (digits,
+/// exponent of the first digit); `None` otherwise. Exact: a halfway `x` has k + 1 significant
+/// digits, which 61 correctly rounded digits show exactly.
+fn even_tie(x: f64, k: usize) -> Option<(String, i32)> {
+    let e = format!("{x:.60e}");
+    let (mant, exp) = e.split_once('e')?;
+    let exp: i32 = exp.parse().ok()?;
+    let all: Vec<u8> = mant.bytes().filter(|c| *c != b'.').collect();
+    if all.get(k) != Some(&b'5') || all[k + 1..].iter().any(|c| *c != b'0') {
+        return None;
+    }
+    let mut low = all[..k].to_vec();
+    if (low[k - 1] - b'0').is_multiple_of(2) {
+        return Some((String::from_utf8(low).ok()?, exp));
+    }
+    // the upper neighbour: add one to the last digit, carrying
+    let mut i = k;
+    loop {
+        if i == 0 {
+            low.insert(0, b'1');
+            low.pop();
+            return Some((trim_zeros(low), exp + 1));
+        }
+        i -= 1;
+        if low[i] == b'9' {
+            low[i] = b'0';
+        } else {
+            low[i] += 1;
+            break;
+        }
+    }
+    Some((trim_zeros(low), exp))
+}
+
+fn trim_zeros(mut d: Vec<u8>) -> String {
+    while d.len() > 1 && d.last() == Some(&b'0') {
+        d.pop();
+    }
+    String::from_utf8(d).unwrap_or_default()
 }
 
 /// JS `String.prototype.trim` whitespace: WhiteSpace and LineTerminator.
@@ -1607,6 +1655,15 @@ pub extern "C" fn mmx_arr_includes(a: V, x: V, kind: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn mmx_range(a: i64, b: i64) -> V {
+    // every element is an int TS holds exactly: none past ±2^53 (consecutive integers there
+    // are not all doubles)
+    if a < b && i128::from(b) - i128::from(a) == 1 {
+        mmx_int_exact(a);
+    } else if a < b {
+        // two neighbours past ±2^53 include an odd number, which no double holds
+        mmx_int_exact(a.max(-(1 << 53) - 1));
+        mmx_int_exact((b - 1).min((1 << 53) + 1));
+    }
     new_arr(0, if a < b { (a..b).collect() } else { Vec::new() })
 }
 
@@ -2767,13 +2824,17 @@ fn decode_at(v: &serde_json::Value, t: &D, ds: &Descs, lenient: bool, path: &mut
         _ => format!("{here}: expected {what}, got {}", json_kind(v)),
     };
     match deref(t, ds) {
-        D::Int => v
-            .as_i64()
-            .filter(|n| exact_int(*n))
-            .or_else(|| {
-                v.as_f64().filter(|x| x.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(x)).map(|x| x as i64)
-            })
-            .ok_or_else(|| expected("an integer")),
+        // an integer TS reads exactly: written as an integer, or (like `3.0`) below 2^53, where
+        // reading it as a double cannot have rounded it
+        D::Int => match (v.as_i64(), v.as_u64(), v.as_f64()) {
+            (Some(n), _, _) if exact_int(n) => Ok(n),
+            (Some(_), _, _) | (None, Some(_), _) => Err(format!(
+                "{here}: expected an integer TS reads exactly, got {v} (TS rounds it to {})",
+                js_num(v.as_f64().unwrap_or(0.0))
+            )),
+            (None, None, Some(x)) if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 => Ok(x as i64),
+            _ => Err(expected("an integer")),
+        },
         D::Float => v.as_f64().map(|x| x.to_bits() as i64).ok_or_else(|| expected("a number")),
         D::Bool => v.as_bool().map(i64::from).ok_or_else(|| expected("a boolean")),
         D::Str => v.as_str().map(|x| new_str(x.to_string())).ok_or_else(|| expected("a string")),

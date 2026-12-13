@@ -31,6 +31,9 @@ fn mmx_fix_applies_every_edit_and_checks_again() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("15곳 고침, 문제 없음"), "{out}");
     assert_eq!(read(&file), read(&root.join("tests/fix/after.mmx.ts")));
+    // the copy (`const zs = ys;`) and the field rewrites change what TS would do: said so
+    assert!(out.contains("habits.mmx.ts:29: 복사하므로"), "{out}");
+    assert!(out.contains("habits.mmx.ts:28: 안쪽 레코드를 새로 만들므로"), "{out}");
 
     let (code, out) = mmx(&["fix", &path]);
     assert_eq!(code, 0, "{out}");

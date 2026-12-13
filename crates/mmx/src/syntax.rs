@@ -1327,7 +1327,8 @@ impl<'s> Lower<'s> {
                                     .s(outer)
                                     .t(format!(", {}: ", m.property.name))
                                     .s(sp(asg.right.span()))
-                                    .t(" }");
+                                    .t(" }")
+                                    .changing_ts("안쪽 레코드를 새로 만들므로 그것을 붙잡은 다른 곳은 이제 바뀌지 않습니다 (marmot에서 원래 그렇듯)");
                                 d.edit = Some(e);
                             }
                         }

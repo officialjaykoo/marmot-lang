@@ -86,7 +86,7 @@ range(start: int, end: int): int[]
 toInt(s: string): Option<int>
 ```
 
-`-?숫자`꼴 글을 정수로. 64비트 범위 밖이나 다른 꼴은 `none`.
+`-?숫자`꼴 글을 정수로. TS 수가 정확히 담지 못하거나 다른 꼴은 `none`.
 
 - TS와 다른 점: `parseInt` 대신 (NaN 없음).
 - 예: `toInt("-42")`
@@ -97,7 +97,7 @@ toInt(s: string): Option<int>
 toFloat(n: int): float
 ```
 
-정수를 실수로.
+정수를 실수로. `int`에는 `-0`이 없어 `toFloat(0 * -1)`은 `0`이다(TS는 `-0`; `1.0 / …`·`Math.atan2`에서만 보이는 남은 차이).
 
 - TS와 다른 점: TS에는 정수·실수 구분이 없다.
 - 예: `toFloat(3)`
@@ -118,7 +118,7 @@ floatToInt(x: float): Option<int>
 intDiv(a: int, b: int): int
 ```
 
-0 쪽으로 버리는 정수 나눗셈. 0으로 나누면 실행 중 멈춤.
+0 쪽으로 버리는 정수 나눗셈, TS `Math.trunc(a / b)`와 같은 값(2^53 위에서도). 0으로 나누면 실행 중 멈춤.
 
 - TS와 다른 점: `int / int`는 없다.
 - 예: `intDiv(7, 2)`

@@ -729,6 +729,8 @@ impl FnGen<'_, '_, '_> {
                     &mut |f: &mut Self| {
                         let i = f.b.use_var(iv);
                         let next = f.b.ins().iadd_imm_s(i, 1);
+                        // past 2^53 TS's `i++` stays put (the loop never ends): stop instead
+                        f.exact(next);
                         f.b.def_var(iv, next);
                         Ok(())
                     },
@@ -1438,8 +1440,12 @@ impl FnGen<'_, '_, '_> {
                 let min = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
                 let both = self.b.ins().band(minus1, min);
                 self.panic_if(both, P_OVERFLOW);
-                let q = self.b.ins().sdiv(a, b);
-                self.exact(q);
+                // TS's `Math.trunc(a / b)` in doubles (every int is an exact double): above 2^53
+                // the double quotient can round to the next integer, which the integer one would not
+                let (fa, fb) = (self.b.ins().fcvt_from_sint(F64, a), self.b.ins().fcvt_from_sint(F64, b));
+                let fq = self.b.ins().fdiv(fa, fb);
+                let t = self.b.ins().trunc(fq);
+                let q = self.b.ins().fcvt_to_sint_sat(I64, t);
                 Ok((q, NTy::Int))
             }
             ("some" | "ok", [x]) | ("err", [x]) => {

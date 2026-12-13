@@ -105,11 +105,14 @@ pub struct Edit {
     /// Errors inside `span` that the edit itself resolves. Any other error there without an
     /// edit of its own withdraws this edit (the checker may not have seen that code as written).
     pub resolves: &'static [&'static str],
+    /// Set when the edited program does something different in TS than the original would
+    /// (it picks marmot's meaning, e.g. a copy where TS shared the value): `mmx fix` says so.
+    pub changes_ts: Option<&'static str>,
 }
 
 impl Edit {
     pub fn new(span: Span) -> Self {
-        Edit { span, parts: Vec::new(), resolves: &[] }
+        Edit { span, parts: Vec::new(), resolves: &[], changes_ts: None }
     }
     /// Literal text.
     pub fn t(mut self, s: impl Into<String>) -> Self {
@@ -124,6 +127,10 @@ impl Edit {
     /// The source of `span` after the first `marker`.
     pub fn after(mut self, span: Span, marker: &'static str) -> Self {
         self.parts.push(Part::After(span, marker));
+        self
+    }
+    pub fn changing_ts(mut self, why: &'static str) -> Self {
+        self.changes_ts = Some(why);
         self
     }
     pub fn resolving(mut self, codes: &'static [&'static str]) -> Self {
@@ -144,6 +151,16 @@ impl Edit {
             })
             .collect()
     }
+}
+
+/// "file:line: why" for each edit that changes what the program does in TS.
+pub fn ts_changes(file: &str, src: &str, diags: &[Diagnostic]) -> Vec<String> {
+    let idx = LineIndex::new(src);
+    diags
+        .iter()
+        .filter_map(|d| d.edit.as_ref())
+        .filter_map(|e| e.changes_ts.map(|why| format!("{file}:{}: {why}", idx.pos(e.span.start).0)))
+        .collect()
 }
 
 /// Applies the edits of `diags` to `src`, earliest first; an edit that overlaps one already
@@ -267,6 +284,9 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
                 }
             } else {
                 out.push_str(&format!("{pad} = 고치기 (mmx fix): `{old}` → `{new}`\n"));
+            }
+            if let Some(why) = e.changes_ts {
+                out.push_str(&format!("{pad} = 주의: 이 고치기는 TS에서의 동작을 바꿉니다 — {why}\n"));
             }
         } else if let Some(f) = &d.fix {
             out.push_str(&format!("{pad} = 고치기: {f}\n"));
