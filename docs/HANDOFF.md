@@ -16,17 +16,18 @@
   6. 다른 운영체제: Linux(x86-64·ARM64)·macOS(Apple 실리콘·Intel). CI(`.github/workflows/check.yml`)가 5개 대상에서 검증 명령 전체를 돌린다. `benchmarks/`는 지웠다(태그 `legacy-ts`).
   7. API 레퍼런스: `mmx doc`이 `docs/reference/`를 컴파일러 정의에서 만든다(시험이 최신인지·예가 검증기를 통과하는지 확인).
   8. HTTP 서버 `handle`·`http.match`(`tiny_http`, E216 없앰)와 첫 실제 프로그램 `apps/todo-api`(시험 `crates/mmx-cli/tests/todo_api.rs`).
+  9. 아래 불편 1~6을 고침(소유자 지시, Windows에서만 시험; 다른 OS CI는 이번에 보지 않음): `db.delete`, `db.findBy`, `json.decode<T>`(자리를 말하는 오류, 리터럴 타입 검사), 응답 `status`·`headers`·`body`와 `http.json`·`http.text`·`http.empty`, 요청 `headers`, 요청 하나가 멈춰도 서버는 500을 주고 계속(일꾼 스레드), 테스트 함수의 `db: Db`(테스트마다 새 메모리 DB). todo-api를 이것들로 다시 쓰고 끝까지(curl) 확인했다.
 
 ## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
 
-`apps/todo-api`(GET·POST·PATCH·DELETE, SQLite)는 검증기를 한 번에 통과했고 동작도 맞았다. 대신 아래가 걸렸다. 위가 더 급하다.
+`apps/todo-api`(GET·POST·PATCH·DELETE, SQLite)는 검증기를 한 번에 통과했고 동작도 맞았다. 대신 아래가 걸렸다. 위가 더 급하다. **1~6은 고쳤다(위 9).** 남은 것은 7~15.
 
-1. **`db`에 지우기가 없다.** `DELETE`를 `deleted: boolean` 필드로 흉내 내고, 읽는 곳마다 걸러야 했다(`live()` 도우미). `db.delete(t, id): Result<T, DbError>`가 필요하다.
-2. **`db`에 조건 조회가 없다.** 목록·검색은 `db.all` 뒤 메모리에서 `filter` — 행이 많으면 요청마다 전부 읽는다. 최소한 정렬·개수 제한, 나아가 필드 같음 조건.
-3. **JSON 본문을 타입으로 바로 읽을 수 없다.** `json.parse` → `json.get` → `kind` 검사를 필드마다 손으로 쓴다(`field()` 도우미, 타입 검사 분기). 런타임에는 이미 타입 설명으로 JSON을 값으로 바꾸는 코드(함수 진입점)가 있으니 `json.decode<T>(text): Result<T, string>`을 열면 줄 수가 크게 준다.
-4. **응답이 늘 JSON이고 헤더를 못 준다.** `204 No Content`, `201`의 `Location`, CORS, 텍스트·HTML 응답이 안 된다. 요청 헤더도 못 읽는다(인증 토큰, `Content-Type` 검사 불가).
-5. **`handle` 안에서 실행 중 멈춤이 서버 전체를 끝낸다.** int 넘침·DB 오류가 나면 프로세스가 101로 끝난다. 그 요청에만 500을 돌려주고 계속 받는 쪽이 맞다.
-6. **테스트 함수가 능력을 받을 수 없다.** `test…(): Check[]`는 매개변수가 없어서 `db`를 쓰는 `handle`을 `mmx test`로 시험할 수 없다. 지금은 밖에서 HTTP로만(Rust 시험) 확인한다. 테스트용 메모리 `db`를 넘겨주는 길이 필요하다.
+1. (고침) **`db`에 지우기가 없다.** `DELETE`를 `deleted: boolean` 필드로 흉내 내고, 읽는 곳마다 걸러야 했다(`live()` 도우미). `db.delete(t, id): Result<T, DbError>`가 필요하다.
+2. (고침) **`db`에 조건 조회가 없다.** 목록·검색은 `db.all` 뒤 메모리에서 `filter` — 행이 많으면 요청마다 전부 읽는다. 최소한 정렬·개수 제한, 나아가 필드 같음 조건.
+3. (고침) **JSON 본문을 타입으로 바로 읽을 수 없다.** `json.parse` → `json.get` → `kind` 검사를 필드마다 손으로 쓴다(`field()` 도우미, 타입 검사 분기). 런타임에는 이미 타입 설명으로 JSON을 값으로 바꾸는 코드(함수 진입점)가 있으니 `json.decode<T>(text): Result<T, string>`을 열면 줄 수가 크게 준다.
+4. (고침) **응답이 늘 JSON이고 헤더를 못 준다.** `204 No Content`, `201`의 `Location`, CORS, 텍스트·HTML 응답이 안 된다. 요청 헤더도 못 읽는다(인증 토큰, `Content-Type` 검사 불가).
+5. (고침) **`handle` 안에서 실행 중 멈춤이 서버 전체를 끝낸다.** int 넘침·DB 오류가 나면 프로세스가 101로 끝난다. 그 요청에만 500을 돌려주고 계속 받는 쪽이 맞다.
+6. (고침) **테스트 함수가 능력을 받을 수 없다.** `test…(): Check[]`는 매개변수가 없어서 `db`를 쓰는 `handle`을 `mmx test`로 시험할 수 없다. 지금은 밖에서 HTTP로만(Rust 시험) 확인한다. 테스트용 메모리 `db`를 넘겨주는 길이 필요하다.
 7. **필드 경로로는 타입이 좁혀지지 않는다.** `if (r.value.kind !== "string") return …; r.value.value`가 E201이라 `const j = r.value;`를 한 번 더 써야 한다(좁히기는 `const`·매개변수만).
 8. **라우트 인자 꺼내기가 번거롭다.** `http.match`가 `Map`을 돌려줘서, 패턴에 있어 반드시 있는 `:id`도 `unwrapOr(m.value.get("id"), "")`로 꺼낸다.
 9. **길이 검사 단위가 헷갈린다.** "제목 1~200자"를 `title.length`(UTF-16)로 쓸지 `str.len`(코드 포인트)으로 쓸지 매번 골라야 한다(이모지는 2로 셈).
@@ -39,7 +40,7 @@
 
 ## 남은 일 (순서)
 
-1. 위 목록의 1~6을 판단해 고르기(소유자 결정). 1·3·5·6이 작고 효과가 크다.
+1. 위 목록의 7~14에서 고르기(소유자 결정). 작고 효과가 큰 것: 7(필드 경로 좁히기), 8(`http.match` 결과에서 바로 꺼내기), 10(로그 능력), 14(`mmx build`의 떼기 선택). 이번 변경 뒤 다른 OS CI 결과는 아직 보지 않았다.
 2. 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커), MSVC 대상.
 3. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산.
 4. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.
