@@ -1797,6 +1797,7 @@ impl FnGen<'_, '_, '_> {
             "dec.sub" => Some("mmx_dec_sub"),
             "dec.mul" => Some("mmx_dec_mul"),
             "dec.cmp" => Some("mmx_dec_cmp"),
+            "dec.round" => Some("mmx_dec_round"),
             "dec.toString" => Some("mmx_dec_to_string"),
             "json.parse" => Some("mmx_json_parse"),
             "json.stringify" => Some("mmx_json_stringify"),

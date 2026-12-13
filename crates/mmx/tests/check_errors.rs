@@ -685,6 +685,10 @@ fn exact_edits_keep_the_ts_meaning() {
             "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
         ),
         (
+            "function f(a: string, b: string): boolean { return a >= b; }",
+            "function f(a: string, b: string): boolean { return str.compare(a, b) >= 0; }",
+        ),
+        (
             "function f(xs: int[]): int { let t = 0; xs.forEach((x) => t += x); return t; }",
             "function f(xs: int[]): int { let t = 0; for (const x of xs) { t += x; } return t; }",
         ),
@@ -701,7 +705,6 @@ fn exact_edits_keep_the_ts_meaning() {
         "function f(a: int): int { let t = 6; t /= a; return t; }",
         "function f(xs: int[]): int { let t = 0; xs.forEach((x) => { if (x > 1) { return; } t += x; }); return t; }",
         "function f(xs: int[]): int { let t = 0; xs.forEach((x, i) => t += i); return t; }",
-        "function f(a: string, b: string): boolean { return a < b; }",
     ];
     for src in none {
         let diags = mmx::check_source("t.mmx.ts", src).diags;

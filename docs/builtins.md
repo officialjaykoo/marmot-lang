@@ -42,14 +42,14 @@ marmot은 TS 내장 함수 가운데 **검증기가 판단할 수 있는 것**�
 | `concat(...s)` | 지원 | |
 | `trim` / `trimStart` / `trimEnd` | 지원 | JS의 공백 정의(유니코드 공백·줄바꿈) |
 | `toLowerCase` / `toUpperCase` | 지원 | 로케일 없는 유니코드 규칙(`"ß"` → `"SS"`) |
-| `split(sep)` | 지원 | 구분자는 문자열이나 플래그 없는 정규식 |
+| `split(sep)` | 지원 | 구분자는 문자열이나 플래그 없는 정규식. `split("")`과 정규식은 JS처럼 UTF-16 단위; U+FFFF 너머 글자(이모지)를 반으로 가르게 되면 실행 중 멈춤(JS는 짝 없는 서로게이트를 줌; 글자 단위는 `str.chars(s)`) |
 | `replace(a, b)` / `replaceAll(a, b)` | 지원 | 패턴은 문자열. `$&`·`` $` ``·`$'`·`$$` 치환 패턴은 JS와 같음 |
 | `toString()` | 지원 | |
 | `s[i]` | 금지 E107 | `s.at(i)`, `s.charAt(i)` |
 | `charCodeAt` | 금지 E205 | `codePointAt(i)`(범위 밖에서 NaN 대신 `none`) |
 | `substr` | 금지 E205 | `slice`·`substring` (명세 부록 B의 낡은 메서드) |
 | `match` / `matchAll` / `search` | 금지 E205 | `re.test(s)`, `s.split(re)` |
-| `localeCompare` / `normalize` / `toLocale*Case` | 금지 E205 | `str.compare(a, b)`(코드 포인트 순서) |
+| `localeCompare` / `normalize` / `toLocale*Case` | 금지 E205 | `str.compare(a, b)`(UTF-16 순서, TS의 `<`와 같음) |
 | 정규식 패턴의 `replace` | 제외 | 정규식은 `test`·`split`만 |
 | `String(x)` | 금지 E108 | 템플릿 `` `${x}` ``, `x.toString()` |
 

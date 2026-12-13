@@ -1,0 +1,27 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "2.35 -2.35 2.34 -2.34 2 -1 0 3 1.500 -7.00 0.01 100.00\n704.07\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "grow"
+      ],
+      "stdout": "",
+      "stderr": "mmx: decimal out of range (38 digits; each dec.mul adds the factors' decimal places: round with dec.round(d, places))\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "places"
+      ],
+      "stdout": "",
+      "stderr": "mmx: dec.round: places must be 0 to 38 (got 39)\n",
+      "code": 101
+    }
+  ]
+}

@@ -695,6 +695,9 @@ fn str_array(items: Vec<String>) -> V {
 pub extern "C" fn mmx_str_split(a: V, sep: V) -> V {
     let (x, p) = (s(a), s(sep));
     if p.is_empty() {
+        // one element per UTF-16 unit, as in JS; JS cuts a character past U+FFFF into two lone
+        // surrogates, which a marmot string cannot hold: stop instead of differing silently
+        cut_pair_check(x, "s.split(\"\")");
         return str_array(x.chars().map(String::from).collect());
     }
     str_array(x.split(p).map(String::from).collect())
@@ -706,8 +709,18 @@ pub extern "C" fn mmx_str_replace_all(a: V, from: V, to: V) -> V {
     let (x, f) = (s(a), s(from));
     let mut positions = Vec::new();
     if f.is_empty() {
-        positions.extend(x.char_indices().map(|(i, _)| i));
-        positions.push(x.len());
+        // JS puts the replacement before every UTF-16 unit and at the end: also between the
+        // halves of a surrogate pair, which then become U+FFFD each
+        cut_pair_check(x, "s.replaceAll(\"\", t)");
+        let (units, t) = (x.encode_utf16().collect::<Vec<u16>>(), utf16(to));
+        let mut out: Vec<u16> = Vec::new();
+        for k in 0..=units.len() {
+            expand16(&t, &units[..k], &units[k..], &mut out);
+            if let Some(u) = units.get(k) {
+                out.push(*u);
+            }
+        }
+        return new_str(String::from_utf16_lossy(&out));
     } else {
         let mut i = 0;
         while let Some(j) = x[i..].find(f) {
@@ -728,6 +741,47 @@ pub extern "C" fn mmx_str_replace(a: V, from: V, to: V) -> V {
 
 /// `x` with `f` at each byte position replaced by `t` read as a replacement pattern
 /// (`$$`, `$&`, `` $` ``, `$'`).
+/// Stops when `x` has a character past U+FFFF: `what` would split it into two UTF-16 halves
+/// (JS gives lone surrogates, which a marmot string cannot hold).
+fn cut_pair_check(x: &str, what: &str) {
+    if let Some(c) = x.chars().find(|c| u32::from(*c) > 0xFFFF) {
+        panic_msg(&format!(
+            "{what} would cut {c:?} (U+{:X}) into two UTF-16 halves as TS does; use str.chars(s) for whole characters",
+            u32::from(c)
+        ));
+    }
+}
+
+/// JS GetSubstitution for an empty string pattern, in UTF-16 units: `$$` is `$`, `$&` the
+/// (empty) match, `` $` `` the text before it, `$'` the text after it; other `$` stay as written.
+fn expand16(t: &[u16], before: &[u16], after: &[u16], out: &mut Vec<u16>) {
+    let dollar = u16::from(b'$');
+    let mut i = 0;
+    while i < t.len() {
+        if t[i] == dollar && i + 1 < t.len() {
+            let next = t[i + 1];
+            if next == dollar {
+                out.push(dollar);
+                i += 2;
+                continue;
+            } else if next == u16::from(b'&') {
+                i += 2;
+                continue;
+            } else if next == u16::from(b'`') {
+                out.extend_from_slice(before);
+                i += 2;
+                continue;
+            } else if next == u16::from(b'\'') {
+                out.extend_from_slice(after);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(t[i]);
+        i += 1;
+    }
+}
+
 fn replace_at(x: &str, f: &str, t: &str, positions: &[usize]) -> String {
     let mut out = String::new();
     let mut last = 0;
@@ -1080,9 +1134,11 @@ pub extern "C" fn mmx_str_chars(a: V) -> V {
     str_array(s(a).chars().map(String::from).collect())
 }
 
+/// `str.compare(a, b)`: UTF-16 unit order, the order of TS's `a < b` and of `toSorted()`
+/// (it differs from code point order only for characters past U+FFFF against U+E000–U+FFFF).
 #[no_mangle]
 pub extern "C" fn mmx_str_compare(a: V, b: V) -> i64 {
-    match s(a).cmp(s(b)) {
+    match s(a).encode_utf16().cmp(s(b).encode_utf16()) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
@@ -1198,12 +1254,15 @@ fn new_dec(units: i128, scale: i64) -> V {
     new_obj(DecObj { tag: T_DEC, units, scale })
 }
 
+const DEC_RANGE: &str =
+    "decimal out of range (38 digits; each dec.mul adds the factors' decimal places: round with dec.round(d, places))";
+
 fn pow10(n: i64) -> i128 {
-    10i128.checked_pow(n as u32).unwrap_or_else(|| panic_msg("decimal out of range (native)"))
+    u32::try_from(n).ok().and_then(|n| 10i128.checked_pow(n)).unwrap_or_else(|| panic_msg(DEC_RANGE))
 }
 
 fn checked(x: Option<i128>) -> i128 {
-    x.unwrap_or_else(|| panic_msg("decimal out of range (native)"))
+    x.unwrap_or_else(|| panic_msg(DEC_RANGE))
 }
 
 fn align(a: &DecObj, b: &DecObj) -> (i128, i128, i64) {
@@ -1221,7 +1280,7 @@ fn parse_dec(x: &str) -> Option<(i128, i64)> {
     if !is_digits(int) || (body.contains('.') && !is_digits(frac)) {
         return None;
     }
-    let units: i128 = format!("{int}{frac}").parse().unwrap_or_else(|_| panic_msg("decimal out of range (native)"));
+    let units: i128 = format!("{int}{frac}").parse().unwrap_or_else(|_| panic_msg(DEC_RANGE));
     Some((if neg { -units } else { units }, frac.len() as i64))
 }
 
@@ -1271,6 +1330,25 @@ pub extern "C" fn mmx_dec_sub(a: V, b: V) -> V {
 pub extern "C" fn mmx_dec_mul(a: V, b: V) -> V {
     let (x, y) = (d(a), d(b));
     new_dec(checked(x.units.checked_mul(y.units)), x.scale + y.scale)
+}
+
+/// `dec.round(d, places)`: exactly `places` decimal places (0 to 38), a half rounded away from
+/// zero (2.345 → 2.35, -2.345 → -2.35); more places than `d` has pads with zeros.
+#[no_mangle]
+pub extern "C" fn mmx_dec_round(a: V, places: i64) -> V {
+    if !(0..=38).contains(&places) {
+        panic_msg(&format!("dec.round: places must be 0 to 38 (got {places})"));
+    }
+    let x = d(a);
+    if places >= x.scale {
+        return new_dec(checked(x.units.checked_mul(pow10(places - x.scale))), places);
+    }
+    let div = pow10(x.scale - places);
+    let (q, r) = (x.units / div, x.units % div);
+    // |r| >= div / 2, without overflow: |r| >= div - |r|
+    let up = r.unsigned_abs() >= div.unsigned_abs() - r.unsigned_abs();
+    let q = if up { q + x.units.signum() } else { q };
+    new_dec(q, places)
 }
 
 #[no_mangle]
@@ -2205,12 +2283,46 @@ thread_local! {
     static REGEXES: std::cell::RefCell<HashMap<V, std::rc::Rc<regress::Regex>>> = std::cell::RefCell::new(HashMap::new());
 }
 
+/// The pattern as JS reads it without the `u` flag: a character past U+FFFF is two UTF-16 units,
+/// so `😀+` repeats only the second half and `[😀]` holds two units, as in JS. (`regress` joins
+/// `\uD83D\uDE00` back into one character, so the halves are kept apart: `(?:\uD83D)\uDE00`
+/// outside a class, low half first inside one — a class is a set.)
+fn pattern16(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    let (mut escaped, mut class) = (false, false);
+    for c in p.chars() {
+        if u32::from(c) > 0xFFFF {
+            let mut pair = [0u16; 2];
+            c.encode_utf16(&mut pair);
+            if escaped {
+                // `\😀` (an identity escape of the first half): drop the backslash already written
+                out.pop();
+            }
+            if class {
+                out.push_str(&format!("\\u{:04X}\\u{:04X}", pair[1], pair[0]));
+            } else {
+                out.push_str(&format!("(?:\\u{:04X})\\u{:04X}", pair[0], pair[1]));
+            }
+            escaped = false;
+            continue;
+        }
+        out.push(c);
+        if !escaped && c == '[' {
+            class = true;
+        } else if !escaped && c == ']' {
+            class = false;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    out
+}
+
 /// The compiled literal `/pattern/` (cached by the address of its bytes).
 fn regex(ptr: V, len: i64) -> std::rc::Rc<regress::Regex> {
     REGEXES.with(|c| {
         c.borrow_mut()
             .entry(ptr)
-            .or_insert_with(|| match regress::Regex::new(bytes(ptr, len)) {
+            .or_insert_with(|| match regress::Regex::new(&pattern16(bytes(ptr, len))) {
                 Ok(r) => std::rc::Rc::new(r),
                 Err(e) => panic_msg(&format!("invalid regular expression /{}/: {e}", bytes(ptr, len))),
             })
@@ -2218,44 +2330,63 @@ fn regex(ptr: V, len: i64) -> std::rc::Rc<regress::Regex> {
     })
 }
 
-/// `/pattern/.test(s)`.
+/// `/pattern/.test(s)`. Matching runs over UTF-16 units like JS without the `u` flag (marmot
+/// regexes have no flags): `.` and classes see each half of a character past U+FFFF.
 #[no_mangle]
 pub extern "C" fn mmx_re_test(ptr: V, len: i64, a: V) -> i64 {
-    i64::from(regex(ptr, len).find(s(a)).is_some())
+    let units: Vec<u16> = s(a).encode_utf16().collect();
+    i64::from(regex(ptr, len).find_from_ucs2(&units, 0).next().is_some())
 }
 
-/// `s.split(/pattern/)`: the ECMAScript algorithm (an empty match never splits at the start
-/// of a piece; captured groups go into the result, a group that took no part as "").
+/// Whether position `i` of `units` falls between the halves of a surrogate pair.
+fn mid_pair(units: &[u16], i: usize) -> bool {
+    i > 0 && i < units.len() && (0xD800..0xDC00).contains(&units[i - 1]) && (0xDC00..0xE000).contains(&units[i])
+}
+
+/// The string of `units[r]`; stops when `r` cuts a character past U+FFFF in two (JS would give
+/// a lone surrogate, which a marmot string cannot hold).
+fn piece16(units: &[u16], r: std::ops::Range<usize>) -> V {
+    if mid_pair(units, r.start) || mid_pair(units, r.end) {
+        let at = if mid_pair(units, r.start) { r.start } else { r.end };
+        let c = String::from_utf16_lossy(&units[at - 1..at + 1]);
+        cut_pair_check(&c, "s.split(/…/)");
+    }
+    new_str(String::from_utf16(&units[r]).unwrap_or_default())
+}
+
+/// `s.split(/pattern/)`: the ECMAScript algorithm over UTF-16 units (an empty match never
+/// splits at the start of a piece; captured groups go into the result, a group that took no
+/// part as "").
 #[no_mangle]
 pub extern "C" fn mmx_re_split(a: V, ptr: V, len: i64) -> V {
     let re = regex(ptr, len);
-    let text = s(a);
+    let units: Vec<u16> = s(a).encode_utf16().collect();
     let mut out: Vec<V> = Vec::new();
-    if text.is_empty() {
-        if re.find(text).is_none() {
+    if units.is_empty() {
+        if re.find_from_ucs2(&units, 0).next().is_none() {
             out.push(new_str(String::new()));
         }
         return new_arr(1, out);
     }
     let (mut p, mut q) = (0usize, 0usize);
-    while q < text.len() {
-        let Some(m) = re.find_from(text, q).next() else { break };
+    while q < units.len() {
+        let Some(m) = re.find_from_ucs2(&units, q).next() else { break };
         let (start, end) = (m.start(), m.end());
-        if start >= text.len() {
+        if start >= units.len() {
             break;
         }
         if end == p {
-            q = start + text[start..].chars().next().map_or(1, char::len_utf8);
+            q = start + 1;
             continue;
         }
-        out.push(new_str(text[p..start].to_string()));
+        out.push(piece16(&units, p..start));
         for g in m.groups().skip(1) {
-            out.push(new_str(g.map(|r| text[r].to_string()).unwrap_or_default()));
+            out.push(g.map(|r| piece16(&units, r)).unwrap_or_else(|| new_str(String::new())));
         }
         p = end;
         q = end;
     }
-    out.push(new_str(text[p..].to_string()));
+    out.push(piece16(&units, p..units.len()));
     new_arr(1, out)
 }
 

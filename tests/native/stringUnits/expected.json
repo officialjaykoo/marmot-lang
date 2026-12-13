@@ -1,0 +1,27 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "3:a|b|c\n11:h|é|l|l|o| |w|ö|r|l|d\n0:\n-a-b-\n[|ab||$]a[a|b||$]b[ab|||$]\n3:a|b|c\n5:a|,|b|;|c\n3:a|b|c\n2:ab😀|\n2:😀|😀\nfalse true true true\ntrue true true\nfalse true false true\n-1 1 0 a😀！\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "split"
+      ],
+      "stdout": "",
+      "stderr": "mmx: s.split(\"\") would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "regex"
+      ],
+      "stdout": "",
+      "stderr": "mmx: s.split(/…/) would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "code": 101
+    }
+  ]
+}

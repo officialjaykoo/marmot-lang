@@ -297,9 +297,9 @@ str.chars(s: string): string[]
 str.compare(a: string, b: string): int
 ```
 
-코드 포인트 순서 비교(-1·0·1).
+UTF-16 단위 순서 비교(-1·0·1): TS의 `a < b`·`toSorted()`와 같은 순서.
 
-- TS와 다른 점: 문자열 `<`는 없다.
+- TS와 다른 점: 문자열 `<` 대신(같은 결과).
 - 예: `str.compare("a", "b")`
 
 ## str.stripPrefix

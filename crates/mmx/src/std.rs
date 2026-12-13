@@ -185,6 +185,7 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("dec", "fromInt") => sig(0, vec![Ty::Int], Ty::Decimal),
         ("dec", "add") | ("dec", "sub") | ("dec", "mul") => dec2(),
         ("dec", "cmp") => sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Int),
+        ("dec", "round") => sig(0, vec![Ty::Decimal, Ty::Int], Ty::Decimal),
         ("dec", "toString") => sig(0, vec![Ty::Decimal], Ty::Str),
         ("map", "empty") => sig(2, vec![], Ty::map(v(0), v(1))),
         // made by the checker for a change in place on a local (`xs[i] = x`, `xs.pop()`,

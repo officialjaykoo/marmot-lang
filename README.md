@@ -12,7 +12,7 @@ TS 문법 (.mmx.ts) ──► Rust 컴파일러 mmx (oxc 파서 → MMX-IR → �
 
 - 1단계 진행 중. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 상속 없는 `class`, 표준 라이브러리(TS 내장 함수 이름 그대로), 정규식, 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
 - 기능 확장(소유자 결정 2026-12-13): C 함수 부르기(`declare function` + `ffi: Ffi`), git 기반 패키지(`mmx add`, `mmx.json`·`mmx.lock`), 상속 없는 `class`, 공유 없는 워커(`workers.start`·`postMessage`·`receive`, 값은 복사), HTTP 요청 동시 처리(요청마다 DB 트랜잭션 하나). 줄어드는 자기 재귀(`decreases`, 소유자 결정 2026-12-13).
-- **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 진짜 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.mmx.ts)(SQLite를 쓰는 할 일 REST API). Windows에서 curl로 한글을 보낼 때는 `-d '…'` 대신 UTF-8 파일(`--data-binary @body.json`)을 쓰거나 먼저 `chcp 65001` — 아니면 콘솔 코드 페이지로 보내져 서버가 400으로 거부한다(올바른 거부).
+- **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 64비트에 저장하되 값은 TS 수가 정확히 담는 것만(그 밖은 컴파일 오류나 실행 중 멈춤 — TS와 조용히 다른 수는 없음), 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.mmx.ts)(SQLite를 쓰는 할 일 REST API). Windows에서 curl로 한글을 보낼 때는 `-d '…'` 대신 UTF-8 파일(`--data-binary @body.json`)을 쓰거나 먼저 `chcp 65001` — 아니면 콘솔 코드 페이지로 보내져 서버가 400으로 거부한다(올바른 거부).
 - 기준 문서: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md), 규칙 한 장 요약: [`docs/marmot-rules.md`](docs/marmot-rules.md), 남은 일: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ## 한눈에
@@ -37,7 +37,8 @@ export function total(lines: Line[]): Result<decimal, InvoiceError> {
 - **동시성:** 언어에는 공유 메모리·`async`가 없다. 병렬 일은 워커(자기 스레드·자기 힙, 메시지는 복사)로, HTTP 서버는 요청 여럿을 함께 받고 요청 하나의 DB 일은 트랜잭션 하나로 묶는다.
 - **검증 (`mmx check`):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 값 바꾸기(지역 변수의 `push`·`p.f = v`는 그 변수만 바꾸고, 같은 값을 다른 이름도 붙잡으면 거부 — TS와 결과가 같은 곳만), 부작용(능력 매개변수), 종료(`while` 없음, `for`는 범위가 정해짐, 재귀는 인자 하나가 매번 줄어들 때만 — 트리의 자식, 길이를 확인한 `xs.slice(1)`, `if (n <= 0) return` 뒤의 `n - 1`처럼 검사기가 스스로 찾고, 못 찾으면 Dafny처럼 본문 첫 문장에 `decreases(hi - lo);`를 적는다; 서로 부르는 재귀는 없음). 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 주고, TS 습관(`==`, `var`, `T | null`, `int / int`, `String(x)`, `forEach` …)은 정확히 바꿀 글을 보여 준다 — `mmx fix`가 그대로 적용한다.
 - **출력:** Cranelift 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`, Rust 표준 라이브러리 위의 얇은 층)와 묶은 실행 파일 하나.
-- **메모리:** Perceus 참조 카운트. 값은 공유되는 동안 바뀌지 않아 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다(`xs.push(x)`도 새로 만들지 않음).
+- **값은 등 뒤에서 바뀌지 않는다:** 지역 변수는 TS처럼 `xs.push(x)`·`p.f = v`로 바꿀 수 있지만 바뀌는 것은 그 변수 하나다. 그 값을 붙잡은 다른 변수·필드·함수는 바뀐 것을 보지 않는다(TS에선 함께 바뀌는 자리는 검사기가 거부하므로 결과는 TS와 같다). 매개변수로 받은 값은 바꿀 수 없다.
+- **메모리:** Perceus 참조 카운트. 공유된 값은 바뀌지 않으므로 순환이 생기지 않고, 혼자 쓰는 값은 제자리에서 고친다(`xs.push(x)`도 새로 만들지 않음).
 - **원칙:** 오프라인 도구(LLM API·MCP 없음), 결정론적 출력, `decimal`은 부동소수점으로 바꾸지 않음, MIT 라이선스.
 
 ## 쓰기

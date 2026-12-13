@@ -2030,12 +2030,17 @@ impl Checker {
                 if *a == Ty::Decimal || *b == Ty::Decimal {
                     self.err(dec_op(span, op.text()));
                 } else if strish(a) || strish(b) {
-                    self.err(
-                        Diagnostic::new("MMX-E204", span, "문자열은 <, >로 비교하지 않습니다")
-                            .ts("문자열 <는 UTF-16 단위로 비교합니다.")
-                            .hint("str.compare(a, b)가 코드 포인트 순서로 -1·0·1을 돌려줍니다.")
-                            .fix("str.compare(a, b) < 0"),
-                    );
+                    let mut d = Diagnostic::new("MMX-E204", span, "문자열은 <, >로 비교하지 않습니다")
+                        .ts("문자열 <는 UTF-16 단위로 비교합니다. 숫자 글끼리는 \"10\" < \"9\"가 참입니다.")
+                        .hint("str.compare(a, b)가 같은 UTF-16 순서로 -1·0·1을 돌려줍니다.")
+                        .fix("str.compare(a, b) < 0");
+                    if let (Some((ls, rs)), true) = (sides, strish(a) && strish(b)) {
+                        // the same order as TS's operator: same result
+                        d = d.edit(
+                            Edit::new(span).t("str.compare(").s(ls).t(", ").s(rs).t(format!(") {} 0", op.text())),
+                        );
+                    }
+                    self.err(d);
                 } else if num(a) && num(b) && a != b {
                     self.err(
                         Diagnostic::new("MMX-E202", span, "int와 float를 비교할 수 없습니다").fix("toFloat(n) < x"),

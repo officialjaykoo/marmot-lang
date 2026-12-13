@@ -133,7 +133,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Regex), "test", "s", "글이 정규식과 맞는지. 정규식은 플래그 없는 리터럴(ECMAScript 문법).", "플래그 없음, `test`·`split`에만.", "/^[0-9]+$/.test(\"42\")"),
     e(N("str"), "len", "s", "코드 포인트 수(`str.len(\"😀\")`는 1). 사람이 보는 글자 수 제한·검사에 쓴다. 합쳐 그리는 글자(국기·피부색 이모지)는 여러 개로 센다.", "`s.length`(UTF-16)와 다른 이름. TS의 `[...s].length`.", "str.len(\"😀\")"),
     e(N("str"), "chars", "s", "코드 포인트 하나씩의 글 배열.", "`[...s]`에 해당.", "str.chars(\"héllo\")"),
-    e(N("str"), "compare", "a, b", "코드 포인트 순서 비교(-1·0·1).", "문자열 `<`는 없다.", "str.compare(\"a\", \"b\")"),
+    e(N("str"), "compare", "a, b", "UTF-16 단위 순서 비교(-1·0·1): TS의 `a < b`·`toSorted()`와 같은 순서.", "문자열 `<` 대신(같은 결과).", "str.compare(\"a\", \"b\")"),
     e(N("str"), "stripPrefix", "s, prefix", "앞이 `prefix`면 뗀 나머지.", "", "str.stripPrefix(\"/todos/7\", \"/todos/\")"),
     e(N("str"), "stripSuffix", "s, suffix", "뒤가 `suffix`면 뗀 나머지.", "", "str.stripSuffix(\"a.txt\", \".txt\")"),
     e(N("str"), "slice", "s, start, end", "코드 포인트 `start` 이상 `end` 미만(범위 밖은 잘라 맞춤).", "`s.slice`(UTF-16)와 다른 이름.", "str.slice(\"😀ab\", 1, 2)"),
@@ -204,6 +204,7 @@ pub const ENTRIES: &[Entry] = &[
     e(N("dec"), "add", "a, b", "더하기.", "`+`는 쓰지 않는다.", "dec.add(dec.lit(\"0.1\"), dec.lit(\"0.2\"))"),
     e(N("dec"), "sub", "a, b", "빼기.", "", "dec.sub(dec.lit(\"1\"), dec.lit(\"0.5\"))"),
     e(N("dec"), "mul", "a, b", "곱하기.", "", "dec.mul(dec.lit(\"1.5\"), dec.fromInt(2))"),
+    e(N("dec"), "round", "d, places", "소수 `places`자리(0~38)로 반올림: 반은 0에서 먼 쪽(2.345 → 2.35, -2.345 → -2.35). 자리가 더 많으면 0을 붙인다. `dec.mul`은 자리가 더해지므로 곱셈을 되풀이할 때 쓴다(38자리를 넘으면 실행 중 멈춤).", "TS에는 decimal이 없다.", "dec.round(dec.mul(dec.lit(\"19.99\"), dec.lit(\"0.075\")), 2)"),
     e(N("dec"), "cmp", "a, b", "비교(-1·0·1).", "`<`는 쓰지 않는다.", "dec.cmp(dec.lit(\"1\"), dec.lit(\"2\"))"),
     e(N("dec"), "toString", "d", "글로(소수 자리 유지).", "", "dec.toString(dec.lit(\"1.50\"))"),
     // ---- json

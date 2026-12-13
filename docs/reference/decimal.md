@@ -67,6 +67,17 @@ dec.mul(a: decimal, b: decimal): decimal
 
 - 예: `dec.mul(dec.lit("1.5"), dec.fromInt(2))`
 
+## dec.round
+
+```ts
+dec.round(d: decimal, places: int): decimal
+```
+
+소수 `places`자리(0~38)로 반올림: 반은 0에서 먼 쪽(2.345 → 2.35, -2.345 → -2.35). 자리가 더 많으면 0을 붙인다. `dec.mul`은 자리가 더해지므로 곱셈을 되풀이할 때 쓴다(38자리를 넘으면 실행 중 멈춤).
+
+- TS와 다른 점: TS에는 decimal이 없다.
+- 예: `dec.round(dec.mul(dec.lit("19.99"), dec.lit("0.075")), 2)`
+
 ## dec.cmp
 
 ```ts
