@@ -19,6 +19,9 @@
   9. 아래 불편 1~6을 고침(소유자 지시, Windows에서만 시험; 다른 OS CI는 이번에 보지 않음): `db.delete`, `db.findBy`, `json.decode<T>`(자리를 말하는 오류, 리터럴 타입 검사), 응답 `status`·`headers`·`body`와 `http.json`·`http.text`·`http.empty`, 요청 `headers`, 요청 하나가 멈춰도 서버는 500을 주고 계속(일꾼 스레드), 테스트 함수의 `db: Db`(테스트마다 새 메모리 DB). todo-api를 이것들로 다시 쓰고 끝까지(curl) 확인했다.
   10. 나머지 불편 7~15(소유자 지시 "전부"): 필드 경로 좁히기, `http.match`의 결과가 패턴에서 나온 레코드(`m.value.id`), 길이 단위 고르는 법 문서, 로그 능력 `log: Log`, JSON 키 순서 문서(레코드는 이름 순 — 이유), `rand.uuidV7(clock)`(시각 순 id, `uuid` 크레이트), 실행 파일 줄이기(링크 때 떼기 + 릴리스 LTO: todo-api 7.5MB → 5.4MB), Windows curl 한글 우회법 문서. **11(동시 처리)은 하지 않았다** — 아래 남은 일 1.
 
+- 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`mmx lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
+- 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
 ## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
 
 `apps/todo-api`(GET·POST·PATCH·DELETE, SQLite)는 검증기를 한 번에 통과했고 동작도 맞았다. 대신 아래가 걸렸다. 위가 더 급하다. **1~10, 12~15는 고쳤거나 문서로 정리했다(위 9·10).** 남은 것은 11.
