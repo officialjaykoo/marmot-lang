@@ -630,6 +630,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 시험: golden 전체를 보통 모드와 검사 모드로 한 번씩 돌린다(`golden.rs`). HTTP 서버 시험(`todo_api.rs`·`concurrent.rs`, 멈춘 요청 포함)은 두 검사를 켜고 돌려 stderr에 누수·메모리 오류가 없음을 본다. 런타임 단위 시험(`mmx-rt`의 `tests`)이 배열·Map의 제자리 갱신과 복사, 레코드 해제, 워커 복사(`to_plain`/`from_plain`), `json.decode` 실패 경로가 값을 모두 푸는지, 그리고 검사 모드가 두 번 풀기·푼 뒤 `dup`·읽기·필드를 실제로 잡는지(자식 프로세스, 종료 코드 102) 본다.
 - Miri: 런타임 단위 시험을 Miri로도 돌린다 — `MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-permissive-provenance" cargo +nightly-x86_64-pc-windows-gnu miri test -p mmx-rt` (rustup에 nightly와 `miri` 구성 요소 필요; 검증 명령에는 넣지 않는다 — nightly가 필요해서). 값이 C 경계에서 정수(`i64`)라 정수→포인터 변환이 있어 엄격한 출처 검사 대신 허용 모드를 쓰고, 문자열 리터럴은 일부러 풀지 않으므로(불멸) Miri의 누수 검사는 끄고 누수는 스레드별 남은 값 수로 본다. 자식 프로세스를 쓰는 검사 모드 시험 5개는 Miri에서 건너뛴다. Cranelift가 만든 코드는 Miri 밖이다(그쪽은 검사 모드와 golden이 본다).
 - 찾은 버그 1 (Miri): `equals(x, x)`처럼 같은 Map·배열을 양쪽에 넘기면 런타임이 같은 객체에 `&mut` 두 개를 동시에 만들었다(Rust 정의되지 않은 동작). 읽는 접근자(`arr`·`map`)는 공유 참조를, 혼자 쥔 값을 고치는 곳만 `arr_mut`·`map_mut`을 쓰게 나눴다. 회귀 시험 `a_value_equals_itself`(배열을 자기 자신으로 늘이기 포함).
+- AddressSanitizer·페이지 힙: 건너뛰었다. Windows gnu 대상(mingw)에는 ASan이 없고, ASan이 되는 MSVC 대상은 `mmx`가 아직 만들지 않는다(남은 일 3). Windows 페이지 힙은 `gflags`(Windows SDK 디버깅 도구, 이 컴퓨터에 없음)나 `HKLM\…\Image File Execution Options`의 레지스트리 값(관리자 권한 필요, 이 세션에 없음)으로만 켤 수 있다. 그래서 범위 밖 쓰기·읽기는 이번에 직접 잡지 못한다 — 컴파일된 코드는 레코드 필드를 타입에서 정한 고정 자리로만 읽고 쓰며(제자리 재사용은 같은 길이일 때만), 배열·Map·글은 런타임이 Rust 경계 검사로 다룬다. 관리자 권한이 있는 컴퓨터에서 `gflags /p /enable 프로그램.exe /full`로 golden을 돌리는 것이 다음 할 일이다.
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
