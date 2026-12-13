@@ -45,7 +45,7 @@
       "args": [
         "none"
       ],
-      "stdout": "2\n",
+      "stdout": "4611686018427388000\n",
       "stderr": "",
       "code": 0
     }

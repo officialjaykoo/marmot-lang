@@ -333,12 +333,16 @@ export function main(cli: Cli, fs: Fs): Exit {
 
 #[test]
 fn int64_literals_and_string_length() {
-    // int is a 64-bit signed integer (owner decision 2026-12-13)
-    assert_clean("function f(): int { return 9223372036854775807; }");
+    // int is stored in 64 bits but holds only numbers TS holds exactly (doubles): a literal TS
+    // would round is an error that names the rounded value
+    assert_clean("function f(): int { return 9007199254740992 + 1152921504606846976 - 9007199254740991; }");
     assert_clean("function f(): int { return -9223372036854775808; }");
-    assert_clean("function f(): int { return 9007199254740993 + 0x7fffffffffffffff - 0x7fffffffffffffff; }");
+    assert_code("function f(): int { return 9223372036854775807; }", "MMX-E213");
+    assert_code("function f(): int { return 0x7fffffffffffffff; }", "MMX-E213");
     assert_code("function f(): int { return 9223372036854775808; }", "MMX-E213");
     assert_code("function f(): int { return -9223372036854775809; }", "MMX-E213");
+    let d = mmx::check_source("t.mmx.ts", "function f(): int { return 9007199254740993; }").diags;
+    assert!(d[0].message.contains("9007199254740992"), "{}", d[0].message);
     // .length is the UTF-16 length, as in TS; str.len counts code points
     assert_clean("function f(s: string): int { return s.length + str.len(s); }");
     assert_code("function f(s: string): Option<string> { return s[0]; }", "MMX-E107");

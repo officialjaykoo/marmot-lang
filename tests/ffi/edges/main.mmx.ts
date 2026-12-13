@@ -19,6 +19,10 @@ declare function first_byte(ffi: Ffi, s: string): int;
 declare function echo(ffi: Ffi, s: string): string;
 
 export function main(cli: Cli, ffi: Ffi): Exit {
+  if (cli.args.length > 0) {
+    // INT64_MAX: TS would round it, so the program stops
+    return { code: 0, stdout: `${max_i(ffi)}\n`, stderr: "" };
+  }
   const bad = bad_utf8(ffi);
   const two = bool_two(ffi);
   const junk = bool_zero_junk(ffi);
@@ -33,7 +37,7 @@ export function main(cli: Cli, ffi: Ffi): Exit {
     `bool ${two} ${two === true} ${!two} ${junk} ${junk === false} ${from_bool(ffi, true)} ${from_bool(ffi, false)}`,
     `float ${nan} ${Number.isNaN(nan)} ${nan === nan} ${inf_d(ffi)} ${-inf_d(ffi)} ${neg_zero(ffi)} ${1 / neg_zero(ffi)}`,
     `nan in ${is_nan(ffi, Number.NaN)} ${is_nan(ffi, 1.5)}`,
-    `int ${max_i(ffi)} ${min_i(ffi)} ${add_one(ffi, -1)}`,
+    `int ${min_i(ffi)} ${add_one(ffi, -1)}`,
     `copy ${before} ${n} ${after} ${before}`,
     `args ${byte_len(ffi, "héllo")} ${byte_len(ffi, "a\u0000b")} ${first_byte(ffi, "")} ${byte_len(ffi, big)}`,
     `echo ${echo(ffi, "한글")} ${echo(ffi, big).length}`,

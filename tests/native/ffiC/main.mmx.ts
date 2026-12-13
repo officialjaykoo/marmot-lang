@@ -12,7 +12,7 @@ function describe(ffi: Ffi, word: string): string {
 export function main(cli: Cli, ffi: Ffi): Exit {
   const lines = [
     describe(ffi, "héllo"),
-    `${llabs(ffi, -9007199254740993)}`,
+    `${llabs(ffi, -9007199254740992)}`,
     cos(ffi, 0).toFixed(3),
     strstr(ffi, "marmot-lang", "lang"),
     `[${strstr(ffi, "abc", "z")}]`,

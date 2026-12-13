@@ -53,6 +53,13 @@ fn c_boundary_edges() {
         assert!(err.starts_with("mmx: live objects: 0\n"), "{err}");
         assert_eq!(String::from_utf8_lossy(&res.stdout), want);
     }
+    // a C int64 TS would round (INT64_MAX) stops the program instead of changing silently
+    let res = Command::new(&exe).arg("max").output().expect("runs");
+    assert_eq!(res.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&res.stderr),
+        "mmx: int result not exact as a TS number (beyond 2^53 a double rounds it)\n"
+    );
     // `mmx run` takes the linker options before the file
     let res = Command::new(env!("CARGO_BIN_EXE_mmx"))
         .args(["run", "--link", "edges", "--link-dir"])

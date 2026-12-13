@@ -4,7 +4,7 @@
     {
       "args": [],
       "stdout": "",
-      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "mmx: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
       "code": 101
     }
   ]

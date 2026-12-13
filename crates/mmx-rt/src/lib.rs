@@ -403,8 +403,24 @@ pub extern "C" fn mmx_panic(code: i64) -> ! {
         2 => "division by zero in intDiv",
         3 => "remainder by zero (%)",
         4 => "unreachable switch case",
+        6 => "int result not exact as a TS number (beyond 2^53 a double rounds it)",
         _ => "out of memory",
     })
+}
+
+/// Every `int` is a number TS (a double) holds exactly: beyond ±2^53 not every integer is
+/// one, and TS would round where marmot would not.
+pub fn exact_int(n: i64) -> bool {
+    (n as f64) as i128 == i128::from(n)
+}
+
+/// Stops (code 6) when `n` is not exact as a TS number. Compiled code calls it only when `n`
+/// is beyond ±2^53, and on every `int` a C function returns.
+#[no_mangle]
+pub extern "C" fn mmx_int_exact(n: i64) {
+    if !exact_int(n) {
+        mmx_panic(6);
+    }
 }
 
 // ---------- records built by the runtime (Option, Result, Json) ----------
@@ -532,7 +548,17 @@ pub extern "C" fn mmx_sb_lit(b: V, ptr: V, len: i64) {
 
 #[no_mangle]
 pub extern "C" fn mmx_sb_int(b: V, x: i64) {
-    sb(b).push_str(&x.to_string());
+    sb(b).push_str(&int_text(x));
+}
+
+/// An `int` as TS prints the number: every digit up to 2^53, beyond it the shortest digits
+/// that give back the double (`2 ** 60` is `1152921504606847000`).
+fn int_text(n: i64) -> String {
+    if (-(1i64 << 53)..=(1i64 << 53)).contains(&n) {
+        n.to_string()
+    } else {
+        js_num(n as f64)
+    }
 }
 
 #[no_mangle]
@@ -1067,8 +1093,8 @@ pub extern "C" fn mmx_to_int(a: V) -> V {
         return none();
     }
     match x.parse::<i64>() {
-        Ok(n) => some(n, false),
-        Err(_) => none(),
+        Ok(n) if exact_int(n) => some(n, false),
+        _ => none(),
     }
 }
 
@@ -1099,7 +1125,7 @@ pub extern "C" fn mmx_str_to_float(a: V) -> V {
 
 #[no_mangle]
 pub extern "C" fn mmx_str_from_int(n: i64) -> V {
-    new_str(n.to_string())
+    new_str(int_text(n))
 }
 
 #[no_mangle]
@@ -2521,6 +2547,7 @@ fn decode_at(v: &serde_json::Value, t: &D, ds: &Descs, lenient: bool, path: &mut
     match deref(t, ds) {
         D::Int => v
             .as_i64()
+            .filter(|n| exact_int(*n))
             .or_else(|| {
                 v.as_f64().filter(|x| x.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(x)).map(|x| x as i64)
             })
@@ -2778,7 +2805,7 @@ fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
         out.push('}');
     };
     match deref(t, ds) {
-        D::Int => out.push_str(&v.to_string()),
+        D::Int => out.push_str(&int_text(v)),
         D::Float => {
             let x = f64::from_bits(v as u64);
             out.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });

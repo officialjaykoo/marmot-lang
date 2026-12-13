@@ -12,7 +12,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 2. 타입
 
-`int`(64비트 정수, 넘치면 실행 중 멈춤) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers` · `Table<T>` · `Worker<In, Out>`.
+`int`(정수, 64비트로 저장하되 TS 수(double)가 정확히 담는 값만 — 2^53까지는 모든 정수, 그 위는 `2 ** 60`처럼 double인 값; TS가 반올림할 결과가 나오면 실행 중 멈춤, 2^53 위는 TS처럼 찍힘(`1152921504606847000`)) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers` · `Table<T>` · `Worker<In, Out>`.
 
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
@@ -108,7 +108,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 ## 7. 보장하는 것 / 하지 않는 것
 
 - 보장: 타입이 맞음, null·undefined 없음, 처리 안 한 `Result` 없음, 빠진 `switch` 갈래 없음, 부작용은 시그니처의 능력으로만, 모든 함수가 끝남(`while` 없음, `for`는 범위가 정해짐, 재귀는 매번 줄어드는 인자가 있을 때만, 서로 부르는 재귀 없음).
-- 보장 안 함 (실행 중 멈춤): `int` 넘침(64비트), 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 스택보다 깊은 재귀, 요구사항과 다른 논리. "끝남"은 언젠가 끝난다는 뜻이지 빨리 끝난다는 뜻은 아니다(`fib(90)`처럼 지수 시간인 재귀도 받는다).
+- 보장 안 함 (실행 중 멈춤): `int` 결과를 TS가 반올림할 때(2^53 위) 또는 64비트를 넘을 때, 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 스택보다 깊은 재귀, 요구사항과 다른 논리. "끝남"은 언젠가 끝난다는 뜻이지 빨리 끝난다는 뜻은 아니다(`fib(90)`처럼 지수 시간인 재귀도 받는다).
 
 ## 8. 오류 코드
 
@@ -148,7 +148,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | MMX-E210 | 다시 묶을 수 없는 이름(`const`·매개변수, 화살표 함수 밖의 변수) |
 | MMX-E211 | 타입을 알 수 없음(타입을 적으세요) |
 | MMX-E212 | 인자 개수 |
-| MMX-E213 | 잘못된 리터럴 (64비트를 넘는 `int` 포함) |
+| MMX-E213 | 잘못된 리터럴 (TS가 반올림하는 큰 `int` 포함) |
 | MMX-E214 | 같은 이름 두 번, 예약된 이름 |
 | MMX-E215 | 진입 함수(`main`·`handle`·테스트 함수) 모양 |
 | MMX-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |

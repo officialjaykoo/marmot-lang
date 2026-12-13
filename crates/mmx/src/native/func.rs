@@ -45,6 +45,7 @@ const VOID: &[&str] = &[
     "mmx_sb_dec",
     "mmx_arr_put",
     "mmx_note_reuse",
+    "mmx_int_exact",
 ];
 
 /// The wrapper of a C function (`declare function name(ffi: Ffi, …): T;`): converts the values
@@ -107,7 +108,12 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
                 b.ins().uextend(I64, nz)
             }
             Ty::Str => call(g, &mut b, str_out, &[raw]).expect("string"),
-            _ => raw,
+            _ => {
+                // a C int64 TS would round stops the program
+                let check = g.rt_fn("mmx_int_exact", 1, false);
+                call(g, &mut b, check, &[raw]);
+                raw
+            }
         };
         for ptr in bufs {
             call(g, &mut b, str_free, &[ptr]);
@@ -408,6 +414,22 @@ impl FnGen<'_, '_, '_> {
         self.panics.push((pb, code));
         let cont = self.b.create_block();
         self.b.ins().brif(cond, pb, &[], cont, &[]);
+        self.b.switch_to_block(cont);
+        self.b.seal_block(cont);
+    }
+
+    /// An `int` result TS would round (beyond ±2^53 and not a double) stops the program: the
+    /// fast check is one add and compare, the runtime decides only beyond 2^53.
+    fn exact(&mut self, v: Value) {
+        let shifted = self.b.ins().iadd_imm_s(v, 1 << 53);
+        let far = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, shifted, 1 << 54);
+        let slow = self.b.create_block();
+        let cont = self.b.create_block();
+        self.b.ins().brif(far, slow, &[], cont, &[]);
+        self.b.switch_to_block(slow);
+        self.b.seal_block(slow);
+        self.rt("mmx_int_exact", &[v]);
+        self.b.ins().jump(cont, &[]);
         self.b.switch_to_block(cont);
         self.b.seal_block(cont);
     }
@@ -1350,16 +1372,19 @@ impl FnGen<'_, '_, '_> {
             BinOp::Add => {
                 let (v, of) = self.b.ins().sadd_overflow(a, b);
                 self.panic_if(of, P_OVERFLOW);
+                self.exact(v);
                 v
             }
             BinOp::Sub => {
                 let (v, of) = self.b.ins().ssub_overflow(a, b);
                 self.panic_if(of, P_OVERFLOW);
+                self.exact(v);
                 v
             }
             BinOp::Mul => {
                 let (v, of) = self.b.ins().smul_overflow(a, b);
                 self.panic_if(of, P_OVERFLOW);
+                self.exact(v);
                 v
             }
             BinOp::Rem => {
@@ -1402,7 +1427,9 @@ impl FnGen<'_, '_, '_> {
                 let min = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
                 let both = self.b.ins().band(minus1, min);
                 self.panic_if(both, P_OVERFLOW);
-                Ok((self.b.ins().sdiv(a, b), NTy::Int))
+                let q = self.b.ins().sdiv(a, b);
+                self.exact(q);
+                Ok((q, NTy::Int))
             }
             ("some" | "ok", [x]) | ("err", [x]) => {
                 let (v, vt) = self.expr(x)?;

@@ -1,5 +1,5 @@
 //! `mmx test`: runs test functions natively, reports each failing check at its source line, and
-//! a runtime stop (int overflow) fails only its own test; a `db: Db` test gets a fresh database.
+//! a runtime stop (an int TS would round) fails only its own test; a `db: Db` test gets a fresh database.
 //! Runs in check mode (`MMX_RC_CHECK=1`): a memory error would stop a test and change the counts.
 
 use std::path::Path;
@@ -23,7 +23,7 @@ fn mmx_test_reports_passes_failures_and_stops() {
     assert!(lines.contains(&"실패  testWrong"), "{stdout}");
     assert!(lines.contains(&"tests/test-command/math.test.mmx.ts:6:38  assertEqual: 기대 5, 실제 4"), "{stdout}");
     assert!(lines.contains(&"실패  testStop"), "{stdout}");
-    assert!(lines.iter().any(|l| l.starts_with("실행 중 멈춤: mmx: int overflow")), "{stdout}");
+    assert!(lines.iter().any(|l| l.starts_with("실행 중 멈춤: mmx: int result not exact as a TS number")), "{stdout}");
     assert!(lines.contains(&"결과: 통과 3 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
     assert!(!stdout.contains("memory error"), "{stdout}");
     assert_eq!(res.status.code(), Some(1));

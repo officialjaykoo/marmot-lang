@@ -1984,6 +1984,23 @@ impl<'s> Lower<'s> {
             lower.parse::<i128>().ok()
         };
         match parsed.map(|n| if neg { -n } else { n }).and_then(|n| i64::try_from(n).ok()) {
+            // TS reads the literal as a double: beyond 2^53 it may round
+            Some(n) if v.fract() == 0.0 && (n as f64) as i128 != i128::from(n) => {
+                let rounded = n as f64;
+                let mut d = Diagnostic::new(
+                    "MMX-E213",
+                    span,
+                    format!("TS에서 {raw}는 {rounded}가 됩니다 (2^53을 넘는 정수는 double이 정확히 담지 못함)"),
+                )
+                .ts("수는 double 하나라 큰 정수를 조용히 반올림합니다.")
+                .hint("int는 TS 수가 정확히 담는 값만 씁니다. 더 큰 정확한 수는 decimal을 씁니다.");
+                d = match i64::try_from(rounded as i128) {
+                    Ok(_) => d.fix(format!("{rounded}")),
+                    Err(_) => d.fix(format!("dec.lit(\"{n}\")")),
+                };
+                self.err(d);
+                Expr::new(ExprKind::Int(0), span)
+            }
             Some(n) if v.fract() == 0.0 => Expr::new(ExprKind::Int(n), span),
             _ => {
                 self.err(
