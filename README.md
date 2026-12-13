@@ -10,7 +10,8 @@ TS 문법 (.mmx.ts) ──► Rust 컴파일러 mmx (oxc 파서 → MMX-IR → �
 
 ## 현재 상태 (2026-12-13)
 
-- 1단계 진행 중. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 표준 라이브러리, 정규식, 능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
+- 1단계 진행 중. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 상속 없는 `class`, 표준 라이브러리(TS 내장 함수 이름 그대로), 정규식, 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
+- 기능 확장(소유자 결정 2026-12-13): C 함수 부르기(`declare function` + `ffi: Ffi`), git 기반 패키지(`mmx add`, `mmx.json`·`mmx.lock`), 상속 없는 `class`, 공유 없는 워커(`workers.start`·`postMessage`·`receive`, 값은 복사), HTTP 요청 동시 처리(요청마다 DB 트랜잭션 하나).
 - **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 진짜 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.mmx.ts)(SQLite를 쓰는 할 일 REST API). Windows에서 curl로 한글을 보낼 때는 `-d '…'` 대신 UTF-8 파일(`--data-binary @body.json`)을 쓰거나 먼저 `chcp 65001` — 아니면 콘솔 코드 페이지로 보내져 서버가 400으로 거부한다(올바른 거부).
 - 기준 문서: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md), 규칙 한 장 요약: [`docs/marmot-rules.md`](docs/marmot-rules.md), 남은 일: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
@@ -32,7 +33,8 @@ export function total(lines: Line[]): Result<decimal, InvoiceError> {
 }
 ```
 
-- **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·클래스·상속이 없다. TS처럼 보이는데 다르게 동작하는 것은 없다(같은 이름이면 같은 동작, 다르면 다른 이름).
+- **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·`interface`·`enum`·상속(`extends`)·`async`가 없다. `class`는 상속 없이 필드(읽기 전용)와 메서드만 둔다(값은 `new`로만 만들고, 고친 값은 새 인스턴스). TS처럼 보이는데 다르게 동작하는 것은 없다(같은 이름이면 같은 동작, 다르면 다른 이름).
+- **동시성:** 언어에는 공유 메모리·`async`가 없다. 병렬 일은 워커(자기 스레드·자기 힙, 메시지는 복사)로, HTTP 서버는 요청 여럿을 함께 받고 요청 하나의 DB 일은 트랜잭션 하나로 묶는다.
 - **검증 (`mmx check`):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 불변, 부작용(능력 매개변수), 종료. 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 준다.
 - **출력:** Cranelift 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`, Rust 표준 라이브러리 위의 얇은 층)와 묶은 실행 파일 하나.
 - **메모리:** Perceus 참조 카운트. 기본 불변이라 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다.
