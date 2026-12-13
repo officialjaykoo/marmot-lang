@@ -11,7 +11,7 @@ TS 문법 (.mmx.ts) ──► Rust 컴파일러 mmx (oxc 파서 → MMX-IR → �
 ## 현재 상태 (2026-12-13)
 
 - 1단계 진행 중. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 표준 라이브러리, 정규식, 능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
-- **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 진짜 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.mmx.ts)(SQLite를 쓰는 할 일 REST API).
+- **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 진짜 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.mmx.ts)(SQLite를 쓰는 할 일 REST API). Windows에서 curl로 한글을 보낼 때는 `-d '…'` 대신 UTF-8 파일(`--data-binary @body.json`)을 쓰거나 먼저 `chcp 65001` — 아니면 콘솔 코드 페이지로 보내져 서버가 400으로 거부한다(올바른 거부).
 - 기준 문서: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md), 규칙 한 장 요약: [`docs/marmot-rules.md`](docs/marmot-rules.md), 남은 일: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ## 한눈에

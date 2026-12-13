@@ -4,6 +4,10 @@
 //   PATCH  /todos/:id       { "done": boolean } → 200 Todo
 //   DELETE /todos/:id       → 204
 // Bad JSON or fields → 400, unknown id → 404. Run: mmx run main.mmx.ts --port 8080 --db todos.db
+// Windows: `curl -d '{"title":"우유"}'` in Git Bash or cmd may send the text in the console's
+// code page, not UTF-8, and gets 400. Send a UTF-8 file instead:
+//   curl --data-binary @body.json http://127.0.0.1:8080/todos
+// or switch the console to UTF-8 first (`chcp 65001`).
 // Ids are version-7 UUIDs (time first), and rows come back in id order: oldest first.
 type Todo = { id: string; title: string; done: boolean };
 
