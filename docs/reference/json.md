@@ -32,8 +32,9 @@ json.stringify(value: Json): string
 json.encode<T>(value: T): Json
 ```
 
-아무 값(레코드·배열·Map…)을 `Json`으로. `decimal`은 문자열.
+아무 값(레코드·배열·Map…)을 `Json`으로. `decimal`은 문자열. 레코드 필드는 **이름 순**(`{ id, title, done }` → `{"done":…,"id":…,"title":…}`): 레코드 타입에는 필드 순서가 없어서(같은 필드면 같은 타입) 늘 같은 글이 나오게 정한 규칙이다. `Map`과 `json.parse`로 읽은 객체는 넣은 순서(JS와 같음).
 
+- TS와 다른 점: `JSON.stringify`는 객체를 만든 순서라 다르다 — 그래서 이름이 `json.encode`.
 - 예: `json.encode({ id: "a", done: false })`
 
 ## json.decode
