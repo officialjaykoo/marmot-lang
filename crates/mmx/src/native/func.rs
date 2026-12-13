@@ -1475,7 +1475,7 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Clock), "nowMs") => simple("mmx_clock_now"),
             (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
             (NTy::Cap(Cap::Net), "get") => simple("mmx_net_get"),
-            (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete") => {
+            (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete" | "findBy") => {
                 // The row type's description goes along, to write and read rows as JSON.
                 let Some(Ty::Table(row)) = args.first().map(|a| subst_ty(&a.ty, &self.subst)) else {
                     return Err(self.err(e.span, &format!("메서드 `.{name}`")));
@@ -1488,9 +1488,22 @@ impl FnGen<'_, '_, '_> {
                     "all" => "mmx_db_all",
                     "insert" => "mmx_db_insert",
                     "delete" => "mmx_db_delete",
+                    "findBy" => "mmx_db_find_by",
                     _ => "mmx_db_update",
                 };
-                let r = self.rt_borrowed_with(f, &all, &[addr, len])?;
+                let mut extra = vec![addr, len];
+                if name == "findBy" {
+                    // how to bind the value: 0 int, 1 float, 2 boolean, 3 string
+                    let vt = args.get(2).map(|a| self.ty_of(a)).transpose()?;
+                    let kind = match vt.map(|t| self.res(&t)) {
+                        Some(NTy::Int) => 0,
+                        Some(NTy::Float) => 1,
+                        Some(NTy::Bool) => 2,
+                        _ => 3,
+                    };
+                    extra.insert(0, self.b.ins().iconst(I64, kind));
+                }
+                let r = self.rt_borrowed_with(f, &all, &extra)?;
                 return Ok((r, t?));
             }
             _ => None,

@@ -378,3 +378,15 @@ fn immutability_is_enforced() {
          return xs.map((x) => { let y = x; for (const z of xs) { y = y + z; } return y + n; }); }",
     );
 }
+
+#[test]
+fn db_find_by_checks_field_and_value() {
+    let pre = "type T = { id: string; done: boolean; rank: int; tags: string[] };\n";
+    let f =
+        |body: &str| format!("{pre}function f(db: Db): int {{ const t: Table<T> = table(\"t\"); {body} return 0; }}");
+    assert_clean(&f("const a = db.findBy(t, \"done\", true); const b = db.findBy(t, \"rank\", 2);"));
+    assert_code(&f("const a = db.findBy(t, \"nope\", true);"), "MMX-E205");
+    assert_code(&f("const a = db.findBy(t, \"done\", 1);"), "MMX-E201");
+    assert_code(&f("const a = db.findBy(t, \"tags\", \"x\");"), "MMX-E201");
+    assert_code(&f("const k = \"done\"; const a = db.findBy(t, k, true);"), "MMX-E201");
+}

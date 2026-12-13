@@ -1962,10 +1962,8 @@ impl Checker {
                         }
                     }
                     let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
-                    if let Ty::Cap(Cap::Db) = r {
-                        if let Some(first) = args.first() {
-                            if let ExprKind::Var(_) = first.kind {}
-                        }
+                    if let (Ty::Cap(Cap::Db), "findBy", [table, field, value]) = (&r, name.as_str(), &args[..]) {
+                        self.check_find_by(table, field, value);
                     }
                     return t;
                 }
@@ -2283,6 +2281,47 @@ impl Checker {
         self.lambda_floors.pop();
         *ret = Some(out_ret.clone());
         Ty::fun(ptys, out_ret)
+    }
+
+    /// `db.findBy(t, "field", value)`: a literal name of a primitive field of the row type, and a
+    /// value of that field's type.
+    fn check_find_by(&mut self, table: &Expr, field: &Expr, value: &Expr) {
+        let Ty::Table(row) = self.resolve(&table.ty) else { return };
+        let ExprKind::Str(name) = &field.kind else {
+            self.err(
+                Diagnostic::new("MMX-E201", field.span, "findBy의 필드 이름은 문자열 리터럴이어야 합니다")
+                    .hint("검증기가 행 타입에 그 필드가 있는지, 값의 타입이 맞는지 봅니다.")
+                    .fix("db.findBy(todos, \"done\", false)"),
+            );
+            return;
+        };
+        let Ty::Record(fs) = self.resolve(&row) else { return };
+        let Some((_, ft)) = fs.iter().find(|(n, _)| n == name) else {
+            self.err(Diagnostic::new("MMX-E205", field.span, format!("{}에 필드 `{name}`가 없습니다", row.show())));
+            return;
+        };
+        let ft = self.resolve(ft);
+        let prim = matches!(ft, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::StrLit(_))
+            || matches!(&ft, Ty::Union(i) if i.iter().all(|x| matches!(x, Ty::StrLit(_))));
+        if !prim {
+            self.err(
+                Diagnostic::new(
+                    "MMX-E201",
+                    field.span,
+                    format!("findBy는 기본값 필드에만 씁니다 (`{name}`: {})", ft.show()),
+                )
+                .hint("int·float·boolean·string 필드로 찾고, 나머지는 filter로 거릅니다."),
+            );
+            return;
+        }
+        let want = if matches!(ft, Ty::StrLit(_) | Ty::Union(_)) { Ty::Str } else { ft.clone() };
+        if !self.sub(&value.ty, &want) {
+            self.err(Diagnostic::new(
+                "MMX-E201",
+                value.span,
+                format!("`{name}`은(는) {}인데 값은 {}입니다", ft.show(), value.ty.show()),
+            ));
+        }
     }
 
     /// Extra rules of specific std functions.

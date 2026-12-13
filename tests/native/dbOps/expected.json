@@ -3,7 +3,7 @@
   "runs": [
     {
       "args": [],
-      "stdout": "ok ok b\ndeleted milk\nagain NOT_FOUND\nodd NOT_FOUND b\n",
+      "stdout": "ok ok b\ndeleted milk\nagain NOT_FOUND\nodd NOT_FOUND b\nok done=[b] rank2=[b,c] score=[b,c] work=[b,c] inj=[c] none=[]\n",
       "stderr": "",
       "code": 0
     }

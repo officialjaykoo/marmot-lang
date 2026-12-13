@@ -2145,6 +2145,31 @@ pub extern "C" fn mmx_db_delete(_db: V, t: V, id: V, ptr: V, len: i64) -> V {
     }
 }
 
+/// `db.findBy(t, field, value)`: the rows whose `field` equals `value` (id order). The field path
+/// and the value are bound parameters; `kind` says how to bind the value (0 int, 1 float,
+/// 2 boolean, 3 string).
+#[no_mangle]
+pub extern "C" fn mmx_db_find_by(_db: V, t: V, field: V, value: V, kind: i64, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let path = format!("$.\"{}\"", s(field).replace('"', "\"\""));
+    let bound: rusqlite::types::Value = match kind {
+        0 => value.into(),
+        1 => f64::from_bits(value as u64).into(),
+        2 => (value != 0).into(),
+        _ => s(value).to_string().into(),
+    };
+    let rows: Vec<String> = with_db(|c| {
+        ensure_table(c, name)?;
+        let sql = format!("SELECT data FROM \"{name}\" WHERE json_extract(data, ?1) = ?2 ORDER BY id");
+        let mut st = c.prepare(&sql)?;
+        let rows = st.query_map(rusqlite::params![path, bound], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    });
+    let heap = i64::from(heap(&ds.main, &ds));
+    new_arr(heap, rows.iter().map(|d| decode_row(name, d, &ds)).collect())
+}
+
 /// A value of type `t` from JSON written by `encode` (`None` when it does not fit). A union
 /// takes its first variant that fits.
 fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {

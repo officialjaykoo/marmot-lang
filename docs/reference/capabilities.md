@@ -85,6 +85,16 @@ id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.
 
 - 예: `db.delete(notes, "n1")`
 
+## db.findBy
+
+```ts
+db.findBy<T, U>(table: Table<T>, field: string, value: U): T[]
+```
+
+`field`가 `value`와 같은 행들(id 순). 필드 이름은 리터럴, 기본값 필드만, 값 타입은 검증기가 확인. SQL에는 묶은 매개변수로만 들어간다.
+
+- 예: `db.findBy(notes, "text", "hi")`
+
 ## rand.uuid
 
 ```ts
