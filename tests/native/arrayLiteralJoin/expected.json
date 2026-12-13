@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "x2,z6\né3,z6,한4\nx1,z5\nab\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

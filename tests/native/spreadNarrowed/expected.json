@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "dot 6\ndot 1\npair é 1,2,3\npair é 1\npair é 1,4\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

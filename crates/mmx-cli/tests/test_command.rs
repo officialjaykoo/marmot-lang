@@ -1,5 +1,6 @@
 //! `mmx test`: runs test functions natively, reports each failing check at its source line, and
 //! a runtime stop (int overflow) fails only its own test; a `db: Db` test gets a fresh database.
+//! Runs in check mode (`MMX_RC_CHECK=1`): a memory error would stop a test and change the counts.
 
 use std::path::Path;
 use std::process::Command;
@@ -10,6 +11,7 @@ fn mmx_test_reports_passes_failures_and_stops() {
     let res = Command::new(env!("CARGO_BIN_EXE_mmx"))
         .args(["test", "tests/test-command"])
         .current_dir(&root)
+        .env("MMX_RC_CHECK", "1")
         .output()
         .expect("mmx runs");
     let stdout = String::from_utf8_lossy(&res.stdout);
@@ -23,5 +25,6 @@ fn mmx_test_reports_passes_failures_and_stops() {
     assert!(lines.contains(&"실패  testStop"), "{stdout}");
     assert!(lines.iter().any(|l| l.starts_with("실행 중 멈춤: mmx: int overflow")), "{stdout}");
     assert!(lines.contains(&"결과: 통과 3 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
+    assert!(!stdout.contains("memory error"), "{stdout}");
     assert_eq!(res.status.code(), Some(1));
 }

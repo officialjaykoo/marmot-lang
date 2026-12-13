@@ -1,0 +1,19 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "3 OFF some *off true\n2 한글|y 3\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "z"
+      ],
+      "stdout": "2 ON some **on true\n2 ß|x 2\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -1135,6 +1135,7 @@ impl FnGen<'_, '_, '_> {
                 RecField::Spread(x) if self.is_local(x) && deferred.is_none() => deferred = Some((k, x)),
                 RecField::Spread(x) => {
                     let (p, st, owned) = self.borrow(x)?;
+                    let st = self.narrowed(x, st)?;
                     self.spread_into(p, &st, k, &layout, &mut slots, x.span)?;
                     self.release(p, owned);
                 }
@@ -1148,6 +1149,7 @@ impl FnGen<'_, '_, '_> {
         // record, update it in place.
         let ExprKind::Var(name) = &x.kind else { unreachable!() };
         let (var, st) = self.vars[name].clone();
+        let st = self.narrowed(x, st)?;
         let take = self.visit(name);
         let p = self.b.use_var(var);
         let same = matches!(self.res(&st), NTy::Rec(fs) if *fs == *layout);
@@ -1192,6 +1194,16 @@ impl FnGen<'_, '_, '_> {
         self.b.switch_to_block(done);
         self.b.seal_block(done);
         Ok((self.b.block_params(done)[0], t))
+    }
+
+    /// The record type of spread source `x`: a union variable narrowed (`if (s.kind === …)`,
+    /// `switch`) is the variant the checker narrowed it to, laid out as that record.
+    fn narrowed(&self, x: &Expr, declared: NTy) -> R<NTy> {
+        if matches!(self.res(&declared), NTy::Rec(_)) {
+            return Ok(declared);
+        }
+        let t = self.ty_of(x)?;
+        Ok(if matches!(self.res(&t), NTy::Rec(_)) { t } else { declared })
     }
 
     /// Copies (dup) the fields of record `p` into slots not set by a later source position.

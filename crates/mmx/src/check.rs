@@ -78,6 +78,11 @@ fn is_data_lit(e: &Expr) -> Option<&str> {
     }
 }
 
+/// A union whose members are all strings (string literals): it has the string methods.
+fn is_str_union(t: &Ty) -> bool {
+    matches!(t, Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_) | Ty::Str)))
+}
+
 pub fn widen(t: &Ty) -> Ty {
     match t {
         Ty::StrLit(_) => Ty::Str,
@@ -1458,7 +1463,7 @@ impl Checker {
                             self.err(cannot_infer(span));
                             return Ty::Unknown;
                         }
-                        Ty::arr(widen(&Ty::union(elems)))
+                        Ty::arr(widen(&self.join(elems)))
                     }
                 }
             }
@@ -1532,12 +1537,34 @@ impl Checker {
         }
     }
 
+    /// The type of values of types `ts` together (array elements): a type that fits in
+    /// another one is dropped (`[{ n: 1 }, r]` with `r: R` is `R[]`, as `c ? { n: 1 } : r` is
+    /// `R`); what is left is their union.
+    fn join(&mut self, ts: Vec<Ty>) -> Ty {
+        let mut kept: Vec<Ty> = Vec::new();
+        for t in ts {
+            if kept.iter().any(|k| self.sub(&t, k)) {
+                continue;
+            }
+            let mut rest = Vec::new();
+            for k in kept {
+                if !self.sub(&k, &t) {
+                    rest.push(k);
+                }
+            }
+            rest.push(t);
+            kept = rest;
+        }
+        Ty::union(kept)
+    }
+
     fn field_ty(&mut self, rt: &Ty, f: &str, span: Span, recv: &Expr) -> Ty {
         let r = self.resolve(rt);
         match &r {
             Ty::Unknown => return Ty::Unknown,
             // TS `.length`: UTF-16 code units (`str.len` counts code points)
             Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
+            t if f == "length" && is_str_union(t) => return Ty::Int,
             Ty::Array(_) if f == "length" => return Ty::Int,
             Ty::Map(..) if f == "size" => return Ty::Int,
             _ => {}
@@ -2068,6 +2095,8 @@ impl Checker {
                 if r == Ty::Cap(Cap::Workers) && name == "start" {
                     return self.worker_start(args, span);
                 }
+                // a union of string literals is a string (as in TS)
+                let r = if is_str_union(&r) { Ty::Str } else { r };
                 if let Some(mut sig) = stdlib::method(&r, &name) {
                     if let (Ty::Array(el), "toSorted", true) = (&r, name.as_str(), args.is_empty()) {
                         if !self.sub(el, &Ty::Str) {
