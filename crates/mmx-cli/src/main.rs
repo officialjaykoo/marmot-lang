@@ -10,7 +10,7 @@ const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
   mmx build <파일.mmx.ts> [--out 폴더] [--link 이름] [--link-dir 폴더]  실행 파일 (기본 폴더: .mmx-out/<이름>; --link: C 라이브러리)
-  mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 실행
+  mmx run [--link 이름] [--link-dir 폴더] <파일.mmx.ts> [인자...] [--이름 값...]  빌드 후 실행 (파일 뒤는 모두 프로그램 몫)
   mmx run <파일.mmx.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
   mmx doc [--out 폴더]                                          API 레퍼런스 생성 (기본: docs/reference)
@@ -301,7 +301,14 @@ fn build_native(
     match status {
         Ok(s) if s.success() => Ok(exe),
         Ok(_) => {
-            eprintln!("링크 실패: {linker}가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+            if prog_declares_c(prog) {
+                eprintln!(
+                    "링크 실패: {linker}가 실패했습니다. `declare function`의 C 기호가 없다고 하면 \
+                     C 라이브러리를 --link 이름 [--link-dir 폴더]로 주세요 (그 밖에는 컴파일러 버그일 수 있습니다)"
+                );
+            } else {
+                eprintln!("링크 실패: {linker}가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+            }
             Err(3)
         }
         Err(e) => {
@@ -350,15 +357,27 @@ fn scratch(kind: &str, file: &str) -> PathBuf {
 }
 
 fn cmd_run(args: &[String]) -> u8 {
-    let Some(file) = args.first() else {
+    // `--link`/`--link-dir` before the file are for the linker; everything after the file is the
+    // program's
+    let mut link = Vec::new();
+    let mut i = 0;
+    while let Some(flag @ ("--link" | "--link-dir")) = args.get(i).map(String::as_str) {
+        let Some(v) = args.get(i + 1) else {
+            eprintln!("{flag} 다음에 이름이 필요합니다");
+            return 2;
+        };
+        link.push(if flag == "--link" { format!("-l{v}") } else { format!("-L{v}") });
+        i += 2;
+    }
+    let Some(file) = args.get(i) else {
         eprint!("{USAGE}");
         return 2;
     };
-    let exe = match build_file(file, &scratch("mmx-run", file), &[]) {
+    let exe = match build_file(file, &scratch("mmx-run", file), &link) {
         Ok(e) => e,
         Err(c) => return c,
     };
-    let status = std::process::Command::new(&exe).args(&args[1..]).status();
+    let status = std::process::Command::new(&exe).args(&args[i + 1..]).status();
     match status {
         Ok(s) => s.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1),
         Err(e) => {
@@ -510,4 +529,9 @@ fn cmd_test(args: &[String]) -> u8 {
     }
     println!("결과: 통과 {passed} · 실패 {failed} · 컴파일 실패 파일 {broken}");
     u8::from(failed > 0 || broken > 0)
+}
+
+/// Whether the program calls C functions (`declare function`).
+fn prog_declares_c(prog: &mmx::program::Program) -> bool {
+    prog.modules.iter().flat_map(|m| &m.items).any(|it| matches!(it, mmx::ir::Item::Fn(f) if f.external))
 }
