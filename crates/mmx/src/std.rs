@@ -303,6 +303,8 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Db, "findBy") => sig(2, vec![table(), Ty::Str, v(1)], Ty::arr(v(0))),
         (Cap::Rand, "uuid") => sig(0, vec![], Ty::Str),
         (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
+        // a line on stderr; the result (0) is there only because every call has a value
+        (Cap::Log, "info" | "warn" | "error") => sig(0, vec![Ty::Str], Ty::Int),
         (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
         _ => None,
     }

@@ -227,6 +227,9 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Db), "delete", "table, id", "id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
     e(C(Cap::Db), "findBy", "table, field, value", "`field`가 `value`와 같은 행들(id 순). 필드 이름은 리터럴, 기본값 필드만, 값 타입은 검증기가 확인. SQL에는 묶은 매개변수로만 들어간다.", "", "db.findBy(notes, \"text\", \"hi\")"),
     e(C(Cap::Rand), "uuid", "", "무작위 UUID v4.", "`crypto.randomUUID()` 대신 능력.", "rand.uuid()"),
+    e(C(Cap::Log), "info", "message", "stderr에 한 줄 `info: message`. 문장으로 쓴다(돌려주는 0은 쓰지 않음).", "전역 `console.info` 대신 능력.", "log.info(\"started\")"),
+    e(C(Cap::Log), "warn", "message", "stderr에 한 줄 `warn: message`.", "`console.warn` 대신.", "log.warn(\"slow\")"),
+    e(C(Cap::Log), "error", "message", "stderr에 한 줄 `error: message`.", "`console.error` 대신.", "log.error(\"failed\")"),
     e(C(Cap::Clock), "nowMs", "", "1970년부터의 밀리초.", "`Date.now()` 대신 능력.", "clock.nowMs()"),
     e(C(Cap::Net), "get", "url", "HTTP GET 하나(리다이렉트 따라감, 10초 제한). 404 등도 `ok`.", "`fetch` 대신 능력, 동기.", "net.get(\"https://example.com\")"),
 ];
@@ -402,7 +405,7 @@ pub fn signature(x: &Entry) -> Result<String, String> {
 pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock): int {{\n  \
+         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log): int {{\n  \
          const notes: Table<Note> = table(\"notes\");\n  const v = {example};\n  return 0;\n}}\n"
     )
 }
@@ -416,7 +419,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "정확한 소수 `decimal`과 `dec.*`."),
     ("json", "JSON", "`Json` 값과 `json.*`."),
     ("http", "HTTP", "HTTP 서버 진입점 `handle`과 `http.*`. `mmx run f.mmx.ts --port 8080 --db 파일`."),
-    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`)."),
+    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`)."),
     ("types", "표준 타입", "import 없이 쓰는 타입."),
 ];
 

@@ -22,8 +22,13 @@ impl Drop for Server {
 }
 
 fn start(exe: &Path, db: &Path) -> Server {
-    let mut child =
-        Command::new(exe).args(["--port", "0", "--db"]).arg(db).stdout(Stdio::piped()).spawn().expect("server starts");
+    let mut child = Command::new(exe)
+        .args(["--port", "0", "--db"])
+        .arg(db)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("server starts");
     let mut line = String::new();
     BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("first line");
     let port = line

@@ -632,7 +632,7 @@ impl Checker {
                         f.name
                     ),
                 )
-                .hint("능력 매개변수(Fs, Db, Net, Rand, Clock)는 필요한 것만, 순서 자유. 값만 내는 프로그램은 `export function main(): int`(또는 boolean)도 됩니다.")
+                .hint("능력 매개변수(Fs, Db, Net, Rand, Clock, Log)는 필요한 것만, 순서 자유. 값만 내는 프로그램은 `export function main(): int`(또는 boolean)도 됩니다.")
                 .fix(example),
             );
         }

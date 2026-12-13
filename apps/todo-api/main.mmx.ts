@@ -75,7 +75,8 @@ function remove(db: Db, id: string): HttpResponse {
   return http.empty(204);
 }
 
-export function handle(req: HttpRequest, db: Db, rand: Rand, clock: Clock): HttpResponse {
+export function handle(req: HttpRequest, db: Db, rand: Rand, clock: Clock, log: Log): HttpResponse {
+  log.info(`${req.method} ${req.path}`);
   if (req.path === "/todos" && req.method === "GET") {
     return list(db, req);
   }

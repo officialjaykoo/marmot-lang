@@ -1473,6 +1473,9 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Fs), "writeText") => simple("mmx_fs_write"),
             (NTy::Cap(Cap::Fs), "listFiles") => simple("mmx_fs_list"),
             (NTy::Cap(Cap::Clock), "nowMs") => simple("mmx_clock_now"),
+            (NTy::Cap(Cap::Log), "info") => simple("mmx_log_info"),
+            (NTy::Cap(Cap::Log), "warn") => simple("mmx_log_warn"),
+            (NTy::Cap(Cap::Log), "error") => simple("mmx_log_error"),
             (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
             (NTy::Cap(Cap::Net), "get") => simple("mmx_net_get"),
             (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete" | "findBy") => {

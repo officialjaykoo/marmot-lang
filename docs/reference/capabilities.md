@@ -2,7 +2,7 @@
 
 > 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
 
-부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`).
+부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`).
 
 ## fs.readText
 
@@ -105,6 +105,39 @@ rand.uuid(): string
 
 - TS와 다른 점: `crypto.randomUUID()` 대신 능력.
 - 예: `rand.uuid()`
+
+## log.info
+
+```ts
+log.info(message: string): int
+```
+
+stderr에 한 줄 `info: message`. 문장으로 쓴다(돌려주는 0은 쓰지 않음).
+
+- TS와 다른 점: 전역 `console.info` 대신 능력.
+- 예: `log.info("started")`
+
+## log.warn
+
+```ts
+log.warn(message: string): int
+```
+
+stderr에 한 줄 `warn: message`.
+
+- TS와 다른 점: `console.warn` 대신.
+- 예: `log.warn("slow")`
+
+## log.error
+
+```ts
+log.error(message: string): int
+```
+
+stderr에 한 줄 `error: message`.
+
+- TS와 다른 점: `console.error` 대신.
+- 예: `log.error("failed")`
 
 ## clock.nowMs
 

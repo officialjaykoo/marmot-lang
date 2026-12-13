@@ -1837,6 +1837,28 @@ pub extern "C" fn mmx_clock_now(_c: V) -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// `log.info(message)` (and `warn`, `error`): one line `level: message` on stderr. Borrows.
+fn log_line(level: &str, msg: V) -> i64 {
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{level}: {}", s(msg));
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_log_info(_l: V, msg: V) -> i64 {
+    log_line("info", msg)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_log_warn(_l: V, msg: V) -> i64 {
+    log_line("warn", msg)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_log_error(_l: V, msg: V) -> i64 {
+    log_line("error", msg)
+}
+
 /// A version-4 UUID from the operating system's hash seed and the clock.
 #[no_mangle]
 pub extern "C" fn mmx_rand_uuid(_r: V) -> V {

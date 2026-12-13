@@ -59,7 +59,7 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
             format!("전역 I/O `{name}`는 없습니다"),
         )
         .ts("console·process·fetch·Date 같은 전역으로 바깥과 주고받습니다.")
-        .hint("부작용은 함수가 받은 능력 매개변수로만 합니다 (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand). 출력은 main이 돌려주는 Exit의 stdout입니다.")
+        .hint("부작용은 함수가 받은 능력 매개변수로만 합니다 (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand, log: Log). 출력은 main이 돌려주는 Exit의 stdout, 로그는 log.info(\"...\")·log.warn·log.error(stderr)입니다.")
         .fix("function main(cli: Cli, fs: Fs): Exit { ... return { code: 0, stdout: \"...\\n\", stderr: \"\" }; }"),
         "parseInt" | "parseFloat" | "Number" | "isNaN" | "isFinite" | "NaN" | "Infinity" => {
             Diagnostic::new("MMX-E108", span, format!("TS 전역 `{name}`는 없습니다"))

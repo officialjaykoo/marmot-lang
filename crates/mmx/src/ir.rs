@@ -11,10 +11,11 @@ pub enum Cap {
     Net,
     Rand,
     Clock,
+    Log,
 }
 
 impl Cap {
-    pub const ALL: [Cap; 5] = [Cap::Clock, Cap::Db, Cap::Fs, Cap::Net, Cap::Rand];
+    pub const ALL: [Cap; 6] = [Cap::Clock, Cap::Db, Cap::Fs, Cap::Log, Cap::Net, Cap::Rand];
     pub fn name(self) -> &'static str {
         match self {
             Cap::Fs => "Fs",
@@ -22,6 +23,7 @@ impl Cap {
             Cap::Net => "Net",
             Cap::Rand => "Rand",
             Cap::Clock => "Clock",
+            Cap::Log => "Log",
         }
     }
     pub fn from_name(s: &str) -> Option<Cap> {
