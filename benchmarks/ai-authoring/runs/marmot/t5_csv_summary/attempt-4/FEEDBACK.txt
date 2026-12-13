@@ -1,8 +1,0 @@
-Attempt 4: static check ok; 7 of 12 tests FAILED:
-- sums amounts per category exactly and writes summary.json: exit code: expected 0, got 1
-- does not lose precision on many small decimals: ENOENT: no such file or directory, open 'C:\marmot\.mmx-tmp\ai-authoring\marmot\t5_csv_summary\attempt-4\ws-2\summary.json'
-- handles negative amounts: exit code: expected 0, got 1
-- sorts categories by code point and trims category and amount: ENOENT: no such file or directory, open 'C:\marmot\.mmx-tmp\ai-authoring\marmot\t5_csv_summary\attempt-4\ws-4\summary.json'
-- --out writes to the given path and reports it: exit code: expected 0, got 1
-- accepts CRLF line endings and ignores blank lines: exit code: expected 0, got 1
-- malformed rows exit 1 with INVALID_ROW: [DecimalError] Invalid argument: 

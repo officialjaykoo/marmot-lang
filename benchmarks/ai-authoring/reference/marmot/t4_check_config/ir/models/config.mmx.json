@@ -1,9 +1,0 @@
-{
-  "schema_version": "0.1",
-  "kind": "model",
-  "domain": "config",
-  "env": [],
-  "capabilities": [],
-  "errors": [],
-  "tables": []
-}

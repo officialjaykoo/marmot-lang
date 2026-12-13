@@ -1,3 +1,0 @@
-Attempt 1: FAILED at the static check (2 errors). Fix these errors:
-- MMX-E001 ir/fns/category_total.mmx.json#category_total: Schema error at 'input.entries': Invalid input
-- MMX-E003 ir/fns/summarize.mmx.json#categories: Function 'category_total' is not defined in project.

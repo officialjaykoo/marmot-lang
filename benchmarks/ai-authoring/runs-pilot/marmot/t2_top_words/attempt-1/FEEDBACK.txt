@@ -1,5 +1,0 @@
-Attempt 1: FAILED at the static check (4 errors). Fix these errors:
-- MMX-E001 ir/fns/top_words.mmx.json#top_words: Schema error at 'output': Invalid input
-- MMX-E001 ir/fns/top_words.mmx.json#top_words: Schema error at 'steps.4': Unrecognized key(s) in object: 'as'
-- MMX-E001 ir/fns/top_words.mmx.json#top_words: Schema error at 'steps.6.body': Expected object, received string
-- MMX-E001 ir/models/main.mmx.json#main: Schema error at 'domain': Required

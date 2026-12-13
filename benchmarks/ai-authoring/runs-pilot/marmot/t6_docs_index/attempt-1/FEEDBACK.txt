@@ -1,4 +1,0 @@
-Attempt 1: FAILED at the static check (3 errors). Fix these errors:
-- ir/commands/docs_index.mmx.json#rels: generated\commands\docs_index.ts:93:31 lint/style/useTemplate  FIXABLE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-- ir/commands/docs_index.mmx.json#rels: generated\commands\docs_index.ts:100:33 lint/style/useTemplate  FIXABLE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━
-- ir/commands/docs_index.mmx.json#written: generated\commands\docs_index.ts:129:14 lint/style/useTemplate  FIXABLE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━

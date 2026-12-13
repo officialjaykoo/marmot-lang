@@ -1,8 +1,0 @@
-{
-  "name": "import_orders_etl",
-  "concurrency": 4,
-  "retryAttempts": 3,
-  "retryBaseMs": 20,
-  "updateStrategy": "higher_amount_only",
-  "currencies": ["KRW", "USD"]
-}

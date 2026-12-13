@@ -41,7 +41,7 @@
 
 ### 1.1 벤치마크 결과
 
-출처: [`benchmarks/results/ai_authoring_report.md`](../../benchmarks/results/ai_authoring_report.md) (2026-12-12, 과제 7개, 같은 AI 모델·같은 지시·같은 판정 테스트).
+출처: `benchmarks/results/ai_authoring_report.md` — `benchmarks/`는 소유자 결정(2026-12-13)으로 지웠고 태그 `legacy-ts`에 남아 있다 (2026-12-12, 과제 7개, 같은 AI 모델·같은 지시·같은 판정 테스트).
 
 | | marmot (JSON IR) | TypeScript |
 |---|---|---|
@@ -595,7 +595,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - `mmx test`도 네이티브: `assertEqual`·`assertTrue`는 런타임 함수, 테스트 실행 파일은 첫 인자로 받은 테스트 하나를 돌린다. 테스트마다 따로 실행하므로 실행 중 멈춤은 그 테스트만 실패시킨다. 출력 형식은 그대로.
 - `mmx build`는 실행 파일만 낸다(`--target` 없음), `mmx run`은 빌드 후 실행. 완료 판정은 `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`.
 - `handle`·`http.match`는 `MMX-E216`("아직 지원하지 않음", 대안: `main` 명령줄 프로그램·함수 진입점). 예제 t7은 `docs/archive/t7_notes_api.mmx.ts`로 옮겼다.
-- 지운 것: `crates/mmx/src/ts.rs`, `std/ts/rt.ts`, `src/`(옛 TS 컴파일러·검증기), TS 테스트, `fixtures/`, `scripts/`, `schemas/`, `package.json`·`bun.lock`·`biome.json`·`tsconfig.json`. 남긴 것(판단 보류): `benchmarks/`(AI 작성 벤치마크 하네스·결과 — 하네스는 Bun과 TS 출력에 기대므로 지금은 돌지 않음; 1-5 재실행 때 `mmx run 파일 함수 JSON`을 부르게 다시 써야 함).
+- 지운 것: `crates/mmx/src/ts.rs`, `std/ts/rt.ts`, `src/`(옛 TS 컴파일러·검증기), TS 테스트, `fixtures/`, `scripts/`, `schemas/`, `package.json`·`bun.lock`·`biome.json`·`tsconfig.json`. 나중에 지운 것(소유자 결정 2026-12-13 "다 지워라"; 태그 `legacy-ts`에 남음): `benchmarks/`(AI 작성 벤치마크 하네스·결과 — 하네스는 Bun과 TS 출력에 기대므로 지금은 돌지 않음; 1-5 재실행 때 `mmx run 파일 함수 JSON`을 부르게 다시 써야 함).
 - 함께 푼 제약: `int` 64비트(Q6), 문자열 `.length`(UTF-16, Q7).
 
 *TS 내장 함수 (owner decision 2026-12-13)* — TS 내장 함수를 같은 이름·같은 동작으로 채웠다. 목록과 상태(지원 / 금지+대안 / 제외)는 [`docs/builtins.md`](../builtins.md), 결정은 Q19.

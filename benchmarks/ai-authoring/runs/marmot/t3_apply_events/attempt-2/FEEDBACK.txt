@@ -1,2 +1,0 @@
-Attempt 2: FAILED at the static check (1 errors). Fix these errors:
-- ir/fns/apply_events.mmx.json#run: error TS2322: Type 'string | undefined' is not assignable to type 'string'.

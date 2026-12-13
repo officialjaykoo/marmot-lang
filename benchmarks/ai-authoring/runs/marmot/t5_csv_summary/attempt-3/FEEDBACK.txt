@@ -1,4 +1,0 @@
-Attempt 3: FAILED at the static check (3 errors). Fix these errors:
-- generated/fns/summarize.ts: error TS2345: Argument of type 'string | undefined' is not assignable to parameter of type 'string'.
-- ir/fns/summarize.mmx.json#summarize: error TS2345: Argument of type 'string | undefined' is not assignable to parameter of type 'string'.
-- ir/fns/summarize.mmx.json#summarize: error TS2345: Argument of type 'string | undefined' is not assignable to parameter of type 'string'.
