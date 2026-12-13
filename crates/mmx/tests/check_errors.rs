@@ -451,3 +451,14 @@ fn route_parameters_are_record_fields() {
     assert_code(&f("const p = \"/u/:user\"; const m = http.match(req, \"GET\", p); return \"\";"), "MMX-E201");
     assert_code(&f("const m = http.match(req, \"GET\", \"/:a/:a\"); return \"\";"), "MMX-E201");
 }
+
+#[test]
+fn c_functions_need_ffi_and_c_types() {
+    assert_clean(
+        "declare function strlen(ffi: Ffi, s: string): int;\nfunction f(ffi: Ffi): int { return strlen(ffi, \"ab\"); }",
+    );
+    assert_code("declare function strlen(s: string): int;", "MMX-E303");
+    assert_code("declare function f(ffi: Ffi, xs: int[]): int;", "MMX-E303");
+    assert_code("declare function f(ffi: Ffi): Option<int>;", "MMX-E303");
+    assert_code("declare function f<T>(ffi: Ffi, x: int): int;", "MMX-E303");
+}

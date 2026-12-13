@@ -11,7 +11,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 2. 타입
 
-`int`(64비트 정수, 넘치면 실행 중 멈춤) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log` · `Table<T>`.
+`int`(64비트 정수, 넘치면 실행 중 멈춤) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi` · `Table<T>`.
 
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
@@ -73,6 +73,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`, `db.delete(t, id): Result<T, DbError>`(지운 행), `db.findBy(t, "필드", 값): T[]`(필드 이름은 리터럴, int·float·boolean·string 필드, 값 타입이 맞아야 함; id 순). `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
 - `rand: Rand`: `rand.uuid(): string`(v4)·`rand.uuidV7(clock): string`(시각 순으로 정렬되는 v7) · `clock: Clock`: `clock.nowMs(): int` · `log: Log`: `log.info(s)`·`log.warn(s)`·`log.error(s)`(stderr에 `info: s` 한 줄; 문장으로 씀, 값 0).
 - `net: Net`: `net.get(url): Result<NetResponse, NetError>`(HTTP GET 하나, 리다이렉트 따라감, 10초 제한). `NetResponse = { status: int; body: string }`(404 등도 `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만).
+- `ffi: Ffi`: C 함수 부르기. `declare function strlen(ffi: Ffi, s: string): int;`(맨 위, 본문 없음)는 C 기호 `strlen`이다. 첫 매개변수는 `ffi: Ffi`(C 호출은 부작용; C에는 넘기지 않음), 나머지와 반환은 `int`(int64_t)·`float`(double)·`boolean`(bool)·`string`(UTF-8 `const char*`: 넘길 때 복사, 받을 때 복사, NULL은 `""`)만(E303). 부를 때 `strlen(ffi, s)`. C 라이브러리는 `mmx build --link 이름 [--link-dir 폴더]`. C 쪽의 잘못(메모리 오류 등)은 검증기가 막지 못한다.
 
 ## 6. 진입점
 
@@ -132,6 +133,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
 | MMX-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
 | MMX-E302 | 능력 타입은 함수 매개변수에만 |
+| MMX-E303 | C 함수 선언(`declare function`): 첫 매개변수 `ffi: Ffi`, 값은 int·float·boolean·string만 |
 | MMX-E400 | `while`·`do` 없음 |
 | MMX-E401 | 재귀 없음 |
 | MMX-E402 | `for` 형태 제한 |

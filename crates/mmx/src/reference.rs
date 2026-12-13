@@ -420,7 +420,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "정확한 소수 `decimal`과 `dec.*`."),
     ("json", "JSON", "`Json` 값과 `json.*`."),
     ("http", "HTTP", "HTTP 서버 진입점 `handle`과 `http.*`. `mmx run f.mmx.ts --port 8080 --db 파일`."),
-    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`)."),
+    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다."),
     ("types", "표준 타입", "import 없이 쓰는 타입."),
 ];
 

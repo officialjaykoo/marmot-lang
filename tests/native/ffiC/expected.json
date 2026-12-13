@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "héllo:6\n9007199254740993\n1.000\nlang\n[]\n123456789013\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -1837,6 +1837,37 @@ pub extern "C" fn mmx_clock_now(_c: V) -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+// ---------- C functions (`declare function name(ffi: Ffi, …)`) ----------
+
+/// A NUL-terminated copy of a string for C (cut at an inner NUL); freed by `mmx_ffi_str_free`
+/// after the call. Borrows.
+#[no_mangle]
+pub extern "C" fn mmx_ffi_str_in(v: V) -> i64 {
+    let text = s(v);
+    let cut = text.split('\0').next().unwrap_or_default();
+    std::ffi::CString::new(cut).map_or(0, |c| c.into_raw() as i64)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_ffi_str_free(p: i64) {
+    if p != 0 {
+        // SAFETY: `p` came from `CString::into_raw` in `mmx_ffi_str_in`, freed once.
+        drop(unsafe { std::ffi::CString::from_raw(p as *mut std::ffi::c_char) });
+    }
+}
+
+/// A string from a C function's `const char*` result (copied; the C side keeps its memory;
+/// NULL is `""`, bytes that are not UTF-8 become U+FFFD).
+#[no_mangle]
+pub extern "C" fn mmx_ffi_str_out(p: i64) -> V {
+    if p == 0 {
+        return new_str(String::new());
+    }
+    // SAFETY: a C function declared to return `string` returns a NUL-terminated `const char*`.
+    let c = unsafe { std::ffi::CStr::from_ptr(p as *const std::ffi::c_char) };
+    new_str(c.to_string_lossy().into_owned())
+}
+
 /// `log.info(message)` (and `warn`, `error`): one line `level: message` on stderr. Borrows.
 fn log_line(level: &str, msg: V) -> i64 {
     let mut err = std::io::stderr().lock();

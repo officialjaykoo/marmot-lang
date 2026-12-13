@@ -6,7 +6,7 @@ use std::process::ExitCode;
 const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
-  mmx build <파일.mmx.ts> [--out 폴더]                          실행 파일 (기본 폴더: .mmx-out/<이름>)
+  mmx build <파일.mmx.ts> [--out 폴더] [--link 이름] [--link-dir 폴더]  실행 파일 (기본 폴더: .mmx-out/<이름>; --link: C 라이브러리)
   mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 실행
   mmx run <파일.mmx.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
@@ -116,10 +116,12 @@ struct Opts {
     format_json: bool,
     effects: bool,
     out: Option<String>,
+    /// Linker arguments for C libraries: `--link name` → `-lname`, `--link-dir d` → `-Ld`.
+    link: Vec<String>,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, u8> {
-    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None };
+    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None, link: Vec::new() };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -141,6 +143,17 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                     Some(v) => o.out = Some(v.clone()),
                     None => {
                         eprintln!("--out 다음에 폴더가 필요합니다");
+                        return Err(2);
+                    }
+                }
+            }
+            flag @ ("--link" | "--link-dir") => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if flag == "--link" => o.link.push(format!("-l{v}")),
+                    Some(v) => o.link.push(format!("-L{v}")),
+                    None => {
+                        eprintln!("{flag} 다음에 이름이 필요합니다");
                         return Err(2);
                     }
                 }
@@ -223,18 +236,25 @@ fn stem(path: &str) -> String {
 }
 
 /// Loads, checks and builds `file` into `out_dir`; returns the executable's path.
-fn build_file(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
+fn build_file(file: &str, out_dir: &Path, link: &[String]) -> Result<PathBuf, u8> {
     let prog = load(file)?;
     if report(&prog, true) > 0 {
         return Err(1);
     }
-    build_native(&prog, &stem(file), out_dir, false)
+    build_native(&prog, &stem(file), out_dir, false, link)
 }
 
 /// Native build: `<out>/<name>.o` from Cranelift, linked by the C linker with the runtime static
 /// library (`mmx-rt`, built by cargo next to `mmx`) into `<out>/<name>` (`.exe` on Windows).
 /// No rustc runs here. `tests`: the program runs the test function its first argument names.
-fn build_native(prog: &mmx::program::Program, name: &str, out_dir: &Path, tests: bool) -> Result<PathBuf, u8> {
+/// `link`: arguments for C libraries the program's `declare function`s live in.
+fn build_native(
+    prog: &mmx::program::Program,
+    name: &str,
+    out_dir: &Path,
+    tests: bool,
+    link: &[String],
+) -> Result<PathBuf, u8> {
     let built = if tests { mmx::build_native_tests(prog) } else { mmx::build_native(prog) };
     let obj = match built {
         Ok(o) => o,
@@ -260,6 +280,7 @@ fn build_native(prog: &mmx::program::Program, name: &str, out_dir: &Path, tests:
     let status = std::process::Command::new(&linker)
         .args(split(env!("MMX_LINK_PRE")))
         .arg(&obj_path)
+        .args(link)
         .arg(&lib)
         .args(split(env!("MMX_LINK_POST")))
         .arg("-o")
@@ -300,7 +321,7 @@ fn cmd_build(args: &[String]) -> u8 {
     };
     let f = &opts.files[0];
     let out = opts.out.clone().unwrap_or_else(|| format!(".mmx-out/{}", stem(f)));
-    match build_file(f, Path::new(&out)) {
+    match build_file(f, Path::new(&out), &opts.link) {
         Ok(exe) => {
             println!("{}", display_path(&exe.to_string_lossy()));
             0
@@ -321,7 +342,7 @@ fn cmd_run(args: &[String]) -> u8 {
         eprint!("{USAGE}");
         return 2;
     };
-    let exe = match build_file(file, &scratch("mmx-run", file)) {
+    let exe = match build_file(file, &scratch("mmx-run", file), &[]) {
         Ok(e) => e,
         Err(c) => return c,
     };
@@ -420,7 +441,7 @@ fn cmd_test(args: &[String]) -> u8 {
         }
         let out = scratch("mmx-test", &format!("{k}-{file}"));
         let _ = std::fs::remove_dir_all(&out);
-        let exe = match build_native(&prog, &stem(file), &out, true) {
+        let exe = match build_native(&prog, &stem(file), &out, true, &[]) {
             Ok(e) => e,
             Err(_) => {
                 broken += 1;

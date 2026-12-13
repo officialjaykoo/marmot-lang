@@ -25,7 +25,8 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
    - **뒷단:** 네이티브(**Cranelift**) 하나. 동작 기준은 TS 출력을 지우기 직전에 저장한 golden 파일(`tests/native/`)과 ECMAScript 명세(TS 내장 함수와 같은 이름이면 같은 동작)다. LLVM은 Cranelift로 목표 속도가 안 나올 때만 검토한다. **자체 바이트코드 VM이나 IR 해석기는 만들지 않는다.**
    - **메모리:** Perceus 참조 카운트(08 5장). Rust식 소유권·빌림 검사와 GC는 넣지 않는다.
    - **부작용:** 능력 매개변수(`db: Db`, `fs: Fs` 등)로만. 전역 I/O(`fetch`, `process`, `Date.now`, `Math.random`)는 없다 (08 3.3.6절).
-   - **1단계에 넣지 않는 것:** 재귀, `while`, 공유 가변 값(`mut`), `async`/동시성, `custom/` 탈출구, npm 패키지 `import` (08 Q3·Q4·Q10·Q11).
+   - **1단계에 넣지 않는 것:** 재귀, `while`, 공유 가변 값(`mut`), `async`, 스레드 간 공유 메모리, `custom/` 탈출구, npm 패키지 `import` (08 Q3·Q4·Q10·Q11).
+   - **소유자 결정 (2026-12-13) — 넣는 것:** C 함수 부르기(`declare function` + 능력 `ffi: Ffi`), git 기반 패키지 관리(`mmx.json`·`mmx.lock`), 상속 없는 `class`, 공유 없는 메시지 주고받기(Web Worker식 `postMessage`, 값은 복사), 그다음 VS Code 지원. 상속·`async`/`await`·공유 메모리는 넣지 않는다 (08 8장 *기능 확장*).
    - 분산 SAGA 보상 트랜잭션을 만들지 않는다. 셀프 호스팅은 보류다 (08 Q13).
 5. **Deterministic Code Generation (결정론):** 같은 입력은 바이트 단위로 같은 출력을 낸다(목적 파일, MMX-IR JSON 덤프, 진단). 생성물에 시각·난수·OS별 경로 구분자(`\`)를 넣지 않는다. 컴파일러가 정하는 모든 정렬은 유니코드 코드 포인트 순서다. 같은 입력으로 두 번 빌드하면 `git diff`가 0바이트여야 한다.
 6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`)으로 바꾸지 않는다.

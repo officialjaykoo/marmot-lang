@@ -47,6 +47,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E300", "전역 I/O 없음"),
     ("MMX-E301", "능력 값 유출"),
     ("MMX-E302", "능력 타입 위치"),
+    ("MMX-E303", "C 함수 선언(declare function) 모양"),
     // E4xx: termination
     ("MMX-E400", "while·do 없음"),
     ("MMX-E401", "재귀 없음"),

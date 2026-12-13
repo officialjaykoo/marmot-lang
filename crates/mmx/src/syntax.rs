@@ -409,9 +409,6 @@ impl<'s> Lower<'s> {
                     .fix(format!("function {name}(...) {{ ... }}")),
             );
         }
-        if f.declare {
-            self.err(Diagnostic::new("MMX-E110", span, "declare function은 쓸 수 없습니다"));
-        }
         let tparams = self.type_params(f.type_parameters.as_deref());
         let outer = std::mem::replace(&mut self.tparams, tparams.clone());
         if let Some(t) = &f.this_param {
@@ -432,6 +429,8 @@ impl<'s> Lower<'s> {
         };
         let body = match &f.body {
             Some(b) => self.block(&b.statements),
+            // `declare function`: a C function (checked as such by the checker)
+            None if f.declare => Vec::new(),
             None => {
                 self.err(Diagnostic::new("MMX-E110", span, "본문 없는 함수 선언(오버로드)은 쓸 수 없습니다"));
                 Vec::new()
@@ -448,6 +447,7 @@ impl<'s> Lower<'s> {
                 .collect(),
             ret,
             body,
+            external: f.declare,
             span,
         })
     }

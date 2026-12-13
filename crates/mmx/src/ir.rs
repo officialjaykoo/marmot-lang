@@ -12,10 +12,11 @@ pub enum Cap {
     Rand,
     Clock,
     Log,
+    Ffi,
 }
 
 impl Cap {
-    pub const ALL: [Cap; 6] = [Cap::Clock, Cap::Db, Cap::Fs, Cap::Log, Cap::Net, Cap::Rand];
+    pub const ALL: [Cap; 7] = [Cap::Clock, Cap::Db, Cap::Ffi, Cap::Fs, Cap::Log, Cap::Net, Cap::Rand];
     pub fn name(self) -> &'static str {
         match self {
             Cap::Fs => "Fs",
@@ -24,6 +25,7 @@ impl Cap {
             Cap::Rand => "Rand",
             Cap::Clock => "Clock",
             Cap::Log => "Log",
+            Cap::Ffi => "Ffi",
         }
     }
     pub fn from_name(s: &str) -> Option<Cap> {
@@ -213,6 +215,8 @@ pub struct FnDef {
     pub params: Vec<Param>,
     pub ret: Ty,
     pub body: Block,
+    /// `declare function name(ffi: Ffi, …): T;` — the C function `name` (no body).
+    pub external: bool,
     pub span: Span,
 }
 

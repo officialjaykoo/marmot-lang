@@ -672,6 +672,10 @@ impl Checker {
 
     fn check_fn(&mut self, f: &mut FnDef) {
         self.facts.calls.entry(f.name.clone()).or_default();
+        if f.external {
+            self.check_external(f);
+            return;
+        }
         self.push();
         for p in &f.params {
             self.validate_ty(&p.ty, p.span, true);
@@ -692,6 +696,28 @@ impl Checker {
         if !exits && f.ret != Ty::Unknown {
             let end = Span::new(f.span.end.saturating_sub(1), f.span.end);
             self.err(missing_return(end, &f.name));
+        }
+    }
+
+    /// `declare function name(ffi: Ffi, a: int, …): T;` — a C function: the `Ffi` capability
+    /// first (calling C is a side effect), then values C understands (`int` = int64_t, `float`
+    /// = double, `boolean` = bool, `string` = const char* UTF-8), and such a result.
+    fn check_external(&mut self, f: &FnDef) {
+        let c_value = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Str);
+        let first_ffi = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Cap(Cap::Ffi)));
+        let rest_ok = f.params.iter().skip(1).all(|p| c_value(&p.ty));
+        let ok = first_ffi && rest_ok && c_value(&f.ret) && f.tparams.is_empty();
+        if !ok {
+            self.err(
+                Diagnostic::new(
+                    "MMX-E303",
+                    f.span,
+                    format!("C 함수 선언 `{}`의 모양이 맞지 않습니다", f.name),
+                )
+                .ts("declare function은 다른 곳에 있는 함수의 타입만 알립니다.")
+                .hint("첫 매개변수는 능력 `ffi: Ffi`(C 호출은 부작용), 나머지와 반환은 int(int64_t)·float(double)·boolean(bool)·string(const char*)입니다. 제네릭은 안 됩니다.")
+                .fix(format!("declare function {}(ffi: Ffi, x: float): float;", f.name)),
+            );
         }
     }
 

@@ -47,10 +47,89 @@ const VOID: &[&str] = &[
     "mmx_note_reuse",
 ];
 
+/// The wrapper of a C function (`declare function name(ffi: Ffi, …): T;`): converts the values
+/// (float bits → double, boolean → bool, string → a NUL-terminated copy), calls the symbol
+/// `name` with the C calling convention, converts the result back, and drops its own string
+/// parameters (a callee owns its parameters).
+fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
+    use cranelift_codegen::ir::types::I8;
+    use cranelift_codegen::ir::AbiParam;
+    use cranelift_module::Linkage;
+    let cty = |t: &Ty| match t {
+        Ty::Float => F64,
+        Ty::Bool => I8,
+        _ => I64,
+    };
+    let mut csig = g.module.make_signature();
+    csig.params.extend(f.params.iter().skip(1).map(|p| AbiParam::new(cty(&p.ty))));
+    csig.returns.push(AbiParam::new(cty(&f.ret)));
+    let fail = |e: cranelift_module::ModuleError| format!("C 함수 `{}`를 선언할 수 없습니다: {e}", f.name);
+    let cid = g.module.declare_function(&f.name, Linkage::Import, &csig).map_err(fail)?;
+    let str_in = g.rt_fn("mmx_ffi_str_in", 1, true);
+    let str_free = g.rt_fn("mmx_ffi_str_free", 1, false);
+    let str_out = g.rt_fn("mmx_ffi_str_out", 1, true);
+    let drop = g.rt_fn("mmx_drop", 1, false);
+    let mut ctx = g.module.make_context();
+    ctx.func.signature = g.signature(f.params.len());
+    let mut fctx = FunctionBuilderContext::new();
+    let frontend = g.module.isa().frontend_config();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        let blk = b.create_block();
+        b.append_block_params_for_function_params(blk);
+        b.switch_to_block(blk);
+        b.seal_block(blk);
+        let ps: Vec<Value> = b.block_params(blk).to_vec();
+        let call = |g: &mut Gen, b: &mut FunctionBuilder, id: FuncId, args: &[Value]| {
+            let r = g.module.declare_func_in_func(id, b.func);
+            let c = b.ins().call(r, args);
+            b.inst_results(c).first().copied()
+        };
+        let mut args = Vec::new();
+        let mut bufs = Vec::new();
+        for (p, v) in f.params.iter().zip(&ps).skip(1) {
+            args.push(match p.ty {
+                Ty::Float => b.ins().bitcast(F64, MemFlagsData::new(), *v),
+                Ty::Bool => b.ins().ireduce(I8, *v),
+                Ty::Str => {
+                    let ptr = call(g, &mut b, str_in, &[*v]).expect("pointer");
+                    bufs.push(ptr);
+                    ptr
+                }
+                _ => *v,
+            });
+        }
+        let raw = call(g, &mut b, cid, &args).expect("C result");
+        let out = match f.ret {
+            Ty::Float => b.ins().bitcast(I64, MemFlagsData::new(), raw),
+            Ty::Bool => {
+                let nz = b.ins().icmp_imm_u(IntCC::NotEqual, raw, 0);
+                b.ins().uextend(I64, nz)
+            }
+            Ty::Str => call(g, &mut b, str_out, &[raw]).expect("string"),
+            _ => raw,
+        };
+        for ptr in bufs {
+            call(g, &mut b, str_free, &[ptr]);
+        }
+        for (p, v) in f.params.iter().zip(&ps).skip(1) {
+            if p.ty == Ty::Str {
+                call(g, &mut b, drop, &[*v]);
+            }
+        }
+        b.ins().return_(&[out]);
+        b.finalize(frontend);
+    }
+    g.module.define_function(id, &mut ctx).map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))
+}
+
 pub fn compile(g: &mut Gen, key: &str) -> R<()> {
     let inst = &g.instances[key];
     let (id, q, subst) = (inst.id, inst.q.clone(), inst.subst.clone());
     let (m, params, body) = if let Some((m, f)) = g.fns.get(&q).copied() {
+        if f.external {
+            return compile_external(g, id, f);
+        }
         let ps: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
         (m, ps, f.body.clone())
     } else {
