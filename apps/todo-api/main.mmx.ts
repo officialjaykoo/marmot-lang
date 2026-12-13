@@ -4,8 +4,8 @@
 //   PATCH  /todos/:id       { "done": boolean } → 200 Todo
 //   DELETE /todos/:id       → 204
 // Bad JSON or fields → 400, unknown id → 404. Run: mmx run main.mmx.ts --port 8080 --db todos.db
-type Todo = { id: string; title: string; done: boolean; createdMs: int };
-type View = { id: string; title: string; done: boolean };
+// Ids are version-7 UUIDs (time first), and rows come back in id order: oldest first.
+type Todo = { id: string; title: string; done: boolean };
 
 const todos: Table<Todo> = table("todos");
 
@@ -13,25 +13,15 @@ function fail(status: int, code: string, message: string): HttpResponse {
   return http.json(status, json.encode({ error: { code, message } }));
 }
 
-function view(t: Todo): View {
-  return { id: t.id, title: t.title, done: t.done };
-}
-
-function oldestFirst(rows: Todo[]): View[] {
-  return rows
-    .toSorted((a, b) => (a.createdMs !== b.createdMs ? a.createdMs - b.createdMs : str.compare(a.id, b.id)))
-    .map((t) => view(t));
-}
-
 function list(db: Db, req: HttpRequest): HttpResponse {
   const done = req.query.get("done");
   if (done.kind === "none") {
-    return http.json(200, json.encode({ items: oldestFirst(db.all(todos)) }));
+    return http.json(200, json.encode({ items: db.all(todos) }));
   }
   if (done.value !== "true" && done.value !== "false") {
     return fail(400, "BAD_REQUEST", "done must be true or false");
   }
-  return http.json(200, json.encode({ items: oldestFirst(db.findBy(todos, "done", done.value === "true")) }));
+  return http.json(200, json.encode({ items: db.findBy(todos, "done", done.value === "true") }));
 }
 
 function create(db: Db, rand: Rand, clock: Clock, body: string): HttpResponse {
@@ -43,11 +33,11 @@ function create(db: Db, rand: Rand, clock: Clock, body: string): HttpResponse {
   if (str.len(title) === 0 || str.len(title) > 200) {
     return fail(400, "BAD_REQUEST", "title must have 1 to 200 characters");
   }
-  const saved = db.insert(todos, { id: rand.uuid(), title, done: false, createdMs: clock.nowMs() });
+  const saved = db.insert(todos, { id: rand.uuidV7(clock), title, done: false });
   if (saved.kind === "err") {
     return fail(500, "INTERNAL", "id collision");
   }
-  const res = http.json(201, json.encode(view(saved.value)));
+  const res = http.json(201, json.encode(saved.value));
   return { ...res, headers: map.set(res.headers, "location", `/todos/${saved.value.id}`) };
 }
 
@@ -64,7 +54,7 @@ function markDone(db: Db, id: string, body: string): HttpResponse {
   if (saved.kind === "err") {
     return fail(404, "NOT_FOUND", "no todo has this id");
   }
-  return http.json(200, json.encode(view(saved.value)));
+  return http.json(200, json.encode(saved.value));
 }
 
 function remove(db: Db, id: string): HttpResponse {

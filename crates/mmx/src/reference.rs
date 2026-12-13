@@ -227,6 +227,7 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Db), "delete", "table, id", "id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
     e(C(Cap::Db), "findBy", "table, field, value", "`field`가 `value`와 같은 행들(id 순). 필드 이름은 리터럴, 기본값 필드만, 값 타입은 검증기가 확인. SQL에는 묶은 매개변수로만 들어간다.", "", "db.findBy(notes, \"text\", \"hi\")"),
     e(C(Cap::Rand), "uuid", "", "무작위 UUID v4.", "`crypto.randomUUID()` 대신 능력.", "rand.uuid()"),
+    e(C(Cap::Rand), "uuidV7", "clock", "시각이 앞에 오는 UUID 버전 7(RFC 9562). 나중에 만든 것이 글 순서로도 뒤라, DB 행을 id 순으로 읽으면 만든 순서(같은 밀리초 안에서도 차례를 지킴).", "`crypto.randomUUID()`(v4, 전역) 대신 능력; 시각은 받은 `clock`에서.", "rand.uuidV7(clock)"),
     e(C(Cap::Log), "info", "message", "stderr에 한 줄 `info: message`. 문장으로 쓴다(돌려주는 0은 쓰지 않음).", "전역 `console.info` 대신 능력.", "log.info(\"started\")"),
     e(C(Cap::Log), "warn", "message", "stderr에 한 줄 `warn: message`.", "`console.warn` 대신.", "log.warn(\"slow\")"),
     e(C(Cap::Log), "error", "message", "stderr에 한 줄 `error: message`.", "`console.error` 대신.", "log.error(\"failed\")"),

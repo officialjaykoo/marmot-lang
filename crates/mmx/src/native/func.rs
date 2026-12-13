@@ -1477,6 +1477,7 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Log), "warn") => simple("mmx_log_warn"),
             (NTy::Cap(Cap::Log), "error") => simple("mmx_log_error"),
             (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
+            (NTy::Cap(Cap::Rand), "uuidV7") => simple("mmx_rand_uuid_v7"),
             (NTy::Cap(Cap::Net), "get") => simple("mmx_net_get"),
             (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete" | "findBy") => {
                 // The row type's description goes along, to write and read rows as JSON.

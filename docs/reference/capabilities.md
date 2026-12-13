@@ -106,6 +106,17 @@ rand.uuid(): string
 - TS와 다른 점: `crypto.randomUUID()` 대신 능력.
 - 예: `rand.uuid()`
 
+## rand.uuidV7
+
+```ts
+rand.uuidV7(clock: Clock): string
+```
+
+시각이 앞에 오는 UUID 버전 7(RFC 9562). 나중에 만든 것이 글 순서로도 뒤라, DB 행을 id 순으로 읽으면 만든 순서(같은 밀리초 안에서도 차례를 지킴).
+
+- TS와 다른 점: `crypto.randomUUID()`(v4, 전역) 대신 능력; 시각은 받은 `clock`에서.
+- 예: `rand.uuidV7(clock)`
+
 ## log.info
 
 ```ts

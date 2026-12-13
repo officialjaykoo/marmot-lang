@@ -1859,21 +1859,27 @@ pub extern "C" fn mmx_log_error(_l: V, msg: V) -> i64 {
     log_line("error", msg)
 }
 
-/// A version-4 UUID from the operating system's hash seed and the clock.
+/// `rand.uuid()`: a random version-4 UUID (`uuid` crate, operating-system randomness).
 #[no_mangle]
 pub extern "C" fn mmx_rand_uuid(_r: V) -> V {
-    use std::hash::{BuildHasher, Hasher};
-    let mut bytes = [0u8; 16];
-    for (i, chunk) in bytes.chunks_mut(8).enumerate() {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_i64(mmx_clock_now(0));
-        h.write_usize(i);
-        chunk.copy_from_slice(&h.finish().to_le_bytes());
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    new_str(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
+    new_str(uuid::Uuid::new_v4().to_string())
+}
+
+thread_local! {
+    /// Keeps version-7 UUIDs of the same millisecond in order (a counter after the time).
+    static UUID7: uuid::ContextV7 = const { uuid::ContextV7::new() };
+}
+
+/// `rand.uuidV7(clock)`: a version-7 UUID (RFC 9562): the clock's milliseconds first, then a
+/// counter and random bits, so later ids sort after earlier ones as text.
+#[no_mangle]
+pub extern "C" fn mmx_rand_uuid_v7(_r: V, clock: V) -> V {
+    let ms = mmx_clock_now(clock).max(0) as u64;
+    let id = UUID7.with(|c| {
+        let ts = uuid::Timestamp::from_unix(c, ms / 1000, ((ms % 1000) * 1_000_000) as u32);
+        uuid::Uuid::new_v7(ts)
+    });
+    new_str(id.to_string())
 }
 
 /// TS `parseArgv`: `--name value` / `--name=value` flags, the rest positional.

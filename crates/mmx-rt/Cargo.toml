@@ -19,3 +19,4 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 tiny_http = "0.12"
 form_urlencoded = "1"
 percent-encoding = "2"
+uuid = { version = "1.29.3", features = ["v4", "v7"] }
