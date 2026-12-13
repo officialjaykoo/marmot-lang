@@ -17,7 +17,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
 - 판별 유니온은 `kind` 같은 문자열 리터럴 필드로 나눈다. `if (x.kind === "some")`, `switch (x.kind)` 안에서 `x`가 그 갈래로 좁혀진다 (`const`·매개변수만).
 - 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적거나 타입 인자를 준다: `const xs: string[] = [];`, `map.empty<string, int>()`.
-- 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
+- 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`json.decode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
 
 ## 3. TS와 다른 점
 
@@ -61,7 +61,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
-- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`.
+- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>`(타입 `T`대로 읽고 검사: 리터럴 타입까지, 오류는 `$.items[2].title: expected a string, got a number`처럼 자리를 말함; 없는 `Option` 필드·`null`은 없음, 모르는 필드는 무시, `T`는 데이터 타입만).
 - HTTP: `http.match(req, "GET", "/todos/:id"): Option<Map<string, string>>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들, 퍼센트 디코딩).
 - 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
 

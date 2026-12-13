@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "milk false [a,b] home 2L 1.50 1\nmilk false [] work - 2 0\n$.tags[1]: expected a string, got a number\n$.kind: expected one of \"home\", \"work\", got \"play\"\n$.title: missing field\n$.done: expected a boolean, got a string\n$.counts[\"a b\"]: expected an integer, got a string\n$: expected an object, got an array\ninvalid JSON\ncircle 2\nrect 2x3.5\n$.h: missing field\n$.kind: expected one of \"circle\", \"rect\", got \"star\"\nroot 2\n$.kids[0].kids[0].name: expected a string, got a number\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

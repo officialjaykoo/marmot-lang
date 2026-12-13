@@ -2324,6 +2324,29 @@ impl Checker {
         }
     }
 
+    /// A type `json.decode` can read: data only, with no type parameter left.
+    fn plain_data(&self, t: &Ty, seen: &mut Vec<String>) -> bool {
+        match t {
+            Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Str | Ty::StrLit(_) => true,
+            Ty::Array(x) | Ty::Option(x) => self.plain_data(x, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.plain_data(a, seen) && self.plain_data(b, seen),
+            Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
+            Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
+            Ty::Named(_) | Ty::App(..) => {
+                let key = t.show();
+                if seen.contains(&key) {
+                    return true;
+                }
+                seen.push(key);
+                match self.resolve(t) {
+                    Ty::Unknown => false,
+                    body => self.plain_data(&body, seen),
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Extra rules of specific std functions.
     fn std_extra(&mut self, name: &str, args: &[Expr], t: &Ty, span: Span) {
         match name {
@@ -2346,6 +2369,23 @@ impl Checker {
                         .hint(
                             "JSON·DB 경계에서는 구체 타입이 필요합니다. 제네릭 함수 밖에서, 구체 타입 값으로 부르세요.",
                         ),
+                    );
+                }
+            }
+            "json.decode" => {
+                let Ty::Result(want, _) = t else { return };
+                if matches!(**want, Ty::Unknown) {
+                    return;
+                }
+                if !self.plain_data(want, &mut Vec::new()) {
+                    self.err(
+                        Diagnostic::new(
+                            "MMX-E201",
+                            span,
+                            format!("json.decode는 {}로 읽을 수 없습니다", want.show()),
+                        )
+                        .hint("읽을 타입은 구체적인 데이터 타입(수·글·논리값·decimal·배열·Map·레코드·유니언)이어야 합니다. 타입 매개변수·함수·능력·정규식·테이블은 안 됩니다.")
+                        .fix("json.decode<{ title: string }>(text)"),
                     );
                 }
             }

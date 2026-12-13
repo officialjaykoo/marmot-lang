@@ -1649,6 +1649,19 @@ impl FnGen<'_, '_, '_> {
                 self.release(x, owned);
                 Ok((r, t))
             }
+            ("json.decode", [text]) => {
+                let Ty::Result(want, _) = subst_ty(&e.ty, &self.subst) else {
+                    return Err(self.err(e.span, "이 json.decode"));
+                };
+                let Some(d) = self.g.check_desc(&want) else {
+                    return Err(self.err(e.span, &format!("json.decode의 타입 `{}`", want.show())));
+                };
+                let (x, _, owned) = self.borrow(text)?;
+                let (addr, len) = self.blob(&d);
+                let r = self.rt("mmx_json_decode", &[x, addr, len]);
+                self.release(x, owned);
+                Ok((r, t))
+            }
             ("map.empty", []) => {
                 let NTy::Map(k, v) = self.res(&t) else {
                     return Err(self.err(e.span, "이 Map"));

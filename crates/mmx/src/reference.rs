@@ -209,6 +209,7 @@ pub const ENTRIES: &[Entry] = &[
     e(N("json"), "parse", "text", "JSON 글을 `Json` 값으로.", "`JSON.parse`의 예외 대신 `Result`.", "json.parse(\"[1, 2]\")"),
     e(N("json"), "stringify", "value", "`Json` 값을 JSON 글로.", "`JSON.stringify` 대신.", "json.stringify(json.encode(1))"),
     e(N("json"), "encode", "value", "아무 값(레코드·배열·Map…)을 `Json`으로. `decimal`은 문자열.", "", "json.encode({ id: \"a\", done: false })"),
+    e(N("json"), "decode", "text", "JSON 글을 타입 `T`의 값으로 읽고 검사(`json.decode<T>(text)`). 맞지 않으면 어디가 왜 틀렸는지(`$.items[2].title: expected a string, got a number`). 없는 `Option` 필드와 `null`은 없음, 모르는 필드는 무시, `decimal`은 문자열이나 수. 리터럴 타입(`\"home\" | \"work\"`)도 검사.", "`JSON.parse(text) as T`의 검사 없는 단언 대신.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
     e(N("json"), "get", "value, key", "객체의 필드.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
     // ---- http
     e(N("http"), "match", "req, method, pattern", "메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들(퍼센트 디코딩). 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.", "Express식 라우터 대신 함수 하나.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),

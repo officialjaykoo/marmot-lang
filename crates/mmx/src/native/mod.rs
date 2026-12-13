@@ -60,6 +60,42 @@ impl NTy {
     }
 }
 
+/// A piece of a `json.decode` description (see `Gen::check_desc`).
+pub enum LitDesc {
+    Str,
+    Lit(String),
+    Union(Vec<LitDesc>),
+    Desc(String),
+}
+
+impl LitDesc {
+    fn render(&self) -> String {
+        match self {
+            LitDesc::Str => "s".into(),
+            LitDesc::Lit(x) => format!("l{}:{x}", x.len()),
+            LitDesc::Desc(d) => d.clone(),
+            // Any string at all makes the literals beside it pointless.
+            LitDesc::Union(vs)
+                if vs.iter().any(|v| matches!(v, LitDesc::Str))
+                    && vs.iter().all(|v| matches!(v, LitDesc::Str | LitDesc::Lit(_))) =>
+            {
+                "s".into()
+            }
+            LitDesc::Union(vs) => {
+                let mut out = format!("u{}:", vs.len());
+                for v in vs {
+                    out.push_str(&v.render());
+                }
+                out
+            }
+        }
+    }
+}
+
+fn alias_key(n: &str, args: &[Ty]) -> String {
+    format!("{n}<{}>", args.iter().map(|a| a.show()).collect::<Vec<_>>().join(","))
+}
+
 /// FNV-1a of the sorted field names joined by NUL; the runtime computes the same.
 pub fn shape<S: AsRef<str>>(names: &[S]) -> i64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -380,6 +416,119 @@ impl<'p> Gen<'p> {
             i += 1;
         }
         out
+    }
+
+    /// The description `json.decode` reads: as [`Self::desc`], but made from the checked type
+    /// so that a string literal type keeps its text (`l<len>:<text>`) and is checked.
+    pub fn check_desc(&self, t: &Ty) -> Option<String> {
+        let mut refs: Vec<(String, Vec<Ty>)> = Vec::new();
+        let mut out = String::new();
+        out.push_str(&self.lit_desc(t, &mut refs, &mut Vec::new())?.render());
+        let mut i = 0;
+        while i < refs.len() {
+            let (n, args) = refs[i].clone();
+            let mut stack = vec![alias_key(&n, &args)];
+            let body = self.lit_desc(&self.alias_body(&n, &args)?, &mut refs, &mut stack)?;
+            out.push('|');
+            out.push_str(&body.render());
+            i += 1;
+        }
+        Some(out)
+    }
+
+    fn alias_body(&self, n: &str, args: &[Ty]) -> Option<Ty> {
+        match self.aliases.get(n) {
+            Some((params, body)) => {
+                let s: BTreeMap<String, Ty> = params.iter().cloned().zip(args.iter().cloned()).collect();
+                Some(subst_ty(body, &s))
+            }
+            None => stdlib::std_type(n),
+        }
+    }
+
+    fn lit_desc(&self, t: &Ty, refs: &mut Vec<(String, Vec<Ty>)>, stack: &mut Vec<String>) -> Option<LitDesc> {
+        let tagged = |fs: Vec<(&str, String)>| {
+            let mut out = format!("r{}:", fs.len());
+            for (n, d) in fs {
+                out.push_str(&format!("{}:{n}{d}", n.len()));
+            }
+            LitDesc::Desc(out)
+        };
+        let lit = |x: &str| format!("l{}:{x}", x.len());
+        Some(match t {
+            Ty::Int | Ty::Cap(_) => LitDesc::Desc("i".into()),
+            Ty::Bool => LitDesc::Desc("b".into()),
+            Ty::Float => LitDesc::Desc("f".into()),
+            Ty::Str | Ty::Table(_) => LitDesc::Str,
+            Ty::StrLit(x) => LitDesc::Lit(x.clone()),
+            Ty::Decimal => LitDesc::Desc("d".into()),
+            Ty::Array(x) => LitDesc::Desc(format!("a{}", self.lit_desc(x, refs, stack)?.render())),
+            Ty::Map(k, v) => {
+                let k = self.lit_desc(k, refs, stack)?.render();
+                LitDesc::Desc(format!("m{k}{}", self.lit_desc(v, refs, stack)?.render()))
+            }
+            Ty::Record(fs) => {
+                let mut out = Vec::with_capacity(fs.len());
+                for (n, x) in fs {
+                    out.push((n.as_str(), self.lit_desc(x, refs, stack)?.render()));
+                }
+                out.sort_by(|a, b| a.0.cmp(b.0));
+                tagged(out)
+            }
+            Ty::Union(vs) => {
+                let mut out = Vec::new();
+                for v in vs {
+                    match self.lit_desc(v, refs, stack)? {
+                        LitDesc::Union(inner) => out.extend(inner),
+                        x => out.push(x),
+                    }
+                }
+                LitDesc::Union(out)
+            }
+            Ty::Option(x) => {
+                let x = self.lit_desc(x, refs, stack)?.render();
+                LitDesc::Union(vec![
+                    tagged(vec![("kind", lit("some")), ("value", x)]),
+                    tagged(vec![("kind", lit("none"))]),
+                ])
+            }
+            Ty::Result(a, b) => {
+                let a = self.lit_desc(a, refs, stack)?.render();
+                let b = self.lit_desc(b, refs, stack)?.render();
+                LitDesc::Union(vec![
+                    tagged(vec![("kind", lit("ok")), ("value", a)]),
+                    tagged(vec![("error", b), ("kind", lit("err"))]),
+                ])
+            }
+            Ty::Named(n) => self.lit_alias(n, &[], refs, stack)?,
+            Ty::App(n, args) => self.lit_alias(n, args, refs, stack)?,
+            _ => return None,
+        })
+    }
+
+    fn lit_alias(
+        &self,
+        n: &str,
+        args: &[Ty],
+        refs: &mut Vec<(String, Vec<Ty>)>,
+        stack: &mut Vec<String>,
+    ) -> Option<LitDesc> {
+        let key = alias_key(n, args);
+        if stack.contains(&key) {
+            let k = match refs.iter().position(|(rn, ra)| rn == n && ra == args) {
+                Some(k) => k,
+                None => {
+                    refs.push((n.to_string(), args.to_vec()));
+                    refs.len() - 1
+                }
+            };
+            return Some(LitDesc::Desc(format!("R{k}:")));
+        }
+        let body = self.alias_body(n, args)?;
+        stack.push(key);
+        let r = self.lit_desc(&body, refs, stack);
+        stack.pop();
+        r
     }
 
     fn desc_in(&self, t: &NTy, out: &mut String, refs: &mut Vec<NTy>) {

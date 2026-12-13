@@ -390,3 +390,22 @@ fn db_find_by_checks_field_and_value() {
     assert_code(&f("const a = db.findBy(t, \"tags\", \"x\");"), "MMX-E201");
     assert_code(&f("const k = \"done\"; const a = db.findBy(t, k, true);"), "MMX-E201");
 }
+
+#[test]
+fn json_decode_needs_a_data_type() {
+    let pre = "type T = { a: int; k: \"x\" | \"y\"; n: Option<string> };\n";
+    assert_clean(&format!(
+        "{pre}function f(s: string): string {{ const r = json.decode<T>(s); const q: Result<T[], string> = json.decode(s); return r.kind; }}"
+    ));
+    assert_code(
+        &format!("{pre}function f<X>(s: string): string {{ const r = json.decode<X>(s); return r.kind; }}"),
+        "MMX-E201",
+    );
+    assert_code(
+        &format!(
+            "{pre}function f(s: string, db: Db): string {{ const r = json.decode<{{ d: Db }}>(s); return r.kind; }}"
+        ),
+        "MMX-E201",
+    );
+    assert_code("function f(s: string): string { const r = json.decode(s); return r.kind; }", "MMX-E211");
+}
