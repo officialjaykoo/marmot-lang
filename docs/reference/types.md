@@ -47,18 +47,18 @@ type FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"
 ## HttpRequest
 
 ```ts
-type HttpRequest = { body: string; method: string; path: string; query: Map<string, string> }
+type HttpRequest = { body: string; headers: Map<string, string>; method: string; path: string; query: Map<string, string> }
 ```
 
-HTTP 요청(`handle`의 인자).
+HTTP 요청(`handle`의 인자). `headers`의 이름은 소문자, 같은 이름이 여럿이면 `, `로 이어 붙임.
 
 ## HttpResponse
 
 ```ts
-type HttpResponse = { body: Json; status: int }
+type HttpResponse = { body: string; headers: Map<string, string>; status: int }
 ```
 
-HTTP 응답(`handle`의 결과).
+HTTP 응답(`handle`의 결과): 웹 표준 `Response`처럼 `status`·`headers`·`body`(글). `http.json`·`http.text`·`http.empty`로 만든다.
 
 ## Json
 

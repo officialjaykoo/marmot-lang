@@ -212,7 +212,10 @@ pub const ENTRIES: &[Entry] = &[
     e(N("json"), "decode", "text", "JSON 글을 타입 `T`의 값으로 읽고 검사(`json.decode<T>(text)`). 맞지 않으면 어디가 왜 틀렸는지(`$.items[2].title: expected a string, got a number`). 없는 `Option` 필드와 `null`은 없음, 모르는 필드는 무시, `decimal`은 문자열이나 수. 리터럴 타입(`\"home\" | \"work\"`)도 검사.", "`JSON.parse(text) as T`의 검사 없는 단언 대신.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
     e(N("json"), "get", "value, key", "객체의 필드.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
     // ---- http
-    e(N("http"), "match", "req, method, pattern", "메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들(퍼센트 디코딩). 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.", "Express식 라우터 대신 함수 하나.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
+    e(N("http"), "match", "req, method, pattern", "메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들(퍼센트 디코딩). 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.", "Express식 라우터 대신 함수 하나.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), headers: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
+    e(N("http"), "json", "status, value", "`Json` 값을 본문으로 하는 응답(`content-type: application/json`). 헤더를 더하려면 `{ ...res, headers: map.set(res.headers, \"location\", url) }`.", "웹 표준 `Response.json(value, { status })` 대신.", "http.json(201, json.encode({ id: \"n1\" }))"),
+    e(N("http"), "text", "status, text", "글 본문 응답(`content-type: text/plain; charset=utf-8`).", "`new Response(text, { status })` 대신.", "http.text(200, \"pong\")"),
+    e(N("http"), "empty", "status", "본문·헤더 없는 응답(`204 No Content` 등).", "`new Response(null, { status })` 대신.", "http.empty(204)"),
     // ---- capabilities
     e(C(Cap::Fs), "readText", "path", "작업 폴더 안 파일 읽기.", "전역 `fs` 대신 능력 매개변수.", "fs.readText(\"notes.txt\")"),
     e(C(Cap::Fs), "writeText", "path, text", "파일 쓰기(폴더는 만듦). 쓴 글자 수.", "", "fs.writeText(\"out/a.txt\", \"hi\")"),
@@ -265,8 +268,8 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "DbError" => ("", "`db` 오류."),
         "NetError" => ("", "`net` 오류."),
         "NetResponse" => ("", "`net.get`의 응답(본문은 UTF-8)."),
-        "HttpRequest" => ("", "HTTP 요청(`handle`의 인자)."),
-        "HttpResponse" => ("", "HTTP 응답(`handle`의 결과)."),
+        "HttpRequest" => ("", "HTTP 요청(`handle`의 인자). `headers`의 이름은 소문자, 같은 이름이 여럿이면 `, `로 이어 붙임."),
+        "HttpResponse" => ("", "HTTP 응답(`handle`의 결과): 웹 표준 `Response`처럼 `status`·`headers`·`body`(글). `http.json`·`http.text`·`http.empty`로 만든다."),
         _ => ("", ""),
     }
 }

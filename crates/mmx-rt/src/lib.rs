@@ -1416,7 +1416,7 @@ pub extern "C" fn mmx_map_values(m: V) -> V {
 }
 
 // ---------- type descriptions (equals, json.encode) ----------
-// i int, b boolean, f float, s string, d decimal, aT array, mKV Map,
+// i int, b boolean, f float, s string, l<len>:<text> string literal (json.decode only), d decimal, aT array, mKV Map,
 // r<n>: then n × <len>:<name>T record (sorted), u<n>: then n variants, R<k>: named type k.
 // The whole description is `T` followed by `|T` for each named type.
 
@@ -2711,15 +2711,80 @@ fn flag(name: &str) -> Option<String> {
     None
 }
 
-fn respond(rq: tiny_http::Request, status: i64, body: String) {
-    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("static header");
-    let res = tiny_http::Response::from_string(body).with_status_code(status as u16).with_header(header);
+/// Sends `body` with exactly `headers` (`Content-Length` is added by `tiny_http`).
+fn respond(rq: tiny_http::Request, status: i64, headers: Vec<tiny_http::Header>, body: String) {
+    let len = body.len();
+    let res = tiny_http::Response::new(
+        tiny_http::StatusCode(status as u16),
+        headers,
+        std::io::Cursor::new(body.into_bytes()),
+        Some(len),
+        None,
+    );
     let _ = rq.respond(res);
+}
+
+/// A JSON error body for a response the server makes itself (bad request, crash).
+fn respond_error(rq: tiny_http::Request, status: i64, message: &str) {
+    let ct = tiny_http::Header::from_bytes(&b"content-type"[..], &b"application/json"[..]).expect("static header");
+    respond(rq, status, vec![ct], serde_json::json!({ "error": message }).to_string());
+}
+
+/// An `HttpResponse` record (fields in name order: body, headers, status). Consumes `body`.
+fn http_response(status: i64, content_type: Option<&str>, body: V) -> V {
+    let headers = mmx_map_new(1, 1);
+    if let Some(ct) = content_type {
+        map_insert(headers, new_str("content-type".into()), new_str(ct.into()));
+    }
+    record(&[("body", body, true), ("headers", headers, true), ("status", status, false)])
+}
+
+/// `http.json(status, value)`: the value as JSON text, `content-type: application/json`.
+#[no_mangle]
+pub extern "C" fn mmx_http_json(status: i64, value: V) -> V {
+    let mut text = String::new();
+    stringify(value, &mut text);
+    http_response(status, Some("application/json"), new_str(text))
+}
+
+/// `http.text(status, text)`: `content-type: text/plain; charset=utf-8`.
+#[no_mangle]
+pub extern "C" fn mmx_http_text(status: i64, text: V) -> V {
+    mmx_dup(text);
+    http_response(status, Some("text/plain; charset=utf-8"), text)
+}
+
+/// `http.empty(status)`: no body, no headers (`204 No Content`).
+#[no_mangle]
+pub extern "C" fn mmx_http_empty(status: i64) -> V {
+    http_response(status, None, new_str(String::new()))
+}
+
+/// The `tiny_http` form of an `HttpResponse`, or why it cannot be sent.
+fn response_parts(res: V) -> Result<(i64, Vec<tiny_http::Header>, String), String> {
+    let status = field(res, 2);
+    if !(100..=599).contains(&status) {
+        return Err(format!("handle returned status {status} (must be 100..599)"));
+    }
+    let mut headers = Vec::new();
+    let m = map(field(res, 1));
+    for (k, v) in m.keys.iter().zip(&m.vals) {
+        // A name is a token and a value has no line break (no header injection).
+        let name_ok =
+            !s(*k).is_empty() && s(*k).bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if !name_ok || s(*v).contains(['\r', '\n']) {
+            return Err(format!("handle returned a bad header {:?}", s(*k)));
+        }
+        let h = tiny_http::Header::from_bytes(s(*k).as_bytes(), s(*v).as_bytes())
+            .map_err(|_| format!("handle returned a bad header {:?}", s(*k)))?;
+        headers.push(h);
+    }
+    Ok((status, headers, s(field(res, 0)).to_string()))
 }
 
 /// Serves HTTP on `--port` (default 8080, 0 = any free port) of `--host` (default 127.0.0.1),
 /// one request at a time: each becomes an `HttpRequest` record for `handler` (the compiled
-/// `handle`, which consumes it), whose `HttpResponse` is sent as JSON. Prints
+/// `handle`, which consumes it), whose `HttpResponse` is sent as it is. Prints
 /// `listening on http://host:port` first. Returns only when the server cannot start (code 2).
 #[no_mangle]
 pub extern "C" fn mmx_serve(handler: i64) -> i64 {
@@ -2740,7 +2805,7 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
     for mut rq in server.incoming_requests() {
         let mut body = String::new();
         if std::io::Read::read_to_string(rq.as_reader(), &mut body).is_err() {
-            respond(rq, 400, "{\"error\":\"body is not UTF-8\"}".into());
+            respond_error(rq, 400, "body is not UTF-8");
             continue;
         }
         let url = rq.url().to_string();
@@ -2749,23 +2814,33 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
         for (k, v) in form_urlencoded::parse(q.as_bytes()) {
             map_insert(query, new_str(k.into_owned()), new_str(v.into_owned()));
         }
+        // Header names in lower case; a repeated header joined with ", ".
+        let mut hs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        for h in rq.headers() {
+            let k = h.field.as_str().as_str().to_ascii_lowercase();
+            let v = h.value.as_str();
+            hs.entry(k).and_modify(|x| *x = format!("{x}, {v}")).or_insert_with(|| v.to_string());
+        }
+        let headers = mmx_map_new(1, 1);
+        for (k, v) in hs {
+            map_insert(headers, new_str(k), new_str(v));
+        }
         let req = record(&[
             ("body", new_str(body), true),
+            ("headers", headers, true),
             ("method", new_str(rq.method().as_str().to_string()), true),
             ("path", new_str(path.to_string()), true),
             ("query", query, true),
         ]);
-        // HttpResponse = { body: Json; status: int } in field order.
         let res = handle(req);
-        let status = field(res, 1);
-        let mut text = String::new();
-        stringify(field(res, 0), &mut text);
+        let parts = response_parts(res);
         mmx_drop(res);
-        if (100..=599).contains(&status) {
-            respond(rq, status, text);
-        } else {
-            eprintln!("mmx: handle returned status {status} (must be 100..599)");
-            respond(rq, 500, "{\"error\":\"bad status\"}".into());
+        match parts {
+            Ok((status, headers, body)) => respond(rq, status, headers, body),
+            Err(m) => {
+                eprintln!("mmx: {m}");
+                respond_error(rq, 500, "internal error");
+            }
         }
     }
     0
@@ -2775,11 +2850,11 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
 /// the method and every other segment match, else `none`. Borrows its arguments.
 #[no_mangle]
 pub extern "C" fn mmx_http_match(req: V, method: V, pattern: V) -> V {
-    // HttpRequest = { body, method, path, query } in field order.
-    if s(field(req, 1)) != s(method) {
+    // HttpRequest = { body, headers, method, path, query } in field order.
+    if s(field(req, 2)) != s(method) {
         return none();
     }
-    let got: Vec<&str> = s(field(req, 2)).split('/').collect();
+    let got: Vec<&str> = s(field(req, 3)).split('/').collect();
     let want: Vec<&str> = s(pattern).split('/').collect();
     if got.len() != want.len() {
         return none();

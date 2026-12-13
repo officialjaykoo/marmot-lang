@@ -35,8 +35,14 @@ fn start(exe: &Path, db: &Path) -> Server {
     Server { child, port }
 }
 
-/// One request; (status, JSON body).
+/// One request; (status, JSON body or `null` when empty).
 fn call(port: u16, method: &str, path: &str, body: &str) -> (u16, Value) {
+    let (status, _, value) = call_head(port, method, path, body);
+    (status, value)
+}
+
+/// One request; (status, lower-cased head, JSON body or `null` when empty).
+fn call_head(port: u16, method: &str, path: &str, body: &str) -> (u16, String, Value) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
@@ -47,8 +53,12 @@ fn call(port: u16, method: &str, path: &str, body: &str) -> (u16, Value) {
     s.read_to_string(&mut raw).expect("read");
     let (head, text) = raw.split_once("\r\n\r\n").expect("response");
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).expect("status");
-    assert!(head.to_ascii_lowercase().contains("content-type: application/json"), "{head}");
-    (status, serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}")))
+    let head = head.to_ascii_lowercase();
+    if text.is_empty() {
+        return (status, head, Value::Null);
+    }
+    assert!(head.contains("content-type: application/json"), "{head}");
+    (status, head, serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}")))
 }
 
 #[test]
@@ -69,8 +79,9 @@ fn todo_api_scenario() {
     let server = start(&exe, &db);
     let p = server.port;
     assert_eq!(call(p, "GET", "/todos", ""), (200, json!({ "items": [] })));
-    let (s, milk) = call(p, "POST", "/todos", r#"{"title":"우유 사기"}"#);
+    let (s, head, milk) = call_head(p, "POST", "/todos", r#"{"title":"우유 사기"}"#);
     assert_eq!((s, &milk["title"], &milk["done"]), (201, &json!("우유 사기"), &json!(false)));
+    assert!(head.contains(&format!("location: /todos/{}", milk["id"].as_str().expect("id"))), "{head}");
     let (s, report) = call(p, "POST", "/todos", r#"{"title":"  보고서 쓰기  "}"#);
     assert_eq!((s, &report["title"]), (201, &json!("보고서 쓰기")));
     let bad = |body: &str, msg: &str| {
@@ -78,9 +89,9 @@ fn todo_api_scenario() {
         assert_eq!(call(p, "POST", "/todos", body), (400, want), "{body}");
     };
     bad(r#"{"title":""}"#, "title must have 1 to 200 characters");
-    bad("not json", "body is not JSON");
-    bad(r#"{"name":"x"}"#, "missing field title");
-    bad(r#"{"title":5}"#, "title must be a string");
+    bad("not json", "invalid JSON");
+    bad(r#"{"name":"x"}"#, "$.title: missing field");
+    bad(r#"{"title":5}"#, "$.title: expected a string, got a number");
 
     let id = milk["id"].as_str().expect("id").to_string();
     let one = format!("/todos/{id}");
@@ -92,7 +103,13 @@ fn todo_api_scenario() {
     assert_eq!(s, 200);
     let titles: Vec<&Value> = all["items"].as_array().expect("items").iter().map(|t| &t["title"]).collect();
     assert_eq!(titles, [&json!("우유 사기"), &json!("보고서 쓰기")]);
-    assert_eq!(call(p, "DELETE", &one, ""), (200, json!({ "deleted": id })));
+    let (s, done_items) = call(p, "GET", "/todos?done=true", "");
+    assert_eq!((s, done_items["items"].as_array().map(Vec::len)), (200, Some(1)));
+    assert_eq!(call(p, "GET", "/todos?done=false", "").1["items"][0]["title"], json!("보고서 쓰기"));
+    assert_eq!(call(p, "GET", "/todos?done=maybe", "").0, 400);
+    let (s, head, body) = call_head(p, "DELETE", &one, "");
+    assert_eq!((s, body), (204, Value::Null));
+    assert!(!head.contains("content-type"), "{head}");
     assert_eq!(call(p, "DELETE", &one, "").0, 404);
     assert_eq!(call(p, "GET", "/nothing", "").0, 404);
     assert_eq!(call(p, "GET", "/todos?x=1", "").1["items"].as_array().map(Vec::len), Some(1));

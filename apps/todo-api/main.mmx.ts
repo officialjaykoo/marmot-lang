@@ -1,107 +1,83 @@
 // Todo REST API (HTTP + SQLite).
-//   GET    /todos           → 200 { items: Todo[] } (oldest first)
-//   POST   /todos           { "title": string } → 201 Todo
+//   GET    /todos           → 200 { items: Todo[] } (oldest first; ?done=true|false filters)
+//   POST   /todos           { "title": string } → 201 Todo, location: /todos/<id>
 //   PATCH  /todos/:id       { "done": boolean } → 200 Todo
-//   DELETE /todos/:id       → 200 { deleted: id }
+//   DELETE /todos/:id       → 204
 // Bad JSON or fields → 400, unknown id → 404. Run: mmx run main.mmx.ts --port 8080 --db todos.db
-type Todo = { id: string; title: string; done: boolean; createdMs: int; deleted: boolean };
+type Todo = { id: string; title: string; done: boolean; createdMs: int };
 type View = { id: string; title: string; done: boolean };
 
 const todos: Table<Todo> = table("todos");
 
 function fail(status: int, code: string, message: string): HttpResponse {
-  return { status, body: json.encode({ error: { code, message } }) };
+  return http.json(status, json.encode({ error: { code, message } }));
 }
 
 function view(t: Todo): View {
   return { id: t.id, title: t.title, done: t.done };
 }
 
-function field(body: string, name: string): Result<Json, string> {
-  const parsed = json.parse(body);
-  if (parsed.kind === "err") {
-    return err("body is not JSON");
-  }
-  const v = json.get(parsed.value, name);
-  if (v.kind === "none") {
-    return err(`missing field ${name}`);
-  }
-  return ok(v.value);
-}
-
-function list(db: Db): HttpResponse {
-  const items = db
-    .all(todos)
-    .filter((t) => !t.deleted)
+function oldestFirst(rows: Todo[]): View[] {
+  return rows
     .toSorted((a, b) => (a.createdMs !== b.createdMs ? a.createdMs - b.createdMs : str.compare(a.id, b.id)))
     .map((t) => view(t));
-  return { status: 200, body: json.encode({ items }) };
+}
+
+function list(db: Db, req: HttpRequest): HttpResponse {
+  const done = req.query.get("done");
+  if (done.kind === "none") {
+    return http.json(200, json.encode({ items: oldestFirst(db.all(todos)) }));
+  }
+  if (done.value !== "true" && done.value !== "false") {
+    return fail(400, "BAD_REQUEST", "done must be true or false");
+  }
+  return http.json(200, json.encode({ items: oldestFirst(db.findBy(todos, "done", done.value === "true")) }));
 }
 
 function create(db: Db, rand: Rand, clock: Clock, body: string): HttpResponse {
-  const f = field(body, "title");
-  if (f.kind === "err") {
-    return fail(400, "BAD_REQUEST", f.error);
+  const input = json.decode<{ title: string }>(body);
+  if (input.kind === "err") {
+    return fail(400, "BAD_REQUEST", input.error);
   }
-  const j = f.value;
-  if (j.kind !== "string") {
-    return fail(400, "BAD_REQUEST", "title must be a string");
-  }
-  const title = j.value.trim();
+  const title = input.value.title.trim();
   if (title.length === 0 || title.length > 200) {
     return fail(400, "BAD_REQUEST", "title must have 1 to 200 characters");
   }
-  const todo: Todo = { id: rand.uuid(), title, done: false, createdMs: clock.nowMs(), deleted: false };
-  const saved = db.insert(todos, todo);
+  const saved = db.insert(todos, { id: rand.uuid(), title, done: false, createdMs: clock.nowMs() });
   if (saved.kind === "err") {
     return fail(500, "INTERNAL", "id collision");
   }
-  return { status: 201, body: json.encode(view(saved.value)) };
-}
-
-function live(db: Db, id: string): Option<Todo> {
-  const found = db.get(todos, id);
-  if (found.kind === "some" && !found.value.deleted) {
-    return found;
-  }
-  return none();
+  const res = http.json(201, json.encode(view(saved.value)));
+  return { ...res, headers: map.set(res.headers, "location", `/todos/${saved.value.id}`) };
 }
 
 function markDone(db: Db, id: string, body: string): HttpResponse {
-  const f = field(body, "done");
-  if (f.kind === "err") {
-    return fail(400, "BAD_REQUEST", f.error);
+  const input = json.decode<{ done: boolean }>(body);
+  if (input.kind === "err") {
+    return fail(400, "BAD_REQUEST", input.error);
   }
-  const j = f.value;
-  if (j.kind !== "bool") {
-    return fail(400, "BAD_REQUEST", "done must be true or false");
-  }
-  const current = live(db, id);
+  const current = db.get(todos, id);
   if (current.kind === "none") {
     return fail(404, "NOT_FOUND", "no todo has this id");
   }
-  const saved = db.update(todos, { ...current.value, done: j.value });
+  const saved = db.update(todos, { ...current.value, done: input.value.done });
   if (saved.kind === "err") {
     return fail(404, "NOT_FOUND", "no todo has this id");
   }
-  return { status: 200, body: json.encode(view(saved.value)) };
+  return http.json(200, json.encode(view(saved.value)));
 }
 
 function remove(db: Db, id: string): HttpResponse {
-  const current = live(db, id);
-  if (current.kind === "none") {
+  const gone = db.delete(todos, id);
+  if (gone.kind === "err") {
     return fail(404, "NOT_FOUND", "no todo has this id");
   }
-  const saved = db.update(todos, { ...current.value, deleted: true });
-  if (saved.kind === "err") {
-    return fail(404, "NOT_FOUND", "no todo has this id");
-  }
-  return { status: 200, body: json.encode({ deleted: id }) };
+  return http.empty(204);
 }
 
 export function handle(req: HttpRequest, db: Db, rand: Rand, clock: Clock): HttpResponse {
   if (req.path === "/todos" && req.method === "GET") {
-    return list(db);
+    return list(db, req);
   }
   if (req.path === "/todos" && req.method === "POST") {
     return create(db, rand, clock, req.body);

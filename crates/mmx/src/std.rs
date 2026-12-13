@@ -132,9 +132,10 @@ pub fn std_type(name: &str) -> Option<Ty> {
         "Check" => rec(vec![("ok", Ty::Bool), ("message", Ty::Str), ("at", Ty::Str)]),
         "Exit" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
         "HttpRequest" => {
-            rec(vec![("method", Ty::Str), ("path", Ty::Str), ("query", Ty::map(Ty::Str, Ty::Str)), ("body", Ty::Str)])
+            let strs = || Ty::map(Ty::Str, Ty::Str);
+            rec(vec![("method", Ty::Str), ("path", Ty::Str), ("query", strs()), ("headers", strs()), ("body", Ty::Str)])
         }
-        "HttpResponse" => rec(vec![("status", Ty::Int), ("body", Ty::named("Json"))]),
+        "HttpResponse" => rec(vec![("status", Ty::Int), ("headers", Ty::map(Ty::Str, Ty::Str)), ("body", Ty::Str)]),
         _ => return None,
     })
 }
@@ -198,6 +199,9 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "decode") => sig(1, vec![Ty::Str], Ty::res(v(0), Ty::Str)),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
+        ("http", "json") => sig(0, vec![Ty::Int, Ty::named("Json")], Ty::named("HttpResponse")),
+        ("http", "text") => sig(0, vec![Ty::Int, Ty::Str], Ty::named("HttpResponse")),
+        ("http", "empty") => sig(0, vec![Ty::Int], Ty::named("HttpResponse")),
         ("http", "match") => {
             sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::map(Ty::Str, Ty::Str)))
         }

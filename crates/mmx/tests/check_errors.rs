@@ -284,8 +284,10 @@ fn http_entry_and_match() {
     assert_clean(
         "export function handle(req: HttpRequest, db: Db): HttpResponse { \
          const m = http.match(req, \"GET\", \"/todos/:id\"); \
-         if (m.kind === \"some\") { return { status: 200, body: json.encode(unwrapOr(m.value.get(\"id\"), \"\")) }; } \
-         return { status: 404, body: json.encode(req.query.size) }; }",
+         if (m.kind === \"some\") { return http.json(200, json.encode(unwrapOr(m.value.get(\"id\"), \"\"))); } \
+         if (req.headers.has(\"x-empty\")) { return http.empty(204); } \
+         const r = http.text(404, `${req.query.size}`); \
+         return { ...r, headers: map.set(r.headers, \"x-why\", \"none\") }; }",
     );
 }
 

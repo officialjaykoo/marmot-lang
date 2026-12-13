@@ -62,7 +62,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>`(타입 `T`대로 읽고 검사: 리터럴 타입까지, 오류는 `$.items[2].title: expected a string, got a number`처럼 자리를 말함; 없는 `Option` 필드·`null`은 없음, 모르는 필드는 무시, `T`는 데이터 타입만).
-- HTTP: `http.match(req, "GET", "/todos/:id"): Option<Map<string, string>>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들, 퍼센트 디코딩).
+- HTTP: `http.match(req, "GET", "/todos/:id"): Option<Map<string, string>>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들, 퍼센트 디코딩), `http.json(status, v)`·`http.text(status, s)`·`http.empty(status)`: `HttpResponse`.
 - 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
 
 ## 5. 능력 (부작용은 이것으로만)
@@ -78,7 +78,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 - 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온). `main`이 없는 파일에서 `mmx run f.mmx.ts name '{"인자": 값}'`: 인자는 이름으로 받은 JSON 객체(`decimal`은 문자열이나 수, `Option`은 `null`이나 값), 결과는 한 줄 `{"ok":true,"value":…}` 또는 `{"ok":false,"code":"E"}`(종료 코드 1).
 - CLI: `export function main(cli: Cli, fs: Fs): Exit` (능력은 필요한 것만; `db: Db`는 `--db` 파일, 없으면 메모리) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
-- HTTP 서버: `export function handle(req: HttpRequest, db: Db): HttpResponse` (능력은 필요한 것만) — `HttpRequest = { method: string; path: string; query: Map<string, string>; body: string }`, `HttpResponse = { status: int; body: Json }`(JSON으로 보냄). `mmx run f.mmx.ts --port 8080 --db 파일`(`--port 0`은 빈 포트, `--host` 기본 127.0.0.1), 첫 줄에 `listening on http://…`. 요청은 하나씩 차례로 처리한다.
+- HTTP 서버: `export function handle(req: HttpRequest, db: Db): HttpResponse` (능력은 필요한 것만) — `HttpRequest = { method: string; path: string; query: Map<string, string>; headers: Map<string, string>; body: string }`(헤더 이름은 소문자), `HttpResponse = { status: int; headers: Map<string, string>; body: string }`(웹 표준 `Response`의 이름; 그대로 보냄). 응답은 `http.json(status, v: Json)`·`http.text(status, s)`·`http.empty(status)`로 만들고, 헤더는 `{ ...res, headers: map.set(res.headers, "location", url) }`. 상태가 100~599 밖이거나 헤더 이름·값이 잘못되면(줄바꿈 등) 보내지 않고 500. `mmx run f.mmx.ts --port 8080 --db 파일`(`--port 0`은 빈 포트, `--host` 기본 127.0.0.1), 첫 줄에 `listening on http://…`. 요청은 하나씩 차례로 처리한다.
 
 - 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다.
 - 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다.
