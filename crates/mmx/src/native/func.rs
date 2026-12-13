@@ -14,12 +14,20 @@ use super::{shape, subst_ty, Gen, NTy};
 use crate::diag::Span;
 use crate::ir::{ArrElem, BinOp, Block, Cap, Expr, ExprKind, ForPat, LambdaBody, RecField, Stmt, StmtKind, Ty, UnOp};
 use crate::program::NameKind;
+use crate::std as stdlib;
 
 type R<T> = Result<T, String>;
 
 /// Words before a record's fields: `[0 | n << 8, heap-field mask, shape]`.
 const HEADER: i32 = 3;
 const P_OVERFLOW: i64 = 1;
+// `mmx_math1`/`mmx_math2` codes beyond the `MATH_F1` positions
+const F1_ABS: i64 = 100;
+const F1_SIGN: i64 = 101;
+const F2_POW: i64 = 0;
+const F2_ATAN2: i64 = 1;
+const F2_MIN: i64 = 2;
+const F2_MAX: i64 = 3;
 const P_DIV0: i64 = 2;
 const P_REM0: i64 = 3;
 const P_SWITCH: i64 = 4;
@@ -1406,6 +1414,34 @@ impl FnGen<'_, '_, '_> {
             let end = self.b.ins().iconst(I64, i64::MAX);
             return Ok((self.rt_borrowed_with("mmx_arr_slice", &all, &[end])?, t?));
         }
+        // TS methods with optional arguments: the runtime function takes them all
+        let fill: Option<(&'static str, Vec<Value>)> = match (&rt, name, args.len()) {
+            (NTy::Str, "slice", n) | (NTy::Str, "substring", n) => {
+                let f = if name == "slice" { "mmx_str_slice16" } else { "mmx_str_substring" };
+                Some((f, if n == 1 { vec![self.b.ins().iconst(I64, i64::MAX)] } else { Vec::new() }))
+            }
+            (NTy::Str, "padStart" | "padEnd", n) => {
+                let mut extra = if n == 1 { vec![self.str_lit(" ")] } else { Vec::new() };
+                extra.push(self.b.ins().iconst(I64, i64::from(name == "padStart")));
+                Some(("mmx_str_pad", extra))
+            }
+            (NTy::Arr(_), "join", 0) => Some(("mmx_arr_join", vec![self.str_lit(",")])),
+            _ => None,
+        };
+        if let Some((f, extra)) = fill {
+            return Ok((self.rt_borrowed_with(f, &all, &extra)?, t?));
+        }
+        if let (NTy::Str, "concat") = (&rt, name) {
+            let mut acc = self.rt_borrowed("mmx_str_same", &[recv])?;
+            for a in args {
+                let (v, _, o) = self.borrow(a)?;
+                let next = self.rt("mmx_str_concat", &[acc, v]);
+                self.drop_val(acc);
+                self.release(v, o);
+                acc = next;
+            }
+            return Ok((acc, NTy::Str));
+        }
         let simple = |n: &'static str| Some(n);
         let f = match (&rt, name) {
             (NTy::Str, "trim") => simple("mmx_str_trim"),
@@ -1415,6 +1451,19 @@ impl FnGen<'_, '_, '_> {
             (NTy::Str, "endsWith") => simple("mmx_str_ends"),
             (NTy::Str, "includes") => simple("mmx_str_includes"),
             (NTy::Str, "replaceAll") => simple("mmx_str_replace_all"),
+            (NTy::Str, "replace") => simple("mmx_str_replace"),
+            (NTy::Str, "at") => simple("mmx_str_at"),
+            (NTy::Str, "charAt") => simple("mmx_str_char_at"),
+            (NTy::Str, "codePointAt") => simple("mmx_str_code_point_at"),
+            (NTy::Str, "indexOf") => simple("mmx_str_index_of"),
+            (NTy::Str, "lastIndexOf") => simple("mmx_str_last_index_of"),
+            (NTy::Str, "repeat") => simple("mmx_str_repeat"),
+            (NTy::Str, "trimStart") => simple("mmx_str_trim_start"),
+            (NTy::Str, "trimEnd") => simple("mmx_str_trim_end"),
+            (NTy::Str, "toString") => simple("mmx_str_same"),
+            (NTy::Int, "toString") => simple("mmx_str_from_int"),
+            (NTy::Float, "toString") => simple("mmx_str_from_float"),
+            (NTy::Float, "toFixed") => simple("mmx_float_to_fixed"),
             (NTy::Str, "split") if args.first().is_some_and(|a| !matches!(a.ty, Ty::Regex)) => simple("mmx_str_split"),
             (NTy::Arr(_), "join") => simple("mmx_arr_join"),
             (NTy::Arr(_), "slice") => simple("mmx_arr_slice"),
@@ -1469,6 +1518,64 @@ impl FnGen<'_, '_, '_> {
                 self.release(v, ov);
                 Ok((r, NTy::Bool))
             }
+            ("indexOf" | "lastIndexOf", [x]) => {
+                let kind = match self.res(&et) {
+                    NTy::Float => 1,
+                    NTy::Str => 2,
+                    NTy::Int | NTy::Bool => 0,
+                    _ => return Err(self.err(e.span, "이 indexOf")),
+                };
+                let (a, _, oa) = self.borrow(recv)?;
+                let (v, _, ov) = self.borrow(x)?;
+                let k = self.b.ins().iconst(I64, kind);
+                let last = self.b.ins().iconst(I64, i64::from(name == "lastIndexOf"));
+                let r = self.rt("mmx_arr_index_of", &[a, v, k, last]);
+                self.release(a, oa);
+                self.release(v, ov);
+                Ok((r, NTy::Int))
+            }
+            ("at", [_]) => Ok((self.rt_borrowed("mmx_arr_at_js", &all)?, self.ty_of(e)?)),
+            ("toReversed", []) => Ok((self.rt_borrowed("mmx_arr_reversed", &all)?, self.ty_of(e)?)),
+            ("with", [_, _]) => Ok((self.rt_borrowed("mmx_arr_with", &all)?, self.ty_of(e)?)),
+            ("toSorted", []) => Ok((self.rt_borrowed("mmx_arr_sorted_str", &all)?, self.ty_of(e)?)),
+            ("flat", []) => {
+                let NTy::Arr(inner) = self.res(&et) else {
+                    return Err(self.err(e.span, "이 flat"));
+                };
+                let h = self.b.ins().iconst(I64, i64::from(inner.heap()));
+                Ok((self.rt_borrowed_with("mmx_arr_flat", &all, &[h])?, self.ty_of(e)?))
+            }
+            ("concat", _) => {
+                let mut acc = self.rt_borrowed("mmx_arr_copy", &[recv])?;
+                for a in args {
+                    let (v, _, o) = self.borrow(a)?;
+                    acc = self.rt("mmx_arr_extend", &[acc, v]);
+                    self.release(v, o);
+                }
+                Ok((acc, self.ty_of(e)?))
+            }
+            ("toSpliced", [start, rest @ ..]) => {
+                let t = self.ty_of(e)?;
+                let del = match rest.first() {
+                    Some(d) => self.expr(d)?.0,
+                    None => self.b.ins().iconst(I64, i64::MAX),
+                };
+                let h = self.b.ins().iconst(I64, i64::from(et.heap()));
+                let mut items = self.rt("mmx_arr_new", &[h]);
+                for x in rest.iter().skip(1) {
+                    let (v, _) = self.expr(x)?;
+                    items = self.rt("mmx_arr_push", &[items, v]);
+                }
+                let st = self.expr(start)?.0;
+                let (a, _, oa) = self.borrow(recv)?;
+                let r = self.rt("mmx_arr_spliced", &[a, st, del, items]);
+                self.release(a, oa);
+                self.drop_val(items);
+                Ok((r, t))
+            }
+            ("find" | "findLast" | "findIndex" | "findLastIndex", [lam]) => self.find(e, name, recv, &et, lam),
+            ("reduce" | "reduceRight", [lam, init]) => self.reduce(e, name == "reduceRight", recv, &et, lam, init),
+            ("flatMap", [lam]) => self.flat_map(e, recv, &et, lam),
             ("map" | "filter", [lam]) => self.list_map(e, name == "map", recv, &et, lam, true),
             ("some" | "every", [lam]) => self.some_every(recv, &et, lam, name == "some"),
             ("toSorted", [lam]) => self.sorted(recv, &et, lam),
@@ -1508,6 +1615,14 @@ impl FnGen<'_, '_, '_> {
         };
         if let Some(f) = f {
             return Ok((self.rt_borrowed(f, &refs)?, t));
+        }
+        if let Some((ns, f)) = name.split_once('.') {
+            if let Some(v) = stdlib::ns_const_value(ns, f) {
+                return Ok((self.b.ins().iconst(I64, v), t));
+            }
+            if ns == "Math" || ns == "Number" {
+                return self.math(e, f, args, t);
+            }
         }
         match (name, args) {
             ("json.encode", [v]) => {
@@ -1696,6 +1811,155 @@ impl FnGen<'_, '_, '_> {
         })?;
         self.release(a, owned);
         Ok((self.b.use_var(res), NTy::Bool))
+    }
+
+    /// `Math.*` and `Number.*` functions (ECMAScript meaning; see `docs/builtins.md`).
+    fn math(&mut self, e: &Expr, f: &str, args: &[Expr], t: NTy) -> R<(Value, NTy)> {
+        let mut vals = Vec::new();
+        for a in args {
+            vals.push(self.expr(a)?.0);
+        }
+        let int = matches!(self.res(&t), NTy::Int);
+        let op = |code: i64, f: &mut Self| f.b.ins().iconst(I64, code);
+        let r = match (f, vals.as_slice()) {
+            ("abs", [x]) if int => self.rt("mmx_int_abs", &[*x]),
+            ("sign", [x]) if int => self.rt("mmx_int_sign", &[*x]),
+            ("min" | "max", [first, more @ ..]) if int => {
+                let mut acc = *first;
+                for x in more {
+                    acc = if f == "min" { self.b.ins().smin(acc, *x) } else { self.b.ins().smax(acc, *x) };
+                }
+                acc
+            }
+            ("min" | "max", [first, more @ ..]) => {
+                let code = if f == "min" { op(F2_MIN, self) } else { op(F2_MAX, self) };
+                let mut acc = *first;
+                for x in more {
+                    acc = self.rt("mmx_math2", &[code, acc, *x]);
+                }
+                acc
+            }
+            ("abs", [x]) => {
+                let c = op(F1_ABS, self);
+                self.rt("mmx_math1", &[c, *x])
+            }
+            ("sign", [x]) => {
+                let c = op(F1_SIGN, self);
+                self.rt("mmx_math1", &[c, *x])
+            }
+            ("pow" | "atan2", [x, y]) => {
+                let c = op(if f == "pow" { F2_POW } else { F2_ATAN2 }, self);
+                self.rt("mmx_math2", &[c, *x, *y])
+            }
+            ("hypot", xs) => {
+                let h = self.b.ins().iconst(I64, 0);
+                let mut arr = self.rt("mmx_arr_new", &[h]);
+                for x in xs {
+                    arr = self.rt("mmx_arr_push", &[arr, *x]);
+                }
+                let r = self.rt("mmx_math_hypot", &[arr]);
+                self.drop_val(arr);
+                r
+            }
+            ("isInteger" | "isSafeInteger" | "isFinite" | "isNaN", [x]) => {
+                let code =
+                    ["isInteger", "isSafeInteger", "isFinite", "isNaN"].iter().position(|n| *n == f).unwrap_or(0);
+                let c = op(code as i64, self);
+                self.rt("mmx_num_is", &[c, *x])
+            }
+            (_, [x]) if stdlib::MATH_F1.contains(&f) => {
+                let code = stdlib::MATH_F1.iter().position(|n| *n == f).unwrap_or(0);
+                let c = op(code as i64, self);
+                self.rt("mmx_math1", &[c, *x])
+            }
+            _ => return Err(self.err(e.span, &format!("표준 함수 `{f}`"))),
+        };
+        Ok((r, t))
+    }
+
+    /// `find`·`findLast` (`Option<T>`) and `findIndex`·`findLastIndex` (-1 when none).
+    fn find(&mut self, e: &Expr, name: &str, xs: &Expr, et: &NTy, lam: &Expr) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let last = name.starts_with("findLast");
+        let (a, _, owned) = self.borrow(xs)?;
+        let n = self.rt("mmx_arr_len", &[a]);
+        let res = self.b.declare_var(I64);
+        let none = self.b.ins().iconst(I64, -1);
+        self.b.def_var(res, none);
+        let et = et.clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let j = if last {
+                let k = f.b.ins().isub(n, i);
+                f.b.ins().iadd_imm_s(k, -1)
+            } else {
+                i
+            };
+            let x = f.rt("mmx_arr_get", &[a, j]);
+            let v = f.lambda(lam, &[(x, et.clone()), (j, NTy::Int)])?;
+            let cur = f.b.use_var(res);
+            let r = f.b.ins().select(v, j, cur);
+            f.b.def_var(res, r);
+            Ok(Some(v))
+        })?;
+        let idx = self.b.use_var(res);
+        let out = if name.ends_with("Index") { idx } else { self.rt("mmx_arr_at", &[a, idx]) };
+        self.release(a, owned);
+        Ok((out, t))
+    }
+
+    /// `reduce((acc, x, i) => …, init)` and `reduceRight` (from the end).
+    fn reduce(&mut self, e: &Expr, right: bool, xs: &Expr, et: &NTy, lam: &Expr, init: &Expr) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let (a, _, owned) = self.borrow(xs)?;
+        let (iv, _) = self.expr(init)?;
+        let acc = self.b.declare_var(I64);
+        self.b.def_var(acc, iv);
+        let n = self.rt("mmx_arr_len", &[a]);
+        let (tt, et) = (t.clone(), et.clone());
+        self.counted(n, &mut |f: &mut Self, i| {
+            let j = if right {
+                let k = f.b.ins().isub(n, i);
+                f.b.ins().iadd_imm_s(k, -1)
+            } else {
+                i
+            };
+            let x = f.rt("mmx_arr_get", &[a, j]);
+            let cur = f.b.use_var(acc);
+            let v = f.lambda(lam, &[(cur, tt.clone()), (x, et.clone()), (j, NTy::Int)])?;
+            if tt.heap() {
+                f.drop_val(cur);
+            }
+            f.b.def_var(acc, v);
+            Ok(None)
+        })?;
+        self.release(a, owned);
+        Ok((self.b.use_var(acc), t))
+    }
+
+    /// `flatMap((x, i) => U[])`.
+    fn flat_map(&mut self, e: &Expr, xs: &Expr, et: &NTy, lam: &Expr) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let NTy::Arr(ut) = self.res(&t) else {
+            return Err(self.err(e.span, "이 flatMap"));
+        };
+        let (a, _, owned) = self.borrow(xs)?;
+        let h = self.b.ins().iconst(I64, i64::from(ut.heap()));
+        let first = self.rt("mmx_arr_new", &[h]);
+        let acc = self.b.declare_var(I64);
+        self.b.def_var(acc, first);
+        let n = self.rt("mmx_arr_len", &[a]);
+        let et = et.clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let x = f.rt("mmx_arr_get", &[a, i]);
+            let v = f.lambda(lam, &[(x, et.clone()), (i, NTy::Int)])?;
+            let cur = f.b.use_var(acc);
+            let next = f.rt("mmx_arr_extend", &[cur, v]);
+            f.drop_val(v);
+            f.b.def_var(acc, next);
+            Ok(None)
+        })?;
+        self.release(a, owned);
+        Ok((self.b.use_var(acc), t))
     }
 
     fn list_fold(&mut self, e: &Expr, xs: &Expr, init: &Expr, lam: &Expr) -> R<(Value, NTy)> {

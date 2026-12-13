@@ -1224,6 +1224,12 @@ impl Checker {
                     }
                 }
             }
+            ExprKind::Field(recv, _)
+                if matches!(&recv.kind, ExprKind::Var(ns)
+                    if stdlib::NAMESPACES.contains(&ns.as_str()) && self.lookup(ns).is_none()) =>
+            {
+                self.call(e, want)
+            }
             ExprKind::Field(recv, f) => {
                 let f = f.clone();
                 let rt = self.infer(recv, None);
@@ -1738,14 +1744,33 @@ impl Checker {
 
     fn call(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
         let span = e.span;
-        // namespace call `str.len(x)` → StdCall
+        // namespace call `str.len(x)` → StdCall; constant `Math.PI` → StdCall without arguments
         if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if let ExprKind::Var(ns) = &recv.kind {
                 if stdlib::NAMESPACES.contains(&ns.as_str()) && self.lookup(ns).is_none() {
+                    if stdlib::ns_const(ns, name).is_some() {
+                        self.err(Diagnostic::new("MMX-E205", span, format!("`{ns}.{name}`는 함수가 아니라 값입니다")));
+                    }
                     let full = format!("{ns}.{name}");
                     let args = std::mem::take(args);
                     let targs = std::mem::take(targs);
                     e.kind = ExprKind::StdCall { name: full, args, targs };
+                }
+            }
+        }
+        if let ExprKind::Field(recv, name) = &e.kind {
+            if let ExprKind::Var(ns) = &recv.kind {
+                if stdlib::NAMESPACES.contains(&ns.as_str()) && self.lookup(ns).is_none() {
+                    let full = format!("{ns}.{name}");
+                    let t = stdlib::ns_const(ns, name);
+                    e.kind = ExprKind::StdCall { name: full.clone(), args: Vec::new(), targs: Vec::new() };
+                    return match t {
+                        Some(t) => t,
+                        None => {
+                            self.err(Diagnostic::new("MMX-E205", span, format!("값 `{full}`는 없습니다")));
+                            Ty::Unknown
+                        }
+                    };
                 }
             }
         }
@@ -1768,6 +1793,8 @@ impl Checker {
                             vars: f.tparams.len() as u32,
                             params: f.params.iter().map(|p| subst_params(p, &f.tparams, &vars)).collect(),
                             ret: subst_params(&f.ret, &f.tparams, &vars),
+                            min: f.params.len(),
+                            rest: false,
                         };
                         let explicit = targs.clone();
                         let t = self.apply_sig(local_name(&name), &sig, args, want, span, &explicit);
@@ -1844,6 +1871,10 @@ impl Checker {
                         }
                         if ns == "http" {
                             self.err(not_yet(span, &format!("`{name}`")));
+                        } else if let Some((code, hint, fix)) = stdlib::missing_ns_advice(ns, f) {
+                            self.err(Diagnostic::new(code, span, format!("`{name}`는 없습니다")).hint(hint).fix(fix));
+                        } else if stdlib::ns_const(ns, f).is_some() {
+                            // reported where the call was rewritten
                         } else {
                             self.err(
                                 Diagnostic::new("MMX-E205", span, format!("표준 함수 `{name}`는 없습니다"))
@@ -1870,10 +1901,21 @@ impl Checker {
                     return Ty::Unknown;
                 }
                 if let Some(mut sig) = stdlib::method(&r, &name) {
-                    if name == "slice" && args.len() == 1 {
-                        sig.params.truncate(1);
+                    if let (Ty::Array(el), "toSorted", true) = (&r, name.as_str(), args.is_empty()) {
+                        if !self.sub(el, &Ty::Str) {
+                            self.err(
+                                Diagnostic::new(
+                                    "MMX-E212",
+                                    span,
+                                    format!("비교 함수 없는 toSorted()는 string[]에만 씁니다 (지금 {})", rt.show()),
+                                )
+                                .ts("비교 함수가 없으면 값을 글로 바꿔 비교합니다 (10이 9보다 앞).")
+                                .hint("비교 함수를 넘깁니다. 수는 (a, b) => a - b가 아니라 정수를 돌려주는 식으로 씁니다.")
+                                .fix("xs.toSorted((a, b) => a < b ? -1 : a > b ? 1 : 0)"),
+                            );
+                        }
                     }
-                    if let (Ty::Array(el), "includes") = (&r, name.as_str()) {
+                    if let (Ty::Array(el), "includes" | "indexOf" | "lastIndexOf") = (&r, name.as_str()) {
                         let prim = matches!(self.resolve(el), Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::StrLit(_))
                             || matches!(self.resolve(el), Ty::Union(ref i) if i.iter().all(|x| matches!(x, Ty::StrLit(_))));
                         if !prim {
@@ -1881,7 +1923,7 @@ impl Checker {
                                 Diagnostic::new(
                                     "MMX-E209",
                                     span,
-                                    "includes는 기본값(문자열·수·불리언) 배열에만 씁니다",
+                                    format!("{name}는 기본값(문자열·수·불리언) 배열에만 씁니다"),
                                 )
                                 .ts("includes는 ===(참조)로 찾습니다.")
                                 .hint("레코드는 some과 equals로 찾습니다.")
@@ -1891,6 +1933,7 @@ impl Checker {
                         // literal-union arrays accept any string to search for
                         if matches!(self.resolve(el), Ty::StrLit(_) | Ty::Union(_)) {
                             sig.params = vec![Ty::Str];
+                            sig.min = 1;
                         }
                     }
                     if let (Ty::Array(el), "join") = (&r, name.as_str()) {
@@ -1961,9 +2004,28 @@ impl Checker {
                 ));
             }
         }
-        if args.len() != sig.params.len() {
-            self.err(arity(span, name, sig.params.len(), args.len()));
-        }
+        let fitted;
+        let sig = match sig.for_args(args.len()) {
+            Some(params) => {
+                fitted = Sig { params, ..sig.clone() };
+                &fitted
+            }
+            None => {
+                let want = if sig.rest {
+                    format!("{}개 이상", sig.min)
+                } else if sig.min < sig.params.len() {
+                    format!("{}~{}개", sig.min, sig.params.len())
+                } else {
+                    format!("{}개", sig.params.len())
+                };
+                self.err(Diagnostic::new(
+                    "MMX-E212",
+                    span,
+                    format!("{name}에는 인자가 {want} 필요한데 {}개입니다", args.len()),
+                ));
+                sig
+            }
+        };
         if let Some(w) = want {
             if contains_var(&sig.ret) {
                 self.bind_from(&sig.ret, w, &mut s, 0);
@@ -2212,6 +2274,14 @@ impl Checker {
     /// Extra rules of specific std functions.
     fn std_extra(&mut self, name: &str, args: &[Expr], t: &Ty, span: Span) {
         match name {
+            "Math.abs" | "Math.sign" | "Math.min" | "Math.max" => {
+                if !matches!(self.resolve(t), Ty::Int | Ty::Float | Ty::Unknown) {
+                    self.err(
+                        Diagnostic::new("MMX-E201", span, format!("{name}는 int나 float에 씁니다 (지금 {})", t.show()))
+                            .hint("인자는 모두 int이거나 모두 float입니다. 섞을 때는 toFloat(n)."),
+                    );
+                }
+            }
             "json.encode" => {
                 if args.first().is_some_and(|a| contains_param(&a.ty)) {
                     self.err(
@@ -2371,8 +2441,8 @@ fn dec_op(span: Span, op: &str) -> Diagnostic {
 fn str_index(span: Span) -> Diagnostic {
     Diagnostic::new("MMX-E107", span, "문자열 s[i]는 없습니다")
         .ts("s[i]는 UTF-16 단위 하나입니다.")
-        .hint("글자 목록은 str.chars(s), 그 [i]가 Option<string>입니다.")
-        .fix("str.chars(s)[0]")
+        .hint("TS와 같은 이름 s.at(i)(Option<string>)나 s.charAt(i)를 씁니다. 글자(코드 포인트) 목록은 str.chars(s)입니다.")
+        .fix("s.at(0)")
 }
 
 fn regex_pos(span: Span) -> Diagnostic {

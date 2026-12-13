@@ -65,7 +65,7 @@ fn names_and_types() {
         ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MMX-E106"),
         ("function f(m: Map<string, int>): int { m.set(\"a\", 1); return 0; }", "MMX-E106"),
         ("function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }", "MMX-E106"),
-        ("function f(s: string): string { return s.slice(1); }", "MMX-E107"),
+        ("function f(s: string): string { return s[0]; }", "MMX-E107"),
         ("function f(s: string): Option<string> { return s[0]; }", "MMX-E107"),
         ("function f(m: Mode): boolean { return m === \"onn\"; }", "MMX-E201"),
         ("function f(p: Point): Point { return { x: 1 }; }", "MMX-E201"),
@@ -283,4 +283,50 @@ fn int64_literals_and_string_length() {
     // .length is the UTF-16 length, as in TS; str.len counts code points
     assert_clean("function f(s: string): int { return s.length + str.len(s); }");
     assert_code("function f(s: string): Option<string> { return s[0]; }", "MMX-E107");
+}
+
+#[test]
+fn ts_builtins_same_name() {
+    // supported: same name, same behavior as TS (positions are UTF-16)
+    assert_clean(
+        "function f(s: string, xs: int[], ws: string[]): string { \
+         const a = s.slice(1) + s.slice(-2, 9) + s.substring(1) + s.padStart(5) + s.padEnd(5, \"*\") + s.repeat(2); \
+         const b = s.indexOf(\"x\") + s.lastIndexOf(\"x\") + xs.indexOf(1) + xs.findIndex((x) => x > 1); \
+         const c = xs.toSpliced(1, 1, 7, 8).concat([1], xs).with(0, 2).toReversed().flatMap((x) => [x, x]); \
+         const d = Math.max(1, 2) + Math.abs(-3) + xs.reduce((acc, x) => acc + x, 0) + c.length; \
+         const e = Math.floor(Math.PI) + Math.pow(2.0, 0.5) + Math.hypot() + Number.EPSILON; \
+         return `${a}${b}${d}${e}${Number.isInteger(e)}${(1.5).toFixed(1)}${ws.toSorted().join()}`; }",
+    );
+}
+
+#[test]
+fn ts_builtins_forbidden_with_alternatives() {
+    let cases: &[(&str, &str)] = &[
+        // mutating methods: rejected, the error names the ES2023 copy (toSorted, toSpliced, with, ...)
+        ("function f(xs: int[]): int { return xs.pop(); }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { return xs.reverse(); }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { return xs.splice(0, 1); }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { return xs.fill(0); }", "MMX-E106"),
+        ("function f(xs: int[]): int { return xs.unshift(1); }", "MMX-E106"),
+        // no hidden comparator: toSorted() without one is for string[] only
+        ("function f(xs: int[]): int[] { return xs.toSorted(); }", "MMX-E212"),
+        // global I/O and parsers
+        ("function f(): float { return Math.random(); }", "MMX-E300"),
+        ("function f(): int { return Number.parseInt(\"1\"); }", "MMX-E108"),
+        ("function f(): float { return Math.PI(); }", "MMX-E205"),
+        ("function f(): float { return Math.TAU; }", "MMX-E205"),
+        ("function f(): float { return Math.nope(1.0); }", "MMX-E205"),
+        ("function f(): int { return Math.abs(\"x\"); }", "MMX-E201"),
+        ("function f(s: string): string { return s.substr(1, 2); }", "MMX-E205"),
+        ("function f(xs: int[]): int { return xs.flat().length; }", "MMX-E205"),
+        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MMX-E205"),
+        ("function f(xs: int[]): string { return xs.join(); }", "MMX-E204"),
+    ];
+    for (src, code) in cases {
+        assert_code(src, code);
+    }
+    // the error for a mutating method shows the copying alternative
+    let d = mmx::check_source("t.mmx.ts", "function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }").diags;
+    let text = format!("{:?}", d.iter().map(|d| (&d.message, &d.hint, &d.fix)).collect::<Vec<_>>());
+    assert!(text.contains("toSorted"), "{text}");
 }

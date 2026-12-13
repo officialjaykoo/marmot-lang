@@ -71,10 +71,10 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
             .ts("JSON.parse는 실패하면 예외를 던집니다.")
             .hint("json.parse(text)는 Result<Json, string>, json.stringify(v)는 Json을 글로 바꿉니다. 레코드는 json.encode(값)으로 Json이 됩니다.")
             .fix("const parsed = json.parse(text);  if (parsed.kind === \"err\") { ... }"),
-        "Math" => Diagnostic::new("MMX-E108", span, "TS 전역 `Math`는 없습니다")
-            .ts("Math.max, Math.floor, Math.random을 씁니다.")
-            .hint("정수 나눗셈은 intDiv(a, b), 비교는 삼항식으로 씁니다. 난수는 rand: Rand 능력으로만 얻습니다.")
-            .fix("const bigger = a > b ? a : b;"),
+        "Math" => Diagnostic::new("MMX-E108", span, "`Math`는 값이 아니라 이름공간입니다")
+            .ts("Math를 변수에 담거나 넘길 수 있습니다.")
+            .hint("Math.max(a, b)·Math.PI처럼 바로 부릅니다. 난수는 rand: Rand 능력으로만 얻습니다.")
+            .fix("const bigger = Math.max(a, b);"),
         "String" | "Boolean" | "Symbol" | "BigInt" | "Object" | "Array" | "RegExp" => {
             Diagnostic::new("MMX-E108", span, format!("TS 전역 `{name}`는 없습니다"))
                 .ts("String(x), Object.keys(o), Array.from(...) 같은 전역 도우미를 씁니다.")
@@ -1216,7 +1216,8 @@ impl<'s> Lower<'s> {
             }
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();
-                if FORBIDDEN_GLOBALS.contains(&name) {
+                // `Math.floor(x)`, `Number.isInteger(x)`, `Math.PI`: namespaces (the checker reads them)
+                if FORBIDDEN_GLOBALS.contains(&name) && name != "Math" && name != "Number" {
                     self.err(global_diag(name, span));
                 }
                 ExprKind::Var(name.to_string())

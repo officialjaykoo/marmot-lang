@@ -598,6 +598,11 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 지운 것: `crates/mmx/src/ts.rs`, `std/ts/rt.ts`, `src/`(옛 TS 컴파일러·검증기), TS 테스트, `fixtures/`, `scripts/`, `schemas/`, `package.json`·`bun.lock`·`biome.json`·`tsconfig.json`. 남긴 것(판단 보류): `benchmarks/`(AI 작성 벤치마크 하네스·결과 — 하네스는 Bun과 TS 출력에 기대므로 지금은 돌지 않음; 1-5 재실행 때 `mmx run 파일 함수 JSON`을 부르게 다시 써야 함).
 - 함께 푼 제약: `int` 64비트(Q6), 문자열 `.length`(UTF-16, Q7).
 
+*TS 내장 함수 (owner decision 2026-12-13)* — TS 내장 함수를 같은 이름·같은 동작으로 채웠다. 목록과 상태(지원 / 금지+대안 / 제외)는 [`docs/builtins.md`](../builtins.md), 결정은 Q19.
+- 범위: `lib.es5.d.ts`~`lib.es2023.*.d.ts`에서 자주 쓰는 String·Array·Math·Number 메서드. `Math`·`Number`는 이름공간이 되었다(`Math.max(a, b)`, `Math.PI`). `JSON.*`·`parseInt`·`Object.*`·`Set`·`Date`·`Math.random`은 오류 메시지가 대안(`json.*`, `toInt`, `map.keys`, `Map<K, boolean>`, `clock`, `rand`)을 보여 준다.
+- 동작 기준: test262의 경계 사례를 옮긴 golden(`tests/native/builtin*`). 기대 출력은 같은 프로그램을 JS 엔진으로 돌린 결과와 같다. JS가 RangeError를 던지는 곳은 실행 중 멈춤(종료 코드 101).
+- 구현: 런타임에서 Rust 표준 라이브러리 위에 얇게(UTF-16 변환, `f64` 수학, 안정 정렬). JS와 다른 점은 서로게이트 반쪽(U+FFFD)과, 명세가 근삿값을 허용하는 함수(`sin`·`exp` 등)의 끝자리뿐이다.
+
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
 - 7장 후보 중 하나를 골라 작은 실제 프로그램을 만든다. 같은 기능을 TS(또는 Go)+테스트로도 만든다.
@@ -637,6 +642,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 | Q16 | 첫 쓸 곳 | 지금 고르지 않음. 1단계 결과를 본 뒤 K-DL 또는 백엔드 API 중에서 고름 (7장) | 1단계 결과가 판단 재료 |
 | Q17 | 단계별 예산 숫자 | 1단계 실작업 4주. 2·3단계 예산은 앞 단계가 끝날 때 정함 | 1인 개발 |
 | Q18 | `AGENTS.md` 하드 제약과의 충돌 | 10장 표대로 고침 (2026-12-12 반영). 완료 판정 명령은 하나. **2026-12-13:** Bun이 없어져 `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`로 바꿈 | 단일 명령 유지 |
+| Q19 | 원본을 바꾸는 배열·Map 메서드(`push`·`sort`·`reverse`·`splice`·`m.set` …) | **금지(E106)하고 ES2023의 새 값을 돌려주는 같은 뜻 이름**(`toSorted`·`toReversed`·`toSpliced`·`with`, `[...xs, x]`, `map.set(m, k, v)`)을 쓴다. 계속 쓰려면 `let`에 다시 묶는다 | `mut`이 없고(Q3) 모든 값이 불변이다. "`let` 변수에만 `push` 허용"은 `const xs = []; xs.push(1)`이 되는 TS와 달라 "TS처럼 보이는데 다르게 동작"이 되고, 두 이름이 같은 배열을 가리킬 때를 검증기가 따져야 한다. 하나뿐인 값은 Perceus가 제자리에서 고쳐 쓰므로 새 값 방식도 느리지 않다(5장) |
 
 ---
 

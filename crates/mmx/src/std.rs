@@ -9,17 +9,90 @@ pub struct Sig {
     pub vars: u32,
     pub params: Vec<Ty>,
     pub ret: Ty,
+    /// Arguments that must be given; the rest of `params` are optional (TS `x?`).
+    pub min: usize,
+    /// The last parameter repeats (TS `...xs`).
+    pub rest: bool,
+}
+
+impl Sig {
+    /// The parameters for a call with `n` arguments, or `None` when `n` does not fit.
+    pub fn for_args(&self, n: usize) -> Option<Vec<Ty>> {
+        let k = self.params.len();
+        if n < self.min || (n > k && !self.rest) {
+            return None;
+        }
+        let mut ps: Vec<Ty> = self.params.iter().take(n).cloned().collect();
+        while ps.len() < n {
+            ps.push(self.params[k - 1].clone());
+        }
+        Some(ps)
+    }
 }
 
 fn sig(vars: u32, params: Vec<Ty>, ret: Ty) -> Option<Sig> {
-    Some(Sig { vars, params, ret })
+    let min = params.len();
+    Some(Sig { vars, params, ret, min, rest: false })
+}
+
+/// `sig` whose first `min` parameters are required.
+fn opt(min: usize, s: Option<Sig>) -> Option<Sig> {
+    s.map(|s| Sig { min, ..s })
+}
+
+/// `sig` whose last parameter repeats.
+fn rest(s: Option<Sig>) -> Option<Sig> {
+    s.map(|s| Sig { rest: true, ..s })
 }
 
 fn v(i: u32) -> Ty {
     Ty::Var(i)
 }
 
-pub const NAMESPACES: &[&str] = &["dec", "http", "json", "list", "map", "str"];
+pub const NAMESPACES: &[&str] = &["Math", "Number", "dec", "http", "json", "list", "map", "str"];
+
+/// TS constants read as `Ns.NAME` (not called).
+pub fn ns_const(ns: &str, name: &str) -> Option<Ty> {
+    match (ns, name) {
+        ("Math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "SQRT1_2") => Some(Ty::Float),
+        ("Number", "MAX_SAFE_INTEGER" | "MIN_SAFE_INTEGER") => Some(Ty::Int),
+        ("Number", "EPSILON" | "MAX_VALUE" | "MIN_VALUE" | "POSITIVE_INFINITY" | "NEGATIVE_INFINITY" | "NaN") => {
+            Some(Ty::Float)
+        }
+        _ => None,
+    }
+}
+
+/// The value of a `Ns.NAME` constant (`float` bits or `int`).
+pub fn ns_const_value(ns: &str, name: &str) -> Option<i64> {
+    use std::f64::consts as c;
+    let f = |x: f64| Some(x.to_bits() as i64);
+    match (ns, name) {
+        ("Math", "PI") => f(c::PI),
+        ("Math", "E") => f(c::E),
+        ("Math", "LN2") => f(c::LN_2),
+        ("Math", "LN10") => f(c::LN_10),
+        ("Math", "LOG2E") => f(c::LOG2_E),
+        ("Math", "LOG10E") => f(c::LOG10_E),
+        ("Math", "SQRT2") => f(c::SQRT_2),
+        ("Math", "SQRT1_2") => f(c::FRAC_1_SQRT_2),
+        ("Number", "MAX_SAFE_INTEGER") => Some((1 << 53) - 1),
+        ("Number", "MIN_SAFE_INTEGER") => Some(-((1 << 53) - 1)),
+        ("Number", "EPSILON") => f(f64::EPSILON),
+        ("Number", "MAX_VALUE") => f(f64::MAX),
+        ("Number", "MIN_VALUE") => f(f64::from_bits(1)),
+        ("Number", "POSITIVE_INFINITY") => f(f64::INFINITY),
+        ("Number", "NEGATIVE_INFINITY") => f(f64::NEG_INFINITY),
+        ("Number", "NaN") => f(f64::NAN),
+        _ => None,
+    }
+}
+
+/// `Math.f(x: float): float` functions (same name, same meaning as ECMAScript).
+pub const MATH_F1: &[&str] = &[
+    "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1", "floor",
+    "fround", "log", "log10", "log1p", "log2", "round", "sin", "sinh", "sqrt", "tan", "tanh", "trunc",
+];
 
 pub const STD_TYPE_NAMES: &[&str] = &[
     "Check",
@@ -124,6 +197,13 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
+        // int → int or float → float (checked after inference)
+        ("Math", "abs" | "sign") => sig(1, vec![v(0)], v(0)),
+        ("Math", "min" | "max") => rest(sig(1, vec![v(0)], v(0))),
+        ("Math", f) if MATH_F1.contains(&f) => sig(0, vec![Ty::Float], Ty::Float),
+        ("Math", "pow" | "atan2") => sig(0, vec![Ty::Float, Ty::Float], Ty::Float),
+        ("Math", "hypot") => opt(0, rest(sig(0, vec![Ty::Float], Ty::Float))),
+        ("Number", "isInteger" | "isSafeInteger" | "isFinite" | "isNaN") => sig(0, vec![Ty::Float], Ty::Bool),
         _ => None,
     }
 }
@@ -131,11 +211,29 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
 /// Methods on a (resolved) receiver type. `None` = unknown method.
 pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
     match recv {
+        // positions and lengths are UTF-16 code units, as in TS
         Ty::Str | Ty::StrLit(_) => match name {
-            "trim" | "toLowerCase" | "toUpperCase" => sig(0, vec![], Ty::Str),
+            "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" | "toString" => sig(0, vec![], Ty::Str),
             "startsWith" | "endsWith" | "includes" => sig(0, vec![Ty::Str], Ty::Bool),
             "split" => sig(0, vec![Ty::union(vec![Ty::Str, Ty::Regex])], Ty::arr(Ty::Str)),
-            "replaceAll" => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+            "replaceAll" | "replace" => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+            "at" => sig(0, vec![Ty::Int], Ty::opt(Ty::Str)),
+            "charAt" => sig(0, vec![Ty::Int], Ty::Str),
+            "codePointAt" => sig(0, vec![Ty::Int], Ty::opt(Ty::Int)),
+            "indexOf" | "lastIndexOf" => sig(0, vec![Ty::Str], Ty::Int),
+            "slice" | "substring" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::Str)),
+            "padStart" | "padEnd" => opt(1, sig(0, vec![Ty::Int, Ty::Str], Ty::Str)),
+            "repeat" => sig(0, vec![Ty::Int], Ty::Str),
+            "concat" => opt(0, rest(sig(0, vec![Ty::Str], Ty::Str))),
+            _ => None,
+        },
+        Ty::Int => match name {
+            "toString" => sig(0, vec![], Ty::Str),
+            _ => None,
+        },
+        Ty::Float => match name {
+            "toString" => sig(0, vec![], Ty::Str),
+            "toFixed" => sig(0, vec![Ty::Int], Ty::Str),
             _ => None,
         },
         Ty::Regex => match name {
@@ -150,9 +248,23 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
                 "filter" => sig(0, vec![pred()], Ty::arr(t.clone())),
                 "some" | "every" => sig(0, vec![pred()], Ty::Bool),
                 "includes" => sig(0, vec![t.clone()], Ty::Bool),
-                "join" => sig(0, vec![Ty::Str], Ty::Str),
-                "slice" => sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone())),
-                "toSorted" => sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Int)], Ty::arr(t.clone())),
+                "indexOf" | "lastIndexOf" => sig(0, vec![t.clone()], Ty::Int),
+                "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
+                "slice" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
+                "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Int)], Ty::arr(t.clone()))),
+                "at" => sig(0, vec![Ty::Int], Ty::opt(t.clone())),
+                "find" | "findLast" => sig(0, vec![pred()], Ty::opt(t.clone())),
+                "findIndex" | "findLastIndex" => sig(0, vec![pred()], Ty::Int),
+                "reduce" | "reduceRight" => sig(1, vec![Ty::fun(vec![v(0), t.clone(), Ty::Int], v(0)), v(0)], v(0)),
+                "concat" => opt(0, rest(sig(0, vec![Ty::arr(t.clone())], Ty::arr(t.clone())))),
+                "flat" => match &t {
+                    Ty::Array(inner) => sig(0, vec![], Ty::Array(inner.clone())),
+                    _ => None,
+                },
+                "flatMap" => sig(1, vec![Ty::fun(vec![t.clone(), Ty::Int], Ty::arr(v(0)))], Ty::arr(v(0))),
+                "toReversed" => sig(0, vec![], Ty::arr(t.clone())),
+                "toSpliced" => opt(1, rest(sig(0, vec![Ty::Int, Ty::Int, t.clone()], Ty::arr(t.clone())))),
+                "with" => sig(0, vec![Ty::Int, t.clone()], Ty::arr(t.clone())),
                 _ => None,
             }
         }
@@ -188,50 +300,47 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
 pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match recv {
         Ty::Str | Ty::StrLit(_) => match name {
-            "slice" | "substring" | "substr" | "charAt" | "at" | "charCodeAt" | "codePointAt" | "indexOf" | "padStart"
-            | "padEnd" => Some((
-                "MMX-E107",
-                "문자열은 UTF-16 위치로 자르지 않습니다. 코드 포인트 기준 str.slice(s, 시작, 끝), 목록 str.chars(s), 앞뒤 떼기 str.stripPrefix/str.stripSuffix를 씁니다.",
-                "const head = str.slice(line, 0, 3);",
-            )),
-            "match" | "matchAll" | "replace" | "search" => Some((
+            "substr" => Some((
                 "MMX-E205",
-                "정규식은 re.test(s)와 s.split(re)만 씁니다. 바꾸기는 replaceAll(a, b)입니다.",
+                "substr는 낡은 메서드라 없습니다. 같은 뜻은 slice(시작, 끝)·substring(시작, 끝)입니다.",
+                "s.slice(1, 4)",
+            )),
+            "charCodeAt" => Some((
+                "MMX-E205",
+                "charCodeAt은 범위 밖에서 NaN을 돌려줘 없습니다. codePointAt(i)는 Option<int>입니다.",
+                "const c = s.codePointAt(0);",
+            )),
+            "match" | "matchAll" | "search" => Some((
+                "MMX-E205",
+                "정규식은 re.test(s)와 s.split(re)만 씁니다. 글 바꾸기는 replace(a, b)·replaceAll(a, b)(문자열 패턴)입니다.",
                 "/^\\d+$/.test(s)",
             )),
-            "trimStart" | "trimEnd" | "repeat" | "concat" | "localeCompare" | "normalize" => Some((
+            "localeCompare" | "normalize" | "toLocaleLowerCase" | "toLocaleUpperCase" => Some((
                 "MMX-E205",
-                "문자열 메서드는 trim·toLowerCase·toUpperCase·startsWith·endsWith·includes·split·replaceAll만 있습니다. 비교는 str.compare(a, b)입니다.",
-                "s.trim()",
+                "로케일에 따라 달라지는 메서드는 없습니다. 비교는 str.compare(a, b)(코드 포인트 순서)입니다.",
+                "str.compare(a, b) < 0",
             )),
             _ => None,
         },
         Ty::Array(_) => match name {
             "push" | "pop" | "shift" | "unshift" | "splice" | "sort" | "reverse" | "fill" | "copyWithin" => Some((
                 "MMX-E106",
-                "배열은 바꿀 수 없습니다. 새 배열을 만듭니다: [...a, x], a.toSorted(cmp), a.slice(i, j).",
-                "const next = [...items, item];",
+                "배열은 바꿀 수 없습니다. ES2023의 새 배열을 돌려주는 메서드를 씁니다: push → [...a, x], sort → a.toSorted(cmp), reverse → a.toReversed(), splice → a.toSpliced(i, n, ...xs), a[i] = x → a.with(i, x). let 변수에 다시 묶으면 됩니다(혼자 쓰는 배열은 제자리에서 바뀜).",
+                "items = [...items, item];",
             )),
             "forEach" => Some(("MMX-E205", "반복은 for...of로 씁니다.", "for (const x of items) { ... }")),
-            "reduce" | "reduceRight" => Some((
+            "keys" | "entries" | "values" => Some((
                 "MMX-E205",
-                "누적은 let 변수와 for...of로 씁니다.",
-                "let total = 0; for (const x of items) { total = total + x; }",
+                "반복자는 없습니다. 값은 for (const x of xs), 위치는 for (let i = 0; i < xs.length; i++)입니다.",
+                "for (let i = 0; i < xs.length; i++) { ... }",
             )),
-            "find" | "findIndex" | "findLast" | "indexOf" | "lastIndexOf" | "at" => Some((
-                "MMX-E205",
-                "찾기는 filter 뒤 [0]으로 씁니다. 결과는 Option<T>입니다.",
-                "const first = items.filter((x) => x.id === id)[0];",
-            )),
-            "concat" | "flat" | "flatMap" | "keys" | "entries" | "values" | "toReversed" | "toSpliced" | "with" => {
-                Some(("MMX-E205", "배열 메서드는 map·filter·some·every·includes·join·slice·toSorted만 있습니다. 붙이기는 [...a, ...b]입니다.", "[...a, ...b]"))
-            }
+            "flat" => Some(("MMX-E205", "flat()은 배열의 배열(T[][])에만 씁니다(깊이 1).", "rows.flat()")),
             _ => None,
         },
         Ty::Map(..) => match name {
             "set" | "delete" | "clear" => Some((
                 "MMX-E106",
-                "Map은 바꿀 수 없습니다. map.set(m, k, v)이 새 Map을 돌려줍니다.",
+                "Map은 바꿀 수 없습니다. map.set(m, k, v)이 새 Map을 돌려줍니다. 지우기는 map.filter(m, (k, v) => k !== key)입니다.",
                 "counts = map.set(counts, word, n + 1);",
             )),
             "keys" | "values" | "entries" | "forEach" => Some((
@@ -241,6 +350,23 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             )),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// Advice for TS `Math`·`Number` members that do not exist here.
+pub fn missing_ns_advice(ns: &str, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match (ns, name) {
+        ("Math", "random") => Some((
+            "MMX-E300",
+            "난수는 rand: Rand 능력으로만 얻습니다 (전역 I/O 없음).",
+            "function pick(rand: Rand): string { return rand.uuid(); }",
+        )),
+        ("Number", "parseInt" | "parseFloat") => Some((
+            "MMX-E108",
+            "parseInt·parseFloat는 실패하면 NaN을 돌려줘 없습니다. toInt(s)·str.toFloat(s)는 Option을 돌려줍니다.",
+            "const n = toInt(text);",
+        )),
         _ => None,
     }
 }

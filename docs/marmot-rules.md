@@ -27,14 +27,14 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`, 부른 쪽이 `r.kind` 확인 |
 | `class`, `this`, `new`, `interface`, `extends`, `enum` | `type` 레코드·리터럴 유니온 + 함수 |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
-| `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()` | 새 값: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)` |
-| `s[i]`, `s.slice(a, b)` | `str.chars(s)`, `str.slice(s, a, b)`(코드 포인트). `s.length`는 TS와 같은 UTF-16 단위 수, 코드 포인트 수는 `str.len(s)` |
+| `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()`·`reverse()`·`splice()`·`fill()` (원본을 바꾸는 메서드) | 새 값을 돌려주는 ES2023 이름: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)`·`toReversed()`·`toSpliced(…)`·`with(i, x)`. `let xs = …; xs = [...xs, x];`처럼 다시 묶으면 하나뿐인 값은 제자리에서 고쳐 쓴다(Perceus) |
+| `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
 | `a < b` (문자열) | `str.compare(a, b) < 0` (코드 포인트 순서) |
 | `int / int`, `int + float` | `intDiv(a, b)`, `toFloat(n)` |
 | `decimal + decimal` | `dec.add(a, b)` 등 |
-| `parseInt`, `parseFloat`, `JSON.parse`, `Math.*`, `String(x)` | `toInt`, `str.toFloat`, `json.parse`, 삼항식, 템플릿·`str.fromInt` |
+| `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, 템플릿·`x.toString()`, `Map<K, boolean>`, `map.keys(m)` (전체 표: `docs/builtins.md`) |
 | `console`, `process`, `fetch`, `Date.now`, `Math.random` | 능력 매개변수 (5절) |
 | `async`/`await`, `Promise` | 없음. I/O는 동기처럼 |
 | `while`, `do`, `for...in`, 재귀 | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
@@ -51,12 +51,14 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 - 전역: `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`(`-?숫자`만, 64비트 범위 밖은 `none`), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
 - `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`, `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)`(코드 포인트 a 이상 b 미만, 범위 밖은 잘라 맞춤), `str.toFloat(s): Option<float>`(`-1.5`, `2e3` 꼴만), `str.fromInt(n)`, `str.fromFloat(x)`.
-- 문자열 메서드: `trim()`, `toLowerCase()`, `toUpperCase()`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `split(구분자 또는 정규식)`, `replaceAll(a, b)`.
+- TS 내장 함수는 **같은 이름이면 같은 동작**(ECMAScript 명세)이다. 지원·금지·제외 전체 표는 `docs/builtins.md`. JS에서 RangeError인 경우(`repeat(-1)`, 범위 밖 `with`, `toFixed(101)`)는 실행 중 멈춘다(종료 코드 101).
+- 문자열 메서드(위치는 UTF-16 단위): `length`, `at(i): Option<string>`, `charAt(i)`, `codePointAt(i): Option<int>`, `indexOf(s)`, `lastIndexOf(s)`, `includes(s)`, `startsWith(s)`, `endsWith(s)`, `slice(a, b?)`, `substring(a, b?)`, `padStart(n, s?)`, `padEnd(n, s?)`, `repeat(n)`, `concat(...s)`, `trim()`, `trimStart()`, `trimEnd()`, `toLowerCase()`, `toUpperCase()`, `split(구분자 또는 정규식)`, `replace(a, b)`(첫 번째만, `$&` 등 치환 패턴은 JS와 같음), `replaceAll(a, b)`, `toString()`. 서로게이트 반쪽만 잘라 낸 글자는 U+FFFD가 된다(JS와 유일하게 다른 점).
+- 수: `n.toString()`, `x.toString()`, `x.toFixed(d)`(0~100). `Math.abs`·`sign`·`min`·`max`(int끼리는 int, float끼리는 float), `Math.floor`·`ceil`·`round`·`trunc`·`sqrt`·`cbrt`·`exp`·`expm1`·`log`·`log10`·`log1p`·`log2`·`sin`·`cos`·`tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`·`asinh`·`acosh`·`atanh`·`fround`(float → float), `Math.pow`·`atan2`(float 둘), `Math.hypot(...float)`, 상수 `Math.PI`·`E`·`LN2`·`LN10`·`LOG2E`·`LOG10E`·`SQRT2`·`SQRT1_2`. `Number.isInteger`·`isSafeInteger`·`isFinite`·`isNaN`(float), 상수 `Number.MAX_SAFE_INTEGER`·`MIN_SAFE_INTEGER`(int), `EPSILON`·`MAX_VALUE`·`MIN_VALUE`·`POSITIVE_INFINITY`·`NEGATIVE_INFINITY`·`NaN`(float). `Math.random`은 `rand` 능력으로(E300).
 - 정규식: `/^\d+$/.test(s)`.
-- 배열: `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `includes(x)`(기본값 배열), `join(sep)`(string[]), `slice(a, b)`, `toSorted((a, b) => int)`.
+- 배열(원본을 바꾸지 않는 것만): `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `find(...)`·`findLast(...)`: `Option<T>`, `findIndex(...)`·`findLastIndex(...)`(없으면 -1), `reduce((acc, x, i) => acc, 처음값)`·`reduceRight(...)`(처음값 필수), `includes(x)`·`indexOf(x)`·`lastIndexOf(x)`(기본값 배열), `at(i): Option<T>`, `join(sep?)`(string[]), `slice(a?, b?)`, `concat(...배열)`, `flat()`(T[][] 한 단계), `flatMap((x, i) => U[])`, `toSorted((a, b) => int)`(비교 함수 없이는 string[]만, UTF-16 순서), `toReversed()`, `toSpliced(시작, 개수?, ...넣을 값)`, `with(i, x)`.
 - 리스트(불변 배열): `list.map(xs, (x) => y)`, `list.filter(xs, (x) => boolean)`, `list.fold(xs, 처음값, (acc, x) => acc)`, `list.get(xs, i): Option<T>`, `list.set(xs, i, x): Option<T[]>`(새 배열, 범위 밖은 `none()`).
 - Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
-- 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
+- 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`.
 - HTTP: `http.match`는 아직 없다(`MMX-E216`, HTTP 서버와 함께 다시 들어옴).
@@ -97,8 +99,8 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E104 | `==`·`!=` 없음 |
 | MMX-E105 | `number` 타입 없음 |
 | MMX-E106 | 값을 고칠 수 없음 (필드·인덱스 대입, `push`·`sort`·`set` 등, 모듈 전역 `let`) |
-| MMX-E107 | 문자열 `s[i]`·UTF-16 위치 메서드 없음 |
-| MMX-E108 | TS 전역 함수(`parseInt`, `JSON`, `Math`, `String` ...) 없음 |
+| MMX-E107 | 문자열 `s[i]` 없음 (`s.at(i)`·`s.charAt(i)`) |
+| MMX-E108 | TS 전역 함수(`parseInt`, `JSON`, `String`, `Object` ...) 없음, `Math`·`Number`는 이름공간으로만 |
 | MMX-E109 | `async`·`await`·`Promise`·generator 없음 |
 | MMX-E110 | 지원하지 않는 타입 문법(`enum`, `as`, `!`, 튜플, `&`, 조건부·매핑 타입 ...) |
 | MMX-E111 | `import`·`export default`·`export { }` 없음 |

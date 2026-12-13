@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "length 14 0 2\nslice éll|wörld||hé|lo 😀 wörld|héllo 😀 wörld\nsubstring éll|hé|wörld|\nat h|d|undefined|undefined|undefined\ncharAt é|||\ncodePointAt 128512 104 undefined undefined\nindexOf 2 -1 0 9 0\nlastIndexOf 12 -1 14 1\nincludes true true false true true\npadStart 005|121abc|abc|  abc|abc\npadEnd 500|abcxyxyx|abc|abc |\nrepeat ababab|||\ntrim [a b] [a ] [  a] [x] [x]\ncase STRASSE àb HÉLLO 😀 WÖRLD\nreplace a+b-c a+b+c _abc a[b]c a$c aa|cc abc\nsplit a|b||c a|b|c 1 a|b|c\nconcat a abc true\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -531,7 +531,7 @@ pub extern "C" fn mmx_str_split(a: V, sep: V) -> V {
 /// JS `replaceAll(string, string)`, including the `$$`, `$&`, `` $` ``, `$'` replacement patterns.
 #[no_mangle]
 pub extern "C" fn mmx_str_replace_all(a: V, from: V, to: V) -> V {
-    let (x, f, t) = (s(a), s(from), s(to));
+    let (x, f) = (s(a), s(from));
     let mut positions = Vec::new();
     if f.is_empty() {
         positions.extend(x.char_indices().map(|(i, _)| i));
@@ -543,9 +543,23 @@ pub extern "C" fn mmx_str_replace_all(a: V, from: V, to: V) -> V {
             i += j + f.len();
         }
     }
+    new_str(replace_at(x, f, s(to), &positions))
+}
+
+/// TS `s.replace(from, to)` with a string pattern: the first match only.
+#[no_mangle]
+pub extern "C" fn mmx_str_replace(a: V, from: V, to: V) -> V {
+    let (x, f) = (s(a), s(from));
+    let positions: Vec<usize> = x.find(f).into_iter().collect();
+    new_str(replace_at(x, f, s(to), &positions))
+}
+
+/// `x` with `f` at each byte position replaced by `t` read as a replacement pattern
+/// (`$$`, `$&`, `` $` ``, `$'`).
+fn replace_at(x: &str, f: &str, t: &str, positions: &[usize]) -> String {
     let mut out = String::new();
     let mut last = 0;
-    for pos in positions {
+    for &pos in positions {
         out.push_str(&x[last..pos]);
         let mut cs = t.char_indices().peekable();
         while let Some((_, c)) = cs.next() {
@@ -579,6 +593,302 @@ pub extern "C" fn mmx_str_replace_all(a: V, from: V, to: V) -> V {
         last = pos + f.len();
     }
     out.push_str(&x[last..]);
+    out
+}
+
+// ---------- TS string methods on UTF-16 positions ----------
+// A slice that cuts a surrogate pair gets U+FFFD for the lone half (a Rust string cannot hold it).
+
+fn utf16(a: V) -> Vec<u16> {
+    s(a).encode_utf16().collect()
+}
+
+fn from_utf16(u: &[u16]) -> V {
+    new_str(String::from_utf16_lossy(u))
+}
+
+/// ECMAScript relative index: negative counts from the end, then clamped to `0..=n`.
+fn relative(i: i64, n: usize) -> usize {
+    let n = n as i64;
+    (if i < 0 { (n + i).max(0) } else { i.min(n) }) as usize
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_same(a: V) -> V {
+    mmx_dup(a);
+    a
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_at(a: V, i: i64) -> V {
+    let u = utf16(a);
+    let k = if i < 0 { i + u.len() as i64 } else { i };
+    if k >= 0 && (k as usize) < u.len() {
+        some(from_utf16(&u[k as usize..k as usize + 1]), true)
+    } else {
+        none()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_char_at(a: V, i: i64) -> V {
+    let u = utf16(a);
+    if i >= 0 && (i as usize) < u.len() {
+        from_utf16(&u[i as usize..i as usize + 1])
+    } else {
+        new_str(String::new())
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_code_point_at(a: V, i: i64) -> V {
+    let u = utf16(a);
+    if i < 0 || i as usize >= u.len() {
+        return none();
+    }
+    let k = i as usize;
+    let first = u[k];
+    let cp = match char::decode_utf16(u[k..].iter().copied()).next() {
+        Some(Ok(c)) => c as i64,
+        _ => i64::from(first),
+    };
+    some(cp, false)
+}
+
+fn utf16_len(x: &str) -> i64 {
+    x.encode_utf16().count() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_index_of(a: V, b: V) -> i64 {
+    let x = s(a);
+    x.find(s(b)).map_or(-1, |p| utf16_len(&x[..p]))
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_last_index_of(a: V, b: V) -> i64 {
+    let x = s(a);
+    x.rfind(s(b)).map_or(-1, |p| utf16_len(&x[..p]))
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_slice16(a: V, start: i64, end: i64) -> V {
+    let u = utf16(a);
+    let (from, to) = (relative(start, u.len()), relative(end, u.len()));
+    from_utf16(if from < to { &u[from..to] } else { &[] })
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_substring(a: V, start: i64, end: i64) -> V {
+    let u = utf16(a);
+    let clamp = |x: i64| x.clamp(0, u.len() as i64) as usize;
+    let (p, q) = (clamp(start), clamp(end));
+    from_utf16(&u[p.min(q)..p.max(q)])
+}
+
+/// `padStart`/`padEnd`: `fill` repeated and cut to reach `len` UTF-16 units.
+#[no_mangle]
+pub extern "C" fn mmx_str_pad(a: V, len: i64, fill: V, start: i64) -> V {
+    let u = utf16(a);
+    let f = utf16(fill);
+    if len <= u.len() as i64 || f.is_empty() {
+        mmx_dup(a);
+        return a;
+    }
+    let pad: Vec<u16> = f.iter().copied().cycle().take(len as usize - u.len()).collect();
+    let all: Vec<u16> = if start != 0 { [pad, u].concat() } else { [u, pad].concat() };
+    from_utf16(&all)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_repeat(a: V, n: i64) -> V {
+    if n < 0 {
+        panic_msg("RangeError: repeat count must be non-negative");
+    }
+    new_str(s(a).repeat(n as usize))
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_trim_start(a: V) -> V {
+    new_str(s(a).trim_start_matches(js_space).to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_str_trim_end(a: V) -> V {
+    new_str(s(a).trim_end_matches(js_space).to_string())
+}
+
+// ---------- Number and Math ----------
+
+fn fl(x: i64) -> f64 {
+    f64::from_bits(x as u64)
+}
+
+fn bits(x: f64) -> i64 {
+    x.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_int_abs(x: i64) -> i64 {
+    if x == i64::MIN {
+        mmx_panic(1);
+    }
+    x.abs()
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_int_sign(x: i64) -> i64 {
+    x.signum()
+}
+
+/// `Math.f(x)`: `code` is the position in the compiler's `MATH_F1` list, 100 `abs`, 101 `sign`.
+#[no_mangle]
+pub extern "C" fn mmx_math1(code: i64, x: i64) -> i64 {
+    let x = fl(x);
+    bits(match code {
+        0 => x.acos(),
+        1 => x.acosh(),
+        2 => x.asin(),
+        3 => x.asinh(),
+        4 => x.atan(),
+        5 => x.atanh(),
+        6 => x.cbrt(),
+        7 => x.ceil(),
+        8 => x.cos(),
+        9 => x.cosh(),
+        10 => x.exp(),
+        11 => x.exp_m1(),
+        12 => x.floor(),
+        13 => f64::from(x as f32),
+        14 => x.ln(),
+        15 => x.log10(),
+        16 => x.ln_1p(),
+        17 => x.log2(),
+        18 => js_round(x),
+        19 => x.sin(),
+        20 => x.sinh(),
+        21 => x.sqrt(),
+        22 => x.tan(),
+        23 => x.tanh(),
+        24 => x.trunc(),
+        100 => x.abs(),
+        _ => {
+            if x.is_nan() || x == 0.0 {
+                x
+            } else {
+                x.signum()
+            }
+        }
+    })
+}
+
+/// `Math.round`: halves go up (toward +∞), and the sign of zero stays.
+fn js_round(x: f64) -> f64 {
+    if !x.is_finite() || x == 0.0 {
+        return x;
+    }
+    let f = x.floor();
+    let r = if x - f >= 0.5 { f + 1.0 } else { f };
+    if r == 0.0 && x < 0.0 {
+        -0.0
+    } else {
+        r
+    }
+}
+
+/// `Math.pow` (0), `Math.atan2` (1), `Math.min` (2), `Math.max` (3) of two values.
+#[no_mangle]
+pub extern "C" fn mmx_math2(code: i64, a: i64, b: i64) -> i64 {
+    let (x, y) = (fl(a), fl(b));
+    bits(match code {
+        0 => {
+            if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
+                f64::NAN
+            } else {
+                x.powf(y)
+            }
+        }
+        1 => x.atan2(y),
+        _ if x.is_nan() || y.is_nan() => f64::NAN,
+        2 if x == 0.0 && y == 0.0 => {
+            if x.is_sign_negative() || y.is_sign_negative() {
+                -0.0
+            } else {
+                0.0
+            }
+        }
+        3 if x == 0.0 && y == 0.0 => {
+            if x.is_sign_positive() || y.is_sign_positive() {
+                0.0
+            } else {
+                -0.0
+            }
+        }
+        2 => x.min(y),
+        _ => x.max(y),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_math_hypot(a: V) -> i64 {
+    let xs: Vec<f64> = arr(a).v.iter().map(|x| fl(*x)).collect();
+    if xs.iter().any(|x| x.is_infinite()) {
+        return bits(f64::INFINITY);
+    }
+    bits(xs.iter().fold(0.0f64, |acc, x| acc.hypot(*x)))
+}
+
+/// `Number.isInteger` (0), `isSafeInteger` (1), `isFinite` (2), `isNaN` (3).
+#[no_mangle]
+pub extern "C" fn mmx_num_is(code: i64, x: i64) -> i64 {
+    let x = fl(x);
+    let int = x.is_finite() && x.trunc() == x;
+    i64::from(match code {
+        0 => int,
+        1 => int && x.abs() <= 9_007_199_254_740_991.0,
+        2 => x.is_finite(),
+        _ => x.is_nan(),
+    })
+}
+
+/// `x.toFixed(digits)`: the exact value rounded half up (as ECMAScript picks the larger n).
+#[no_mangle]
+pub extern "C" fn mmx_float_to_fixed(x: i64, digits: i64) -> V {
+    if !(0..=100).contains(&digits) {
+        panic_msg("RangeError: toFixed() digits argument must be between 0 and 100");
+    }
+    let x = fl(x);
+    if !x.is_finite() || x.abs() >= 1e21 {
+        return new_str(js_num(x));
+    }
+    let d = digits as usize;
+    // every finite double has an exact decimal expansion of at most 1074 fraction digits
+    let exact = format!("{:.1074}", x.abs());
+    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
+    let mut digs: Vec<u8> = int.bytes().chain(frac.bytes().take(d)).collect();
+    if frac.as_bytes().get(d).is_some_and(|c| *c >= b'5') {
+        let mut i = digs.len();
+        loop {
+            if i == 0 {
+                digs.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if digs[i] == b'9' {
+                digs[i] = b'0';
+            } else {
+                digs[i] += 1;
+                break;
+            }
+        }
+    }
+    let k = digs.len() - d;
+    let mut out = String::from(if x < 0.0 { "-" } else { "" });
+    out.push_str(std::str::from_utf8(&digs[..k]).unwrap_or("0"));
+    if d > 0 {
+        out.push('.');
+        out.push_str(std::str::from_utf8(&digs[k..]).unwrap_or(""));
+    }
     new_str(out)
 }
 
@@ -904,6 +1214,72 @@ pub extern "C" fn mmx_arr_slice(a: V, start: i64, end: i64) -> V {
 pub extern "C" fn mmx_arr_copy(a: V) -> V {
     let o = arr(a);
     new_arr(o.heap, o.v.iter().map(|x| dup_if(o.heap == 1, *x)).collect())
+}
+
+/// TS `xs.at(i)`: negative counts from the end.
+#[no_mangle]
+pub extern "C" fn mmx_arr_at_js(a: V, i: i64) -> V {
+    let n = arr(a).v.len() as i64;
+    mmx_arr_at(a, if i < 0 { n + i } else { i })
+}
+
+/// `indexOf` (`===`: a float NaN is never found) and `lastIndexOf`; `kind` as `includes`.
+#[no_mangle]
+pub extern "C" fn mmx_arr_index_of(a: V, x: V, kind: i64, last: i64) -> i64 {
+    let same = |y: &V| match kind {
+        1 => fl(*y) == fl(x),
+        2 => s(*y) == s(x),
+        _ => *y == x,
+    };
+    let v = &arr(a).v;
+    let found = if last != 0 { v.iter().rposition(same) } else { v.iter().position(same) };
+    found.map_or(-1, |i| i as i64)
+}
+
+#[no_mangle]
+pub extern "C" fn mmx_arr_reversed(a: V) -> V {
+    let o = arr(a);
+    new_arr(o.heap, o.v.iter().rev().map(|x| dup_if(o.heap == 1, *x)).collect())
+}
+
+/// TS `xs.with(i, x)`: a copy with one element replaced; an index out of range stops.
+#[no_mangle]
+pub extern "C" fn mmx_arr_with(a: V, i: i64, x: V) -> V {
+    let o = arr(a);
+    let n = o.v.len() as i64;
+    let k = if i < 0 { n + i } else { i };
+    if k < 0 || k >= n {
+        panic_msg("RangeError: with() index out of range");
+    }
+    let h = o.heap == 1;
+    new_arr(o.heap, o.v.iter().enumerate().map(|(j, y)| dup_if(h, if j as i64 == k { x } else { *y })).collect())
+}
+
+/// `toSorted()` of a string array: UTF-16 code unit order, stable.
+#[no_mangle]
+pub extern "C" fn mmx_arr_sorted_str(a: V) -> V {
+    let c = mmx_arr_copy(a);
+    arr(c).v.sort_by(|x, y| s(*x).encode_utf16().cmp(s(*y).encode_utf16()));
+    c
+}
+
+/// `flat()` of an array of arrays (depth 1); `heap` says whether the inner elements are values on the heap.
+#[no_mangle]
+pub extern "C" fn mmx_arr_flat(a: V, heap: i64) -> V {
+    let items = arr(a).v.iter().flat_map(|inner| arr(*inner).v.iter().map(|x| dup_if(heap == 1, *x))).collect();
+    new_arr(heap, items)
+}
+
+/// `toSpliced(start, deleteCount, ...items)` with the items as an array (borrowed).
+#[no_mangle]
+pub extern "C" fn mmx_arr_spliced(a: V, start: i64, del: i64, items: V) -> V {
+    let o = arr(a);
+    let h = o.heap == 1;
+    let n = o.v.len();
+    let from = relative(start, n);
+    let to = from + (del.max(0) as u64).min((n - from) as u64) as usize;
+    let out = o.v[..from].iter().chain(arr(items).v.iter()).chain(o.v[to..].iter()).map(|x| dup_if(h, *x)).collect();
+    new_arr(o.heap, out)
 }
 
 /// Overwrites element `i` without touching reference counts (sorting moves values).

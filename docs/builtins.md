@@ -1,0 +1,127 @@
+# TS 내장 함수 표
+
+marmot은 TS 내장 함수 가운데 **검증기가 판단할 수 있는 것**만 받아들이고, 받아들인 것은 **같은 이름이면 같은 동작**이다(ECMAScript 명세, AGENTS.md 하드 제약 4). 목록 기준은 TypeScript `lib.es5.d.ts`~`lib.es2023.*.d.ts`이고, 구성은 AssemblyScript 표준 라이브러리를 선례로 참고했다(아이디어만).
+
+- **상태:** 지원 / 금지(오류 코드 + 대안을 오류 메시지에 보여 줌) / 제외(지금은 없음, 이유).
+- **동작 확인:** `tests/native/builtinStrings`·`builtinArrays`·`builtinMath`·`builtinRange`. test262(`built-ins/String/prototype/*`, `Array/prototype/*`, `Math/*`, `Number/*`)의 경계 사례를 옮겼고, 기대 출력은 같은 프로그램을 JS 엔진(Bun·Node)으로 돌린 결과와 바이트 단위로 같다.
+- **구현:** 런타임(`crates/mmx-rt`)에서 Rust 표준 라이브러리 위에 얇게(정렬 `sort_by`(안정 정렬), 수학 `f64` 메서드, UTF-16 `encode_utf16`/`from_utf16_lossy`, 반올림은 정확한 10진 전개 `format!`).
+- **JS와 다른 점 두 가지:** (1) 문자열은 UTF-8이라, UTF-16 위치로 서로게이트 쌍 가운데를 자르면 그 반쪽은 U+FFFD가 된다. (2) `sin`·`exp`·`asinh` 같은 함수는 명세가 "구현이 정하는 근삿값"이라 JS 엔진끼리도 끝자리가 다르다(같은 결과를 원하면 `toFixed`로 자리를 정한다).
+- JS에서 **RangeError**를 던지는 경우는 실행 중 멈춘다(종료 코드 101, `mmx: RangeError: …`): `repeat(-1)`, 범위 밖 `with(i, x)`, `toFixed(101)`.
+
+## 원본을 바꾸는 메서드 (결정)
+
+marmot의 값은 모두 불변이고 `mut`은 없다(1단계). 그래서 **원본을 바꾸는 메서드는 금지(MMX-E106)하고, ES2023에 들어온 "새 값을 돌려주는" 같은 뜻의 이름을 쓴다.** 바꾼 값을 계속 쓰려면 `let` 변수에 다시 묶는다. 그 배열을 가리키는 곳이 하나뿐이면 Perceus 참조 카운트가 새로 만들지 않고 제자리에서 고친다(08 5장) — 그래서 "새 값 반환" 방식이 느리지 않다.
+
+"`let` 변수에만 `push`를 허용"하는 방식은 택하지 않았다: TS에서 `const xs = []; xs.push(1)`이 되는 것과 달라 "TS처럼 보이는데 다르게 동작"하고, 같은 배열을 두 이름이 가리킬 때 한쪽만 바뀌는지 검증기가 따져야 하기 때문이다.
+
+| TS (원본을 바꿈) | 여기선 (새 값) | 상태 |
+|---|---|---|
+| `xs.push(x)` | `xs = [...xs, x]` | 금지 E106 |
+| `xs.pop()` / `xs.shift()` | `xs.at(-1)` + `xs = xs.slice(0, -1)` / `xs.at(0)` + `xs = xs.slice(1)` | 금지 E106 |
+| `xs.unshift(x)` | `xs = [x, ...xs]` | 금지 E106 |
+| `xs.sort(cmp)` | `xs.toSorted(cmp)` | 금지 E106 |
+| `xs.reverse()` | `xs.toReversed()` | 금지 E106 |
+| `xs.splice(i, n, ...ys)` | `xs.toSpliced(i, n, ...ys)` | 금지 E106 |
+| `xs[i] = x` | `xs.with(i, x)` | 금지 E106 |
+| `xs.fill(v)` / `xs.copyWithin(...)` | `xs.map(() => v)` / `slice`·`concat` | 금지 E106 |
+| `m.set(k, v)` / `m.delete(k)` / `m.clear()` | `map.set(m, k, v)` / `map.filter(m, (k, v) => k !== key)` / `map.empty()` | 금지 E106 |
+| `o.f = x` | `{ ...o, f: x }` | 금지 E106 |
+
+## String
+
+위치·길이는 TS와 같은 UTF-16 단위다. 코드 포인트로 셀 때는 다른 이름(`str.len`, `str.chars`, `str.slice`)을 쓴다.
+
+| 이름 | 상태 | 비고·대안 |
+|---|---|---|
+| `length` | 지원 | UTF-16 단위 수 |
+| `at(i)` | 지원 | `Option<string>` (JS의 `undefined` → `none`) |
+| `charAt(i)` | 지원 | 범위 밖은 `""` |
+| `codePointAt(i)` | 지원 | `Option<int>` |
+| `indexOf(s)` / `lastIndexOf(s)` | 지원 | 시작 위치 인자는 없음(`s.slice(i).indexOf(t)`) |
+| `includes` / `startsWith` / `endsWith` | 지원 | 시작 위치 인자는 없음 |
+| `slice(a, b?)` / `substring(a, b?)` | 지원 | 음수·뒤바뀐 범위 규칙도 JS와 같음 |
+| `padStart(n, s?)` / `padEnd(n, s?)` | 지원 | |
+| `repeat(n)` | 지원 | 음수는 실행 중 멈춤 |
+| `concat(...s)` | 지원 | |
+| `trim` / `trimStart` / `trimEnd` | 지원 | JS의 공백 정의(유니코드 공백·줄바꿈) |
+| `toLowerCase` / `toUpperCase` | 지원 | 로케일 없는 유니코드 규칙(`"ß"` → `"SS"`) |
+| `split(sep)` | 지원 | 구분자는 문자열이나 플래그 없는 정규식 |
+| `replace(a, b)` / `replaceAll(a, b)` | 지원 | 패턴은 문자열. `$&`·`` $` ``·`$'`·`$$` 치환 패턴은 JS와 같음 |
+| `toString()` | 지원 | |
+| `s[i]` | 금지 E107 | `s.at(i)`, `s.charAt(i)` |
+| `charCodeAt` | 금지 E205 | `codePointAt(i)`(범위 밖에서 NaN 대신 `none`) |
+| `substr` | 금지 E205 | `slice`·`substring` (명세 부록 B의 낡은 메서드) |
+| `match` / `matchAll` / `search` | 금지 E205 | `re.test(s)`, `s.split(re)` |
+| `localeCompare` / `normalize` / `toLocale*Case` | 금지 E205 | `str.compare(a, b)`(코드 포인트 순서) |
+| 정규식 패턴의 `replace` | 제외 | 정규식은 `test`·`split`만 |
+| `String(x)` | 금지 E108 | 템플릿 `` `${x}` ``, `x.toString()` |
+
+## Array
+
+원본을 바꾸지 않는 것만 있다(위 표). 콜백은 화살표 함수를 바로 넘긴다.
+
+| 이름 | 상태 | 비고·대안 |
+|---|---|---|
+| `length` | 지원 | |
+| `at(i)` | 지원 | `Option<T>` |
+| `xs[i]` | 지원 | `Option<T>` (TS의 `T \| undefined`) |
+| `map` / `filter` / `some` / `every` | 지원 | 콜백은 `(x, i)` |
+| `find` / `findLast` | 지원 | `Option<T>` |
+| `findIndex` / `findLastIndex` | 지원 | 없으면 -1 |
+| `reduce` / `reduceRight` | 지원 | 처음값 필수(빈 배열에서 TypeError가 날 일이 없게) |
+| `includes` / `indexOf` / `lastIndexOf` | 지원 | 기본값(수·문자열·boolean) 배열만. 시작 위치 인자는 없음 |
+| `join(sep?)` | 지원 | `string[]`만(수는 먼저 `map`으로 글로) |
+| `slice(a?, b?)` | 지원 | |
+| `concat(...배열)` | 지원 | 배열 인자만 |
+| `flat()` | 지원 | `T[][]` 한 단계만 |
+| `flatMap(f)` | 지원 | `f`는 배열을 돌려줌 |
+| `toSorted(cmp?)` | 지원 | 안정 정렬. 비교 함수 없이는 `string[]`만(UTF-16 순서, JS 기본과 같음 — 수를 글로 정렬하는 함정을 막음) |
+| `toReversed()` / `toSpliced(...)` / `with(i, x)` | 지원 | ES2023 |
+| `push` `pop` `shift` `unshift` `splice` `sort` `reverse` `fill` `copyWithin` | 금지 E106 | 위 표 |
+| `forEach` | 금지 E205 | `for (const x of xs)` |
+| `keys` / `values` / `entries` | 금지 E205 | `for...of`, `for (let i = 0; i < xs.length; i++)` |
+| `Array.from` / `Array.of` / `Array.isArray` / `new Array` | 금지 E108 | `range(a, b)`, `[...]`, 타입은 검증기가 앎 |
+| `flat(depth)` | 제외 | 한 단계만(`flat()`) |
+
+## Math
+
+`Math`는 이름공간이다(값으로 담을 수 없음).
+
+| 이름 | 상태 | 비고·대안 |
+|---|---|---|
+| `abs` `sign` `min` `max` | 지원 | int끼리는 int, float끼리는 float. `min`/`max`는 1개 이상, NaN·±0 규칙 JS와 같음 |
+| `floor` `ceil` `round` `trunc` `fround` | 지원 | float → float. `round`는 JS 규칙(`-2.5` → `-2`) |
+| `sqrt` `cbrt` `exp` `expm1` `log` `log10` `log1p` `log2` | 지원 | float → float |
+| `sin` `cos` `tan` `asin` `acos` `atan` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` | 지원 | 끝자리는 근삿값(명세가 허용) |
+| `pow(x, y)` `atan2(y, x)` | 지원 | `pow(1, Infinity)`는 NaN 등 JS 규칙 |
+| `hypot(...x)` | 지원 | |
+| `PI` `E` `LN2` `LN10` `LOG2E` `LOG10E` `SQRT2` `SQRT1_2` | 지원 | float 상수 |
+| `random` | 금지 E300 | `rand: Rand` 능력 |
+| `clz32` `imul` | 제외 | 32비트 정수 전용(marmot의 int는 64비트) |
+
+## Number
+
+| 이름 | 상태 | 비고·대안 |
+|---|---|---|
+| `Number.isInteger` `isSafeInteger` `isFinite` `isNaN` | 지원 | float 인자 |
+| `MAX_SAFE_INTEGER` `MIN_SAFE_INTEGER` | 지원 | int 상수 |
+| `EPSILON` `MAX_VALUE` `MIN_VALUE` `POSITIVE_INFINITY` `NEGATIVE_INFINITY` `NaN` | 지원 | float 상수 |
+| `x.toFixed(d)` | 지원 | `d`는 0~100, 정확한 10진 값으로 반올림(`(1.005).toFixed(2)` → `"1.00"`) |
+| `x.toString()` / `n.toString()` | 지원 | 진법 인자는 없음 |
+| `toPrecision` / `toExponential` / `toString(radix)` | 제외 | |
+| `Number.parseInt` / `parseFloat` / `parseInt` / `parseFloat` | 금지 E108 | `toInt(s)`, `str.toFloat(s)` (`Option`) |
+| `Number(x)` / 전역 `isNaN` `isFinite` `NaN` `Infinity` | 금지 E108 | `toInt`, `toFloat`, `Number.isNaN`, `Number.NaN` |
+
+## JSON · Map · Set · Object · Date
+
+| 이름 | 상태 | 비고·대안 |
+|---|---|---|
+| `JSON.parse` / `JSON.stringify` | 금지 E108 | `json.parse(text): Result<Json, string>`(예외 대신 Result), `json.stringify(v)`, 레코드는 `json.encode(값)` |
+| `Map`: `get` `has` `size` | 지원 | `get`은 `Option<V>` |
+| `Map`: `for (const [k, v] of m)` | 지원 | 넣은 순서 |
+| `Map`: `set` `delete` `clear` | 금지 E106 | 위 표 |
+| `Map`: `keys` `values` `entries` `forEach` | 금지 E205 | `map.keys(m)`, `map.values(m)`, `for...of` |
+| `new Map()` | 금지 E103 | `map.empty<K, V>()` |
+| `Set` | 제외 | `Map<K, boolean>` |
+| `Object.keys` / `values` / `entries` / `assign` | 금지 E108 | 레코드는 모양이 고정이라 필요 없음, Map은 `map.keys(m)` 등, 복사는 `{ ...o }` |
+| `Date` / `Date.now()` | 금지 E300 | `clock: Clock` 능력의 `clock.nowMs()`. 날짜 계산·서식은 제외 |

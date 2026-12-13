@@ -1,0 +1,45 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "repeat"
+      ],
+      "stdout": "",
+      "stderr": "mmx: RangeError: repeat count must be non-negative\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "with"
+      ],
+      "stdout": "",
+      "stderr": "mmx: RangeError: with() index out of range\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "toFixed"
+      ],
+      "stdout": "",
+      "stderr": "mmx: RangeError: toFixed() digits argument must be between 0 and 100\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "withNegative"
+      ],
+      "stdout": "",
+      "stderr": "mmx: RangeError: with() index out of range\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "none"
+      ],
+      "stdout": "fine\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}
