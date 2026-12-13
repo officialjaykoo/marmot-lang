@@ -4,58 +4,64 @@
 >
 > *A language that verifies AI-written code before it runs: written like TypeScript, as dependable as Rust, about as fast as Go.*
 
+```
+TS 문법 (.mmx.ts) ──► Rust 컴파일러 mmx (oxc 파서 → MMX-IR → 검증) ──► 네이티브 실행 파일 (Cranelift + 런타임)
+```
+
 ## 현재 상태 (2026-12-13)
 
-- **새 설계로 1단계 진행 중.** Rust 컴파일러 `mmx`(`check`·`build`·`run`, TS 뒷단)가 돌아가고 `examples/`의 과제 7개가 판정 테스트를 통과한다. 기준 문서는 [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md)이다.
-- 다음 작업은 08 문서 8장의 **1단계**: 한 장짜리 언어 규칙 요약, 최소 Rust 컴파일러(`mmx check` + TS 출력), AI 작성 벤치마크 7개 재실행.
-- 저장소의 TypeScript 코드(`src/`, `tests/`, `fixtures/`)는 **이전 설계(v0.4, JSON IR) 구현**이다. 참고·비교용으로만 두며 새 기능은 넣지 않는다. 1단계가 끝나면 태그를 붙이고 지운다.
+- 1단계 진행 중. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 표준 라이브러리, 정규식, 능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
+- **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 진짜 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 네이티브 HTTP 서버가 생길 때까지 없다(`MMX-E216`).
+- 기준 문서: [`docs/spec/08-redesign.md`](docs/spec/08-redesign.md), 규칙 한 장 요약: [`docs/marmot-rules.md`](docs/marmot-rules.md), 남은 일: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
-## 왜 다시 설계했나
-
-이전 설계는 프로그램을 JSON 문서(`.mmx.json`)로 쓰게 했다. 같은 AI 모델로 7개 과제를 marmot과 TypeScript로 각각 쓰게 해 본 결과([보고서](benchmarks/results/ai_authoring_report.md)):
-
-| | marmot (JSON IR) | TypeScript |
-|---|---|---|
-| 첫 시도 통과 | 2/7 | 7/7 |
-| 소스 분량 | 1.57배 | 1 |
-
-실패 원인은 대부분 낯선 문법, 문서에 없는 규칙, 생성된 TS를 가리키는 오류였다. 그래서 **문법은 TypeScript의 부분집합을 그대로 빌리고, 차별점은 실행 전 검증에 둔다.**
-
-## 새 설계 한눈에
+## 한눈에
 
 ```ts
-type NoteError = "NOT_FOUND" | "VERSION_CONFLICT";
+type Line = { sku: string; qty: int; unit_price: decimal };
+type InvoiceError = "EMPTY_INVOICE" | "INVALID_QUANTITY";
 
-// 받은 능력(db)이 곧 부작용 목록: 이 함수는 DB 읽기만 할 수 있다
-export function getNote(db: DbRead, id: string): Result<Note, NoteError> {
-  const found = db.get(notes, id);          // Option<Note> — null이 없다
-  switch (found.kind) {                      // 갈래를 빠뜨리면 실행 전 오류
-    case "some": return ok(found.value);
-    case "none": return err("NOT_FOUND");
+export function total(lines: Line[]): Result<decimal, InvoiceError> {
+  if (lines.length === 0) {
+    return err("EMPTY_INVOICE");                 // throw 대신 Result
   }
+  let sum = dec.fromInt(0);
+  for (const l of lines) {
+    sum = dec.add(sum, dec.mul(l.unit_price, dec.fromInt(l.qty)));   // decimal은 정확한 소수
+  }
+  return ok(sum);
 }
 ```
 
-- **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·클래스·상속이 없다. TS처럼 보이는데 다르게 동작하는 것은 없다.
-- **검증 (`mmx check`, 몇 초 안에):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 불변, 부작용(능력 매개변수), 종료. 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 준다.
-- **컴파일러:** Rust. oxc 파서 → MMX-IR(내부 표현) → 검증 → TS 출력(정답 비교용) → 최종 Cranelift 네이티브 실행 파일.
+- **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·클래스·상속이 없다. TS처럼 보이는데 다르게 동작하는 것은 없다(같은 이름이면 같은 동작, 다르면 다른 이름).
+- **검증 (`mmx check`):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 불변, 부작용(능력 매개변수), 종료. 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 준다.
+- **출력:** Cranelift 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`, Rust 표준 라이브러리 위의 얇은 층)와 묶은 실행 파일 하나.
 - **메모리:** Perceus 참조 카운트. 기본 불변이라 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다.
 - **원칙:** 오프라인 도구(LLM API·MCP 없음), 결정론적 출력, `decimal`은 부동소수점으로 바꾸지 않음, MIT 라이선스.
 
-## 문서
-
-- [08 새 설계 계획 (기준)](docs/spec/08-redesign.md) — 정의, 문법, 컴파일러 구조, 메모리, 단계와 중단 기준, 결정 Q1~Q18
-- [작업 규칙 `AGENTS.md`](AGENTS.md) — 모든 AI 도구와 사람이 따르는 하드 제약과 작업 순서 (`CLAUDE.md`는 이 파일을 가리키기만 함)
-- [명세 목차 `docs/spec/`](docs/spec/README.md) — 00~06은 이전 설계 기록, 06은 보류
-- [AI 작성 벤치마크 보고서](benchmarks/results/ai_authoring_report.md) — 이번 재설계의 근거
-- 이전 설계 참고용: [CLI 레퍼런스](docs/cli-reference.md), [MMX-IR v0.1 레퍼런스](docs/mmx-ir-reference.md), [4자 비교 벤치마크](benchmarks/results/final_benchmark_report.md), [범용 벤치마크](benchmarks/results/general_benchmark_report.md)
-
-## 이전 구현 실행 (참고용)
+## 쓰기
 
 ```bash
-bun install
-bun run check   # bunx tsc --noEmit && bunx biome check . && bun test
+cargo build                                    # target/debug/mmx 와 런타임 libmmx_rt.a
+target/debug/mmx check examples/t2_top_words.mmx.ts
+target/debug/mmx run examples/t2_top_words.mmx.ts top_words '{"text":"aa bb aa","limit":2}'
+target/debug/mmx run examples/t5_csv_summary.mmx.ts sales.csv
+target/debug/mmx test tests/test-command
 ```
+
+네이티브 링크에는 C 링커(gcc·clang)가 필요하다(`MMX_LINKER`로 바꿀 수 있음).
+
+## 검증 (완료 판정 명령)
+
+```bash
+cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q
+```
+
+## 문서
+
+- [08 설계 (기준)](docs/spec/08-redesign.md) · [규칙 한 장 요약](docs/marmot-rules.md) · [TS 내장 함수 표](docs/builtins.md)
+- [작업 규칙 `AGENTS.md`](AGENTS.md) — 모든 AI 도구와 사람이 따르는 하드 제약과 작업 순서 (`CLAUDE.md`는 이 파일을 가리키기만 함)
+- [AI 작성 벤치마크 보고서](benchmarks/results/ai_authoring_report.md) — 재설계의 근거 (하네스는 TS 출력 시절 것이라 지금은 돌지 않음)
+- 옛 설계 기록: [`docs/archive/`](docs/archive/)
 
 ## 라이선스
 

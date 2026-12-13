@@ -2,7 +2,7 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠다(태그 `legacy-ts`). HTTP 서버 진입점 `handle`·`http.match`는 아직 없다(`MMX-E216`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
+- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 아직 없다(`MMX-E216`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (설계, 결정 Q1~Q18과 소유자 결정). 언어 규칙 한 장 요약은 `docs/marmot-rules.md`. 옛 설계(JSON IR + TS 트랜스파일러, v0.4) 문서는 `docs/archive/`에 기록으로만 둔다.
 
 ## 0. Agent-Neutral Principle (도구 중립)
