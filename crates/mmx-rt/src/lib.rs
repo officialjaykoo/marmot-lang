@@ -3061,15 +3061,36 @@ fn handler_crashed(msg: &str) {
     let _ = unit_release(false, false);
     if let Some(tx) = CRASH.with(|c| c.borrow_mut().take()) {
         let _ = tx.send(Err(msg.to_string()));
-        loop {
-            std::thread::park();
-        }
+        end_thread();
     }
     if let Some(tx) = WORKER_CRASH.with(|c| c.borrow_mut().take()) {
         let _ = tx.send(Err(msg.to_string()));
-        loop {
-            std::thread::park();
+        end_thread();
+    }
+}
+
+/// Ends this (crashed) thread without going back through its frames. On Windows the thread
+/// exits (`ExitThread`: its stack and OS thread are given back; the values its frames held stay
+/// allocated, a few per crash). A parked thread instead would keep a whole thread per crash, so
+/// requests that crash on purpose could pile up threads until the server cannot start one.
+/// Elsewhere a forced exit (`pthread_exit`) unwinds, which compiled frames do not support:
+/// the thread parks for good.
+fn end_thread() -> ! {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn ExitThread(code: u32) -> !;
         }
+        // SAFETY: nothing on this thread runs again. The frames skipped (compiled code, the
+        // request loop, the thread's start) own only heap values and channel ends, which leak;
+        // no other thread points into this stack. Thread-local destructors run as the thread
+        // exits.
+        unsafe { ExitThread(0) }
+    }
+    #[cfg(not(windows))]
+    loop {
+        std::thread::park();
     }
 }
 

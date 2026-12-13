@@ -27,6 +27,16 @@ fn call(port: u16, method: &str, path: &str) -> (u16, String) {
     (head.split(' ').nth(1).and_then(|c| c.parse().ok()).expect("status"), body.to_string())
 }
 
+/// The number of threads of process `pid` (Windows, through PowerShell).
+#[cfg(windows)]
+fn threads(pid: u32) -> usize {
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &format!("(Get-Process -Id {pid}).Threads.Count")])
+        .output()
+        .expect("powershell");
+    String::from_utf8_lossy(&out.stdout).trim().parse().expect("thread count")
+}
+
 #[test]
 fn requests_run_at_once_and_db_work_is_one_transaction_each() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -81,6 +91,18 @@ fn requests_run_at_once_and_db_work_is_one_transaction_each() {
     // a crashed request changes nothing
     assert_eq!(call(port, "POST", "/boom").0, 500);
     assert_eq!(call(port, "GET", "/count"), (200, "40".to_string()));
+
+    // crashes do not pile up threads: a crashed request's thread ends (Windows)
+    #[cfg(windows)]
+    {
+        let before = threads(server.0.id());
+        for _ in 0..60 {
+            assert_eq!(call(port, "POST", "/boom").0, 500);
+        }
+        assert_eq!(call(port, "GET", "/count"), (200, "40".to_string()));
+        let after = threads(server.0.id());
+        assert!(after < before + 10, "threads {before} → {after} after 60 crashes");
+    }
     drop(server);
     let err = std::fs::read_to_string(&log).expect("stderr");
     assert!(!err.contains("values alive") && !err.contains("memory error"), "{err}");
