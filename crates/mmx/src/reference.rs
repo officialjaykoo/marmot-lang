@@ -220,6 +220,7 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Db), "all", "table", "모든 행(id 순).", "", "db.all(notes)"),
     e(C(Cap::Db), "insert", "table, row", "행 넣기. 같은 id가 있으면 `DUPLICATE_ID`.", "", "db.insert(notes, { id: \"n1\", text: \"hi\" })"),
     e(C(Cap::Db), "update", "table, row", "행 바꾸기. 없으면 `NOT_FOUND`.", "", "db.update(notes, { id: \"n1\", text: \"bye\" })"),
+    e(C(Cap::Db), "delete", "table, id", "id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
     e(C(Cap::Rand), "uuid", "", "무작위 UUID v4.", "`crypto.randomUUID()` 대신 능력.", "rand.uuid()"),
     e(C(Cap::Clock), "nowMs", "", "1970년부터의 밀리초.", "`Date.now()` 대신 능력.", "clock.nowMs()"),
     e(C(Cap::Net), "get", "url", "HTTP GET 하나(리다이렉트 따라감, 10초 제한). 404 등도 `ok`.", "`fetch` 대신 능력, 동기.", "net.get(\"https://example.com\")"),

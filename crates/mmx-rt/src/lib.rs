@@ -2125,6 +2125,26 @@ pub extern "C" fn mmx_db_update(_db: V, t: V, row: V, ptr: V, len: i64) -> V {
     ok(row, true)
 }
 
+/// `db.delete(t, id)`: the removed row, or `NOT_FOUND`. The id is a bound parameter.
+#[no_mangle]
+pub extern "C" fn mmx_db_delete(_db: V, t: V, id: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let name = s(t);
+    let data: Option<String> = with_db(|c| {
+        ensure_table(c, name)?;
+        let old = c
+            .query_row(&format!("SELECT data FROM \"{name}\" WHERE id = ?1"), [s(id)], |r| r.get(0))
+            .map(Some)
+            .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?;
+        c.execute(&format!("DELETE FROM \"{name}\" WHERE id = ?1"), [s(id)])?;
+        Ok(old)
+    });
+    match data {
+        Some(d) => ok(decode_row(name, &d, &ds), heap(&ds.main, &ds)),
+        None => err(lit("NOT_FOUND"), true),
+    }
+}
+
 /// A value of type `t` from JSON written by `encode` (`None` when it does not fit). A union
 /// takes its first variant that fits.
 fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {

@@ -75,6 +75,16 @@ db.update<T>(table: Table<T>, row: T): Result<T, DbError>
 
 - 예: `db.update(notes, { id: "n1", text: "bye" })`
 
+## db.delete
+
+```ts
+db.delete<T>(table: Table<T>, id: string): Result<T, DbError>
+```
+
+id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.
+
+- 예: `db.delete(notes, "n1")`
+
 ## rand.uuid
 
 ```ts

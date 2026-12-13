@@ -292,6 +292,7 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Db, "get") => sig(1, vec![table(), Ty::Str], Ty::opt(v(0))),
         (Cap::Db, "all") => sig(1, vec![table()], Ty::arr(v(0))),
         (Cap::Db, "insert") | (Cap::Db, "update") => sig(1, vec![table(), v(0)], Ty::res(v(0), db_err())),
+        (Cap::Db, "delete") => sig(1, vec![table(), Ty::Str], Ty::res(v(0), db_err())),
         (Cap::Rand, "uuid") => sig(0, vec![], Ty::Str),
         (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
         (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),

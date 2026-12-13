@@ -1475,7 +1475,7 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Clock), "nowMs") => simple("mmx_clock_now"),
             (NTy::Cap(Cap::Rand), "uuid") => simple("mmx_rand_uuid"),
             (NTy::Cap(Cap::Net), "get") => simple("mmx_net_get"),
-            (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update") => {
+            (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete") => {
                 // The row type's description goes along, to write and read rows as JSON.
                 let Some(Ty::Table(row)) = args.first().map(|a| subst_ty(&a.ty, &self.subst)) else {
                     return Err(self.err(e.span, &format!("메서드 `.{name}`")));
@@ -1487,6 +1487,7 @@ impl FnGen<'_, '_, '_> {
                     "get" => "mmx_db_get",
                     "all" => "mmx_db_all",
                     "insert" => "mmx_db_insert",
+                    "delete" => "mmx_db_delete",
                     _ => "mmx_db_update",
                 };
                 let r = self.rt_borrowed_with(f, &all, &[addr, len])?;

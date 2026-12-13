@@ -70,7 +70,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 함수가 능력 값을 매개변수로 받아야 그 일을 할 수 있다. 능력은 레코드·배열·`const`·`let`에 담거나 돌려줄 수 없다.
 
 - `fs: Fs` (작업 폴더 기준, 절대 경로·`..`는 `OUTSIDE_ROOT`): `fs.readText(path): Result<string, FsError>`, `fs.writeText(path, text): Result<int, FsError>`(쓴 글자 수), `fs.listFiles(dir): Result<string[], FsError>`(아래 모든 파일, `/` 구분 상대 경로, 코드 포인트 순). `FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"`.
-- `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`. `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
+- `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`, `db.delete(t, id): Result<T, DbError>`(지운 행). `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
 - `rand: Rand`: `rand.uuid(): string` · `clock: Clock`: `clock.nowMs(): int`.
 - `net: Net`: `net.get(url): Result<NetResponse, NetError>`(HTTP GET 하나, 리다이렉트 따라감, 10초 제한). `NetResponse = { status: int; body: string }`(404 등도 `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만).
 
