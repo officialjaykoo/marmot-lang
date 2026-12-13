@@ -29,7 +29,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `class`, `this`, `new`, `interface`, `extends`, `enum` | `type` 레코드·리터럴 유니온 + 함수 |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
 | `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()`·`reverse()`·`splice()`·`fill()` (원본을 바꾸는 메서드) | 새 값을 돌려주는 ES2023 이름: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)`·`toReversed()`·`toSpliced(…)`·`with(i, x)`. `let xs = …; xs = [...xs, x];`처럼 다시 묶으면 하나뿐인 값은 제자리에서 고쳐 쓴다(Perceus) |
-| `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)` |
+| `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)`. 고르는 법: 자르고 찾을 때는 `.length`, 사람이 보는 글자 수 제한("1~200자")은 `str.len` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
 | `a < b` (문자열) | `str.compare(a, b) < 0` (코드 포인트 순서) |

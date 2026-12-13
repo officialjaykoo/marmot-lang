@@ -105,7 +105,7 @@ pub const ENTRIES: &[Entry] = &[
     e(G, "assertEqual", "actual, expected", "테스트: `equals`로 비교한 결과.", "", "assertEqual(1 + 1, 2)"),
     e(G, "assertTrue", "condition", "테스트: 조건이 참인지.", "", "assertTrue(1 < 2)"),
     // ---- string
-    e(P(Str), "length", "int", "UTF-16 단위 수.", "같음.", "\"😀\".length"),
+    e(P(Str), "length", "int", "UTF-16 단위 수(`\"😀\".length`는 2). 위치(`slice`·`indexOf` …)와 같은 단위라 글을 자르고 찾을 때 쓴다. 사람이 보는 글자 수 제한(\"제목 1~200자\")에는 `str.len`.", "같음.", "\"😀\".length"),
     e(M(Str), "at", "i", "`i`번째(음수는 뒤에서) UTF-16 단위.", "`undefined` 대신 `Option`.", "\"abc\".at(-1)"),
     e(M(Str), "charAt", "i", "`i`번째 UTF-16 단위, 범위 밖은 `\"\"`.", UTF16, "\"abc\".charAt(1)"),
     e(M(Str), "codePointAt", "i", "`i` 위치의 코드 포인트.", "`undefined` 대신 `Option`.", "\"abc\".codePointAt(0)"),
@@ -130,7 +130,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Str), "replaceAll", "pattern, replacement", "모두 바꿈.", "패턴은 문자열만.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
     e(M(Str), "toString", "", "같은 글.", "", "\"a\".toString()"),
     e(M(Regex), "test", "s", "글이 정규식과 맞는지. 정규식은 플래그 없는 리터럴(ECMAScript 문법).", "플래그 없음, `test`·`split`에만.", "/^[0-9]+$/.test(\"42\")"),
-    e(N("str"), "len", "s", "코드 포인트 수.", "`s.length`(UTF-16)와 다른 이름.", "str.len(\"😀\")"),
+    e(N("str"), "len", "s", "코드 포인트 수(`str.len(\"😀\")`는 1). 사람이 보는 글자 수 제한·검사에 쓴다. 합쳐 그리는 글자(국기·피부색 이모지)는 여러 개로 센다.", "`s.length`(UTF-16)와 다른 이름. TS의 `[...s].length`.", "str.len(\"😀\")"),
     e(N("str"), "chars", "s", "코드 포인트 하나씩의 글 배열.", "`[...s]`에 해당.", "str.chars(\"héllo\")"),
     e(N("str"), "compare", "a, b", "코드 포인트 순서 비교(-1·0·1).", "문자열 `<`는 없다.", "str.compare(\"a\", \"b\")"),
     e(N("str"), "stripPrefix", "s, prefix", "앞이 `prefix`면 뗀 나머지.", "", "str.stripPrefix(\"/todos/7\", \"/todos/\")"),

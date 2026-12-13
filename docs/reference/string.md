@@ -10,7 +10,7 @@
 s.length: int
 ```
 
-UTF-16 단위 수.
+UTF-16 단위 수(`"😀".length`는 2). 위치(`slice`·`indexOf` …)와 같은 단위라 글을 자르고 찾을 때 쓴다. 사람이 보는 글자 수 제한("제목 1~200자")에는 `str.len`.
 
 - TS와 다른 점: 같음.
 - 예: `"😀".length`
@@ -275,9 +275,9 @@ re.test(s: string): boolean
 str.len(s: string): int
 ```
 
-코드 포인트 수.
+코드 포인트 수(`str.len("😀")`는 1). 사람이 보는 글자 수 제한·검사에 쓴다. 합쳐 그리는 글자(국기·피부색 이모지)는 여러 개로 센다.
 
-- TS와 다른 점: `s.length`(UTF-16)와 다른 이름.
+- TS와 다른 점: `s.length`(UTF-16)와 다른 이름. TS의 `[...s].length`.
 - 예: `str.len("😀")`
 
 ## str.chars
