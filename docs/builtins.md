@@ -11,22 +11,18 @@ marmot은 TS 내장 함수 가운데 **검증기가 판단할 수 있는 것**�
 
 ## 원본을 바꾸는 메서드 (결정)
 
-marmot의 값은 모두 불변이고 `mut`은 없다(1단계). 그래서 **원본을 바꾸는 메서드는 금지(MMX-E106)하고, ES2023에 들어온 "새 값을 돌려주는" 같은 뜻의 이름을 쓴다.** 바꾼 값을 계속 쓰려면 `let` 변수에 다시 묶는다. 그 배열을 가리키는 곳이 하나뿐이면 Perceus 참조 카운트가 새로 만들지 않고 제자리에서 고친다(08 5장) — 그래서 "새 값 반환" 방식이 느리지 않다.
+**소유자 결정 (2026-12-13) — Swift식 값 의미.** 지역 변수에서는 TS처럼 바꿔 쓴다. 바뀌는 것은 **그 변수 하나**다: 그 값을 붙잡은 곳이 하나뿐이면 Perceus 참조 카운트가 제자리에서 고치고, 아니면 복사해서 고친다(08 5장). TS에서는 같은 값을 붙잡은 다른 이름도 함께 바뀌므로, 검사기는 **그런 이름이 없음을 보일 수 있을 때만** 받는다(MMX-E217; 규칙은 [한 장 요약](marmot-rules.md) 3절 *값 바꾸기*). 그래서 받아들인 프로그램은 TS와 결과가 같다. 매개변수·반복 변수·모듈 값·`class` 값은 바꿀 수 없다(E106, 복사 `const ys = [...xs];` 뒤에 바꿈). 예전 결정("모두 금지, 새 값을 주는 ES2023 이름만")은 이것으로 바뀌었고, ES2023 이름은 그대로 쓸 수 있다.
 
-"`let` 변수에만 `push`를 허용"하는 방식은 택하지 않았다: TS에서 `const xs = []; xs.push(1)`이 되는 것과 달라 "TS처럼 보이는데 다르게 동작"하고, 같은 배열을 두 이름이 가리킬 때 한쪽만 바뀌는지 검증기가 따져야 하기 때문이다.
-
-| TS (원본을 바꿈) | 여기선 (새 값) | 상태 |
+| TS | 여기선 | 상태 |
 |---|---|---|
-| `xs.push(x)` | `xs = [...xs, x]` | 금지 E106 |
-| `xs.pop()` / `xs.shift()` | `xs.at(-1)` + `xs = xs.slice(0, -1)` / `xs.at(0)` + `xs = xs.slice(1)` | 금지 E106 |
-| `xs.unshift(x)` | `xs = [x, ...xs]` | 금지 E106 |
-| `xs.sort(cmp)` | `xs.toSorted(cmp)` | 금지 E106 |
-| `xs.reverse()` | `xs.toReversed()` | 금지 E106 |
-| `xs.splice(i, n, ...ys)` | `xs.toSpliced(i, n, ...ys)` | 금지 E106 |
-| `xs[i] = x` | `xs.with(i, x)` | 금지 E106 |
+| `xs.push(...x)` / `xs.unshift(...x)` | 그대로 (문장으로만) | 지원 |
+| `xs.pop()` / `xs.shift()` | 그대로, 값은 `Option<T>` (`const x = xs.pop();` 또는 문장) | 지원 |
+| `xs.sort(cmp)` / `xs.reverse()` / `xs.splice(i, n, ...ys)` | 그대로 (문장으로만; 값이 필요하면 `toSorted`·`toReversed`·`toSpliced`) | 지원 |
+| `xs[i] = x` | 그대로. `i === xs.length`면 끝에 붙임, 범위 밖은 실행 중 멈춤(TS는 구멍을 만듦). `xs[i] += …`는 E106 | 지원 |
+| `o.f = x` / `o.f += x` / `o.f++` | 그대로 (한 단계 필드만, `q.p.x = …`는 E106) | 지원 |
+| `new Map<K, V>()` / `new Map(m)` | 빈 Map / 복사 | 지원 |
+| `m.set(k, v)` / `m.delete(k)` / `m.clear()` | 그대로 (문장으로만) | 지원 |
 | `xs.fill(v)` / `xs.copyWithin(...)` | `xs.map(() => v)` / `slice`·`concat` | 금지 E106 |
-| `m.set(k, v)` / `m.delete(k)` / `m.clear()` | `map.set(m, k, v)` / `map.filter(m, (k, v) => k !== key)` / `map.empty()` | 금지 E106 |
-| `o.f = x` | `{ ...o, f: x }` | 금지 E106 |
 
 ## String
 
@@ -78,7 +74,8 @@ marmot의 값은 모두 불변이고 `mut`은 없다(1단계). 그래서 **원�
 | `flatMap(f)` | 지원 | `f`는 배열을 돌려줌 |
 | `toSorted(cmp?)` | 지원 | 안정 정렬. 비교 함수 없이는 `string[]`만(UTF-16 순서, JS 기본과 같음 — 수를 글로 정렬하는 함정을 막음) |
 | `toReversed()` / `toSpliced(...)` / `with(i, x)` | 지원 | ES2023 |
-| `push` `pop` `shift` `unshift` `splice` `sort` `reverse` `fill` `copyWithin` | 금지 E106 | 위 표 |
+| `push` `pop` `shift` `unshift` `splice` `sort` `reverse` | 지원 (지역 변수, 문장으로만) | 위 표 |
+| `fill` `copyWithin` | 금지 E106 | 위 표 |
 | `forEach` | 금지 E205 | `for (const x of xs)` |
 | `keys` / `values` / `entries` | 금지 E205 | `for...of`, `for (let i = 0; i < xs.length; i++)` |
 | `Array.from` / `Array.of` / `Array.isArray` / `new Array` | 금지 E108 | `range(a, b)`, `[...]`, 타입은 검증기가 앎 |
@@ -120,9 +117,9 @@ marmot의 값은 모두 불변이고 `mut`은 없다(1단계). 그래서 **원�
 | `JSON.parse` / `JSON.stringify` | 금지 E108 | `json.parse(text): Result<Json, string>`(예외 대신 Result), `json.stringify(v)`, 레코드는 `json.encode(값)` |
 | `Map`: `get` `has` `size` | 지원 | `get`은 `Option<V>` |
 | `Map`: `for (const [k, v] of m)` | 지원 | 넣은 순서 |
-| `Map`: `set` `delete` `clear` | 금지 E106 | 위 표 |
+| `Map`: `set` `delete` `clear` | 지원 (지역 변수, 문장으로만) | 위 표 |
 | `Map`: `keys` `values` `entries` `forEach` | 금지 E205 | `map.keys(m)`, `map.values(m)`, `for...of` |
-| `new Map()` | 금지 E103 | `map.empty<K, V>()` |
+| `new Map<K, V>()` / `new Map(m)` | 지원 | 빈 Map / 복사. `map.empty<K, V>()`도 됨 |
 | `Set` | 제외 | `Map<K, boolean>` |
 | `Object.keys` / `values` / `entries` / `assign` | 금지 E108 | 레코드는 모양이 고정이라 필요 없음, Map은 `map.keys(m)` 등, 복사는 `{ ...o }` |
 | `Date` / `Date.now()` | 금지 E300 | `clock: Clock` 능력의 `clock.nowMs()`. 날짜 계산·서식은 제외 |

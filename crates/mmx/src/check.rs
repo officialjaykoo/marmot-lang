@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Diagnostic, Edit, Span};
 use crate::ir::*;
 use crate::program::{NameKind, Program};
 use crate::std::{self as stdlib, Sig};
@@ -49,6 +49,11 @@ pub struct Checker {
     /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
     /// starts itself is not a self-call `decreases` can check (E401 even for itself).
     worker_starts: HashSet<Span>,
+    /// Statements to put after the one being checked (`const x = xs.pop();` then the pop).
+    pending: Vec<Stmt>,
+    /// The statement being checked when it is a call `recv.forEach(…);`: (call span, statement
+    /// span), so the error can offer the `for...of` that replaces the statement.
+    for_each_stmt: Option<(Span, Span)>,
     types: HashMap<String, Ty>,
     /// Qualified names of class types: their values come only from `new` (nominal).
     classes: HashSet<String>,
@@ -196,6 +201,8 @@ impl Checker {
             cur: 0,
             local_fns: HashSet::new(),
             worker_starts: HashSet::new(),
+            pending: Vec::new(),
+            for_each_stmt: None,
             types: HashMap::new(),
             classes: HashSet::new(),
             type_params: HashMap::new(),
@@ -647,6 +654,31 @@ impl Checker {
         }
         // 6. no recursion, across files
         self.check_recursion(&quals);
+        // changes in place must give what TS gives (after every body: a call's result counts as
+        // new when the function always returns a new value)
+        let fns: Vec<(usize, String, &FnDef)> = p
+            .modules
+            .iter()
+            .enumerate()
+            .flat_map(|(m, module)| {
+                module.items.iter().filter_map(move |it| match it {
+                    Item::Fn(f) if !f.external => Some((m, f)),
+                    _ => None,
+                })
+            })
+            .map(|(m, f)| (m, q(m, &f.name), f))
+            .collect();
+        let fresh = crate::mutation::fresh_functions(fns.iter().map(|(_, n, f)| (n.as_str(), *f)));
+        let mut found = Vec::new();
+        for (m, _, f) in &fns {
+            for d in crate::mutation::check(f, &|t| self.resolve(t), &fresh) {
+                found.push((*m, d));
+            }
+        }
+        for (m, d) in found {
+            self.cur = m;
+            self.err(d);
+        }
     }
 
     /// Local names of the functions visible in module `m` (its own and imported ones).
@@ -817,8 +849,20 @@ impl Checker {
         self.push();
         let mut frames = 0;
         let mut exits = false;
-        for s in b.iter_mut() {
-            let (stmt_exits, after) = self.check_stmt(s);
+        let mut i = 0;
+        while i < b.len() {
+            self.lower_change(&mut b[i]);
+            self.for_each_stmt = match &b[i].kind {
+                StmtKind::Expr(e) if matches!(&e.kind, ExprKind::Method { name, .. } if name == "forEach") => {
+                    Some((e.span, b[i].span))
+                }
+                _ => None,
+            };
+            let (stmt_exits, after) = self.check_stmt(&mut b[i]);
+            for (k, st) in std::mem::take(&mut self.pending).into_iter().enumerate() {
+                b.insert(i + 1 + k, st);
+            }
+            i += 1;
             exits |= stmt_exits;
             if !after.is_empty() {
                 self.narrow_frame(&after);
@@ -830,6 +874,80 @@ impl Checker {
         }
         self.pop();
         exits
+    }
+
+    /// A TS change in place on a local array or Map, as a statement, becomes a rebinding of the
+    /// variable marked as a mutation: `xs.push(a)` → `xs = [...xs, a]`, `xs.sort(c)` →
+    /// `xs = xs.toSorted(c)`, `m.set(k, v)` → `m = map.set(m, k, v)` … The runtime changes the
+    /// value in place when the variable holds the only reference. `const x = xs.pop();` reads
+    /// the element (`xs.at(-1)`, an `Option`) and then shortens `xs`. Used as a value elsewhere,
+    /// these methods stay errors (E106): TS would give the same array back, or its length.
+    fn lower_change(&mut self, s: &mut Stmt) {
+        let span = s.span;
+        let target = |e: &Expr| match &e.kind {
+            ExprKind::Method { recv, name, args, .. } => match &recv.kind {
+                ExprKind::Var(v) => Some((v.clone(), recv.span, name.clone(), args.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let var = |v: &str, at: Span| Expr::new(ExprKind::Var(v.to_string()), at);
+        let std = |name: &str, args: Vec<Expr>| {
+            Expr::new(ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }, span)
+        };
+        let method = |recv: Expr, name: &str, args: Vec<Expr>| {
+            Expr::new(ExprKind::Method { recv: Box::new(recv), name: name.into(), args, targs: Vec::new() }, span)
+        };
+        match &mut s.kind {
+            StmtKind::Expr(e) => {
+                let Some((v, at, name, args)) = target(e) else { return };
+                let Some(vt) = self.lookup(&v).map(|i| self.resolve(&i.ty)) else { return };
+                let value = match (&vt, name.as_str()) {
+                    (Ty::Array(_), "push") => Expr::new(
+                        ExprKind::Array(
+                            std::iter::once(ArrElem::Spread(var(&v, at)))
+                                .chain(args.into_iter().map(ArrElem::Item))
+                                .collect(),
+                        ),
+                        span,
+                    ),
+                    (Ty::Array(_), "unshift") => Expr::new(
+                        ExprKind::Array(
+                            args.into_iter()
+                                .map(ArrElem::Item)
+                                .chain(std::iter::once(ArrElem::Spread(var(&v, at))))
+                                .collect(),
+                        ),
+                        span,
+                    ),
+                    (Ty::Array(_), "pop" | "shift") if args.is_empty() => {
+                        std(&format!("#arr.{name}"), vec![var(&v, at)])
+                    }
+                    (Ty::Array(_), "splice") => method(var(&v, at), "toSpliced", args),
+                    (Ty::Array(_), "sort") => method(var(&v, at), "toSorted", args),
+                    (Ty::Array(_), "reverse") => method(var(&v, at), "toReversed", args),
+                    (Ty::Map(..), "set") => std("map.set", [var(&v, at)].into_iter().chain(args).collect()),
+                    (Ty::Map(..), "delete") => std("#map.delete", [var(&v, at)].into_iter().chain(args).collect()),
+                    (Ty::Map(..), "clear") if args.is_empty() => std("map.empty", Vec::new()),
+                    _ => return,
+                };
+                s.kind = StmtKind::Assign { name: v, value, mutation: true };
+            }
+            StmtKind::Let { value, .. } => {
+                let Some((v, at, name, args)) = target(value) else { return };
+                if !matches!(name.as_str(), "pop" | "shift") || !args.is_empty() {
+                    return;
+                }
+                if !matches!(self.lookup(&v).map(|i| self.resolve(&i.ty)), Some(Ty::Array(_))) {
+                    return;
+                }
+                let at_pos = Expr::new(ExprKind::Int(if name == "pop" { -1 } else { 0 }), span);
+                *value = method(var(&v, at), "at", vec![at_pos]);
+                let value = std(&format!("#arr.{name}"), vec![var(&v, at)]);
+                self.pending.push(Stmt { kind: StmtKind::Assign { name: v, value, mutation: true }, span });
+            }
+            _ => {}
+        }
     }
 
     /// Returns (control leaves, narrowings that hold for the rest of the block).
@@ -860,7 +978,59 @@ impl Checker {
                 self.declare(&name, final_ty, kind, span);
                 (false, vec![])
             }
-            StmtKind::Assign { name, value } => {
+            StmtKind::Assign { name, value, mutation: true } => {
+                let name = name.clone();
+                let Some(v) = self.lookup(&name).cloned() else {
+                    self.infer(value, None);
+                    self.err(unknown_name(span, &name));
+                    return (false, vec![]);
+                };
+                let depth = self.scopes.iter().rposition(|s| s.contains_key(&name)).unwrap_or(0);
+                let outer = self.lambda_floors.last().is_some_and(|f| depth < *f);
+                let declared = self.declared_ty(&name).unwrap_or(v.ty.clone());
+                let copy = match self.resolve(&declared) {
+                    Ty::Map(..) => format!("const {name}2 = new Map({name});"),
+                    Ty::Array(_) => format!("const {name}2 = [...{name}];"),
+                    _ => format!("const {name}2 = {{ ...{name} }};"),
+                };
+                let is_class = matches!(&declared, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));
+                match v.kind {
+                    VarKind::Const | VarKind::Let if outer => self.err(
+                        Diagnostic::new("MMX-E210", span, format!("화살표 함수 안에서 바깥 변수 `{name}`를 바꿀 수 없습니다"))
+                            .ts("콜백 안에서 바깥 배열에 넣어 모읍니다.")
+                            .hint("화살표 함수는 값만 돌려줍니다(부르는 횟수·순서가 JS와 다를 수 있음). 모으기는 for...of나 map·filter로 씁니다.")
+                            .fix(format!("for (const x of xs) {{ {name}.push(x); }}")),
+                    ),
+                    VarKind::Const | VarKind::Let if is_class => self.err(
+                        Diagnostic::new("MMX-E106", span, format!("class 값 `{name}`의 필드는 바꿀 수 없습니다"))
+                            .ts("인스턴스의 필드를 그 자리에서 고칩니다.")
+                            .hint("class 필드는 읽기 전용입니다. 고친 값은 new로 새 인스턴스를 만듭니다.")
+                            .fix(format!("{name} = new …({name}.a, 새 값);")),
+                    ),
+                    VarKind::Const | VarKind::Let => {}
+                    VarKind::Param => self.err(
+                        Diagnostic::new("MMX-E106", span, format!("매개변수 `{name}`는 바꿀 수 없습니다"))
+                            .ts("함수 안에서 바꾸면 부른 쪽의 값도 바뀝니다(같은 객체).")
+                            .hint("부른 쪽 값은 그대로 두고 지역 복사본을 바꿉니다(값 의미: 복사는 바꿀 때만 일어남). 바뀐 값이 필요하면 돌려줍니다.")
+                            .fix(copy),
+                    ),
+                    VarKind::Loop => self.err(
+                        Diagnostic::new("MMX-E106", span, format!("반복 변수 `{name}`는 바꿀 수 없습니다"))
+                            .ts("for...of 변수는 배열 안의 원소 그 자체라, 바꾸면 배열 안도 바뀝니다.")
+                            .hint("지역 복사본을 바꾸거나, 바꾼 원소로 새 배열을 만듭니다(map).")
+                            .fix(copy),
+                    ),
+                    VarKind::Global => self.err(
+                        Diagnostic::new("MMX-E106", span, format!("모듈 맨 위 값 `{name}`는 바꿀 수 없습니다"))
+                            .ts("모듈 전역 객체를 고치면 모든 곳이 바뀐 값을 봅니다.")
+                            .hint("전역 값은 바뀌지 않습니다. 함수 안에서 복사해 바꿉니다.")
+                            .fix(copy),
+                    ),
+                }
+                self.expect(value, &declared);
+                (false, vec![])
+            }
+            StmtKind::Assign { name, value, .. } => {
                 let name = name.clone();
                 match self.lookup(&name).cloned() {
                     None => {
@@ -1760,13 +1930,30 @@ impl Checker {
             // allow an int literal on the left of a float operation
             if let ExprKind::Int(_) = l.kind {
                 l.ty = Ty::Float;
-                return self.binary_typed(op, &Ty::Float, &Ty::Float, span, &lt, &rt);
+                return self.binary_typed(op, &Ty::Float, &Ty::Float, span, &lt, &rt, None);
             }
         }
-        self.binary_typed(op, &a, &b, span, &lt, &rt)
+        // the operands' own source, when both are written out (not made by lowering `x++`)
+        let sides = (l.span.end <= r.span.start
+            && span.start <= l.span.start
+            && r.span.end <= span.end
+            && l.span.start < l.span.end
+            && r.span.start < r.span.end)
+            .then_some((l.span, r.span));
+        self.binary_typed(op, &a, &b, span, &lt, &rt, sides)
     }
 
-    fn binary_typed(&mut self, op: BinOp, a: &Ty, b: &Ty, span: Span, lt: &Ty, rt: &Ty) -> Ty {
+    #[allow(clippy::too_many_arguments)]
+    fn binary_typed(
+        &mut self,
+        op: BinOp,
+        a: &Ty,
+        b: &Ty,
+        span: Span,
+        lt: &Ty,
+        rt: &Ty,
+        sides: Option<(Span, Span)>,
+    ) -> Ty {
         if *a == Ty::Unknown || *b == Ty::Unknown {
             return if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne) {
                 Ty::Bool
@@ -1806,23 +1993,28 @@ impl Checker {
                 }
                 if num(a) && num(b) {
                     if a != b {
-                        self.err(
-                            Diagnostic::new("MMX-E202", span, "int와 float를 섞어 계산할 수 없습니다")
-                                .ts("number 하나로 정수와 실수를 섞습니다.")
-                                .hint("한쪽을 바꿉니다: toFloat(n)은 int→float, floatToInt(x)는 float→Option<int>.")
-                                .fix("toFloat(count) * ratio"),
-                        );
+                        let mut d = Diagnostic::new("MMX-E202", span, "int와 float를 섞어 계산할 수 없습니다")
+                            .ts("number 하나로 정수와 실수를 섞습니다.")
+                            .hint("한쪽을 바꿉니다: toFloat(n)은 int→float, floatToInt(x)는 float→Option<int>.")
+                            .fix("toFloat(count) * ratio");
+                        if let Some((ls, rs)) = sides {
+                            // TS computes in doubles: the int side becomes a float, same result
+                            let int_side = if *a == Ty::Int { ls } else { rs };
+                            d = d.edit(Edit::new(int_side).t("toFloat(").s(int_side).t(")"));
+                        }
+                        self.err(d);
                         return Ty::Float;
                     }
                     if op == BinOp::Div && *a == Ty::Int {
-                        self.err(
-                            Diagnostic::new("MMX-E202", span, "int / int는 쓸 수 없습니다")
-                                .ts("7 / 2 는 3.5입니다.")
-                                .hint(
-                                    "정수 나눗셈은 intDiv(a, b)(0 쪽으로 버림), 실수 나눗셈은 toFloat로 바꿔서 합니다.",
-                                )
-                                .fix("intDiv(total, count)  또는  toFloat(total) / toFloat(count)"),
-                        );
+                        let mut d = Diagnostic::new("MMX-E202", span, "int / int는 쓸 수 없습니다")
+                            .ts("7 / 2 는 3.5입니다.")
+                            .hint("정수 나눗셈은 intDiv(a, b)(0 쪽으로 버림), 실수 나눗셈은 toFloat로 바꿔서 합니다.")
+                            .fix("intDiv(total, count)  또는  toFloat(total) / toFloat(count)");
+                        if let Some((ls, rs)) = sides {
+                            // what TS computes (a double); intDiv would be a different number
+                            d = d.edit(Edit::new(span).t("toFloat(").s(ls).t(") / toFloat(").s(rs).t(")"));
+                        }
+                        self.err(d);
                         return Ty::Int;
                     }
                     return a.clone();
@@ -2166,12 +2358,19 @@ impl Checker {
                     self.infer(a, None);
                 }
                 if let Some((code, hint, fix)) = stdlib::missing_method_advice(&r, &name) {
-                    self.err(
-                        Diagnostic::new(code, span, format!("{}에는 .{name}()이 없습니다", rt.show()))
-                            .ts(format!(".{name}()을 씁니다."))
-                            .hint(hint)
-                            .fix(fix),
-                    );
+                    let mut d = Diagnostic::new(code, span, format!("{}에는 .{name}()이 없습니다", rt.show()))
+                        .ts(format!(".{name}()을 씁니다."))
+                        .hint(hint)
+                        .fix(fix);
+                    if name == "forEach" {
+                        if let Some((call, stmt)) = self.for_each_stmt.filter(|(call, _)| *call == span) {
+                            debug_assert_eq!(call, span);
+                            if let Some(e) = for_each_edit(&r, recv.span, args, stmt) {
+                                d = d.edit(e);
+                            }
+                        }
+                    }
+                    self.err(d);
                 } else {
                     self.err(
                         Diagnostic::new("MMX-E205", span, format!("{}에는 .{name}()이 없습니다", rt.show()))
@@ -2944,4 +3143,28 @@ pub fn free_vars(e: &Expr, out: &mut BTreeSet<String>) {
         }),
         _ => {}
     }
+}
+
+/// `xs.forEach((x) => body);` → `for (const x of xs) body` (a Map's `(v, k)` → `[k, v]`). Only
+/// when the meaning is the same: no `return` in the body (it would leave the function instead of
+/// going to the next element) and no index parameter.
+fn for_each_edit(recv_ty: &Ty, recv: Span, args: &[Expr], stmt: Span) -> Option<Edit> {
+    let [arg] = args else { return None };
+    let ExprKind::Lambda { params, body, .. } = &arg.kind else { return None };
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    let bind = match (recv_ty, names.as_slice()) {
+        (Ty::Array(_), [x]) => x.to_string(),
+        (Ty::Map(..), [v, k]) => format!("[{k}, {v}]"),
+        _ => return None,
+    };
+    // what the loop resolves: the arrow function outside a std call (E113), an outer variable
+    // changed in it (E210) and, for an expression body, an assignment as that expression (E114)
+    let e = Edit::new(stmt).t(format!("for (const {bind} of ")).s(recv).t(") ");
+    Some(match body {
+        LambdaBody::Expr(x) => e.t("{ ").s(x.span).t("; }").resolving(&["MMX-E113", "MMX-E114", "MMX-E210"]),
+        LambdaBody::Block(b) if !crate::mutation::has_return(b) => {
+            e.after(arg.span, "=>").resolving(&["MMX-E113", "MMX-E210"])
+        }
+        LambdaBody::Block(_) => return None,
+    })
 }

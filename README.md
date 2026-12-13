@@ -35,9 +35,9 @@ export function total(lines: Line[]): Result<decimal, InvoiceError> {
 
 - **문법:** TS 부분집합(`.mmx.ts`). `any`·`null`·`throw`·`interface`·`enum`·상속(`extends`)·`async`가 없다. `class`는 상속 없이 필드(읽기 전용)와 메서드만 둔다(값은 `new`로만 만들고, 고친 값은 새 인스턴스). TS처럼 보이는데 다르게 동작하는 것은 없다(같은 이름이면 같은 동작, 다르면 다른 이름).
 - **동시성:** 언어에는 공유 메모리·`async`가 없다. 병렬 일은 워커(자기 스레드·자기 힙, 메시지는 복사)로, HTTP 서버는 요청 여럿을 함께 받고 요청 하나의 DB 일은 트랜잭션 하나로 묶는다.
-- **검증 (`mmx check`):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 불변, 부작용(능력 매개변수), 종료(`while` 없음, `for`는 범위가 정해짐, 재귀는 인자 하나가 매번 줄어들 때만 — 트리의 자식, 길이를 확인한 `xs.slice(1)`, `if (n <= 0) return` 뒤의 `n - 1`처럼 검사기가 스스로 찾고, 못 찾으면 Dafny처럼 본문 첫 문장에 `decreases(hi - lo);`를 적는다; 서로 부르는 재귀는 없음). 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 준다.
+- **검증 (`mmx check`):** 타입, `Option`·`Result` 처리, 빠짐없는 `switch`, 값 바꾸기(지역 변수의 `push`·`p.f = v`는 그 변수만 바꾸고, 같은 값을 다른 이름도 붙잡으면 거부 — TS와 결과가 같은 곳만), 부작용(능력 매개변수), 종료(`while` 없음, `for`는 범위가 정해짐, 재귀는 인자 하나가 매번 줄어들 때만 — 트리의 자식, 길이를 확인한 `xs.slice(1)`, `if (n <= 0) return` 뒤의 `n - 1`처럼 검사기가 스스로 찾고, 못 찾으면 Dafny처럼 본문 첫 문장에 `decreases(hi - lo);`를 적는다; 서로 부르는 재귀는 없음). 오류마다 "TS에선 이렇게 하지만 여기선 이렇게"와 고친 코드를 보여 주고, TS 습관(`==`, `var`, `T | null`, `int / int`, `String(x)`, `forEach` …)은 정확히 바꿀 글을 보여 준다 — `mmx fix`가 그대로 적용한다.
 - **출력:** Cranelift 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`, Rust 표준 라이브러리 위의 얇은 층)와 묶은 실행 파일 하나.
-- **메모리:** Perceus 참조 카운트. 기본 불변이라 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다.
+- **메모리:** Perceus 참조 카운트. 값은 공유되는 동안 바뀌지 않아 순환이 없고, 혼자 쓰는 값은 제자리에서 고친다(`xs.push(x)`도 새로 만들지 않음).
 - **원칙:** 오프라인 도구(LLM API·MCP 없음), 결정론적 출력, `decimal`은 부동소수점으로 바꾸지 않음, MIT 라이선스.
 
 ## 쓰기
@@ -45,6 +45,7 @@ export function total(lines: Line[]): Result<decimal, InvoiceError> {
 ```bash
 cargo build                                    # target/debug/mmx 와 런타임 libmmx_rt.a
 target/debug/mmx check examples/t2_top_words.mmx.ts
+target/debug/mmx fix 내파일.mmx.ts                # 오류의 "고치기 (mmx fix)"를 그 파일에 적용 (예: tests/fix/before.mmx.ts → after.mmx.ts)
 target/debug/mmx run examples/t2_top_words.mmx.ts top_words '{"text":"aa bb aa","limit":2}'
 target/debug/mmx run examples/t5_csv_summary.mmx.ts sales.csv
 target/debug/mmx test tests/test-command

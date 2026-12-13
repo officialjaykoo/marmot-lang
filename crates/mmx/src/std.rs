@@ -187,6 +187,12 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("dec", "cmp") => sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Int),
         ("dec", "toString") => sig(0, vec![Ty::Decimal], Ty::Str),
         ("map", "empty") => sig(2, vec![], Ty::map(v(0), v(1))),
+        // made by the checker for a change in place on a local (`xs[i] = x`, `xs.pop()`,
+        // `m.delete(k)`, `new Map(m)`); `#` cannot start a name in source
+        ("#arr", "assign") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::arr(v(0))),
+        ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
+        ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
+        ("#map", "copy") => sig(2, vec![Ty::map(v(0), v(1))], Ty::map(v(0), v(1))),
         ("map", "set") => sig(2, vec![Ty::map(v(0), v(1)), v(0), v(1)], Ty::map(v(0), v(1))),
         ("map", "keys") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(0))),
         ("map", "values") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(1))),
@@ -346,10 +352,20 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             _ => None,
         },
         Ty::Array(_) => match name {
-            "push" | "pop" | "shift" | "unshift" | "splice" | "sort" | "reverse" | "fill" | "copyWithin" => Some((
+            "push" | "unshift" | "splice" | "sort" | "reverse" => Some((
                 "MMX-E106",
-                "배열은 바꿀 수 없습니다. ES2023의 새 배열을 돌려주는 메서드를 씁니다: push → [...a, x], sort → a.toSorted(cmp), reverse → a.toReversed(), splice → a.toSpliced(i, n, ...xs), a[i] = x → a.with(i, x). let 변수에 다시 묶으면 됩니다(혼자 쓰는 배열은 제자리에서 바뀜).",
-                "items = [...items, item];",
+                "지역 변수의 배열은 문장으로 바꿉니다(`xs.push(x);`, `xs.sort();` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 배열·길이를 돌려줌) 필드·원소(`p.items.push(x)`)를 바꾸는 것은 없습니다: 새 배열을 주는 toSorted·toReversed·toSpliced·[...xs, x]를 쓰거나 필드를 통째로 바꿉니다.",
+                "const sorted = xs.toSorted();  또는  p.items = [...p.items, x];",
+            )),
+            "pop" | "shift" => Some((
+                "MMX-E106",
+                "pop·shift는 지역 배열에 문장(`xs.pop();`)이나 `const x = xs.pop();`(값은 Option)으로만 씁니다.",
+                "const last = xs.pop();",
+            )),
+            "fill" | "copyWithin" => Some((
+                "MMX-E106",
+                "fill·copyWithin은 없습니다. 새 배열을 만듭니다.",
+                "xs = xs.map(() => 0);",
             )),
             "forEach" => Some(("MMX-E205", "반복은 for...of로 씁니다.", "for (const x of items) { ... }")),
             "keys" | "entries" | "values" => Some((
@@ -363,8 +379,8 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
         Ty::Map(..) => match name {
             "set" | "delete" | "clear" => Some((
                 "MMX-E106",
-                "Map은 바꿀 수 없습니다. map.set(m, k, v)이 새 Map을 돌려줍니다. 지우기는 map.filter(m, (k, v) => k !== key)입니다.",
-                "counts = map.set(counts, word, n + 1);",
+                "지역 변수의 Map은 문장으로 바꿉니다(`m.set(k, v);` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 Map·boolean을 돌려줌) 필드의 Map을 바꾸는 것은 없습니다: map.set(m, k, v)이 새 Map을 돌려줍니다.",
+                "counts.set(word, n + 1);",
             )),
             "keys" | "values" | "entries" | "forEach" => Some((
                 "MMX-E205",

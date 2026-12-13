@@ -2,7 +2,7 @@
 
 > 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
 
-배열 메서드(원본을 바꾸지 않는 것만)와 `list.*`. 바꾸는 메서드의 대안은 `../builtins.md`.
+배열 메서드와 `list.*`. 지역 변수에서는 문장 `xs.push(…)`·`unshift`·`pop()`·`shift()`·`splice`·`sort(cmp)`·`reverse()`·`xs[i] = v`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`).
 
 ## xs.length
 
@@ -224,7 +224,7 @@ xs.toSorted(compare?: (a0: T, a1: T) => int): T[]
 
 정렬한 새 배열(안정 정렬). 비교 함수 없이는 `string[]`만(UTF-16 순서).
 
-- TS와 다른 점: `sort()` 대신(원본 그대로).
+- TS와 다른 점: `sort()`와 같되 원본 그대로(새 배열).
 - 예: `[3, 1, 2].toSorted((a, b) => a - b)`
 
 ## xs.toReversed
@@ -257,7 +257,7 @@ xs.with(index: int, value: T): T[]
 
 `index` 칸만 바꾼 새 배열. 범위 밖이면 실행 중 멈춤(RangeError).
 
-- TS와 다른 점: `xs[i] = v` 대신.
+- TS와 다른 점: 원본은 그대로(`xs[i] = v`는 그 변수를 바꿈).
 - 예: `[1, 2, 3].with(0, 9)`
 
 ## list.map
@@ -308,5 +308,5 @@ list.set<T>(xs: T[], i: int, value: T): Option<T[]>
 
 `i` 칸을 바꾼 새 배열(범위 밖은 `none`).
 
-- TS와 다른 점: `xs[i] = v` 대신.
+- TS와 다른 점: 원본은 그대로, 범위 밖에서 멈추지 않음.
 - 예: `list.set([1, 2], 0, 9)`

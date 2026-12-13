@@ -7,7 +7,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - 소스는 `.mmx.ts` 파일. 다른 파일은 `import { a, B } from "./x.mmx.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.mmx.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
 - 패키지: `mmx add <git 주소>@<태그> [--as 이름]`이 `mmx.json`(`dependencies`: 이름 → `{ git, tag }`)과 `mmx.lock`(커밋과 내용 해시 `sha256-…`)에 적고 캐시(`MMX_CACHE`, 기본 `~/.mmx/cache`)에 받는다. 가져오기는 `import { f } from "이름/폴더/파일.mmx.ts";`(이름은 소문자·숫자·`-`·`_`). 빌드할 때마다 캐시 내용을 잠금 해시와 맞춰 보고 다르면 멈춘다(`mmx fetch`가 다시 받음). 패키지 안의 `./`·`../`는 그 패키지 밖으로 못 나간다. 패키지의 `mmx.json`에 있는 의존성도 함께 잠근다. 저장소(registry)는 없다.
 - `mmx doc` API 레퍼런스(`docs/reference/`)를 표준 함수 정의에서 만든다. `mmx lsp` 언어 서버(표준 입출력; VS Code 확장 `editors/vscode`가 띄움): 검증기 오류·hover 타입·정의로 가기·완성.
-- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `mmx run f.mmx.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
+- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx fix f.mmx.ts…` 오류의 "고치기 (mmx fix)"(정확히 바꿀 글)를 그 파일에 적용하고 다시 검사(바뀐 곳 수를 알림; import한 파일은 고치지 않음): `==`→`===`, `var`→`let`(모듈 맨 위는 `const`), `T | null`→`Option<T>`, `a / b`(int)→`toFloat(a) / toFloat(b)`, int와 float 섞기→int 쪽을 `toFloat(…)`, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …`(본문에 `return`이 없고 인덱스를 받지 않을 때), `q.p.x = v`→`q.p = { ...q.p, x: v }`, 다른 곳과 같은 값을 바꾸는 변수의 처음 값→복사(`[...a]`·`{ ...p }`·`new Map(m)`), TS가 반올림하는 정수 리터럴→TS가 읽는 값. 바꾸기는 TS에서의 뜻을 바꾸지 않는 것만 내놓는다(문자열 `<`→`str.compare`는 UTF-16과 코드 포인트 순서가 달라 제안만) · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `mmx run f.mmx.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
 - 모듈 맨 위에는 `type`, `function`, `const`만 둔다. 함수는 매개변수·반환 타입을 꼭 적는다.
 
 ## 2. 타입
@@ -45,7 +45,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`, 부른 쪽이 `r.kind` 확인 |
 | `interface`, `extends`(상속), `enum`, 레코드에 `new` | `type` 레코드·리터럴 유니온 + 함수. `class`는 상속 없이(2.1절) |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
-| `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()`·`reverse()`·`splice()`·`fill()` (원본을 바꾸는 메서드) | 새 값을 돌려주는 ES2023 이름: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)`·`toReversed()`·`toSpliced(…)`·`with(i, x)`. `let xs = …; xs = [...xs, x];`처럼 다시 묶으면 하나뿐인 값은 제자리에서 고쳐 쓴다(Perceus) |
+| 바꾸기(`arr.push(x)`, `o.f = x`, `m.set(k, v)` …)가 같은 값을 붙잡은 다른 변수도 바꿈 | 지역 변수에서 TS처럼 쓴다(아래 *값 바꾸기*). 바뀌는 것은 그 변수 하나이고, 검사기는 TS와 결과가 같은 곳에서만 받는다. 매개변수·반복 변수·모듈 값·`class` 값은 못 바꾼다(복사: `const ys = [...xs];`). `fill`·`copyWithin`은 없다 |
 | `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)`. 고르는 법: 자르고 찾을 때는 `.length`, 사람이 보는 글자 수 제한("1~200자")은 `str.len` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
@@ -63,6 +63,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | 정규식 `/x/g` | 플래그 없는 정규식, `re.test(s)`·`s.split(re)`에만 |
 
 - 지역 `let`은 다시 묶을 수 있다(`x = x + 1`, `x += 1`, `x++`). `const`·매개변수·반복 변수는 안 된다. 화살표 함수 안에서는 그 안에서 선언한 `let`만 다시 묶는다(바깥 변수는 E210: 모으기는 `reduce`·`for...of`).
+- **값 바꾸기 (Swift식 값 의미):** 지역 변수(`const`도)는 문장으로 바꿀 수 있다: 배열 `xs.push(…)`·`unshift(…)`·`pop()`·`shift()`·`splice(…)`·`sort(cmp)`·`reverse()`, `xs[i] = v`(`i`가 길이와 같으면 끝에 붙임, 범위 밖은 실행 중 멈춤 — TS는 구멍을 만듦), 레코드 `p.f = v`·`p.f += v`·`p.f++`(한 단계만; `q.p.x = …`는 E106, `q = { ...q, p: { ...q.p, x: … } }`), Map `new Map<K, V>()`·`new Map(m)`(복사)·`m.set(k, v)`·`m.delete(k)`·`m.clear()`. `const x = xs.pop();`·`xs.shift()`는 `Option<T>`. 바꾸는 메서드는 문장으로만 쓴다(값으로 쓰면 E106: `toSorted` 등). 바뀌는 것은 그 변수 하나다: 값을 하나만 붙잡고 있으면 제자리에서, 아니면 복사해서 고친다(Perceus). TS에서는 같은 값을 붙잡은 다른 이름도 함께 바뀌므로, 검사기는 그런 일이 없을 때만 받는다(E217): 바꾸는 변수의 처음 값은 새 값이어야 하고(리터럴, `[...a]`·`{ ...o }`, `map`·`filter`·`slice`·`concat`·`toSorted` 등 새 배열을 주는 메서드, 표준 함수, 언제나 새 값을 돌려주는 함수 — 모든 `return`이 이런 값이거나 그런 값만 담는 지역 변수), 다른 곳(변수·레코드·배열·함수 인자·반환 화살표 함수)에 담은 뒤에는 바꿀 수 없고(반복문 안에서 담기와 바꾸기가 함께 있어도 E217), `for (… of xs)` 안이나 반복 범위가 읽는 값을 본문에서 바꾸면 E403, 화살표 함수 안에서 바깥 변수를 바꾸면 E210.
 - `Result`를 돌려주는 호출의 결과를 버리면 오류다.
 - 함수의 모든 경로가 `return` 해야 한다.
 - **재귀:** 함수는 자기 자신을 부를 수 있다. 단, 모든 자기 호출에서 같은 측정값이 줄어들어야 한다(E405). 검사기가 스스로 찾는 것: (1) 매개변수의 일부 — 필드, `switch`·`if`로 좁힌 유니온의 필드, `Option`의 `.value`, `for...of`나 배열 메서드(`map`·`filter`·`reduce` …)의 화살표 함수가 받는 원소(값은 바뀌지 않고 순환이 없으니 일부는 언제나 더 작다); (2) 정수 측정값 — `int` 매개변수 `n`, `xs.length`, `hi - i`처럼 한계에서 뺀 값: 호출하는 자리에서 0 이상이고(앞의 조건 `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`로 보임) 호출 뒤 1 이상 작아야 한다. 인자로 `n - 1`, `i + 1`, `xs.slice(1)`·`slice(0, -1)`·`substring(1)`(길이를 확인한 뒤), `intDiv(n, 2)`(`n >= 1`일 때), `a % b`(`b >= 1`일 때), `const mid = lo + intDiv(hi - lo, 2)`를 이해한다. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적는다(Dafny의 `decreases`; 식은 `int` 매개변수·`.length`·정수의 `+`, `-`, 상수배; 증명은 적지 않는다): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases`는 실행 때 아무것도 하지 않는다. 오류는 줄지 않는 인자를 이름으로 알려 준다. 서로 부르는 재귀(`a → b → a`)와 자기를 워커로 시작하기는 없다(E401). 깊은 재귀는 큰 스택(256 MiB)에서 돈다; 그보다 깊으면 Windows에서 `mmx: stack overflow (recursion too deep)`, 종료 코드 101.
@@ -75,9 +76,9 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 - 문자열 메서드(위치는 UTF-16 단위): `length`, `at(i): Option<string>`, `charAt(i)`, `codePointAt(i): Option<int>`, `indexOf(s)`, `lastIndexOf(s)`, `includes(s)`, `startsWith(s)`, `endsWith(s)`, `slice(a, b?)`, `substring(a, b?)`, `padStart(n, s?)`, `padEnd(n, s?)`, `repeat(n)`, `concat(...s)`, `trim()`, `trimStart()`, `trimEnd()`, `toLowerCase()`, `toUpperCase()`, `split(구분자 또는 정규식)`, `replace(a, b)`(첫 번째만, `$&` 등 치환 패턴은 JS와 같음), `replaceAll(a, b)`, `toString()`. 서로게이트 반쪽만 잘라 낸 글자는 U+FFFD가 된다(JS와 유일하게 다른 점).
 - 수: `n.toString()`, `x.toString()`, `x.toFixed(d)`(0~100). `Math.abs`·`sign`·`min`·`max`(int끼리는 int, float끼리는 float), `Math.floor`·`ceil`·`round`·`trunc`·`sqrt`·`cbrt`·`exp`·`expm1`·`log`·`log10`·`log1p`·`log2`·`sin`·`cos`·`tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`·`asinh`·`acosh`·`atanh`·`fround`(float → float), `Math.pow`·`atan2`(float 둘), `Math.hypot(...float)`, 상수 `Math.PI`·`E`·`LN2`·`LN10`·`LOG2E`·`LOG10E`·`SQRT2`·`SQRT1_2`. `Number.isInteger`·`isSafeInteger`·`isFinite`·`isNaN`(float), 상수 `Number.MAX_SAFE_INTEGER`·`MIN_SAFE_INTEGER`(int), `EPSILON`·`MAX_VALUE`·`MIN_VALUE`·`POSITIVE_INFINITY`·`NEGATIVE_INFINITY`·`NaN`(float). `Math.random`은 `rand` 능력으로(E300).
 - 정규식: `/^\d+$/.test(s)`.
-- 배열(원본을 바꾸지 않는 것만): `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `find(...)`·`findLast(...)`: `Option<T>`, `findIndex(...)`·`findLastIndex(...)`(없으면 -1), `reduce((acc, x, i) => acc, 처음값)`·`reduceRight(...)`(처음값 필수), `includes(x)`·`indexOf(x)`·`lastIndexOf(x)`(기본값 배열), `at(i): Option<T>`, `join(sep?)`(string[]), `slice(a?, b?)`, `concat(...배열)`, `flat()`(T[][] 한 단계), `flatMap((x, i) => U[])`, `toSorted((a, b) => int)`(비교 함수 없이는 string[]만, UTF-16 순서), `toReversed()`, `toSpliced(시작, 개수?, ...넣을 값)`, `with(i, x)`.
+- 배열을 바꾸는 문장 `push`·`unshift`·`pop`·`shift`·`splice`·`sort`·`reverse`, `xs[i] = v`는 3절 *값 바꾸기*. 값을 주는 것: `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `find(...)`·`findLast(...)`: `Option<T>`, `findIndex(...)`·`findLastIndex(...)`(없으면 -1), `reduce((acc, x, i) => acc, 처음값)`·`reduceRight(...)`(처음값 필수), `includes(x)`·`indexOf(x)`·`lastIndexOf(x)`(기본값 배열), `at(i): Option<T>`, `join(sep?)`(string[]), `slice(a?, b?)`, `concat(...배열)`, `flat()`(T[][] 한 단계), `flatMap((x, i) => U[])`, `toSorted((a, b) => int)`(비교 함수 없이는 string[]만, UTF-16 순서), `toReversed()`, `toSpliced(시작, 개수?, ...넣을 값)`, `with(i, x)`.
 - 리스트(불변 배열): `list.map(xs, (x) => y)`, `list.filter(xs, (x) => boolean)`, `list.fold(xs, 처음값, (acc, x) => acc)`, `list.get(xs, i): Option<T>`, `list.set(xs, i, x): Option<T[]>`(새 배열, 범위 밖은 `none()`).
-- Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
+- Map: `new Map<K, V>()`, `new Map(m)`(복사), `m.get(k): Option<V>`, `m.has(k)`, `m.size`, 문장으로 `m.set(k, v)`·`m.delete(k)`·`m.clear()`(3절), `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(레코드 필드는 이름 순 — 레코드 타입에는 순서가 없음; `Map`·`json.parse`의 객체는 넣은 순서, decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>`(타입 `T`대로 읽고 검사: 리터럴 타입까지, 오류는 `$.items[2].title: expected a string, got a number`처럼 자리를 말함; 없는 `Option` 필드·`null`은 없음, 모르는 필드는 무시, `T`는 데이터 타입만).
@@ -120,7 +121,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | MMX-E103 | `interface` 없음, class 밖의 `this`·`new` 없음 (`new`는 이 프로그램의 class에만) |
 | MMX-E104 | `==`·`!=` 없음 |
 | MMX-E105 | `number` 타입 없음 |
-| MMX-E106 | 값을 고칠 수 없음 (필드·인덱스 대입, `push`·`sort`·`set` 등, 모듈 전역 `let`) |
+| MMX-E106 | 값을 고칠 수 없음 (매개변수·반복 변수·모듈 값·`class` 값 바꾸기, 두 단계 필드 대입, 바꾸는 메서드를 값으로 쓰기, `xs[i] += …`, `fill`, 모듈 전역 `let`) |
 | MMX-E107 | 문자열 `s[i]` 없음 (`s.at(i)`·`s.charAt(i)`) |
 | MMX-E108 | TS 전역 함수(`parseInt`, `JSON`, `String`, `Object` ...) 없음, `Math`·`Number`는 이름공간으로만 |
 | MMX-E109 | `async`·`await`·`Promise`·generator 없음 |
@@ -151,6 +152,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | MMX-E213 | 잘못된 리터럴 (TS가 반올림하는 큰 `int` 포함) |
 | MMX-E214 | 같은 이름 두 번, 예약된 이름 |
 | MMX-E215 | 진입 함수(`main`·`handle`·테스트 함수) 모양 |
+| MMX-E217 | 바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜): 처음 값이 새 값이 아니거나, 다른 곳에 담은 뒤에 바꿈 |
 | MMX-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
 | MMX-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
 | MMX-E302 | 능력 타입은 함수 매개변수에만 |
@@ -158,6 +160,6 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | MMX-E400 | `while`·`do` 없음 |
 | MMX-E401 | 상호 재귀(서로 부르는 재귀) 없음 |
 | MMX-E402 | `for` 형태 제한 |
-| MMX-E403 | 반복 변수·반복 범위를 본문에서 바꿈 |
+| MMX-E403 | 반복 변수·반복 범위·`for...of`가 도는 값을 본문에서 바꿈 |
 | MMX-E404 | 모든 경로가 `return` 하지 않음 |
 | MMX-E405 | 재귀 호출에서 줄어드는 인자를 보이지 못함, `decreases(…)`가 첫 문장이 아니거나 읽을 수 없음 |

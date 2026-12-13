@@ -8,6 +8,7 @@ mod packages;
 
 const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
+  mmx fix <파일.mmx.ts>...                                      오류의 '고치기 (mmx fix)'를 파일에 적용하고 다시 검사
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
   mmx build <파일.mmx.ts> [--out 폴더] [--link 이름] [--link-dir 폴더]  실행 파일 (기본 폴더: .mmx-out/<이름>; --link: C 라이브러리)
   mmx run [--link 이름] [--link-dir 폴더] <파일.mmx.ts> [인자...] [--이름 값...]  빌드 후 실행 (파일 뒤는 모두 프로그램 몫)
@@ -28,6 +29,7 @@ fn main() -> ExitCode {
     let rest = &args[1..];
     let code = match cmd.as_str() {
         "check" => cmd_check(rest),
+        "fix" => cmd_fix(rest),
         "ir" => cmd_ir(rest),
         "build" => cmd_build(rest),
         "run" => cmd_run(rest),
@@ -220,6 +222,49 @@ fn cmd_check(args: &[String]) -> u8 {
     if opts.format_json {
         let out = if reports.len() == 1 { reports.remove(0) } else { mmx::json::Json::Arr(reports) };
         print!("{}", out.pretty());
+    }
+    u8::from(failed)
+}
+
+/// `mmx fix <file>...`: writes the exact edits of the file's diagnostics into it, checking again
+/// after each round (an edit can uncover the next one, or overlap another), then reports what is
+/// left. Only the named files change, never the files they import.
+fn cmd_fix(args: &[String]) -> u8 {
+    if args.is_empty() || args.iter().any(|a| a.starts_with("--")) {
+        eprint!("{USAGE}");
+        return 2;
+    }
+    let mut failed = false;
+    for f in args {
+        let mut total = 0;
+        // each round applies at least one edit; the bound only stops an edit that keeps coming back
+        for _ in 0..20 {
+            let prog = match load(f) {
+                Ok(p) => p,
+                Err(c) => return c,
+            };
+            let (text, n) = mmx::diag::apply_edits(&prog.files[prog.entry].src, &prog.diags[prog.entry]);
+            if n == 0 {
+                break;
+            }
+            if let Err(e) = std::fs::write(f, text) {
+                eprintln!("파일을 쓸 수 없습니다: {f}: {e}");
+                return 2;
+            }
+            total += n;
+        }
+        let prog = match load(f) {
+            Ok(p) => p,
+            Err(c) => return c,
+        };
+        let path = &prog.files[prog.entry].path;
+        if prog.error_count() == 0 {
+            println!("{path}: {total}곳 고침, 문제 없음");
+        } else {
+            println!("{path}: {total}곳 고침, 남은 오류는 직접 고칩니다");
+            report(&prog, false);
+            failed = true;
+        }
     }
     u8::from(failed)
 }

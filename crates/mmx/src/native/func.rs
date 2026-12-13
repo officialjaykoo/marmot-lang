@@ -647,7 +647,7 @@ impl FnGen<'_, '_, '_> {
                 self.bind(name, v, t, true);
                 Ok(false)
             }
-            StmtKind::Assign { name, value } => {
+            StmtKind::Assign { name, value, .. } => {
                 let mut a = after.clone();
                 a.remove(name);
                 self.set_ctx(&[value], &a);
@@ -1846,6 +1846,24 @@ impl FnGen<'_, '_, '_> {
                 let vals = self.owned_args(&[m, k, v])?;
                 Ok((self.rt("mmx_map_set", &vals), t))
             }
+            ("#arr.assign", [xs, i, x]) => {
+                let vals = self.owned_args(&[xs, i, x])?;
+                Ok((self.rt("mmx_arr_assign", &vals), t))
+            }
+            ("#arr.pop" | "#arr.shift", [xs]) => {
+                let a = self.owned_args(&[xs])?[0];
+                let first = self.b.ins().iconst(I64, i64::from(name == "#arr.shift"));
+                Ok((self.rt("mmx_arr_pop", &[a, first]), t))
+            }
+            ("#map.delete", [m, k]) => {
+                let mv = self.owned_args(&[m])?[0];
+                let (kv, _, owned) = self.borrow(k)?;
+                let r = self.rt("mmx_map_delete", &[mv, kv]);
+                self.release(kv, owned);
+                Ok((r, t))
+            }
+            // value semantics: the copy is the same value (copied when one side changes it)
+            ("#map.copy", [m]) => Ok((self.owned_args(&[m])?[0], t)),
             ("list.set", [xs, i, x]) => {
                 let vals = self.owned_args(&[xs, i, x])?;
                 Ok((self.rt("mmx_arr_set", &vals), t))

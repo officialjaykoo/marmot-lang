@@ -232,7 +232,7 @@ fn walk_block(cx: &mut Ctx, b: &Block, facts: &[Lin], env: &mut HashMap<String, 
                 };
                 env.insert(name.clone(), local);
             }
-            StmtKind::Assign { name, value } => {
+            StmtKind::Assign { name, value, .. } => {
                 walk_expr(cx, value, &facts, env);
                 env.insert(name.clone(), Local { part: None, lin: None });
             }

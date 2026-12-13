@@ -6,6 +6,7 @@ pub mod diag;
 pub mod flow;
 pub mod ir;
 pub mod json;
+pub mod mutation;
 pub mod native;
 pub mod program;
 pub mod reference;
@@ -34,6 +35,21 @@ pub fn check_program(entry: &str, read: &dyn Fn(&str) -> Result<String, String>)
         diags.dedup();
         diag::sort(diags);
         diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
+        // an edit is exact only for code the checker understood: none over another error that
+        // has no edit (e.g. a `return;` the lowering dropped inside a `forEach` body), except
+        // the errors the edit resolves
+        let unfixed: Vec<(diag::Span, &str)> =
+            diags.iter().filter(|d| d.edit.is_none()).map(|d| (d.span, d.code)).collect();
+        for d in diags.iter_mut() {
+            let over = |e: &diag::Edit| {
+                unfixed
+                    .iter()
+                    .any(|(s, code)| e.span.start <= s.start && s.end <= e.span.end && !e.resolves.contains(code))
+            };
+            if d.edit.as_ref().is_some_and(over) {
+                d.edit = None;
+            }
+        }
     }
     Ok(prog)
 }

@@ -312,6 +312,59 @@ fn decreasing_recursion() {
     }
 }
 
+/// TS's changes in place are allowed on local values (Swift-style value semantics) where TS
+/// would give the same results: nothing else can hold the value (E217), and no loop depends on
+/// it while it changes (E403).
+#[test]
+fn local_changes_agree_with_ts() {
+    let base = "type P = { x: int; tags: string[] };\nfunction id(xs: int[]): int[] { return xs; }\n\
+                function sum(xs: int[]): int { return xs.reduce((a, b) => a + b, 0); }\n";
+    let accepted = [
+        "function f(): int[] { const xs: int[] = []; for (const i of range(0, 3)) { xs.push(i); } xs.unshift(9); xs.sort((a, b) => a - b); xs.reverse(); xs.splice(1, 1); return xs; }",
+        "function f(): P { const p: P = { x: 1, tags: [] }; p.x = 2; p.x += 3; p.x++; p.tags = [...p.tags, \"a\"]; return p; }",
+        "function f(): int[] { let xs = [1, 2]; xs[0] = 5; xs[xs.length] = 6; return xs; }",
+        "function f(): Option<int> { const xs = [1, 2]; const last = xs.pop(); xs.shift(); return last; }",
+        "function f(): int { const m = new Map<string, int>(); m.set(\"a\", 1); m.delete(\"a\"); m.clear(); return m.size; }",
+        "function f(a: int[]): int { const xs = [...a]; xs.push(1); return xs.length + a.length; }",
+        "function f(a: int[]): int { const xs = a.filter((x) => x > 0); xs.push(1); return xs.length; }",
+        "function f(p: P): int { const q = { ...p }; q.x = 0; return q.x + p.x; }",
+        "function f(): int { const xs = [1]; xs.push(2); const ys = xs; return ys.length; }",
+        "function f(): int { const xs: int[] = []; let t = 0; for (const i of range(0, 3)) { xs.push(i); t = t + sum(xs); } return t; }",
+        "function f(): string { const xs = [\"b\", \"a\"]; xs.sort(); return `${xs.join(\",\")}${xs.length}`; }",
+        // a function whose every return is a new value gives a value nobody else holds
+        "function mk(n: int): int[] { const out: int[] = []; if (n > 0) { out.push(n); return out; } return [0]; }\nfunction f(): int { const xs = mk(2); xs.push(1); return xs.length; }",
+    ];
+    for src in accepted {
+        assert_clean(&with_prelude(&format!("{base}{src}")));
+    }
+    let rejected: &[(&str, &str, &str)] = &[
+        ("function f(xs: int[]): int { xs.push(1); return xs.length; }", "MMX-E106", "매개변수 `xs`"),
+        ("function f(): int { const xss = [[1]]; for (const xs of xss) { xs.push(2); } return 0; }", "MMX-E106", "반복 변수"),
+        ("function f(a: int[]): int { const xs = a; xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
+        ("function f(p: P): int { const ts = p.tags; ts.push(\"x\"); return ts.length; }", "MMX-E217", "`ts`를 바꾸는데"),
+        ("function f(): int { const xs = id([1]); xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
+        ("function g(a: int[]): int[] { if (a.length > 0) { return a; } return []; }\nfunction f(a: int[]): int { const xs = g(a); xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
+        ("function g(n: int): int[] { decreases(n); if (n <= 0) { return []; } return g(n - 1); }\nfunction f(): int { const xs = g(2); xs.push(2); return xs.length; }", "MMX-E217", "`xs`를 바꾸는데"),
+        ("function f(): int { const xs = [1]; const ys = xs; xs.push(2); return ys.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const box = { items: xs }; xs.push(2); return box.items.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MMX-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1, 2]; for (const x of xs) { xs.push(x); } return xs.length; }", "MMX-E403", "for (… of xs)"),
+        ("function f(): int { const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { xs.pop(); } return 0; }", "MMX-E403", "반복 범위"),
+        ("function f(): int { const out: int[] = []; const ys = [1].map((x) => { out.push(x); return x; }); return ys.length; }", "MMX-E210", "바깥 변수 `out`"),
+        ("function f(): int { const xs = [3, 1]; const s = xs.sort(); return s.length; }", "MMX-E106", "sort"),
+        ("function f(p: P): int { const q = { p }; q.p.x = 2; return 0; }", "MMX-E106", "두 단계"),
+        ("class C { n: int = 0; }\nfunction f(): int { const c = new C(); c.n = 2; return c.n; }", "MMX-E106", "class"),
+        ("function f(): int { const xs = [1]; xs[0] += 1; return 0; }", "MMX-E106", "xs[i] +="),
+    ];
+    for (src, code, words) in rejected {
+        let diags = mmx::check_source("t.mmx.ts", &with_prelude(&format!("{base}{src}"))).diags;
+        let d = diags.iter().find(|d| d.code == *code);
+        let Some(d) = d else { panic!("no {code} for {src}: {diags:?}") };
+        assert!(d.message.contains(words), "message for {src} lacks {words}: {}", d.message);
+    }
+}
+
 #[test]
 fn effects_report_lists_capabilities_per_function() {
     let src = r#"
@@ -408,7 +461,8 @@ fn ts_builtins_forbidden_with_alternatives() {
 
 #[test]
 fn immutability_is_enforced() {
-    // values never change after they are made; only a local `let` can be rebound (no `mut` in stage 1)
+    // a value never changes where others can see it: parameters, loop variables, module values,
+    // fields of fields and strings stay as they are (local changes: `local_changes_agree_with_ts`)
     let cases: &[(&str, &str)] = &[
         ("function f(): int { const x = 1; x = 2; return x; }", "MMX-E210"),
         ("function f(): int { const x = 1; x += 1; return x; }", "MMX-E210"),
@@ -417,8 +471,6 @@ fn immutability_is_enforced() {
         ("function f(xs: int[]): int { let s = 0; for (const x of xs) { x = 1; s = s + x; } return s; }", "MMX-E403"),
         ("function f(): int { let s = 0; for (let i = 0; i < 3; i++) { i = 5; s = s + i; } return s; }", "MMX-E403"),
         ("function f(p: Point): Point { p.x = 1; return p; }", "MMX-E106"),
-        ("function f(): Point { let p: Point = { x: 1, y: 2 }; p.x += 2; return p; }", "MMX-E106"),
-        ("function f(): int[] { let xs = [1, 2]; xs[0] = 5; return xs; }", "MMX-E106"),
         ("function f(xs: int[][]): int[][] { xs[0][0] = 1; return xs; }", "MMX-E106"),
         ("function f(xs: int[]): int[] { xs.length = 0; return xs; }", "MMX-E106"),
         ("function f(s: string): string { s[0] = \"a\"; return s; }", "MMX-E106"),
@@ -606,5 +658,54 @@ fn workers_copy_plain_data_between_threads() {
     ];
     for (src, code) in cases {
         assert_code(&format!("{base}{src}"), code);
+    }
+}
+
+#[test]
+fn exact_edits_keep_the_ts_meaning() {
+    // (source, text after one round of edits)
+    let cases = [
+        ("function f(a: int): boolean { return a != 1; }", "function f(a: int): boolean { return a !== 1; }"),
+        (
+            "function f(a: int, b: int): float { return (a + 1) / b; }",
+            "function f(a: int, b: int): float { return toFloat(a + 1) / toFloat(b); }",
+        ),
+        (
+            "function f(a: int, x: float): float { return x * a; }",
+            "function f(a: int, x: float): float { return x * toFloat(a); }",
+        ),
+        ("function f(a: int): string { return String(a); }", "function f(a: int): string { return `${a}`; }"),
+        ("function f(): int { return 9007199254740993; }", "function f(): int { return 9007199254740992; }"),
+        (
+            "function f(a: int[]): int { const xs = a; xs.push(1); return xs.length; }",
+            "function f(a: int[]): int { const xs = [...a]; xs.push(1); return xs.length; }",
+        ),
+        (
+            "function f(m: Map<string, int>): int { const n = m; n.clear(); return n.size; }",
+            "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
+        ),
+        (
+            "function f(xs: int[]): int { let t = 0; xs.forEach((x) => t += x); return t; }",
+            "function f(xs: int[]): int { let t = 0; for (const x of xs) { t += x; } return t; }",
+        ),
+    ];
+    for (src, want) in cases {
+        let diags = mmx::check_source("t.mmx.ts", src).diags;
+        let (got, n) = mmx::diag::apply_edits(src, &diags);
+        assert!(n > 0, "no edit for {src}: {diags:?}");
+        assert_eq!(got, want);
+        assert_clean(&got);
+    }
+    // no edit where the operands are not written out or the meaning would change
+    let none = [
+        "function f(a: int): int { let t = 6; t /= a; return t; }",
+        "function f(xs: int[]): int { let t = 0; xs.forEach((x) => { if (x > 1) { return; } t += x; }); return t; }",
+        "function f(xs: int[]): int { let t = 0; xs.forEach((x, i) => t += i); return t; }",
+        "function f(a: string, b: string): boolean { return a < b; }",
+    ];
+    for src in none {
+        let diags = mmx::check_source("t.mmx.ts", src).diags;
+        assert!(!diags.is_empty(), "{src}");
+        assert!(diags.iter().all(|d| d.edit.is_none()), "edit for {src}: {diags:?}");
     }
 }

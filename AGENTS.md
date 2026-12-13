@@ -2,7 +2,7 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`·`Log`·`Ffi`·`Workers`, 상속 없는 `class`, 공유 없는 워커를 다룬다. `mmx lsp`(표준 입출력 언어 서버)와 VS Code 확장(`editors/vscode`, 로컬 .vsix)이 있다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 네이티브(첫 실제 프로그램 `apps/todo-api`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
+- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`fix`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`·`Log`·`Ffi`·`Workers`, 상속 없는 `class`, 공유 없는 워커를 다룬다. `mmx lsp`(표준 입출력 언어 서버)와 VS Code 확장(`editors/vscode`, 로컬 .vsix)이 있다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 네이티브(첫 실제 프로그램 `apps/todo-api`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (설계, 결정 Q1~Q18과 소유자 결정). 언어 규칙 한 장 요약은 `docs/marmot-rules.md`. 옛 설계(JSON IR + TS 트랜스파일러, v0.4) 문서는 `docs/archive/`에 기록으로만 둔다.
 
 ## 0. Agent-Neutral Principle (도구 중립)
@@ -26,7 +26,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
    - **메모리:** Perceus 참조 카운트(08 5장). Rust식 소유권·빌림 검사와 GC는 넣지 않는다.
    - **부작용:** 능력 매개변수(`db: Db`, `fs: Fs` 등)로만. 전역 I/O(`fetch`, `process`, `Date.now`, `Math.random`)는 없다 (08 3.3.6절).
    - **1단계에 넣지 않는 것:** 서로 부르는 재귀(상호 재귀), 줄어드는 인자를 보일 수 없는 재귀, `while`, 공유 가변 값(`mut`), `async`, 스레드 간 공유 메모리, `custom/` 탈출구, npm 패키지 `import` (08 Q3·Q4·Q10·Q11).
-   - **소유자 결정 (2026-12-13) — 넣는 것:** C 함수 부르기(`declare function` + 능력 `ffi: Ffi`), git 기반 패키지 관리(`mmx.json`·`mmx.lock`), 상속 없는 `class`, 공유 없는 메시지 주고받기(Web Worker식 `postMessage`, 값은 복사), 그다음 VS Code 지원. 그 뒤 소유자 결정으로 **줄어드는 자기 재귀**를 넣었다: 모든 자기 호출에서 인자 하나가 줄어듦을 검사기가 보이거나 작성자가 본문 첫 문장 `decreases(식);`으로 적는다(Dafny식, 증명 없음; E405). 상속·`async`/`await`·공유 메모리는 넣지 않는다 (08 8장 *기능 확장*).
+   - **소유자 결정 (2026-12-13) — 넣는 것:** C 함수 부르기(`declare function` + 능력 `ffi: Ffi`), git 기반 패키지 관리(`mmx.json`·`mmx.lock`), 상속 없는 `class`, 공유 없는 메시지 주고받기(Web Worker식 `postMessage`, 값은 복사), 그다음 VS Code 지원. 그 뒤 소유자 결정으로 **줄어드는 자기 재귀**를 넣었다: 모든 자기 호출에서 인자 하나가 줄어듦을 검사기가 보이거나 작성자가 본문 첫 문장 `decreases(식);`으로 적는다(Dafny식, 증명 없음; E405). 상속·`async`/`await`·공유 메모리는 넣지 않는다 (08 8장 *기능 확장*). 사용자 지시(2026-12-13)로 **지역 변수의 값 바꾸기**(`push`·`sort`·`p.f = v`·`m.set` …)를 넣었다: 바뀌는 것은 그 변수 하나(Swift식 값 의미)이고, 같은 값을 다른 이름도 붙잡아 TS와 결과가 달라질 수 있으면 검사기가 거부한다(E217). 숫자가 TS와 조용히 다르면 안 된다: `int`는 TS 수가 정확히 담는 값만(08 8장 *TS와 다르게 도는 마찰 줄이기*).
    - 분산 SAGA 보상 트랜잭션을 만들지 않는다. 셀프 호스팅은 보류다 (08 Q13).
 5. **Deterministic Code Generation (결정론):** 같은 입력은 바이트 단위로 같은 출력을 낸다(목적 파일, MMX-IR JSON 덤프, 진단). 생성물에 시각·난수·OS별 경로 구분자(`\`)를 넣지 않는다. 컴파일러가 정하는 모든 정렬은 유니코드 코드 포인트 순서다. 같은 입력으로 두 번 빌드하면 `git diff`가 0바이트여야 한다.
 6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`)으로 바꾸지 않는다.

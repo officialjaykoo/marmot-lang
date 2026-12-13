@@ -285,6 +285,9 @@ pub enum StmtKind {
     Assign {
         name: String,
         value: Expr,
+        /// Made from a change in place (`xs.push(x)`, `p.f = v`, `m.set(k, v)` …): the variable
+        /// gets the changed value, nobody else sees it (value semantics; see `mutation.rs`).
+        mutation: bool,
     },
     If {
         cond: Expr,
@@ -532,8 +535,11 @@ fn stmt_json(s: &Stmt) -> Json {
             }
             o.put("value", expr_json(value));
         }
-        StmtKind::Assign { name, value } => {
+        StmtKind::Assign { name, value, mutation } => {
             o.str("stmt", "assign").str("name", name).put("value", expr_json(value));
+            if *mutation {
+                o.bool("mutation", true);
+            }
         }
         StmtKind::If { cond, then, els } => {
             o.str("stmt", "if").put("cond", expr_json(cond)).put("then", block_json(then));

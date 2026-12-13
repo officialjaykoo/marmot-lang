@@ -11,7 +11,7 @@
   1. TS 걷어내기: golden 저장(`tests/native/`), TS 코드 생성·옛 TS 구현·Bun 설정 삭제, `mmx run/build/test` 네이티브만, 함수 진입점(`mmx run 파일 함수 '<json>'`)과 `mmx test`도 네이티브. `handle`·`http.match`는 `MMX-E216`.
   2. 제약 풀기: `int`는 64비트(넘치면 `mmx: int overflow`로 멈춤, 종료 코드 101), 문자열 `.length`는 UTF-16 단위(TS와 같음; 코드 포인트는 `str.len`).
   3. 문서: 옛 문서는 `docs/archive/`, README·AGENTS.md·08·`docs/marmot-rules.md` 갱신.
-  4. TS 내장 함수(같은 이름·같은 동작): String·Array·Math·Number. 표는 `docs/builtins.md`. 원본을 바꾸는 메서드는 금지(E106)하고 ES2023 새 값 메서드(`toSorted`·`toReversed`·`toSpliced`·`with`)로 — 08 Q19. golden `tests/native/builtin*`의 기대 출력은 같은 프로그램을 JS 엔진(Bun)으로 돌린 결과와 같다.
+  4. TS 내장 함수(같은 이름·같은 동작): String·Array·Math·Number. 표는 `docs/builtins.md`. 원본을 바꾸는 메서드는 금지(E106)하고 ES2023 새 값 메서드(`toSorted`·`toReversed`·`toSpliced`·`with`)로 — 08 Q19. (나중에 사용자 지시로 바뀜: 지역 변수에서는 허용, 아래 *TS와 다르게 도는 마찰 줄이기*.) golden `tests/native/builtin*`의 기대 출력은 같은 프로그램을 JS 엔진(Bun)으로 돌린 결과와 같다.
   5. 불변 규칙 점검: `check_errors.rs`의 `immutability_is_enforced` + golden `aliasing`. 빈틈 하나(화살표 함수 안에서 바깥 `let` 다시 묶기)를 E210으로 막았다.
   6. 다른 운영체제: Linux(x86-64·ARM64)·macOS(Apple 실리콘·Intel). CI(`.github/workflows/check.yml`)가 5개 대상에서 검증 명령 전체를 돌린다. `benchmarks/`는 지웠다(태그 `legacy-ts`).
   7. API 레퍼런스: `mmx doc`이 `docs/reference/`를 컴파일러 정의에서 만든다(시험이 최신인지·예가 검증기를 통과하는지 확인).
@@ -20,6 +20,7 @@
   10. 나머지 불편 7~15(소유자 지시 "전부"): 필드 경로 좁히기, `http.match`의 결과가 패턴에서 나온 레코드(`m.value.id`), 길이 단위 고르는 법 문서, 로그 능력 `log: Log`, JSON 키 순서 문서(레코드는 이름 순 — 이유), `rand.uuidV7(clock)`(시각 순 id, `uuid` 크레이트), 실행 파일 줄이기(링크 때 떼기 + 릴리스 LTO: todo-api 7.5MB → 5.4MB), Windows curl 한글 우회법 문서. **11(동시 처리)은 하지 않았다** — 아래 남은 일 1.
 
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`mmx lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
+- 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`mmx fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
 ## 끝난 묶음: 메모리·FFI 안전 시험 (2026-12-13, 커밋 `8c5a8d8`~`7a61c5f`)
@@ -43,15 +44,14 @@
 - 작업 중 찾아 고친 것(커밋 전): 처음 붙였을 때 검사가 아무것도 거부하지 않았다(호출 이름이 `파일#f`라 짧은 이름과 비교가 늘 틀림); 자기 호출을 E401에서 빼자 `workers.start(자기)`도 빠져나갔다(다시 E401).
 - 남은 일: 사전식 측정(`decreases(m, n)`, 아커만), 상호 재귀(함께 줄어드는 측정), Linux·macOS의 스택 넘침 메시지(지금은 OS 신호), 측정값 추론을 더 넓히기(사실 셋 이상의 합, `Map` 크기).
 
-## 다음 묶음: TS와 다르게 도는 마찰 줄이기 (사용자 지시 2026-12-13 "3가지 다 넣고 재귀작업 다음으로 하자")
+## 끝난 묶음: TS와 다르게 도는 마찰 줄이기 (사용자 지시 2026-12-13 "3가지 다 넣고 재귀작업 다음으로 하자")
 
-세 가지: (1) Swift식 값 의미(TS의 바꾸기 습관 허용), (2) 고칠 코드를 정확히 보여 주는 오류 + `mmx fix`, (3) TS와 숫자가 조용히 달라지는 곳은 컴파일 오류나 분명한 실행 중 멈춤. 08·README·AGENTS·marmot-rules·`mmx doc`·todo-api(간단해지면)·시험. Windows에서만.
-
-정한 설계:
-1. **숫자 (먼저)**: 지금 조용히 다른 곳은 큰 정수뿐(`/`·int+float·비트 연산·`**`는 이미 컴파일 오류). 불변식 "모든 `int` 값은 TS 수(double)가 정확히 담는 값": 정수 리터럴이 double로 정확하지 않으면 E213(고칠 코드: TS가 반올림한 값), `+ - *`·`intDiv`·단항 `-` 결과가 ±2^53 밖이고 double로 정확하지 않으면 실행 중 멈춤(101, `mmx: int result not exact as a TS number`), `toInt`는 그런 값이면 `none`, `json.decode`는 오류, C가 돌려준 int는 멈춤. 저장은 64비트 그대로(2^60처럼 정확한 값은 됨). 소유자 결정 "int 64비트"의 뜻을 08에 고쳐 적음. golden `int64`·`ffiC`·`numbers` 손보기.
-2. **값 의미**: 함수 안 지역 변수(`const`·`let`, 매개변수·반복 변수·전역 아님)에 `xs.push(…)`·`unshift`·`pop()`·`shift()`(문장이나 `const x = xs.pop();`, 값은 `Option<T>`)·`splice`·`sort(cmp?)`·`reverse()`(문장만)·`xs[i] = v`(0 ≤ i ≤ length, 끝이면 덧붙임, 그 밖은 멈춤)·`p.f = v`·`p.f += …`·`p.f++`(깊이 1)·Map `m.set`·`m.delete`·`m.clear`(문장만)을 허용. syntax.rs에서 그 변수를 다시 묶는 `Assign`(표시 `mutation`)으로 낮추고 런타임의 "혼자면 제자리" 함수를 쓴다. **TS와 같은 결과를 보장하는 규칙**(검증기, 새 파일 `crates/mmx/src/mutation.rs`): (a) 바꾸는 변수의 초깃값·다시 묶는 값은 새 값이어야 함(리터럴, `[...x]`, `{ ...x }`, `map`·`filter`·`slice`·`concat`·`toSorted`·`split` 등 새 배열을 주는 메서드, `map.empty()`) — 아니면 오류, 고칠 코드 `[...식]`; (b) 그 변수(참조 타입 값)를 다른 곳이 붙잡는 읽기(다른 변수에 담기, 배열·레코드에 넣기, 결과가 참조 타입인 호출의 인자, `{ ...p }`는 깊이 1이라 괜찮음)가 그 뒤에 바꾸기가 올 수 있는 자리면 오류(TS에선 함께 바뀜) — `return`·결과가 값 타입인 호출·`.length`·원소 읽기·템플릿은 괜찮음; (c) `for…of xs` 안에서 `xs`를 바꾸면 오류(TS는 늘어난 원소도 돎), `for (…; i < xs.length; …)` 안도 E403; (d) 매개변수를 바꾸면 오류(부른 쪽이 봄), 고칠 코드 `const ys = [...xs];`; (e) 화살표 함수 안에서 바깥 변수를 바꾸면 E210 그대로. 루프 안의 읽기와 바꾸기는 순서와 상관없이 겹친다고 본다(안전한 쪽).
-3. **고칠 코드 + `mmx fix`**: `Diagnostic`에 기계가 적용할 수 있는 바꾸기(`edit: 위치 + 새 글`)를 더한다. TS 습관 오류마다 정확한 바꾸기: `==`→`===`, `var`→`let`, `T | null`→`Option<T>`, `int / int`→`toFloat(a) / toFloat(b)`, int+float→`toFloat(n)`, 문자열 `<`→`str.compare(a, b) < 0`, `String(x)`→`` `${x}` ``, `forEach`→`for…of`, `p.a.b = v`→`p.a = { ...p.a, b: v }`, 새 값이 아닌 초깃값→`[...식]`, 매개변수 바꾸기→복사 등. `mmx fix <파일>…`이 바꾸기를 적용하고 다시 검사(결정론, 바뀐 곳 수를 알림). LSP 코드 액션은 다음에.
-4. 문서·시험: check_errors(허용·거부·메시지), golden(`tests/native/mutation`, Bun과 같음), `mmx fix` 시험(바뀐 파일이 검사를 통과), rules_sync.
+세 가지를 모두 넣었다. 자세한 설계와 고른 이유는 08 8장 *TS와 다르게 도는 마찰 줄이기*, 규칙은 `docs/marmot-rules.md` 3절 *값 바꾸기*·1절 `mmx fix`·7절. Windows에서만 시험.
+1. **숫자** (커밋 9f9c8cf): 모든 `int`는 TS 수가 정확히 담는 값. 리터럴 E213(TS가 읽는 값으로 고치기), `+ - *`·`intDiv` 결과는 실행 중 멈춤(`int result not exact as a TS number`), `toInt`·`json.decode`·C 반환값도 같은 규칙, 2^53 위는 TS처럼 찍음.
+2. **값 의미**: 지역 변수에서 `push`·`unshift`·`pop`·`shift`·`splice`·`sort`·`reverse`·`xs[i] = v`·`p.f = v`·`new Map`·`m.set`·`delete`·`clear`. 바뀌는 것은 그 변수 하나(Perceus가 혼자면 제자리). TS와 결과가 다를 수 있으면 거부: `crates/mmx/src/mutation.rs`(E217, E403, 언제나 새 값을 돌려주는 함수는 고정점으로 계산). golden `tests/native/mutation`(Bun과 같음), 시험 `local_changes_agree_with_ts`.
+3. **고칠 코드 + `mmx fix`**: `Diagnostic.edit`(자리 + 글·소스 조각), `diag::apply_edits`, `mmx fix 파일…`(회차마다 다시 검사). 시험 `crates/mmx-cli/tests/fix_command.rs`, `exact_edits_keep_the_ts_meaning`.
+- 작업 중 찾아 고친 것: 음수 리터럴의 E213 문구가 `-`를 빠뜨림; 복합 대입 `x /= y`에 틀린 바꾸기가 붙을 수 있었음(옛 값의 자리를 문장 전체로 둠); 값 없는 `return;`(낮추기가 버림)이 든 `forEach`를 `for...of`로 바꿔 뜻이 바뀔 뻔함(바꿀 자리 안에 바꾸기 없는 오류가 있으면 바꾸기를 거둠); 사용자 함수의 결과를 모두 "공유된 값"으로 봐서 `const xs = evens(10); xs.push(…)`가 거부됨(새 값을 돌려주는 함수 계산).
+- 남은 일: LSP 코드 액션(같은 `edit`을 VS Code "빠른 수정"으로), 두 단계 이상 필드 대입(`q.p.x = v`를 바로 받기), `xs[i] += …`, 매개변수 바꾸기의 바꾸기(새 이름 짓기), 반복문 안 담기·바꾸기의 더 정밀한 판단(지금은 같은 반복이면 거부), `const ys = xs; xs = [...xs]; xs.push(…)`처럼 다시 묶어 떼어 놓은 뒤의 바꾸기(지금은 거부). 깊은 재귀 스택 넘침은 Windows 메시지로 다룸; 꼬리 호출을 반복으로 바꾸기는 하지 않음.
 
 ## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
 

@@ -48,7 +48,7 @@ impl Renamer {
                 self.expr(value);
                 *name = self.bind(name);
             }
-            StmtKind::Assign { name, value } => {
+            StmtKind::Assign { name, value, .. } => {
                 self.expr(value);
                 if let Some(id) = self.get(name) {
                     *name = id;
@@ -254,7 +254,7 @@ pub fn live_block(stmts: &[Stmt], after: &Set, j: &Jumps) -> Set {
 
 fn live_stmt(s: &Stmt, after: &Set, j: &Jumps) -> Set {
     match &s.kind {
-        StmtKind::Let { name, value, .. } | StmtKind::Assign { name, value } => {
+        StmtKind::Let { name, value, .. } | StmtKind::Assign { name, value, .. } => {
             let mut l = after.clone();
             l.remove(name);
             uses(value, &mut l);

@@ -170,12 +170,13 @@ function next(state: State, e: Event): Result<State, "INVALID_TRANSITION"> {
 
 #### 3.3.3 기본 불변 (Rust)
 
-값(레코드·배열·사전)은 만들어진 뒤 바뀌지 않는다. 지역 변수는 `let`이면 **다시 묶을 수** 있다.
+값(레코드·배열·사전)은 만들어진 뒤 바뀌지 않는다. 지역 변수는 `let`이면 **다시 묶을 수** 있다. (사용자 지시 2026-12-13로 바뀜: 지역 변수는 TS처럼 `push`·`p.f = v`로 바꿀 수 있고 바뀌는 것은 그 변수 하나다 — Swift식 값 의미, 8장 *TS와 다르게 도는 마찰 줄이기*. 값 자체는 여전히 공유되는 동안 바뀌지 않는다.)
 
 ```ts
-const a = [1, 2];
-a.push(3);                       // 오류: 배열은 바꿀 수 없습니다 → const b = [...a, 3];
-note.title = "새 제목";           // 오류 → const updated = { ...note, title: "새 제목" };
+function f(a: int[], note: Note) {
+  a.push(3);                     // 오류: 매개변수는 바꿀 수 없습니다 → const b = [...a]; b.push(3);
+  note.title = "새 제목";         // 오류 → const updated = { ...note, title: "새 제목" };
+}
 
 let total = 0;
 for (const item of items) {
@@ -339,7 +340,7 @@ enum Expr { Lit, Var, Call, Field, Record, Array, Template, Binary, Unary, Lambd
 | 2 | 이름·타입 | 없는 이름, 타입 불일치, `int`와 `float` 섞기, `decimal`에 `+` 대신 `dec.add`(기존 `MMX-E011`의 생각) |
 | 3 | 없을 수 있는 값·오류 | `Option`을 열지 않고 `.value` 사용, `Result` 무시 |
 | 4 | 빠짐없는 `switch` | 갈래 누락, 흘러 내려가기 |
-| 5 | 불변 | 배열·레코드 고치기, `const` 다시 묶기 |
+| 5 | 불변 | 매개변수·공유된 값 고치기(지역 변수 바꾸기는 값 의미, E217), `const` 다시 묶기 |
 | 6 | 부작용 | 능력 없이 I/O, 능력 유출(레코드·전역·반환), 백엔드 규칙(GET에서 쓰기, 트랜잭션 안 네트워크), 평문 비밀값(기존 `MMX-E005`) |
 | 7 | 종료 | 서로 부르는 재귀 금지(기존 `MMX-E013`의 생각), 자기 재귀는 줄어드는 측정값이 있을 때만(E405, 8장 *줄어드는 재귀*), `while` 금지, `for`는 유한한 대상만, 모든 경로가 `return` (기존 `MMX-E015`의 생각) |
 
@@ -648,6 +649,8 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 시험: `check_errors.rs`의 `decreasing_recursion`(받는 경우 18개 — 트리 자식·원소·`Option`·`slice`·`n - 1`·`n - 2`·위로 세기·반으로 나누기·이진 탐색·`gcd`·`decreases`; 거부 13개 — 메시지에 호출과 인자 이름이 있는지 확인), golden `tests/native/recursion`(Bun과 같은 출력, 누수 0, 검사 모드), `crates/mmx-cli/tests/deep_recursion.rs`(백만 단계, Windows에서 넘침 메시지·101).
 
 *TS와 다르게 도는 마찰 줄이기 (사용자 지시 2026-12-13: 세 가지 — Swift식 값 의미, 고칠 코드를 보여 주는 오류, 숫자 차이는 오류로 — 를 모두 넣음)* — Windows에서만 시험.
+- 값 바꾸기(Swift식 값 의미): 지역 변수에서 TS의 바꾸는 습관을 받는다 — 배열 `push`·`unshift`·`pop`·`shift`·`splice`·`sort`·`reverse`·`xs[i] = v`, 레코드 `p.f = v`·`p.f += v`·`p.f++`, Map `new Map<K, V>()`·`new Map(m)`·`set`·`delete`·`clear`. 구현: 구문 단계에서 바꾸기를 그 변수의 다시 묶기(`Assign { mutation: true }`)로 바꾼다 — `xs.push(a)` → `xs = [...xs, a]`, `p.f = v` → `p = { ...p, f: v }`, `xs[i] = v` → 런타임 `#arr.assign`(길이와 같은 `i`는 끝에 붙임, 범위 밖은 멈춤: TS는 구멍을 만들어 길이가 달라짐), `pop`/`shift` → 값은 `xs.at(-1|0)`, 이어서 런타임 `#arr.pop`/`#arr.shift`. 참조가 하나뿐이면 Perceus가 제자리에서 고치고(새로 만들지 않음, `MMX_LEAK_CHECK`의 reused 수로 확인), 아니면 복사한다 — 그래서 바뀌는 것은 언제나 그 변수 하나다. TS와 결과가 달라지는 곳은 같은 값을 다른 이름도 붙잡을 때뿐이므로 검사기가 그런 경우를 거부한다(`crates/mmx/src/mutation.rs`, 새 코드 MMX-E217): (1) 바꾸는 변수의 처음 값(과 다시 묶는 값)은 새 값이어야 한다 — 리터럴, 펼친 복사, 새 배열을 주는 메서드(`map`·`filter`·`slice`·`concat`·`toSorted`·`split` …), 표준 함수, `range`, 그리고 **언제나 새 값을 돌려주는 함수**(모든 `return`이 새 값이거나 새 값만 담는 지역 변수; 모든 함수에 대해 가장 작은 고정점으로 계산해서 자기를 돌려주는 재귀는 넣지 않음). (2) 바꾸는 변수를 다른 곳(변수·레코드·배열·사용자 함수 인자·화살표 함수 결과)에 담은 뒤에는 바꿀 수 없다; 같은 반복문 안에 담기와 바꾸기가 함께 있으면 순서와 상관없이 거부한다(다음 바퀴). 필드 읽기·`length`·표준 함수 인자·기본값 결과는 담기가 아니다. (3) `for (… of xs)` 안에서 `xs`를 바꾸거나, 반복 범위가 읽는 값을 본문에서 바꾸면 E403(TS는 늘어난 배열을 계속 돈다). (4) 매개변수·반복 변수·모듈 값·`class` 값은 바꿀 수 없다(E106, 복사해서 바꾸기를 제안): 부른 쪽이 붙잡은 값이라 TS에선 부른 쪽도 바뀐다. 화살표 함수 안에서 바깥 변수를 바꾸면 E210(지금까지의 다시 묶기 규칙). 두 단계 필드 대입 `q.p.x = …`·`xs[i] += …`·바꾸는 메서드를 값으로 쓰기는 E106으로 남긴다(작게 시작). 고른 이유: 소유권·빌림 검사(Rust)는 하드 제약 4로 넣지 않고, 런타임에 공유를 숨기면 TS와 다른 결과가 조용히 나온다. 지역 변수와 새 값만 보면 검사가 함수 안에서 끝나고 흔한 TS 코드(`const out = []; for … out.push(x); return out;`)는 그대로 받는다. 보수적인 거부의 예: 바꾸기 전에 `const ys = xs; xs = [...xs];`처럼 다시 묶어 떼어 놓아도 담은 뒤의 바꾸기로 거부한다. golden `tests/native/mutation`(Bun과 같은 출력, 남은 힙 값 0), 시험 `local_changes_agree_with_ts`.
+- 고칠 코드 + `mmx fix`: `Diagnostic`에 기계가 적용하는 바꾸기 `edit`(자리 + 새 글; 새 글은 글 조각과 원래 소스 조각으로 이뤄져 작성자의 식을 그대로 옮김)를 더했다. 글 출력은 `고치기 (mmx fix): \`a == b\` → \`a === b\``, JSON은 `edit: { line, column, end_line, end_column, text }`. 바꾸기가 있는 오류: `==`·`!=`(연산자만), `var`(함수 안은 `let`, 모듈 맨 위는 `const`), `T | null`·`T | undefined`(→ `Option<T>`, 오류도 하나로 합침), int `/`(→ `toFloat(a) / toFloat(b)`: TS가 계산하는 값; `intDiv`는 다른 수라 제안만), int와 float 섞기(int 쪽 `toFloat`), `String(x)`(→ 템플릿, 둘 다 ToString), TS가 반올림하는 정수 리터럴(→ TS가 읽는 값), `forEach` 문장(→ `for...of`; 배열은 `(x)`, Map은 `(v, k)` → `[k, v]`; 본문에 `return`이 있으면 다음 원소로 가는 뜻이라 내놓지 않음), 두 단계 필드 대입(한 단계 위로 올린 펼침; 더 깊으면 다음 회차가 또 올림), 다른 곳과 같은 값일 수 있는 바꾸는 변수의 처음 값(→ 복사). 원칙: 바꾸기는 TS에서의 뜻을 바꾸지 않는다(바꾸기의 결과는 marmot과 TS에서 같게 돈다). 그래서 문자열 `<`(UTF-16 순서와 `str.compare`의 코드 포인트 순서가 서로게이트에서 다름), 매개변수 바꾸기(이름을 새로 지어야 함)는 문구만 둔다. 안전장치: 바꿀 자리 안에 바꾸기가 없는 다른 오류가 있으면 그 바꾸기를 거둔다(검사기가 그 코드를 쓴 그대로 보지 못했을 수 있음 — 예: 낮추기가 버린 값 없는 `return;`이 `forEach` 안에 있을 때). 그 바꾸기가 스스로 푸는 오류(`forEach`의 화살표 함수 자리 E113, 바깥 변수 바꾸기 E210, 식 본문의 대입 E114)는 예외로 적어 둔다. 복합 대입 `x /= y`는 옛 값이 쓰인 글이 아니라 바꾸기를 내놓지 않는다. `mmx fix 파일…`: 바꾸기를 앞에서부터 겹치지 않게 적용하고(겹치면 다음 회차) 다시 검사하기를 바꿀 것이 없을 때까지(최대 20회) 되풀이한 뒤 바뀐 곳 수와 남은 오류를 알린다. 이름을 준 파일만 고친다. LSP 코드 액션은 다음 일. 시험: `crates/mmx-cli/tests/fix_command.rs`(`tests/fix/before.mmx.ts` → `after.mmx.ts`, 두 번째 실행은 0곳), `check_errors.rs`의 `exact_edits_keep_the_ts_meaning`.
 - 숫자: 조용히 다르던 곳은 큰 정수뿐이었다. `/`(int끼리)·int와 float 섞기·비트 연산·`**`는 이미 컴파일 오류라 그대로 둔다(오류는 조용한 차이가 아니다; int `/`를 float로 허용하지 않은 이유: int에는 `-0`이 없어 `(0 * -1) / 5`로 시작한 값이 나중에 나누는 수가 되면 TS는 `-Infinity`, marmot은 `Infinity`가 되는 조용한 차이가 생김). 불변식 "모든 `int` 값은 TS 수(double)가 정확히 담는 값": 정수 리터럴(E213, TS가 반올림한 값을 고치기로), `+ - *`·`intDiv` 결과(2^53 밖일 때만 런타임이 판단: 더하기 하나와 비교 하나의 빠른 길, 멈춤 메시지 `int result not exact as a TS number`), `toInt`(`none`), `json.decode`(오류), C 함수가 돌려준 int(멈춤). 2^53 위의 값(예 `2 ** 60`)은 TS처럼 가장 짧은 자리수로 찍는다(`1152921504606847000`) — 템플릿·`toString`·`str.fromInt`·JSON. 64비트 저장은 그대로라 2^60·−2^63 같은 값은 쓸 수 있다. TS는 반올림하지 않고 marmot만 멈추는 곳(예: 2^62 + 2^62는 2^63, 64비트 밖)은 분명한 멈춤이라 남긴다. golden `int64`·`int64Overflow`·`overflow`·`ffiC`, FFI 시험의 `INT64_MAX`를 새 규칙으로 고침.
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
@@ -689,7 +692,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 | Q16 | 첫 쓸 곳 | 지금 고르지 않음. 1단계 결과를 본 뒤 K-DL 또는 백엔드 API 중에서 고름 (7장) | 1단계 결과가 판단 재료 |
 | Q17 | 단계별 예산 숫자 | 1단계 실작업 4주. 2·3단계 예산은 앞 단계가 끝날 때 정함 | 1인 개발 |
 | Q18 | `AGENTS.md` 하드 제약과의 충돌 | 10장 표대로 고침 (2026-12-12 반영). 완료 판정 명령은 하나. **2026-12-13:** Bun이 없어져 `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`로 바꿈 | 단일 명령 유지 |
-| Q19 | 원본을 바꾸는 배열·Map 메서드(`push`·`sort`·`reverse`·`splice`·`m.set` …) | **금지(E106)하고 ES2023의 새 값을 돌려주는 같은 뜻 이름**(`toSorted`·`toReversed`·`toSpliced`·`with`, `[...xs, x]`, `map.set(m, k, v)`)을 쓴다. 계속 쓰려면 `let`에 다시 묶는다 | `mut`이 없고(Q3) 모든 값이 불변이다. "`let` 변수에만 `push` 허용"은 `const xs = []; xs.push(1)`이 되는 TS와 달라 "TS처럼 보이는데 다르게 동작"이 되고, 두 이름이 같은 배열을 가리킬 때를 검증기가 따져야 한다. 하나뿐인 값은 Perceus가 제자리에서 고쳐 쓰므로 새 값 방식도 느리지 않다(5장) |
+| Q19 | 원본을 바꾸는 배열·Map 메서드(`push`·`sort`·`reverse`·`splice`·`m.set` …) | **사용자 지시(2026-12-13)로 바뀜: 지역 변수에서 허용, 바뀌는 것은 그 변수 하나(Swift식 값 의미), TS와 결과가 다를 수 있으면 E217 — 8장 *TS와 다르게 도는 마찰 줄이기*.** 처음 결정: 금지(E106)하고 ES2023의 새 값을 돌려주는 같은 뜻 이름**(`toSorted`·`toReversed`·`toSpliced`·`with`, `[...xs, x]`, `map.set(m, k, v)`)을 쓴다. 계속 쓰려면 `let`에 다시 묶는다 | `mut`이 없고(Q3) 모든 값이 불변이다. "`let` 변수에만 `push` 허용"은 `const xs = []; xs.push(1)`이 되는 TS와 달라 "TS처럼 보이는데 다르게 동작"이 되고, 두 이름이 같은 배열을 가리킬 때를 검증기가 따져야 한다. 하나뿐인 값은 Perceus가 제자리에서 고쳐 쓰므로 새 값 방식도 느리지 않다(5장) |
 
 ---
 

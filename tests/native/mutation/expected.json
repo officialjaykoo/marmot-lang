@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "1,50,51,52,6,7,8,99\n-2 100\npen 2 a | pen! 6 a+b\n2 3 8 9\n4 2 1 false 0\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -1305,6 +1305,44 @@ pub extern "C" fn mmx_arr_push(a: V, x: V) -> V {
     a
 }
 
+/// `xs[i] = x` on a local array (value semantics): consumes `a` and `x`. As in TS, `i` may be
+/// the length (the value is added at the end); any other position outside the array stops the
+/// program (TS would leave holes, or set a property for a negative `i`).
+#[no_mangle]
+pub extern "C" fn mmx_arr_assign(a: V, i: i64, x: V) -> V {
+    let n = arr(a).v.len() as i64;
+    if i == n {
+        return mmx_arr_push(a, x);
+    }
+    if !(0..n).contains(&i) {
+        panic_msg(&format!("index {i} out of range in xs[i] = x (length {n}; TS would leave holes)"));
+    }
+    let heap = arr(a).heap == 1;
+    let a = unique_arr(a);
+    let old = std::mem::replace(&mut arr_mut(a).v[i as usize], x);
+    if heap {
+        mmx_drop(old);
+    }
+    a
+}
+
+/// `xs.pop()` / `xs.shift()` on a local array: consumes `a`, gives it without its last (first)
+/// element; nothing changes when it is empty.
+#[no_mangle]
+pub extern "C" fn mmx_arr_pop(a: V, first: i64) -> V {
+    if arr(a).v.is_empty() {
+        return a;
+    }
+    let heap = arr(a).heap == 1;
+    let a = unique_arr(a);
+    let v = &mut arr_mut(a).v;
+    let gone = if first == 1 { v.remove(0) } else { v.pop().unwrap_or(0) };
+    if heap {
+        mmx_drop(gone);
+    }
+    a
+}
+
 /// Consumes `a`; borrows `b`.
 #[no_mangle]
 pub extern "C" fn mmx_arr_extend(a: V, b: V) -> V {
@@ -1530,6 +1568,27 @@ fn map_insert(m: V, k: V, v: V) {
             o.vals.push(v);
         }
     }
+}
+
+/// `m.delete(k)` on a local Map: consumes `m`, borrows `k`. The other keys keep their order.
+#[no_mangle]
+pub extern "C" fn mmx_map_delete(m: V, k: V) -> V {
+    let Some(i) = map_find(map(m), k) else { return m };
+    let m = make_mut::<MapObj>(m);
+    let o = map_mut(m);
+    let (key, val) = (o.keys.remove(i), o.vals.remove(i));
+    if o.skeys == 1 {
+        o.strs.remove(s(key));
+        o.strs.values_mut().filter(|j| **j > i).for_each(|j| *j -= 1);
+        mmx_drop(key);
+    } else {
+        o.ints.remove(&key);
+        o.ints.values_mut().filter(|j| **j > i).for_each(|j| *j -= 1);
+    }
+    if o.heap == 1 {
+        mmx_drop(val);
+    }
+    m
 }
 
 #[no_mangle]

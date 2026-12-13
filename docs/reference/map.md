@@ -2,7 +2,7 @@
 
 > 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
 
-`Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`.
+`Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`. 지역 변수에서는 `new Map<K, V>()`·`new Map(m)`(복사)과 문장 `m.set(k, v)`·`m.delete(k)`·`m.clear()`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`).
 
 ## m.size
 
@@ -43,7 +43,7 @@ map.empty<K, V>(): Map<K, V>
 
 빈 Map. 키는 `string`이나 `int`.
 
-- TS와 다른 점: `new Map()` 대신.
+- TS와 다른 점: `new Map<K, V>()`와 같음.
 - 예: `map.empty<string, int>()`
 
 ## map.set
@@ -54,7 +54,7 @@ map.set<K, V>(m: Map<K, V>, key: K, value: V): Map<K, V>
 
 항목을 넣거나 바꾼 새 Map(넣은 순서 유지).
 
-- TS와 다른 점: `m.set`(원본 바꿈) 대신.
+- TS와 다른 점: 원본은 그대로(바꾸려면 지역 변수에 문장 `m.set(k, v)`).
 - 예: `map.set(map.empty<string, int>(), "a", 1)`
 
 ## map.get

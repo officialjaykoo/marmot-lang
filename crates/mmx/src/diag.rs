@@ -44,6 +44,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E213", "잘못된 리터럴"),
     ("MMX-E214", "같은 이름 두 번"),
     ("MMX-E215", "진입 함수 모양"),
+    ("MMX-E217", "바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜)"),
     // E3xx: effects
     ("MMX-E300", "전역 I/O 없음"),
     ("MMX-E301", "능력 값 유출"),
@@ -81,12 +82,99 @@ pub struct Diagnostic {
     pub hint: Option<String>,
     /// Fixed code ("고치기").
     pub fix: Option<String>,
+    /// The exact replacement `mmx fix` applies (shown instead of `fix`).
+    pub edit: Option<Edit>,
+}
+
+/// A piece of replacement text: literal text, or the source text of a span (so an edit can
+/// reuse the author's own expressions, e.g. `toFloat(a) / toFloat(b)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Src(Span),
+    /// The source of the span after the first `marker` in it (an arrow function's body).
+    After(Span, &'static str),
+}
+
+/// Replace `span` with the parts. Edits are machine-applicable: applying one never changes
+/// what the program means in TS (it makes the TS meaning explicit, or the program valid).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub span: Span,
+    pub parts: Vec<Part>,
+    /// Errors inside `span` that the edit itself resolves. Any other error there without an
+    /// edit of its own withdraws this edit (the checker may not have seen that code as written).
+    pub resolves: &'static [&'static str],
+}
+
+impl Edit {
+    pub fn new(span: Span) -> Self {
+        Edit { span, parts: Vec::new(), resolves: &[] }
+    }
+    /// Literal text.
+    pub fn t(mut self, s: impl Into<String>) -> Self {
+        self.parts.push(Part::Text(s.into()));
+        self
+    }
+    /// The source text of `span`.
+    pub fn s(mut self, span: Span) -> Self {
+        self.parts.push(Part::Src(span));
+        self
+    }
+    /// The source of `span` after the first `marker`.
+    pub fn after(mut self, span: Span, marker: &'static str) -> Self {
+        self.parts.push(Part::After(span, marker));
+        self
+    }
+    pub fn resolving(mut self, codes: &'static [&'static str]) -> Self {
+        self.resolves = codes;
+        self
+    }
+    /// The replacement text, given the file's source.
+    pub fn text(&self, src: &str) -> String {
+        self.parts
+            .iter()
+            .map(|p| match p {
+                Part::Text(t) => t.as_str(),
+                Part::Src(sp) => src.get(sp.start as usize..sp.end as usize).unwrap_or(""),
+                Part::After(sp, marker) => {
+                    let t = src.get(sp.start as usize..sp.end as usize).unwrap_or("");
+                    t.find(marker).map(|i| t[i + marker.len()..].trim_start()).unwrap_or("")
+                }
+            })
+            .collect()
+    }
+}
+
+/// Applies the edits of `diags` to `src`, earliest first; an edit that overlaps one already
+/// taken waits for the next round (`mmx fix` checks again). Returns the new text and how many
+/// edits were applied. Deterministic: the order is the edits' spans, then their text.
+pub fn apply_edits(src: &str, diags: &[Diagnostic]) -> (String, usize) {
+    let mut edits: Vec<(Span, String)> =
+        diags.iter().filter_map(|d| d.edit.as_ref()).map(|e| (e.span, e.text(src))).collect();
+    edits.sort();
+    edits.dedup();
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0usize;
+    let mut n = 0;
+    for (span, text) in edits {
+        let (start, end) = (span.start as usize, span.end as usize);
+        if start < at || end > src.len() || !src.is_char_boundary(start) || !src.is_char_boundary(end) {
+            continue;
+        }
+        out.push_str(&src[at..start]);
+        out.push_str(&text);
+        at = end;
+        n += 1;
+    }
+    out.push_str(&src[at..]);
+    (out, n)
 }
 
 impl Diagnostic {
     pub fn new(code: &'static str, span: Span, message: impl Into<String>) -> Self {
         debug_assert!(CODES.iter().any(|(c, _)| *c == code), "unknown code {code}");
-        Diagnostic { code, span, message: message.into(), ts_habit: None, hint: None, fix: None }
+        Diagnostic { code, span, message: message.into(), ts_habit: None, hint: None, fix: None, edit: None }
     }
     pub fn ts(mut self, s: impl Into<String>) -> Self {
         self.ts_habit = Some(s.into());
@@ -98,6 +186,10 @@ impl Diagnostic {
     }
     pub fn fix(mut self, s: impl Into<String>) -> Self {
         self.fix = Some(s.into());
+        self
+    }
+    pub fn edit(mut self, e: Edit) -> Self {
+        self.edit = Some(e);
         self
     }
 }
@@ -165,7 +257,18 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         if let Some(h) = &d.hint {
             out.push_str(&format!("{pad} = 여기선: {h}\n"));
         }
-        if let Some(f) = &d.fix {
+        if let Some(e) = &d.edit {
+            let old = src.get(e.span.start as usize..e.span.end as usize).unwrap_or("");
+            let new = e.text(src);
+            if old.contains('\n') || new.contains('\n') {
+                out.push_str(&format!("{pad} = 고치기 (mmx fix): 표시한 곳을 이렇게\n"));
+                for l in new.lines() {
+                    out.push_str(&format!("{pad} |   {}\n", l.trim_end_matches('\r')));
+                }
+            } else {
+                out.push_str(&format!("{pad} = 고치기 (mmx fix): `{old}` → `{new}`\n"));
+            }
+        } else if let Some(f) = &d.fix {
             out.push_str(&format!("{pad} = 고치기: {f}\n"));
         }
         out.push('\n');
@@ -189,6 +292,17 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
             o.opt_str("ts_habit", d.ts_habit.as_deref());
             o.opt_str("hint", d.hint.as_deref());
             o.opt_str("fix", d.fix.as_deref());
+            if let Some(e) = &d.edit {
+                let (line, column) = idx.pos(e.span.start);
+                let (end_line, end_column) = idx.pos(e.span.end);
+                let mut eo = JsonObj::new();
+                eo.int("line", line as i64);
+                eo.int("column", column as i64);
+                eo.int("end_line", end_line as i64);
+                eo.int("end_column", end_column as i64);
+                eo.str("text", &e.text(src));
+                o.put("edit", eo.build());
+            }
             o.build()
         })
         .collect();

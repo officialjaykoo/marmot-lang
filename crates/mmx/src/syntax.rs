@@ -7,7 +7,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
 
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Diagnostic, Edit, Span};
 use crate::ir::*;
 
 /// Names that are TS/JS globals. They cannot be used or declared; each has its own advice.
@@ -126,6 +126,15 @@ pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
         l.top(stmt, &mut items);
     }
     Lowered { module: Module { file: file.to_string(), imports, items }, diags: l.diags }
+}
+
+/// What an assignment writes to.
+enum Target {
+    Var(String, Span),
+    /// `root.field` (root's span)
+    Field(String, Span, String),
+    /// `root[index]`
+    Index(String, Span, Expr),
 }
 
 fn sp(s: oxc_span::Span) -> Span {
@@ -311,7 +320,7 @@ impl<'s> Lower<'s> {
                         Diagnostic::new(code, span, msg)
                             .ts("모듈 전역 변수를 함수들이 함께 고칩니다.")
                             .hint("모듈 전역은 바뀌지 않는 const입니다. 바뀌는 값은 함수 안의 let에 둡니다.")
-                            .fix("const NAME = ...;"),
+                            .edit(Edit::new(Span::new(v.span.start, v.span.start + 3)).t("const")),
                     );
                     return;
                 }
@@ -925,6 +934,27 @@ impl<'s> Lower<'s> {
             }
             a::TSType::TSParenthesizedType(p) => self.ty(&p.type_annotation),
             a::TSType::TSUnionType(u) => {
+                let is_none =
+                    |t: &a::TSType| matches!(t, a::TSType::TSNullKeyword(_) | a::TSType::TSUndefinedKeyword(_));
+                let rest: Vec<&a::TSType> = u.types.iter().filter(|t| !is_none(t)).collect();
+                if rest.len() < u.types.len() && !rest.is_empty() {
+                    // `T | null` is `Option<T>`: one error with the exact type to write
+                    let mut e = Edit::new(span).t("Option<");
+                    for (i, t) in rest.iter().enumerate() {
+                        if i > 0 {
+                            e = e.t(" | ");
+                        }
+                        e = e.s(sp(t.span()));
+                    }
+                    self.err(
+                        Diagnostic::new("MMX-E101", span, format!("`{}` 타입은 없습니다", self.text(span)))
+                            .ts("T | null 이나 T | undefined로 값 없음을 나타냅니다.")
+                            .hint("없을 수 있는 값은 Option<T>입니다: none()·some(값), 꺼낼 때는 o.kind를 확인하거나 unwrapOr(o, 기본값).")
+                            .edit(e.t(">")),
+                    );
+                    let items: Vec<Ty> = rest.iter().map(|t| self.ty(t)).collect();
+                    return Ty::opt(Ty::union(items));
+                }
                 let items: Vec<Ty> = u.types.iter().map(|t| self.ty(t)).collect();
                 Ty::union(items)
             }
@@ -1252,7 +1282,7 @@ impl<'s> Lower<'s> {
                     Diagnostic::new("MMX-E112", sp(v.span), "var는 없습니다")
                         .ts("var는 함수 전체에서 보이는 변수입니다.")
                         .hint("바뀌지 않으면 const, 다시 묶으면 let입니다.")
-                        .fix("const x = ...;"),
+                        .edit(Edit::new(Span::new(v.span.start, v.span.start + 3)).t("let")),
                 );
                 true
             }
@@ -1282,7 +1312,28 @@ impl<'s> Lower<'s> {
     fn expr_stmt(&mut self, e: &a::Expression, span: Span, out: &mut Block) {
         match e {
             a::Expression::AssignmentExpression(asg) => {
-                let Some((name, nspan)) = self.assign_target(&asg.left) else { return };
+                let Some(target) = self.assign_target(&asg.left) else {
+                    // `q.p.x = v`: one level up, `q.p = { ...q.p, x: v }` (repeat for deeper paths)
+                    if let (AssignmentOperator::Assign, a::AssignmentTarget::StaticMemberExpression(m)) =
+                        (asg.operator, &asg.left)
+                    {
+                        if let a::Expression::StaticMemberExpression(inner) = &m.object {
+                            let left = sp(asg.left.span());
+                            let outer = sp(inner.span);
+                            if let Some(d) = self.diags.last_mut().filter(|d| d.code == "MMX-E106" && d.span == left) {
+                                let e = Edit::new(sp(asg.span))
+                                    .s(outer)
+                                    .t(" = { ...")
+                                    .s(outer)
+                                    .t(format!(", {}: ", m.property.name))
+                                    .s(sp(asg.right.span()))
+                                    .t(" }");
+                                d.edit = Some(e);
+                            }
+                        }
+                    }
+                    return;
+                };
                 let rhs = self.expr(&asg.right);
                 let op = match asg.operator {
                     AssignmentOperator::Assign => None,
@@ -1302,27 +1353,16 @@ impl<'s> Lower<'s> {
                         return;
                     }
                 };
-                let value = match op {
-                    None => rhs,
-                    Some(op) => Expr::new(
-                        ExprKind::Binary(op, Box::new(Expr::new(ExprKind::Var(name.clone()), nspan)), Box::new(rhs)),
-                        span,
-                    ),
-                };
-                out.push(Stmt { kind: StmtKind::Assign { name, value }, span });
+                if let Some(st) = self.assign_to(target, op, rhs, span) {
+                    out.push(st);
+                }
             }
             a::Expression::UpdateExpression(u) => {
-                let Some((name, nspan)) = self.simple_target(&u.argument) else { return };
+                let Some(target) = self.simple_target(&u.argument) else { return };
                 let op = if u.operator == UpdateOperator::Increment { BinOp::Add } else { BinOp::Sub };
-                let value = Expr::new(
-                    ExprKind::Binary(
-                        op,
-                        Box::new(Expr::new(ExprKind::Var(name.clone()), nspan)),
-                        Box::new(Expr::new(ExprKind::Int(1), span)),
-                    ),
-                    span,
-                );
-                out.push(Stmt { kind: StmtKind::Assign { name, value }, span });
+                if let Some(st) = self.assign_to(target, Some(op), Expr::new(ExprKind::Int(1), span), span) {
+                    out.push(st);
+                }
             }
             other => {
                 let e = self.expr(other);
@@ -1338,9 +1378,93 @@ impl<'s> Lower<'s> {
             .fix("const updated = { ...note, title: \"새 제목\" };")
     }
 
-    fn assign_target(&mut self, t: &a::AssignmentTarget) -> Option<(String, Span)> {
+    /// `name = v` / `name op= v`, or a change in place of a local: `p.f = v` becomes
+    /// `p = { ...p, f: v }` and `xs[i] = v` becomes `xs = #arr.assign(xs, i, v)`, marked as
+    /// mutations (the checker allows them on locals only; `mutation.rs` keeps them TS-equal).
+    fn assign_to(&mut self, target: Target, op: Option<BinOp>, rhs: Expr, span: Span) -> Option<Stmt> {
+        let var = |n: &str, at: Span| Expr::new(ExprKind::Var(n.to_string()), at);
+        let with_op = |old: Expr, rhs: Expr| match op {
+            None => rhs,
+            Some(op) => {
+                // the old value is not written out (`x += v`): its span covers the statement, so
+                // the checker does not offer edits built from the operands' source
+                let old = Expr { span, ..old };
+                Expr::new(ExprKind::Binary(op, Box::new(old), Box::new(rhs)), span)
+            }
+        };
+        let (name, value, mutation) = match target {
+            Target::Var(name, at) => {
+                let value = with_op(var(&name, at), rhs);
+                (name, value, false)
+            }
+            Target::Field(root, at, field) => {
+                let old = Expr::new(ExprKind::Field(Box::new(var(&root, at)), field.clone()), span);
+                let value = with_op(old, rhs);
+                let rec = ExprKind::Record(vec![RecField::Spread(var(&root, at)), RecField::Field(field, value)]);
+                (root, Expr::new(rec, span), true)
+            }
+            Target::Index(root, at, index) => {
+                if op.is_some() {
+                    self.err(
+                        Diagnostic::new("MMX-E106", span, "xs[i] += …·xs[i]++는 없습니다")
+                            .ts("xs[i]가 undefined면 NaN이 들어갑니다.")
+                            .hint("원소 읽기 xs[i]는 Option입니다. 읽은 값을 열고 xs[i] = 새 값; 으로 넣습니다.")
+                            .fix("xs[i] = unwrapOr(xs[i], 0) + 1;"),
+                    );
+                    return None;
+                }
+                let call = ExprKind::StdCall {
+                    name: "#arr.assign".into(),
+                    args: vec![var(&root, at), index, rhs],
+                    targs: Vec::new(),
+                };
+                (root, Expr::new(call, span), true)
+            }
+        };
+        Some(Stmt { kind: StmtKind::Assign { name, value, mutation }, span })
+    }
+
+    /// `p.f` / `xs[i]` on a plain name; deeper paths are refused with the one-level rewrite.
+    fn member_target(
+        &mut self,
+        object: &a::Expression,
+        field: Option<&str>,
+        index: Option<&a::Expression>,
+        span: Span,
+    ) -> Option<Target> {
+        match object {
+            a::Expression::Identifier(id) => {
+                let (root, at) = (id.name.as_str().to_string(), sp(id.span));
+                match (field, index) {
+                    (Some(f), _) => Some(Target::Field(root, at, f.to_string())),
+                    (_, Some(i)) => Some(Target::Index(root, at, self.expr(i))),
+                    _ => None,
+                }
+            }
+            a::Expression::StaticMemberExpression(inner) if field.is_some() => {
+                let outer = self.text(sp(inner.span)).to_string();
+                let f = field.unwrap_or_default();
+                self.err(
+                    Diagnostic::new("MMX-E106", span, format!("`{outer}.{f} = …`처럼 두 단계 아래를 바꿀 수 없습니다"))
+                        .ts("안쪽 객체를 그 자리에서 고칩니다(그 객체를 붙잡은 다른 곳도 바뀜).")
+                        .hint("한 단계씩 바꿉니다: 안쪽 레코드를 고친 새 값으로 바깥 필드를 바꿉니다.")
+                        .fix(format!("{outer} = {{ ...{outer}, {f}: … }};")),
+                );
+                None
+            }
+            _ => {
+                let d = self.mutation_diag(span);
+                self.err(d);
+                None
+            }
+        }
+    }
+
+    fn assign_target(&mut self, t: &a::AssignmentTarget) -> Option<Target> {
         match t {
-            a::AssignmentTarget::AssignmentTargetIdentifier(id) => Some((id.name.as_str().to_string(), sp(id.span))),
+            a::AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                Some(Target::Var(id.name.as_str().to_string(), sp(id.span)))
+            }
             a::AssignmentTarget::StaticMemberExpression(m)
                 if matches!(m.object, a::Expression::ThisExpression(_)) && self.this != This::Outside =>
             {
@@ -1361,9 +1485,13 @@ impl<'s> Lower<'s> {
                 self.err(d);
                 None
             }
-            a::AssignmentTarget::StaticMemberExpression(_)
-            | a::AssignmentTarget::ComputedMemberExpression(_)
-            | a::AssignmentTarget::PrivateFieldExpression(_) => {
+            a::AssignmentTarget::StaticMemberExpression(m) => {
+                self.member_target(&m.object, Some(m.property.name.as_str()), None, sp(t.span()))
+            }
+            a::AssignmentTarget::ComputedMemberExpression(m) => {
+                self.member_target(&m.object, None, Some(&m.expression), sp(t.span()))
+            }
+            a::AssignmentTarget::PrivateFieldExpression(_) => {
                 let d = self.mutation_diag(sp(t.span()));
                 self.err(d);
                 None
@@ -1375,10 +1503,18 @@ impl<'s> Lower<'s> {
         }
     }
 
-    fn simple_target(&mut self, t: &a::SimpleAssignmentTarget) -> Option<(String, Span)> {
+    fn simple_target(&mut self, t: &a::SimpleAssignmentTarget) -> Option<Target> {
         match t {
             a::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                Some((id.name.as_str().to_string(), sp(id.span)))
+                Some(Target::Var(id.name.as_str().to_string(), sp(id.span)))
+            }
+            a::SimpleAssignmentTarget::StaticMemberExpression(m)
+                if !matches!(m.object, a::Expression::ThisExpression(_)) =>
+            {
+                self.member_target(&m.object, Some(m.property.name.as_str()), None, sp(t.span()))
+            }
+            a::SimpleAssignmentTarget::ComputedMemberExpression(m) => {
+                self.member_target(&m.object, None, Some(&m.expression), sp(t.span()))
             }
             other => {
                 let d = self.mutation_diag(sp(other.span()));
@@ -1654,12 +1790,27 @@ impl<'s> Lower<'s> {
                 let args = self.args(&n.arguments);
                 ExprKind::Call { name: member_name(&callee, "new"), args, targs }
             }
+            // `new Map<K, V>()` is an empty Map, `new Map(m)` a copy (TS copies the entries; a
+            // value is copied anyway when one side changes it)
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "Map")
+                    && n.arguments.len() <= 1
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let targs: Vec<Ty> = match &n.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                let args = self.args(&n.arguments);
+                let name = if args.is_empty() { "map.empty" } else { "#map.copy" };
+                ExprKind::StdCall { name: name.into(), args, targs }
+            }
             a::Expression::NewExpression(n) => {
                 let callee = self.text(sp(n.callee.span())).to_string();
                 let (hint, fix) = match callee.as_str() {
                     "Map" => (
-                        "빈 사전은 map.empty()이고 타입은 변수에 적습니다.",
-                        "const counts: Map<string, int> = map.empty();",
+                        "new Map()은 빈 Map, new Map(m)은 복사입니다. 쌍의 배열로 만드는 것은 없습니다.",
+                        "const counts = new Map<string, int>();",
                     ),
                     "Set" => (
                         "집합 대신 Map<string, boolean>이나 배열의 includes를 씁니다.",
@@ -1777,12 +1928,17 @@ impl<'s> Lower<'s> {
                     BinaryOperator::StrictInequality => BinOp::Ne,
                     BinaryOperator::Equality | BinaryOperator::Inequality => {
                         let strict = if b.operator == BinaryOperator::Equality { "===" } else { "!==" };
-                        self.err(
-                            Diagnostic::new("MMX-E104", span, format!("`{}`는 없습니다", b.operator.as_str()))
-                                .ts("==는 타입을 바꿔 가며 비교합니다 (\"1\" == 1 이 참).")
-                                .hint(format!("항상 {strict}를 씁니다. 두 쪽 타입이 같아야 합니다."))
-                                .fix(format!("a {strict} b")),
-                        );
+                        let mut d = Diagnostic::new("MMX-E104", span, format!("`{}`는 없습니다", b.operator.as_str()))
+                            .ts("==는 타입을 바꿔 가며 비교합니다 (\"1\" == 1 이 참).")
+                            .hint(format!("항상 {strict}를 씁니다. 두 쪽 타입이 같아야 합니다."))
+                            .fix(format!("a {strict} b"));
+                        // the operator itself, between the operands (comments aside)
+                        let (from, to) = (b.left.span().end as usize, b.right.span().start as usize);
+                        if let Some(at) = self.src.get(from..to).and_then(|t| t.find(b.operator.as_str())) {
+                            let at = (from + at) as u32;
+                            d = d.edit(Edit::new(Span::new(at, at + 2)).t(strict));
+                        }
+                        self.err(d);
                         if b.operator == BinaryOperator::Equality {
                             BinOp::Eq
                         } else {
@@ -1990,12 +2146,16 @@ impl<'s> Lower<'s> {
                 let mut d = Diagnostic::new(
                     "MMX-E213",
                     span,
-                    format!("TS에서 {raw}는 {rounded}가 됩니다 (2^53을 넘는 정수는 double이 정확히 담지 못함)"),
+                    format!(
+                        "TS에서 {}{raw}는 {rounded}가 됩니다 (2^53을 넘는 정수는 double이 정확히 담지 못함)",
+                        if neg { "-" } else { "" }
+                    ),
                 )
                 .ts("수는 double 하나라 큰 정수를 조용히 반올림합니다.")
                 .hint("int는 TS 수가 정확히 담는 값만 씁니다. 더 큰 정확한 수는 decimal을 씁니다.");
                 d = match i64::try_from(rounded as i128) {
-                    Ok(_) => d.fix(format!("{rounded}")),
+                    // the value TS reads: same meaning, now written exactly
+                    Ok(_) => d.edit(Edit::new(span).t(format!("{rounded}"))),
                     Err(_) => d.fix(format!("dec.lit(\"{n}\")")),
                 };
                 self.err(d);
@@ -2026,7 +2186,14 @@ impl<'s> Lower<'s> {
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();
                 if FORBIDDEN_GLOBALS.contains(&name) {
-                    self.err(global_diag(name, sp(id.span)));
+                    let mut d = global_diag(name, sp(id.span));
+                    // `String(x)` is the template `${x}` (both use ToString)
+                    if let (true, [arg]) = (name == "String", c.arguments.as_slice()) {
+                        if !matches!(arg, a::Argument::SpreadElement(_)) {
+                            d = d.edit(Edit::new(span).t("`${").s(sp(arg.span())).t("}`"));
+                        }
+                    }
+                    self.err(d);
                 }
                 ExprKind::Call { name: name.to_string(), args, targs }
             }
@@ -2151,7 +2318,7 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
             ("function f(a: int): boolean { return a == 1; }", "MMX-E104"),
             ("function f(a: number): int { return 1; }", "MMX-E105"),
             ("function f(a: int[]): int { a.push(1); return 1; }", ""),
-            ("type P = { x: int }; function f(p: P): int { p.x = 1; return 1; }", "MMX-E106"),
+            ("type P = { x: int }; type Q = { p: P }; function f(q: Q): int { q.p.x = 1; return 1; }", "MMX-E106"),
             ("function f(): int { return parseInt(\"1\"); }", "MMX-E108"),
             ("async function f(): int { return 1; }", "MMX-E109"),
             ("enum E { A }", "MMX-E110"),

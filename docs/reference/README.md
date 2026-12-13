@@ -6,8 +6,8 @@
 
 - [전역 함수](globals.md) — import 없이 이름으로 부르는 함수.
 - [문자열](string.md) — 문자열 메서드(위치·길이는 TS와 같은 UTF-16 단위), 정규식, 코드 포인트 단위의 `str.*`.
-- [배열](array.md) — 배열 메서드(원본을 바꾸지 않는 것만)와 `list.*`. 바꾸는 메서드의 대안은 `../builtins.md`.
-- [Map](map.md) — `Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`.
+- [배열](array.md) — 배열 메서드와 `list.*`. 지역 변수에서는 문장 `xs.push(…)`·`unshift`·`pop()`·`shift()`·`splice`·`sort(cmp)`·`reverse()`·`xs[i] = v`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`).
+- [Map](map.md) — `Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`. 지역 변수에서는 `new Map<K, V>()`·`new Map(m)`(복사)과 문장 `m.set(k, v)`·`m.delete(k)`·`m.clear()`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`).
 - [수](number.md) — `int`·`float` 메서드, `Math`, `Number`.
 - [decimal](decimal.md) — 정확한 소수 `decimal`과 `dec.*`.
 - [JSON](json.md) — `Json` 값과 `json.*`.
