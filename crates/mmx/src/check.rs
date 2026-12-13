@@ -56,6 +56,8 @@ pub struct Checker {
     /// Return type of the innermost function or lambda; `None` while inferring a lambda.
     ret_stack: Vec<Option<Ty>>,
     lambda_returns: Vec<Vec<Ty>>,
+    /// Scope depth where each enclosing arrow function starts.
+    lambda_floors: Vec<usize>,
     current_fn: String,
     allowed_cap: Option<Span>,
     in_const_init: bool,
@@ -172,6 +174,7 @@ impl Checker {
             scopes: Vec::new(),
             ret_stack: Vec::new(),
             lambda_returns: Vec::new(),
+            lambda_floors: Vec::new(),
             current_fn: String::new(),
             allowed_cap: None,
             in_const_init: false,
@@ -738,7 +741,19 @@ impl Checker {
                         }
                     }
                     Some(v) => {
+                        let depth = self.scopes.iter().rposition(|s| s.contains_key(&name)).unwrap_or(0);
+                        let outer = self.lambda_floors.last().is_some_and(|f| depth < *f);
                         match v.kind {
+                            VarKind::Let if outer => self.err(
+                                Diagnostic::new(
+                                    "MMX-E210",
+                                    span,
+                                    format!("화살표 함수 안에서 바깥 변수 `{name}`를 다시 묶을 수 없습니다"),
+                                )
+                                .ts("콜백 안에서 바깥 변수를 고쳐 개수·합계를 셉니다.")
+                                .hint("화살표 함수는 값만 돌려줍니다(toSorted 비교 순서처럼 부르는 횟수·순서는 JS와 다를 수 있음). 모으기는 reduce나 for...of로 씁니다.")
+                                .fix(format!("const {name}2 = xs.reduce((acc, x) => acc + x, {name});")),
+                            ),
                             VarKind::Let => {}
                             VarKind::Loop => self.err(
                                 Diagnostic::new(
@@ -2210,6 +2225,7 @@ impl Checker {
         if params.len() > ps.len() {
             self.err(arity(span, "화살표 함수", ps.len(), params.len()));
         }
+        self.lambda_floors.push(self.scopes.len());
         self.push();
         let mut ptys = Vec::new();
         for (p, want) in params.iter_mut().zip(ps.iter()) {
@@ -2267,6 +2283,7 @@ impl Checker {
             }
         };
         self.pop();
+        self.lambda_floors.pop();
         *ret = Some(out_ret.clone());
         Ty::fun(ptys, out_ret)
     }

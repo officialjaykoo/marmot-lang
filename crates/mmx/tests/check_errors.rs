@@ -330,3 +330,47 @@ fn ts_builtins_forbidden_with_alternatives() {
     let text = format!("{:?}", d.iter().map(|d| (&d.message, &d.hint, &d.fix)).collect::<Vec<_>>());
     assert!(text.contains("toSorted"), "{text}");
 }
+
+#[test]
+fn immutability_is_enforced() {
+    // values never change after they are made; only a local `let` can be rebound (no `mut` in stage 1)
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { const x = 1; x = 2; return x; }", "MMX-E210"),
+        ("function f(): int { const x = 1; x += 1; return x; }", "MMX-E210"),
+        ("function f(): int { const x = 1; x++; return x; }", "MMX-E210"),
+        ("function f(n: int): int { n = 2; return n; }", "MMX-E210"),
+        ("function f(xs: int[]): int { let s = 0; for (const x of xs) { x = 1; s = s + x; } return s; }", "MMX-E403"),
+        ("function f(): int { let s = 0; for (let i = 0; i < 3; i++) { i = 5; s = s + i; } return s; }", "MMX-E403"),
+        ("function f(p: Point): Point { p.x = 1; return p; }", "MMX-E106"),
+        ("function f(): Point { let p: Point = { x: 1, y: 2 }; p.x += 2; return p; }", "MMX-E106"),
+        ("function f(): int[] { let xs = [1, 2]; xs[0] = 5; return xs; }", "MMX-E106"),
+        ("function f(xs: int[][]): int[][] { xs[0][0] = 1; return xs; }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { xs.length = 0; return xs; }", "MMX-E106"),
+        ("function f(s: string): string { s[0] = \"a\"; return s; }", "MMX-E106"),
+        ("function f(p: Point): Point { delete p.x; return p; }", "MMX-E106"),
+        ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MMX-E106"),
+        ("function f(m: Map<string, int>): Map<string, int> { m.delete(\"a\"); return m; }", "MMX-E106"),
+        ("let counter = 0; function f(): int { return 0; }", "MMX-E106"),
+        ("function f(): int { let a = 1; let b = 2; [a, b] = [b, a]; return a; }", "MMX-E114"),
+        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => (n = x)); }", "MMX-E114"),
+        ("function f(p: Point): Point { Object.assign(p, { x: 2 }); return p; }", "MMX-E108"),
+        ("function f(): int { var x = 1; return x; }", "MMX-E112"),
+        // an arrow function returns a value; it cannot rebind a variable outside it
+        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => { n = n + x; return n; }); }", "MMX-E210"),
+        (
+            "function f(xs: int[]): int[] { let c = 0; return xs.toSorted((a, b) => { c += 1; return a - b; }); }",
+            "MMX-E210",
+        ),
+        // capabilities cannot be shared through other names
+        ("function f(fs: Fs): int { const g = fs; return 0; }", "MMX-E301"),
+        ("function f(fs: Fs): int { const xs = [fs]; return 0; }", "MMX-E301"),
+    ];
+    for (src, code) in cases {
+        assert_code(&with_prelude(src), code);
+    }
+    // rebinding a local `let` (also one declared inside the arrow function) is fine
+    assert_clean(
+        "function f(xs: int[]): int[] { let n = 0; for (const x of xs) { n = n + x; } \
+         return xs.map((x) => { let y = x; for (const z of xs) { y = y + z; } return y + n; }); }",
+    );
+}
