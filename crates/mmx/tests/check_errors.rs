@@ -509,3 +509,33 @@ export function main(cli: Cli): Exit {
         assert_code(&format!("{base}{src}"), code);
     }
 }
+
+#[test]
+fn workers_copy_plain_data_between_threads() {
+    let base = "function sq(n: int): int { return n * n; }\nfunction get(u: string, net: Net): int { return 1; }\n";
+    let ok = "export function main(cli: Cli, workers: Workers, net: Net): Exit {\n  const w = workers.start(sq);\n  workers.postMessage(w, 2);\n  const g = workers.start(get, net);\n  workers.postMessage(g, \"x\");\n  const r = workers.receive(w);\n  const s = workers.receive(g);\n  return { code: r.kind === \"ok\" && s.kind === \"ok\" ? 0 : 1, stdout: \"\", stderr: \"\" };\n}\n";
+    assert_clean(&format!("{base}{ok}"));
+    let cases: &[(&str, &str)] = &[
+        // the handler is a top-level function name, not an arrow function or a variable
+        ("function f(workers: Workers): int { const w = workers.start((n: int) => n); return 0; }", "MMX-E113"),
+        ("function f(workers: Workers): int { const sq = 1; const w = workers.start(sq); return 0; }", "MMX-E113"),
+        // its capabilities are passed to start
+        ("function f(workers: Workers): int { const w = workers.start(get); return 0; }", "MMX-E113"),
+        // messages are typed
+        ("function f(workers: Workers): int { const w = workers.start(sq); workers.postMessage(w, \"a\"); return 0; }", "MMX-E201"),
+        // only plain data crosses threads (no capabilities, workers, classes)
+        ("function g(fs: Fs): int { return 1; }\nfunction f(workers: Workers): int { const w = workers.start(g); return 0; }", "MMX-E201"),
+        ("class P { constructor(readonly x: int) {} }\nfunction h(p: P): int { return p.x; }\nfunction f(workers: Workers): int { const w = workers.start(h); return 0; }", "MMX-E201"),
+        // starting a worker needs the capability
+        ("function f(): int { const w = workers.start(sq); return 0; }", "MMX-E200"),
+        // a worker cannot be forged from a record
+        ("function f(workers: Workers): int { workers.postMessage({ id: 0 }, 1); return 0; }", "MMX-E201"),
+        // the answer is a Result to look at
+        ("function f(workers: Workers): int { const w = workers.start(sq); workers.receive(w); return 0; }", "MMX-E207"),
+        // a worker calling its own starter is recursion
+        ("function loop(n: int, workers: Workers): int { const w = workers.start(loop, workers); return n; }", "MMX-E401"),
+    ];
+    for (src, code) in cases {
+        assert_code(&format!("{base}{src}"), code);
+    }
+}

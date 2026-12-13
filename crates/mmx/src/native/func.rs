@@ -1469,6 +1469,48 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
+    /// `workers.start(handler, …)` → the worker's number; `postMessage(w, msg)` copies `msg`
+    /// to the worker; `receive(w)` waits for the next answer (`Result<Out, string>`).
+    fn workers(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
+        let heap_of = |f: &Self, t: &Ty| -> R<bool> {
+            Ok(f.ty(&subst_ty(t, &f.subst)).ok_or_else(|| f.err(e.span, "워커 메시지 타입"))?.heap())
+        };
+        match (name, args) {
+            ("start", [Expr { kind: ExprKind::Var(q), .. }, ..]) => {
+                let Some(&(_, f)) = self.g.fns.get(q.as_str()) else {
+                    return Err(self.err(e.span, "워커 함수"));
+                };
+                let (nparams, ret) = (f.params.len(), f.ret.clone());
+                let handler = self.g.instance(q, &[], self.m, e.span)?;
+                let wrapper = self.g.worker_wrapper(handler, nparams)?;
+                let r = self.fref(wrapper);
+                let addr = self.b.ins().func_addr(I64, r);
+                let h = i64::from(heap_of(self, &ret)?);
+                let out_heap = self.b.ins().iconst(I64, h);
+                Ok((self.rt("mmx_worker_start", &[addr, out_heap]), NTy::Int))
+            }
+            ("postMessage", [w, msg]) => {
+                let h = i64::from(heap_of(self, &msg.ty)?);
+                let heap = self.b.ins().iconst(I64, h);
+                let (wv, _, _) = self.borrow(w)?;
+                let (mv, _, owned) = self.borrow(msg)?;
+                let r = self.rt("mmx_worker_post", &[wv, mv, heap]);
+                self.release(mv, owned);
+                Ok((r, NTy::Int))
+            }
+            ("receive", [w]) => {
+                let Ty::Worker(_, out) = subst_ty(&w.ty, &self.subst) else {
+                    return Err(self.err(e.span, "워커 타입"));
+                };
+                let h = i64::from(heap_of(self, &out)?);
+                let heap = self.b.ins().iconst(I64, h);
+                let (wv, _, _) = self.borrow(w)?;
+                Ok((self.rt("mmx_worker_receive", &[wv, heap]), self.ty_of(e)?))
+            }
+            _ => Err(self.err(e.span, &format!("메서드 `workers.{name}`"))),
+        }
+    }
+
     fn method(&mut self, e: &Expr, recv: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
         // Regular expressions are literals where they are used: the pattern travels as bytes.
         if let (ExprKind::Regex { pattern }, "test", [x]) = (&recv.kind, name, args) {
@@ -1487,6 +1529,9 @@ impl FnGen<'_, '_, '_> {
         }
         let t = self.ty_of(e);
         let rt = self.res(&self.ty_of(recv)?);
+        if rt == NTy::Cap(Cap::Workers) {
+            return self.workers(e, name, args);
+        }
         let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
         if let (NTy::Arr(_), "slice", [_]) = (&rt, name, args) {
             // `xs.slice(start)`: to the end

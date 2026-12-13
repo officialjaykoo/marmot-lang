@@ -1052,7 +1052,7 @@ impl<'s> Lower<'s> {
         let want = |n: usize| n;
         let arity = match name {
             "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
-            "Result" | "Map" | "ReadonlyMap" => want(2),
+            "Result" | "Map" | "ReadonlyMap" | "Worker" => want(2),
             "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Set" | "Promise" => {
                 self.err(
                     Diagnostic::new("MMX-E110", span, format!("`{name}<...>` 타입은 없습니다"))
@@ -1094,6 +1094,10 @@ impl<'s> Lower<'s> {
             "Map" | "ReadonlyMap" => {
                 let k = next();
                 Ty::map(k, next())
+            }
+            "Worker" => {
+                let a = next();
+                Ty::Worker(Box::new(a), Box::new(next()))
             }
             n => match Cap::from_name(n) {
                 Some(c) => Ty::Cap(c),

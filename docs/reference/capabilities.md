@@ -2,7 +2,7 @@
 
 > 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
 
-부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다.
+부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다.
 
 ## fs.readText
 
@@ -160,6 +160,39 @@ clock.nowMs(): int
 
 - TS와 다른 점: `Date.now()` 대신 능력.
 - 예: `clock.nowMs()`
+
+## workers.start
+
+```ts
+workers.start<T, U>(f: (a0: T) => U): Worker<T, U>
+```
+
+맨 위 함수 `f(msg: In, …능력): Out`를 자기 스레드에서 메시지마다 부르는 워커 `Worker<In, Out>`. `f`가 쓰는 능력은 여기에 함께 넘긴다. 메시지·답은 데이터 타입만(값을 복사해 넘기므로).
+
+- TS와 다른 점: `new Worker("file.js")` 대신; 공유 메모리 없음.
+- 예: `workers.start(square)`
+
+## workers.postMessage
+
+```ts
+workers.postMessage<T, U>(worker: Worker<T, U>, msg: T): int
+```
+
+`msg`를 복사해 워커에 보내고 바로 돌아온다(값 0).
+
+- TS와 다른 점: 웹 `worker.postMessage(msg)`와 같은 뜻(구조적 복제).
+- 예: `workers.postMessage(w, 7)`
+
+## workers.receive
+
+```ts
+workers.receive<T, U>(worker: Worker<T, U>): Result<U, string>
+```
+
+아직 받지 않은 가장 오래된 메시지의 답(보낸 순서). 기다릴 메시지가 없거나 워커가 멈췄으면 `err`.
+
+- TS와 다른 점: `onmessage` 콜백 대신 기다려 받기.
+- 예: `workers.receive(w)`
 
 ## net.get
 

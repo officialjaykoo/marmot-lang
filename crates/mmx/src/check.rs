@@ -98,6 +98,7 @@ pub fn subst_params(t: &Ty, names: &[String], args: &[Ty]) -> Ty {
         Ty::Array(x) => Ty::arr(subst_params(x, names, args)),
         Ty::Option(x) => Ty::opt(subst_params(x, names, args)),
         Ty::Table(x) => Ty::Table(Box::new(subst_params(x, names, args))),
+        Ty::Worker(a, b) => Ty::Worker(Box::new(subst_params(a, names, args)), Box::new(subst_params(b, names, args))),
         Ty::Map(a, b) => Ty::map(subst_params(a, names, args), subst_params(b, names, args)),
         Ty::Result(a, b) => Ty::res(subst_params(a, names, args), subst_params(b, names, args)),
         Ty::Record(fs) => Ty::Record(fs.iter().map(|(n, t)| (n.clone(), subst_params(t, names, args))).collect()),
@@ -127,6 +128,7 @@ pub fn contains_param(t: &Ty) -> bool {
         Ty::Param(_) => true,
         Ty::App(_, xs) | Ty::Union(xs) => xs.iter().any(contains_param),
         Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_param(x),
+        Ty::Worker(a, b) => contains_param(a) || contains_param(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_param(a) || contains_param(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_param(t)),
         Ty::Fn(ps, r) => ps.iter().any(contains_param) || contains_param(r),
@@ -139,6 +141,7 @@ fn contains_var(t: &Ty) -> bool {
         Ty::Var(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_var),
         Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_var(x),
+        Ty::Worker(a, b) => contains_var(a) || contains_var(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_var(a) || contains_var(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_var(t)),
         Ty::Union(ts) => ts.iter().any(contains_var),
@@ -152,6 +155,7 @@ pub fn contains_cap(t: &Ty) -> bool {
         Ty::Cap(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_cap),
         Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_cap(x),
+        Ty::Worker(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_cap(t)),
         Ty::Union(ts) => ts.iter().any(contains_cap),
@@ -167,6 +171,7 @@ fn subst(t: &Ty, s: &[Option<Ty>]) -> Ty {
         Ty::Array(x) => Ty::arr(subst(x, s)),
         Ty::Option(x) => Ty::opt(subst(x, s)),
         Ty::Table(x) => Ty::Table(Box::new(subst(x, s))),
+        Ty::Worker(a, b) => Ty::Worker(Box::new(subst(a, s)), Box::new(subst(b, s))),
         Ty::Map(a, b) => Ty::map(subst(a, s), subst(b, s)),
         Ty::Result(a, b) => Ty::res(subst(a, s), subst(b, s)),
         Ty::Record(fs) => Ty::Record(fs.iter().map(|(n, t)| (n.clone(), subst(t, s))).collect()),
@@ -335,6 +340,9 @@ impl Checker {
             (Ty::StrLit(_), Ty::Str) => true,
             (Ty::Array(x), Ty::Array(y)) => self.sub_d(x, y, d),
             (Ty::Table(x), Ty::Table(y)) => self.sub_d(x, y, d) && self.sub_d(y, x, d),
+            (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => {
+                self.sub_d(a1, a2, d) && self.sub_d(a2, a1, d) && self.sub_d(b1, b2, d) && self.sub_d(b2, b1, d)
+            }
             (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
                 self.sub_d(k1, k2, d) && self.sub_d(k2, k1, d) && self.sub_d(v1, v2, d)
             }
@@ -402,6 +410,10 @@ impl Checker {
                     .fix(format!("function save({}: {}, ...): ...", c.name().to_lowercase(), c.name())),
             ),
             Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => self.validate_ty(x, span, false),
+            Ty::Worker(a, b) => {
+                self.validate_ty(a, span, false);
+                self.validate_ty(b, span, false);
+            }
             Ty::Map(a, b) => {
                 let ra = self.resolve(a);
                 if !matches!(ra, Ty::Str | Ty::Int | Ty::StrLit(_) | Ty::Unknown)
@@ -2053,6 +2065,9 @@ impl Checker {
                     }
                     return Ty::Unknown;
                 }
+                if r == Ty::Cap(Cap::Workers) && name == "start" {
+                    return self.worker_start(args, span);
+                }
                 if let Some(mut sig) = stdlib::method(&r, &name) {
                     if let (Ty::Array(el), "toSorted", true) = (&r, name.as_str(), args.is_empty()) {
                         if !self.sub(el, &Ty::Str) {
@@ -2128,6 +2143,80 @@ impl Checker {
             }
             _ => Ty::Unknown,
         }
+    }
+
+    /// `workers.start(handler, …capabilities)`: `handler` is a top-level function
+    /// `(msg: In, …capabilities): Out` run on its own thread for each message. Messages and
+    /// answers are copied between threads, so `In` and `Out` must be plain data (as for
+    /// `json.decode`: no capabilities, functions, tables, workers or classes). The handler's
+    /// capabilities are passed here, so the caller must hold them.
+    fn worker_start(&mut self, args: &mut [Expr], span: Span) -> Ty {
+        let shape = |d: Diagnostic| {
+            d.ts("new Worker(\"worker.js\")로 다른 파일을 띄우고 onmessage로 받습니다.")
+                .hint("워커는 맨 위 함수 하나입니다: 메시지 하나를 받아 답 하나를 돌려줍니다. 그 함수가 쓰는 능력은 start에 함께 넘깁니다.")
+                .fix("const w = workers.start(square);  workers.postMessage(w, 7);  const r = workers.receive(w);")
+        };
+        let f = match args.first() {
+            Some(Expr { kind: ExprKind::Var(q), .. })
+                if self.fns.contains_key(q) && self.lookup(local_name(q)).is_none() =>
+            {
+                q.clone()
+            }
+            _ => {
+                for a in args.iter_mut() {
+                    self.infer(a, None);
+                }
+                self.err(shape(Diagnostic::new("MMX-E113", span, "workers.start에는 맨 위 함수의 이름을 넘깁니다")));
+                return Ty::Unknown;
+            }
+        };
+        let sig = self.fns[&f].clone();
+        let name = local_name(&f).to_string();
+        let caps: Vec<Ty> = sig.params.iter().skip(1).cloned().collect();
+        let plain = |c: &Self, t: &Ty| c.plain_data(t, &mut Vec::new());
+        let ok_shape = sig.tparams.is_empty()
+            && !sig.params.is_empty()
+            && caps.iter().all(|t| matches!(t, Ty::Cap(_)))
+            && args.len() == sig.params.len();
+        if !ok_shape {
+            self.err(shape(Diagnostic::new(
+                "MMX-E113",
+                span,
+                format!(
+                    "워커 함수 `{name}`는 제네릭이 아니고 (메시지, …능력)을 받아야 하며, start에는 그 능력들을 넘깁니다 (지금 인자 {}개, 매개변수 {}개)",
+                    args.len().saturating_sub(1),
+                    sig.params.len().saturating_sub(1)
+                ),
+            )));
+        }
+        for (a, want) in args.iter_mut().skip(1).zip(caps.iter()) {
+            if let ExprKind::Var(_) = a.kind {
+                self.allowed_cap = Some(a.span);
+            }
+            self.expect(a, want);
+            self.allowed_cap = None;
+        }
+        let (msg, out) = (sig.params.first().cloned().unwrap_or(Ty::Unknown), sig.ret.clone());
+        for (what, t) in [("메시지", &msg), ("답", &out)] {
+            if !matches!(t, Ty::Unknown) && !plain(self, t) {
+                self.err(
+                    Diagnostic::new(
+                        "MMX-E201",
+                        span,
+                        format!("워커의 {what} 타입 {}는 스레드 사이로 복사할 수 없습니다", t.show()),
+                    )
+                    .ts("postMessage는 구조적 복제로 값을 복사합니다(함수·class 인스턴스의 메서드는 사라짐).")
+                    .hint("메시지와 답은 데이터 타입(수·글·논리값·decimal·배열·Map·레코드·유니언)이어야 합니다.")
+                    .fix("type Job = { id: string; n: int };"),
+                );
+            }
+        }
+        // the caller depends on the handler (effects, recursion)
+        self.facts.calls.entry(self.current_fn.clone()).or_default().push((f, span));
+        if self.in_const_init {
+            self.err(Diagnostic::new("MMX-E114", span, "모듈 맨 위 const에서는 워커를 시작할 수 없습니다"));
+        }
+        Ty::Worker(Box::new(msg), Box::new(out))
     }
 
     /// Generic application: bind from the expected type, then arguments, then lambdas.
@@ -2271,7 +2360,9 @@ impl Checker {
                     (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
                         self.bind_from(a, b, s, d + 1)
                     }
-                    (Ty::Result(a1, b1), Ty::Result(a2, b2)) | (Ty::Map(a1, b1), Ty::Map(a2, b2)) => {
+                    (Ty::Result(a1, b1), Ty::Result(a2, b2))
+                    | (Ty::Map(a1, b1), Ty::Map(a2, b2))
+                    | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => {
                         self.bind_from(a1, a2, s, d + 1);
                         self.bind_from(b1, b2, s, d + 1);
                     }
@@ -2340,9 +2431,9 @@ impl Checker {
                     (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
                         self.unify(a, b, s)
                     }
-                    (Ty::Result(a1, b1), Ty::Result(a2, b2)) | (Ty::Map(a1, b1), Ty::Map(a2, b2)) => {
-                        self.unify(a1, a2, s) && self.unify(b1, b2, s)
-                    }
+                    (Ty::Result(a1, b1), Ty::Result(a2, b2))
+                    | (Ty::Map(a1, b1), Ty::Map(a2, b2))
+                    | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => self.unify(a1, a2, s) && self.unify(b1, b2, s),
                     (_, Ty::Unknown) => true,
                     (Ty::Option(_), Ty::Union(_)) | (Ty::Result(..), Ty::Union(_)) => {
                         // a narrowed Option/Result variant
@@ -2503,6 +2594,7 @@ impl Checker {
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
             Ty::Named(n) | Ty::App(n, _) if self.classes.contains(n) => false,
+            Ty::Worker(..) => false,
             Ty::Named(_) | Ty::App(..) => {
                 let key = t.show();
                 if seen.contains(&key) {
@@ -2609,7 +2701,7 @@ impl Checker {
             }
             "equals" => {
                 if let Some(a) = args.first() {
-                    if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_)) {
+                    if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..)) {
                         self.err(Diagnostic::new("MMX-E201", span, "equals는 값(데이터)만 비교합니다"));
                     }
                 }

@@ -108,6 +108,7 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Option",
     "Result",
     "Table",
+    "Worker",
 ];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
@@ -291,6 +292,7 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
     let fs_err = || Ty::named("FsError");
     let db_err = || Ty::named("DbError");
     let table = || Ty::Table(Box::new(v(0)));
+    let worker = || Ty::Worker(Box::new(v(0)), Box::new(v(1)));
     match (c, name) {
         (Cap::Fs, "readText") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
         (Cap::Fs, "writeText") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
@@ -307,6 +309,11 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         // a line on stderr; the result (0) is there only because every call has a value
         (Cap::Log, "info" | "warn" | "error") => sig(0, vec![Ty::Str], Ty::Int),
         (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
+        // `start(f, …capabilities)`: the checker checks the call itself (`worker_start`);
+        // this signature only documents it
+        (Cap::Workers, "start") => sig(2, vec![Ty::fun(vec![v(0)], v(1))], worker()),
+        (Cap::Workers, "postMessage") => sig(2, vec![worker(), v(0)], Ty::Int),
+        (Cap::Workers, "receive") => sig(2, vec![worker()], Ty::res(v(1), Ty::Str)),
         _ => None,
     }
 }

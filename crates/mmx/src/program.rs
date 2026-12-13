@@ -330,7 +330,7 @@ impl Rewriter<'_> {
                 args.iter_mut().for_each(|a| self.ty(a));
             }
             Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => self.ty(x),
-            Ty::Map(a, b) | Ty::Result(a, b) => {
+            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) => {
                 self.ty(a);
                 self.ty(b);
             }
@@ -420,7 +420,15 @@ impl Rewriter<'_> {
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::Method { recv, args, targs, .. } => {
+            ExprKind::Method { recv, args, targs, name } => {
+                // `workers.start(handler, …)`: the handler is a function name
+                if name == "start" {
+                    if let Some(Expr { kind: ExprKind::Var(f), .. }) = args.first_mut() {
+                        if let Some(q) = self.fns.get(f.as_str()) {
+                            *f = q.clone();
+                        }
+                    }
+                }
                 self.expr(recv);
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));

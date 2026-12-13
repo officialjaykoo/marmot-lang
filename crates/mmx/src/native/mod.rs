@@ -134,6 +134,7 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
         Ty::Result(a, b) => Ty::Result(Box::new(f(a)), Box::new(f(b))),
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(f).collect(), Box::new(f(r))),
         Ty::Table(x) => Ty::Table(Box::new(f(x))),
+        Ty::Worker(a, b) => Ty::Worker(Box::new(f(a)), Box::new(f(b))),
         _ => t.clone(),
     }
 }
@@ -263,6 +264,10 @@ pub struct Gen<'p> {
     lits: BTreeMap<String, (DataId, DataId)>,
     /// Type description bytes for `equals`/`json.encode`.
     blobs: BTreeMap<String, DataId>,
+    /// Worker entries (`workers.start`): handler instance → (wrapper, parameter count), and
+    /// the wrappers still to define.
+    wrappers: BTreeMap<FuncId, FuncId>,
+    pending_wrappers: Vec<(FuncId, FuncId, usize)>,
 }
 
 impl<'p> Gen<'p> {
@@ -296,6 +301,8 @@ impl<'p> Gen<'p> {
             rt: BTreeMap::new(),
             lits: BTreeMap::new(),
             blobs: BTreeMap::new(),
+            wrappers: BTreeMap::new(),
+            pending_wrappers: Vec::new(),
         }
     }
 
@@ -321,6 +328,8 @@ impl<'p> Gen<'p> {
             Ty::Cap(c) => NTy::Cap(*c),
             // A table is its name; its row type travels with each `db` call.
             Ty::Table(_) => NTy::Str,
+            // A worker is its number in the runtime's list; its types travel with each call.
+            Ty::Worker(..) => NTy::Int,
             Ty::Array(x) => NTy::Arr(Rc::new(self.nty_in(x, stack)?)),
             Ty::Map(k, v) => {
                 let k = self.nty_in(k, stack)?;
@@ -678,6 +687,51 @@ impl<'p> Gen<'p> {
         while let Some(key) = self.queue.pop_front() {
             self.compile(&key)?;
         }
+        for (wid, handler, nparams) in std::mem::take(&mut self.pending_wrappers) {
+            self.define_worker_wrapper(wid, handler, nparams)?;
+        }
+        Ok(())
+    }
+
+    /// The entry of a worker thread for `handler` (an instance with `nparams` parameters):
+    /// `fn(msg) -> answer`, calling `handler(msg, 0, …)` (capabilities are 0 at run time).
+    fn worker_wrapper(&mut self, handler: FuncId, nparams: usize) -> Result<FuncId, String> {
+        if let Some(w) = self.wrappers.get(&handler) {
+            return Ok(*w);
+        }
+        let sig = self.signature(1);
+        let name = format!("mmx_wk{}", self.wrappers.len());
+        let id = self.module.declare_function(&name, Linkage::Local, &sig).map_err(|e| e.to_string())?;
+        self.wrappers.insert(handler, id);
+        self.pending_wrappers.push((id, handler, nparams));
+        Ok(id)
+    }
+
+    fn define_worker_wrapper(&mut self, id: FuncId, handler: FuncId, nparams: usize) -> Result<(), String> {
+        let frontend = self.module.isa().frontend_config();
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = self.signature(1);
+        let mut fctx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+            let blk = b.create_block();
+            b.append_block_params_for_function_params(blk);
+            b.switch_to_block(blk);
+            b.seal_block(blk);
+            let msg = b.block_params(blk)[0];
+            let zero = b.ins().iconst(I64, 0);
+            let mut args = vec![msg];
+            args.extend((1..nparams).map(|_| zero));
+            let f = self.module.declare_func_in_func(handler, b.func);
+            let c = b.ins().call(f, &args);
+            let res = b.inst_results(c)[0];
+            b.ins().return_(&[res]);
+            b.finalize(frontend);
+        }
+        self.module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))?;
+        self.module.clear_context(&mut ctx);
         Ok(())
     }
 

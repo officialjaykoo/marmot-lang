@@ -232,6 +232,9 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Log), "warn", "message", "stderr에 한 줄 `warn: message`.", "`console.warn` 대신.", "log.warn(\"slow\")"),
     e(C(Cap::Log), "error", "message", "stderr에 한 줄 `error: message`.", "`console.error` 대신.", "log.error(\"failed\")"),
     e(C(Cap::Clock), "nowMs", "", "1970년부터의 밀리초.", "`Date.now()` 대신 능력.", "clock.nowMs()"),
+    e(C(Cap::Workers), "start", "f", "맨 위 함수 `f(msg: In, …능력): Out`를 자기 스레드에서 메시지마다 부르는 워커 `Worker<In, Out>`. `f`가 쓰는 능력은 여기에 함께 넘긴다. 메시지·답은 데이터 타입만(값을 복사해 넘기므로).", "`new Worker(\"file.js\")` 대신; 공유 메모리 없음.", "workers.start(square)"),
+    e(C(Cap::Workers), "postMessage", "worker, msg", "`msg`를 복사해 워커에 보내고 바로 돌아온다(값 0).", "웹 `worker.postMessage(msg)`와 같은 뜻(구조적 복제).", "workers.postMessage(w, 7)"),
+    e(C(Cap::Workers), "receive", "worker", "아직 받지 않은 가장 오래된 메시지의 답(보낸 순서). 기다릴 메시지가 없거나 워커가 멈췄으면 `err`.", "`onmessage` 콜백 대신 기다려 받기.", "workers.receive(w)"),
     e(C(Cap::Net), "get", "url", "HTTP GET 하나(리다이렉트 따라감, 10초 제한). 404 등도 `ok`.", "`fetch` 대신 능력, 동기.", "net.get(\"https://example.com\")"),
 ];
 
@@ -264,6 +267,7 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         ),
         "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "실패할 수 있는 결과. 버리면 오류."),
         "Table" => ("Table<T>", "DB 표(`table<T>(name)`). `T`에는 `id: string`이 필요."),
+        "Worker" => ("Worker<In, Out>", "워커(`workers.start`로만 생김): `In`을 받아 `Out`으로 답한다."),
         "Json" => ("", "JSON 값."),
         "Cli" => ("", "`main`이 받는 명령줄 인자와 `--이름 값` 플래그."),
         "Exit" => ("", "`main`이 돌려주는 종료 코드와 출력."),
@@ -406,8 +410,9 @@ pub fn signature(x: &Entry) -> Result<String, String> {
 pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log): int {{\n  \
-         const notes: Table<Note> = table(\"notes\");\n  const v = {example};\n  return 0;\n}}\n"
+         function square(n: int): int {{\n  return n * n;\n}}\n\
+         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers): int {{\n  \
+         const notes: Table<Note> = table(\"notes\");\n  const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
     )
 }
 
@@ -420,7 +425,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "정확한 소수 `decimal`과 `dec.*`."),
     ("json", "JSON", "`Json` 값과 `json.*`."),
     ("http", "HTTP", "HTTP 서버 진입점 `handle`과 `http.*`. `mmx run f.mmx.ts --port 8080 --db 파일`."),
-    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다."),
+    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다."),
     ("types", "표준 타입", "import 없이 쓰는 타입."),
 ];
 

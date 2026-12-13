@@ -13,10 +13,11 @@ pub enum Cap {
     Clock,
     Log,
     Ffi,
+    Workers,
 }
 
 impl Cap {
-    pub const ALL: [Cap; 7] = [Cap::Clock, Cap::Db, Cap::Ffi, Cap::Fs, Cap::Log, Cap::Net, Cap::Rand];
+    pub const ALL: [Cap; 8] = [Cap::Clock, Cap::Db, Cap::Ffi, Cap::Fs, Cap::Log, Cap::Net, Cap::Rand, Cap::Workers];
     pub fn name(self) -> &'static str {
         match self {
             Cap::Fs => "Fs",
@@ -26,6 +27,7 @@ impl Cap {
             Cap::Clock => "Clock",
             Cap::Log => "Log",
             Cap::Ffi => "Ffi",
+            Cap::Workers => "Workers",
         }
     }
     pub fn from_name(s: &str) -> Option<Cap> {
@@ -58,6 +60,9 @@ pub enum Ty {
     Cap(Cap),
     Regex,
     Table(Box<Ty>),
+    /// A worker thread taking messages `In` and answering `Out` (`workers.start`); made only
+    /// by the runtime, so it cannot be forged.
+    Worker(Box<Ty>, Box<Ty>),
     /// Inference variable (std signatures only).
     Var(u32),
     Never,
@@ -152,6 +157,7 @@ impl Ty {
             Ty::Cap(c) => c.name().into(),
             Ty::Regex => "RegExp".into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
+            Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),
             Ty::Var(i) => format!("T{i}"),
             Ty::Never => "never".into(),
             Ty::Unknown => "?".into(),

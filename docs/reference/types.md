@@ -107,3 +107,11 @@ type Table = Table<T>
 ```
 
 DB 표(`table<T>(name)`). `T`에는 `id: string`이 필요.
+
+## Worker
+
+```ts
+type Worker = Worker<In, Out>
+```
+
+워커(`workers.start`로만 생김): `In`을 받아 `Out`으로 답한다.
