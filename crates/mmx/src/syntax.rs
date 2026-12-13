@@ -100,7 +100,7 @@ pub struct Lowered {
 pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
-    let mut l = Lower { src, diags: Vec::new(), tparams: Vec::new() };
+    let mut l = Lower { src, diags: Vec::new(), tparams: Vec::new(), this: This::Outside, param_props: false };
     if ret.fatal_error || !ret.diagnostics.is_empty() {
         for d in ret.diagnostics.iter() {
             let span = d.labels.first().map(|lab| sp(lab.span())).unwrap_or_default();
@@ -137,6 +137,30 @@ struct Lower<'s> {
     diags: Vec<Diagnostic>,
     /// Type parameters in scope (of the generic function or alias being lowered).
     tparams: Vec<String>,
+    /// What `this` means where we are.
+    this: This,
+    /// Constructor parameters may be properties (`constructor(readonly x: int)`).
+    param_props: bool,
+}
+
+#[derive(Clone, PartialEq)]
+enum This {
+    Outside,
+    /// In a method: `this` is the first parameter.
+    Method,
+    /// In a constructor: `this.f = v;` at the top of the body sets a field once; `this.f` then
+    /// reads that local value (named `this.f`). The whole `this` is not a value yet.
+    Ctor {
+        fields: Vec<String>,
+        assigned: Vec<String>,
+    },
+}
+
+fn class_diag(span: Span, msg: &str) -> Diagnostic {
+    Diagnostic::new("MMX-E119", span, msg.to_string())
+        .ts("class를 상속하고 메서드를 재정의합니다.")
+        .hint("class는 필드(읽기 전용)와 메서드만 둡니다. 상속 대신 합성(다른 class를 필드로 두기)이나 판별 유니온을 씁니다.")
+        .fix("class Account { constructor(readonly owner: Person, readonly balance: decimal) {} }")
 }
 
 fn unsupported(span: Span, what: &str) -> Diagnostic {
@@ -296,7 +320,9 @@ impl<'s> Lower<'s> {
                     self.check_binding_name(&name, nspan);
                     let ty = decl.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
                     let Some(init) = &decl.init else {
-                        self.err(Diagnostic::new("MMX-E101", sp(decl.span), "const에 값이 없습니다").fix("const NAME = 값;"));
+                        self.err(
+                            Diagnostic::new("MMX-E101", sp(decl.span), "const에 값이 없습니다").fix("const NAME = 값;"),
+                        );
                         continue;
                     };
                     let value = self.expr(init);
@@ -318,14 +344,9 @@ impl<'s> Lower<'s> {
                 let outer = std::mem::replace(&mut self.tparams, params.clone());
                 let ty = self.ty(&t.type_annotation);
                 self.tparams = outer;
-                items.push(Item::Type(TypeDef { name, params, exported, ty, span: sp(t.span) }));
+                items.push(Item::Type(TypeDef { name, params, exported, ty, class: None, span: sp(t.span) }));
             }
-            a::Declaration::ClassDeclaration(c) => self.err(
-                Diagnostic::new("MMX-E103", sp(c.span), "class는 없습니다")
-                    .ts("데이터와 메서드를 class로 묶습니다.")
-                    .hint("데이터는 type 레코드, 동작은 그 레코드를 받는 함수입니다. 상속 대신 판별 유니온을 씁니다.")
-                    .fix("type Account = { id: string; balance: decimal };  function deposit(a: Account, x: decimal): Account { ... }"),
-            ),
+            a::Declaration::ClassDeclaration(c) => self.class(c, exported, items),
             a::Declaration::TSInterfaceDeclaration(i) => self.err(
                 Diagnostic::new("MMX-E103", sp(i.span), "interface는 없습니다")
                     .ts("객체 모양을 interface로 적고 extends로 넓힙니다.")
@@ -338,12 +359,11 @@ impl<'s> Lower<'s> {
                     .hint("문자열 리터럴 유니온을 씁니다. switch가 빠진 갈래를 잡아 줍니다.")
                     .fix(format!("type {} = \"A\" | \"B\";", e.id.name.as_str())),
             ),
-            a::Declaration::TSExternalModuleDeclaration(m) => {
-                self.err(Diagnostic::new("MMX-E110", sp(m.span), "module 선언은 없습니다").fix("맨 위 선언으로 펼치세요."))
-            }
-            a::Declaration::TSNamespaceDeclaration(m) => {
-                self.err(Diagnostic::new("MMX-E110", sp(m.span), "namespace 선언은 없습니다").fix("맨 위 선언으로 펼치세요."))
-            }
+            a::Declaration::TSExternalModuleDeclaration(m) => self
+                .err(Diagnostic::new("MMX-E110", sp(m.span), "module 선언은 없습니다").fix("맨 위 선언으로 펼치세요.")),
+            a::Declaration::TSNamespaceDeclaration(m) => self.err(
+                Diagnostic::new("MMX-E110", sp(m.span), "namespace 선언은 없습니다").fix("맨 위 선언으로 펼치세요."),
+            ),
             a::Declaration::TSGlobalDeclaration(m) => {
                 self.err(Diagnostic::new("MMX-E110", sp(m.span), "declare global은 없습니다"))
             }
@@ -351,6 +371,341 @@ impl<'s> Lower<'s> {
                 self.err(Diagnostic::new("MMX-E111", sp(m.span), "import = 는 쓸 수 없습니다"))
             }
         }
+    }
+
+    /// `class P<T> implements I { fields; constructor; methods }` without inheritance:
+    /// the fields become the record type `P`, the constructor the function `P.new` returning
+    /// such a record, and each method `m` the function `P.m(this: P, …)`.
+    fn class(&mut self, c: &a::Class, exported: bool, items: &mut Vec<Item>) {
+        let span = sp(c.span);
+        let Some(id) = &c.id else {
+            self.err(Diagnostic::new("MMX-E113", span, "이름 없는 class는 쓸 수 없습니다"));
+            return;
+        };
+        let name = id.name.as_str().to_string();
+        self.check_binding_name(&name, sp(id.span));
+        if c.heritage.is_some() {
+            self.err(class_diag(span, "extends(상속)는 없습니다"));
+        }
+        if c.r#abstract {
+            self.err(class_diag(span, "abstract class는 없습니다"));
+        }
+        if c.declare || !c.decorators.is_empty() {
+            self.err(Diagnostic::new("MMX-E110", span, "declare·데코레이터는 class에 쓸 수 없습니다"));
+        }
+        let tparams = self.type_params(c.type_parameters.as_deref());
+        let outer = std::mem::replace(&mut self.tparams, tparams.clone());
+        let self_ty = if tparams.is_empty() {
+            Ty::Named(name.clone())
+        } else {
+            Ty::App(name.clone(), tparams.iter().map(|p| Ty::Param(p.clone())).collect())
+        };
+        let mut implements = Vec::new();
+        for i in &c.implements {
+            let targs: Vec<Ty> = match &i.type_arguments {
+                Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                None => Vec::new(),
+            };
+            let iname = self.text(sp(i.expression.span())).to_string();
+            implements.push((self.named_ty(&iname, targs, sp(i.span)), sp(i.span)));
+        }
+        // fields: (name, type, initializer, span)
+        let mut fields: Vec<(String, Ty, Option<Expr>, Span)> = Vec::new();
+        let mut ctor: Option<&a::Function> = None;
+        let mut methods: Vec<(String, &a::Function, Span)> = Vec::new();
+        for el in &c.body.body {
+            let espan = sp(el.span());
+            match el {
+                a::ClassElement::PropertyDefinition(p) => {
+                    if p.r#static {
+                        self.err(class_diag(espan, "static 필드는 없습니다").fix("모듈 맨 위 const를 씁니다."));
+                        continue;
+                    }
+                    if p.r#type == a::PropertyDefinitionType::TSAbstractPropertyDefinition
+                        || p.r#override
+                        || p.declare
+                        || p.definite
+                    {
+                        self.err(class_diag(espan, "abstract·override·declare·! 필드는 없습니다"));
+                        continue;
+                    }
+                    if !matches!(p.accessibility, None | Some(a::TSAccessibility::Public)) {
+                        self.err(class_diag(espan, "private·protected는 없습니다"));
+                    }
+                    if p.optional {
+                        self.err(
+                            Diagnostic::new("MMX-E101", espan, "선택 필드(x?: T)는 없습니다").fix("x: Option<string>"),
+                        );
+                    }
+                    if matches!(p.key, a::PropertyKey::PrivateIdentifier(_)) {
+                        self.err(class_diag(espan, "#비공개 필드는 없습니다"));
+                        continue;
+                    }
+                    let Some(fname) = self.prop_key(&p.key) else { continue };
+                    let ty = match &p.type_annotation {
+                        Some(t) => self.ty(&t.type_annotation),
+                        None => {
+                            self.err(
+                                Diagnostic::new("MMX-E211", espan, format!("필드 `{fname}`에 타입이 없습니다"))
+                                    .hint("class 필드의 타입은 항상 적습니다.")
+                                    .fix(format!("{fname}: int = 0;")),
+                            );
+                            Ty::Unknown
+                        }
+                    };
+                    // initializers see no constructor parameters and no `this`
+                    let saved =
+                        std::mem::replace(&mut self.this, This::Ctor { fields: Vec::new(), assigned: Vec::new() });
+                    let init = p.value.as_ref().map(|v| self.expr(v));
+                    self.this = saved;
+                    fields.push((fname, ty, init, espan));
+                }
+                a::ClassElement::MethodDefinition(m) => {
+                    if m.r#static {
+                        self.err(class_diag(espan, "static 메서드는 없습니다").fix("모듈 맨 위 function을 씁니다."));
+                        continue;
+                    }
+                    if m.r#type == a::MethodDefinitionType::TSAbstractMethodDefinition || m.r#override {
+                        self.err(class_diag(espan, "abstract·override 메서드는 없습니다"));
+                        continue;
+                    }
+                    if !matches!(m.accessibility, None | Some(a::TSAccessibility::Public)) {
+                        self.err(class_diag(espan, "private·protected는 없습니다"));
+                    }
+                    if !m.decorators.is_empty() || m.optional {
+                        self.err(Diagnostic::new("MMX-E110", espan, "데코레이터·선택 메서드는 없습니다"));
+                    }
+                    match m.kind {
+                        a::MethodDefinitionKind::Get | a::MethodDefinitionKind::Set => self.err(
+                            class_diag(espan, "get·set 접근자는 없습니다").fix("area(): float { ... }  // 보통 메서드"),
+                        ),
+                        a::MethodDefinitionKind::Constructor => {
+                            if ctor.is_some() {
+                                self.err(class_diag(espan, "생성자가 두 개 있습니다"));
+                            }
+                            ctor = Some(&m.value);
+                        }
+                        a::MethodDefinitionKind::Method => {
+                            if matches!(m.key, a::PropertyKey::PrivateIdentifier(_)) {
+                                self.err(class_diag(espan, "#비공개 메서드는 없습니다"));
+                                continue;
+                            }
+                            if let Some(mname) = self.prop_key(&m.key) {
+                                methods.push((mname, &m.value, espan));
+                            }
+                        }
+                    }
+                }
+                _ => self.err(class_diag(espan, "static 블록·accessor·색인 시그니처는 class에 없습니다")),
+            }
+        }
+        // constructor parameters marked `readonly`/`public` are fields too
+        let mut ctor_params = Vec::new();
+        let mut prop_params: Vec<String> = Vec::new();
+        if let Some(f) = ctor {
+            self.param_props = true;
+            ctor_params = self.params(&f.params, true);
+            self.param_props = false;
+            for (p, lp) in f.params.items.iter().zip(ctor_params.iter()) {
+                if p.accessibility.is_some() || p.readonly {
+                    prop_params.push(lp.name.clone());
+                    fields.push((lp.name.clone(), lp.ty.clone().unwrap_or(Ty::Unknown), None, lp.span));
+                }
+            }
+            if f.r#async || f.generator {
+                self.err(Diagnostic::new("MMX-E109", sp(f.span), "async 생성자는 없습니다"));
+            }
+        }
+        // TS field initializers do not see constructor parameters: reject the name clash
+        // instead of reading the parameter.
+        for (_, _, init, fspan) in &fields {
+            let Some(init) = init else { continue };
+            let mut free = std::collections::BTreeSet::new();
+            crate::check::free_vars(init, &mut free);
+            if let Some(p) = ctor_params.iter().find(|p| free.contains(&p.name)) {
+                self.err(class_diag(
+                    *fspan,
+                    &format!("필드 초깃값이 생성자 매개변수와 같은 이름 `{}`를 씁니다", p.name),
+                ));
+            }
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for (f, _, _, fspan) in &fields {
+            if seen.contains(&f.as_str()) {
+                self.err(Diagnostic::new("MMX-E214", *fspan, format!("필드 `{f}`가 두 번 있습니다")));
+            }
+            seen.push(f);
+        }
+        for (m, _, mspan) in &methods {
+            if seen.contains(&m.as_str()) || m == "new" {
+                self.err(
+                    Diagnostic::new("MMX-E214", *mspan, format!("메서드 이름 `{m}`가 필드·다른 메서드와 겹칩니다"))
+                        .hint("`new`는 생성자를 부르는 이름이라 메서드 이름으로 쓸 수 없습니다."),
+                );
+            }
+            seen.push(m);
+        }
+        let field_names: Vec<String> = fields.iter().map(|f| f.0.clone()).collect();
+        items.push(Item::Type(TypeDef {
+            name: name.clone(),
+            params: tparams.clone(),
+            exported,
+            ty: Ty::record(fields.iter().map(|(n, t, _, _)| (n.clone(), t.clone())).collect()),
+            class: Some(ClassInfo { implements }),
+            span,
+        }));
+
+        // constructor: field initializers, parameter properties, then the body
+        let mut body: Block = Vec::new();
+        let mut assigned: Vec<String> = Vec::new();
+        let set = |body: &mut Block, f: &str, ty: &Ty, value: Expr, span: Span| {
+            body.push(Stmt {
+                kind: StmtKind::Let { name: format!("this.{f}"), rebindable: false, ty: Some(ty.clone()), value },
+                span,
+            });
+        };
+        for (f, ty, init, fspan) in &fields {
+            if let Some(v) = init {
+                set(&mut body, f, ty, v.clone(), *fspan);
+                assigned.push(f.clone());
+            } else if prop_params.contains(f) {
+                set(&mut body, f, ty, Expr::new(ExprKind::Var(f.clone()), *fspan), *fspan);
+                assigned.push(f.clone());
+            }
+        }
+        if let Some(f) = ctor {
+            let saved = std::mem::replace(&mut self.this, This::Ctor { fields: field_names.clone(), assigned });
+            for st in f.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]) {
+                let sspan = sp(st.span());
+                if let Statement::ExpressionStatement(es) = st {
+                    if let a::Expression::AssignmentExpression(asg) = &es.expression {
+                        if let a::AssignmentTarget::StaticMemberExpression(m) = &asg.left {
+                            if matches!(m.object, a::Expression::ThisExpression(_))
+                                && asg.operator == AssignmentOperator::Assign
+                            {
+                                let fname = m.property.name.as_str().to_string();
+                                let value = self.expr(&asg.right);
+                                let This::Ctor { assigned, .. } = &mut self.this else { unreachable!() };
+                                let again = assigned.contains(&fname);
+                                assigned.push(fname.clone());
+                                match fields.iter().find(|x| x.0 == fname) {
+                                    _ if again => self.err(
+                                        Diagnostic::new("MMX-E106", sspan, format!("필드 `{fname}`를 두 번 정합니다"))
+                                            .hint("필드는 생성자에서 한 번만 정합니다."),
+                                    ),
+                                    None => self.err(
+                                        Diagnostic::new(
+                                            "MMX-E201",
+                                            sspan,
+                                            format!("필드 `{fname}`는 이 class에 없습니다"),
+                                        )
+                                        .ts("생성자에서 this에 새 필드를 붙입니다.")
+                                        .hint("필드는 class 본문에 타입과 함께 선언합니다.")
+                                        .fix(format!("{fname}: string;")),
+                                    ),
+                                    Some((_, ty, _, _)) => set(&mut body, &fname, &ty.clone(), value, sspan),
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if let Statement::ReturnStatement(_) = st {
+                    self.err(class_diag(sspan, "생성자에서 return은 쓸 수 없습니다"));
+                    continue;
+                }
+                self.stmt(st, &mut body);
+            }
+            if body.iter().any(stmt_returns) {
+                self.err(class_diag(sp(f.span), "생성자에서 return은 쓸 수 없습니다"));
+            }
+            let done = std::mem::replace(&mut self.this, saved);
+            if let This::Ctor { assigned: a, .. } = done {
+                assigned = a;
+            } else {
+                assigned = Vec::new();
+            }
+        }
+        for (f, _, _, fspan) in &fields {
+            if !assigned.contains(f) {
+                self.err(
+                    Diagnostic::new("MMX-E119", *fspan, format!("필드 `{f}`를 생성자에서 정하지 않았습니다"))
+                        .ts("정하지 않은 필드는 undefined입니다.")
+                        .hint("모든 필드는 초깃값을 주거나 생성자에서 this.필드 = 값; 으로 정합니다.")
+                        .fix(format!("this.{f} = ...;")),
+                );
+            }
+        }
+        let rec = fields
+            .iter()
+            .map(|(f, _, _, fspan)| RecField::Field(f.clone(), Expr::new(ExprKind::Var(format!("this.{f}")), *fspan)))
+            .collect();
+        let end = Span::new(span.end.saturating_sub(1), span.end);
+        body.push(Stmt { kind: StmtKind::Return(Expr::new(ExprKind::Record(rec), end)), span: end });
+        let ctor_span = ctor.map(|f| sp(f.span)).unwrap_or(span);
+        items.push(Item::Fn(FnDef {
+            name: member_name(&name, "new"),
+            tparams: tparams.clone(),
+            exported,
+            params: ctor_params
+                .into_iter()
+                .map(|p| Param { name: p.name, ty: p.ty.unwrap_or(Ty::Unknown), span: p.span })
+                .collect(),
+            ret: self_ty.clone(),
+            body,
+            external: false,
+            span: ctor_span,
+        }));
+
+        // methods
+        for (mname, f, mspan) in methods {
+            if f.r#async || f.generator {
+                self.err(Diagnostic::new("MMX-E109", mspan, "async 메서드와 generator는 없습니다"));
+            }
+            let own = self.type_params(f.type_parameters.as_deref());
+            let mut all = tparams.clone();
+            for p in own {
+                if all.contains(&p) {
+                    self.err(Diagnostic::new("MMX-E214", mspan, format!("타입 매개변수 `{p}`가 class에도 있습니다")));
+                } else {
+                    all.push(p);
+                }
+            }
+            let outer_m = std::mem::replace(&mut self.tparams, all.clone());
+            let params = self.params(&f.params, true);
+            let ret = match &f.return_type {
+                Some(t) => self.ty(&t.type_annotation),
+                None => {
+                    self.err(
+                        Diagnostic::new("MMX-E211", mspan, format!("메서드 `{mname}`에 반환 타입이 없습니다"))
+                            .hint("메서드 경계의 타입은 항상 적습니다.")
+                            .fix(format!("{mname}(...): int {{ ... }}")),
+                    );
+                    Ty::Unknown
+                }
+            };
+            let saved = std::mem::replace(&mut self.this, This::Method);
+            let body = f.body.as_ref().map(|b| self.block(&b.statements)).unwrap_or_default();
+            self.this = saved;
+            self.tparams = outer_m;
+            let mut ps = vec![Param { name: "this".into(), ty: self_ty.clone(), span: mspan }];
+            ps.extend(params.into_iter().map(|p| Param {
+                name: p.name,
+                ty: p.ty.unwrap_or(Ty::Unknown),
+                span: p.span,
+            }));
+            items.push(Item::Fn(FnDef {
+                name: member_name(&name, &mname),
+                tparams: all,
+                exported,
+                params: ps,
+                ret,
+                body,
+                external: false,
+                span: mspan,
+            }));
+        }
+        self.tparams = outer;
     }
 
     /// `<T, U>` of a generic function or alias: plain names only (E116 otherwise).
@@ -486,8 +841,11 @@ impl<'s> Lower<'s> {
                         .fix("x: Option<int>  →  const n = unwrapOr(x, 10);"),
                 );
             }
-            if !p.decorators.is_empty() || p.accessibility.is_some() || p.readonly {
+            let prop = p.accessibility.is_some() || p.readonly;
+            if !p.decorators.is_empty() || p.r#override || (prop && !self.param_props) {
                 self.err(Diagnostic::new("MMX-E110", span, "매개변수 꾸밈(데코레이터·접근 제한자)은 없습니다"));
+            } else if prop && !matches!(p.accessibility, None | Some(a::TSAccessibility::Public)) {
+                self.err(class_diag(span, "private·protected는 없습니다"));
             }
             let (name, nspan) = match &p.pattern {
                 a::BindingPattern::BindingIdentifier(id) => (id.name.as_str().to_string(), sp(id.span)),
@@ -867,9 +1225,12 @@ impl<'s> Lower<'s> {
                     .hint("함수는 모듈 맨 위에 둡니다.")
                     .fix("이 함수를 모듈 맨 위로 옮기세요."),
             ),
-            Statement::ClassDeclaration(_) | Statement::TSInterfaceDeclaration(_) => self.err(
-                Diagnostic::new("MMX-E103", span, "class·interface는 없습니다").fix("모듈 맨 위에 type 별칭을 쓰세요."),
+            Statement::ClassDeclaration(_) => self.err(
+                Diagnostic::new("MMX-E119", span, "class는 모듈 맨 위에만 둡니다")
+                    .fix("이 class를 모듈 맨 위로 옮기세요."),
             ),
+            Statement::TSInterfaceDeclaration(_) => self
+                .err(Diagnostic::new("MMX-E103", span, "interface는 없습니다").fix("모듈 맨 위에 type 별칭을 쓰세요.")),
             Statement::TSTypeAliasDeclaration(_) => self.err(
                 Diagnostic::new("MMX-E114", span, "type 선언은 모듈 맨 위에만 둡니다")
                     .fix("이 type을 모듈 맨 위로 옮기세요."),
@@ -976,6 +1337,26 @@ impl<'s> Lower<'s> {
     fn assign_target(&mut self, t: &a::AssignmentTarget) -> Option<(String, Span)> {
         match t {
             a::AssignmentTarget::AssignmentTargetIdentifier(id) => Some((id.name.as_str().to_string(), sp(id.span))),
+            a::AssignmentTarget::StaticMemberExpression(m)
+                if matches!(m.object, a::Expression::ThisExpression(_)) && self.this != This::Outside =>
+            {
+                let d = if self.this == This::Method {
+                    Diagnostic::new("MMX-E106", sp(t.span()), "class 필드는 읽기 전용입니다")
+                        .ts("메서드에서 this.a = x; 로 그 자리에서 고칩니다.")
+                        .hint("고친 값은 새 인스턴스로 돌려줍니다.")
+                        .fix("return new Counter(this.count + 1);")
+                } else {
+                    Diagnostic::new(
+                        "MMX-E119",
+                        sp(t.span()),
+                        "this.필드 = 값; 은 생성자 본문 맨 위 단계에서 필드마다 한 번만 씁니다",
+                    )
+                    .hint("조건에 따라 다른 값이면 조건식으로 한 번에 정합니다.")
+                    .fix("this.label = ok ? \"yes\" : \"no\";")
+                };
+                self.err(d);
+                None
+            }
             a::AssignmentTarget::StaticMemberExpression(_)
             | a::AssignmentTarget::ComputedMemberExpression(_)
             | a::AssignmentTarget::PrivateFieldExpression(_) => {
@@ -1238,6 +1619,16 @@ impl<'s> Lower<'s> {
                 );
                 ExprKind::Var("null".into())
             }
+            a::Expression::ThisExpression(_) if self.this == This::Method => ExprKind::Var("this".into()),
+            a::Expression::ThisExpression(_) if self.this != This::Outside => {
+                self.err(
+                    Diagnostic::new("MMX-E119", span, "생성자 안에서는 this를 값으로 쓸 수 없습니다")
+                        .ts("생성자에서 this를 넘기거나 메서드를 부릅니다.")
+                        .hint("생성자는 필드를 정하기만 합니다. 필드는 정한 뒤 this.a로 읽습니다. 계산은 함수로 빼서 그 결과를 필드에 넣습니다.")
+                        .fix("this.total = sum(items);"),
+                );
+                ExprKind::Var("this".into())
+            }
             a::Expression::ThisExpression(_) | a::Expression::Super(_) => {
                 self.err(
                     Diagnostic::new("MMX-E103", span, "this·super는 없습니다")
@@ -1245,6 +1636,19 @@ impl<'s> Lower<'s> {
                         .fix("function rename(note: Note, title: string): Note { ... }"),
                 );
                 ExprKind::Var("this".into())
+            }
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id)
+                    if !matches!(id.name.as_str(), "Map" | "Set" | "Date" | "RegExp" | "Error")
+                        && !FORBIDDEN_GLOBALS.contains(&id.name.as_str())) =>
+            {
+                let callee = self.text(sp(n.callee.span())).to_string();
+                let targs: Vec<Ty> = match &n.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                let args = self.args(&n.arguments);
+                ExprKind::Call { name: member_name(&callee, "new"), args, targs }
             }
             a::Expression::NewExpression(n) => {
                 let callee = self.text(sp(n.callee.span())).to_string();
@@ -1309,6 +1713,26 @@ impl<'s> Lower<'s> {
                     }
                 }
                 ExprKind::Record(fields)
+            }
+            a::Expression::StaticMemberExpression(m)
+                if matches!(m.object, a::Expression::ThisExpression(_)) && matches!(self.this, This::Ctor { .. }) =>
+            {
+                let f = m.property.name.as_str().to_string();
+                if let This::Ctor { fields, assigned } = &self.this {
+                    if !assigned.contains(&f) {
+                        let msg = if fields.contains(&f) {
+                            format!("필드 `{f}`를 정하기 전에 읽습니다")
+                        } else {
+                            format!("필드 `{f}`는 이 class에 없습니다")
+                        };
+                        self.err(
+                            Diagnostic::new("MMX-E119", span, msg)
+                                .hint("생성자에서는 먼저 this.필드 = 값; 으로 정하고 그 뒤에 읽습니다.")
+                                .fix(format!("this.{f} = ...;")),
+                        );
+                    }
+                }
+                ExprKind::Var(format!("this.{f}"))
             }
             a::Expression::StaticMemberExpression(m) => {
                 if m.optional {
@@ -1470,7 +1894,9 @@ impl<'s> Lower<'s> {
                 ExprKind::Int(0)
             }
             a::Expression::ClassExpression(_) => {
-                self.err(Diagnostic::new("MMX-E103", span, "class는 없습니다").fix("type 레코드와 함수를 쓰세요."));
+                self.err(
+                    Diagnostic::new("MMX-E119", span, "class 식은 없습니다").fix("모듈 맨 위에 class 선언을 쓰세요."),
+                );
                 ExprKind::Int(0)
             }
             a::Expression::AwaitExpression(_) | a::Expression::YieldExpression(_) => {
@@ -1574,18 +2000,7 @@ impl<'s> Lower<'s> {
             Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
             None => Vec::new(),
         };
-        let mut args = Vec::new();
-        for arg in &c.arguments {
-            match arg {
-                a::Argument::SpreadElement(s) => self.err(unsupported(sp(s.span), "인자 펼치기(...args)")),
-                a::Argument::ArrowFunctionExpression(f) => args.push(self.lambda(f)),
-                other => {
-                    if let Some(x) = other.as_expression() {
-                        args.push(self.expr(x));
-                    }
-                }
-            }
-        }
+        let args = self.args(&c.arguments);
         let kind = match &c.callee {
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();
@@ -1617,6 +2032,22 @@ impl<'s> Lower<'s> {
         Expr::new(kind, span)
     }
 
+    fn args(&mut self, arguments: &[a::Argument]) -> Vec<Expr> {
+        let mut args = Vec::new();
+        for arg in arguments {
+            match arg {
+                a::Argument::SpreadElement(s) => self.err(unsupported(sp(s.span), "인자 펼치기(...args)")),
+                a::Argument::ArrowFunctionExpression(f) => args.push(self.lambda(f)),
+                other => {
+                    if let Some(x) = other.as_expression() {
+                        args.push(self.expr(x));
+                    }
+                }
+            }
+        }
+        args
+    }
+
     fn lambda(&mut self, f: &a::ArrowFunctionExpression) -> Expr {
         let span = sp(f.span);
         if f.r#async {
@@ -1639,6 +2070,19 @@ impl<'s> Lower<'s> {
 }
 
 /// Does this block always leave by `return` or `continue` (syntactically)?
+/// Whether a statement (outside arrow functions) contains `return`.
+fn stmt_returns(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Return(_) => true,
+        StmtKind::If { then, els, .. } => then.iter().any(stmt_returns) || els.iter().flatten().any(stmt_returns),
+        StmtKind::Switch { cases, default, .. } => {
+            cases.iter().flat_map(|c| c.body.iter()).any(stmt_returns) || default.iter().flatten().any(stmt_returns)
+        }
+        StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } => body.iter().any(stmt_returns),
+        _ => false,
+    }
+}
+
 pub fn block_exits(b: &Block) -> bool {
     b.iter().any(stmt_exits)
 }
@@ -1681,7 +2125,7 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
             ("function f(): int { const x = null; return 1; }", "MMX-E101"),
             ("function f(x: Option<int>): int { return x?.value; }", "MMX-E101"),
             ("function f(): int { throw 1; }", "MMX-E102"),
-            ("class A {}", "MMX-E103"),
+            ("class A extends B {}", "MMX-E119"),
             ("interface A { x: int }", "MMX-E103"),
             ("function f(a: int): boolean { return a == 1; }", "MMX-E104"),
             ("function f(a: number): int { return 1; }", "MMX-E105"),

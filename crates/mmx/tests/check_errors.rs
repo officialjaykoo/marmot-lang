@@ -462,3 +462,50 @@ fn c_functions_need_ffi_and_c_types() {
     assert_code("declare function f(ffi: Ffi): Option<int>;", "MMX-E303");
     assert_code("declare function f<T>(ffi: Ffi, x: int): int;", "MMX-E303");
 }
+
+#[test]
+fn classes_without_inheritance() {
+    let ok = r#"
+type Sized = { h: int; w: int };
+class Box implements Sized {
+  readonly w: int;
+  constructor(w: int, readonly h: int) { this.w = w; }
+  area(): int { return this.w * this.h; }
+  grow(): Box { return new Box(this.w + 1, this.h); }
+}
+function f(b: Sized): int { return b.w; }
+export function main(cli: Cli): Exit {
+  const b = new Box(2, 3).grow();
+  return { code: f(b) + b.area() - 12, stdout: "", stderr: "" };
+}
+"#;
+    assert_clean(ok);
+    let base = "class P { constructor(readonly x: int) {} get(): int { return this.x; } }\n";
+    let cases: &[(&str, &str)] = &[
+        ("class A extends P {}", "MMX-E119"),
+        ("abstract class A { x: int = 1; }", "MMX-E119"),
+        ("class A { static n: int = 1; }", "MMX-E119"),
+        ("class A { private x: int = 1; }", "MMX-E119"),
+        ("class A { get x(): int { return 1; } }", "MMX-E119"),
+        ("class A { x: int; }", "MMX-E119"),
+        ("class A { x: int; constructor(ok: boolean) { if (ok) { this.x = 1; } } }", "MMX-E119"),
+        ("class A { x: int; constructor() { this.x = 1; this.x = 2; } }", "MMX-E106"),
+        ("class A { constructor(readonly x: int) {} set(): int { this.x = 2; return 1; } }", "MMX-E106"),
+        ("class A { x: int; constructor() { f(this); this.x = 1; } }", "MMX-E119"),
+        ("class A { x: int; y: int; constructor() { this.y = this.x; this.x = 1; } }", "MMX-E119"),
+        ("class A { x: int; constructor() { this.x = 1; return; } }", "MMX-E119"),
+        ("class A { x: int = n; constructor(n: int) {} }", "MMX-E119"),
+        // values of a class come only from `new` (a plain record lacks the methods in TS)
+        ("function f(): P { return { x: 1 }; }", "MMX-E201"),
+        ("type Q = { x: int };\nfunction f(q: Q): P { return q; }", "MMX-E201"),
+        ("function f(): int { return unwrapOr(json.decode<P>(\"{}\"), new P(0)).x; }", "MMX-E201"),
+        ("type Q = { x: int };\nfunction f(): Q { return new Q(1); }", "MMX-E103"),
+        ("function f(p: P): int { return p.missing(); }", "MMX-E205"),
+        ("function f(): int { return new P(1).get(2); }", "MMX-E212"),
+        ("type W = { y: int };\nclass A implements W { x: int = 1; }", "MMX-E201"),
+        ("class A { n(): int { return this.n(); } }", "MMX-E401"),
+    ];
+    for (src, code) in cases {
+        assert_code(&format!("{base}{src}"), code);
+    }
+}

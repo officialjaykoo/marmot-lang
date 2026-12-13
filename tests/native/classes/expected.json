@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "counter=0\ncounter=3\nab=6\n7\n2 2 a,b -\nhits 4\nrect 3.0x4.5 area 13.50\n{\"count\":3,\"label\":\"counter\"}\n15\ntrue\n1,12\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

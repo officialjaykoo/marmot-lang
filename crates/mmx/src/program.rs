@@ -347,7 +347,12 @@ impl Rewriter<'_> {
     fn module(&mut self, m: &mut Module) {
         for it in &mut m.items {
             match it {
-                Item::Type(t) => self.ty(&mut t.ty),
+                Item::Type(t) => {
+                    self.ty(&mut t.ty);
+                    for (i, _) in t.class.iter_mut().flat_map(|c| c.implements.iter_mut()) {
+                        self.ty(i);
+                    }
+                }
                 Item::Fn(f) => {
                     f.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
                     self.ty(&mut f.ret);
@@ -406,6 +411,11 @@ impl Rewriter<'_> {
             ExprKind::Call { name, args, targs } => {
                 if let Some(q) = self.fns.get(name.as_str()) {
                     *name = q.clone();
+                } else if let Some((class, member)) = name.split_once('.') {
+                    // `new P(…)` → `P.new`: P is a type name (own or imported)
+                    if let Some(q) = self.types.get(class) {
+                        *name = member_name(q, member);
+                    }
                 }
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));

@@ -20,6 +20,21 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적거나 타입 인자를 준다: `const xs: string[] = [];`, `map.empty<string, int>()`.
 - 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`json.decode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
 
+### 2.1 class (상속 없음)
+
+```ts
+class Counter implements Sized {          // implements: 필드가 그 레코드 타입과 정확히 같아야 함
+  readonly label: string = "n";           // 필드는 타입을 적고, 모두 읽기 전용
+  constructor(readonly count: int) {}     // readonly·public 매개변수는 필드
+  inc(): Counter { return new Counter(this.count + 1); }   // 고친 값은 새 인스턴스
+}
+```
+
+- 필드는 레코드 타입 `Counter`가 되고, 메서드는 `this`를 첫 인자로 받는 보통 함수다(부를 곳이 컴파일 때 정해짐 — 부작용·재귀 검사 그대로). 제네릭 class(`class Stack<T>`)와 제네릭 메서드도 된다.
+- class 타입의 값은 `new`로만 만든다: 레코드 리터럴·같은 모양의 레코드는 class 타입에 넣을 수 없다(TS에서 그 객체엔 메서드가 없음). `json.decode<Counter>`도 안 된다. 반대로 class 값은 필드가 정확히 같은 레코드 타입 자리에 넣을 수 있다(`json.encode`는 필드만).
+- 생성자: 필드 초깃값 → `readonly` 매개변수 → 본문 순서. 본문 맨 위 단계의 `this.필드 = 값;`이 필드를 한 번 정하고, 정한 뒤에는 `this.필드`로 읽는다. 모든 필드를 정해야 한다.
+- 메서드 안에서 `this.필드 = …`는 E106. 상속 대신 다른 class를 필드로 두거나(합성) class들의 판별 유니온(`type Mark = Dot | Line`, `kind` 필드)을 쓴다 — 좁힌 뒤에도 메서드를 부를 수 있다.
+
 ## 3. TS와 다른 점
 
 | TS에선 | 여기선 |
@@ -27,7 +42,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `any`, `unknown`, `number` | 정확한 타입, `int`·`float`·`decimal` |
 | `null`, `undefined`, `?.`, `??`, `a?: T` | `Option<T>`, `unwrapOr(o, 기본값)` |
 | `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`, 부른 쪽이 `r.kind` 확인 |
-| `class`, `this`, `new`, `interface`, `extends`, `enum` | `type` 레코드·리터럴 유니온 + 함수 |
+| `interface`, `extends`(상속), `enum`, 레코드에 `new` | `type` 레코드·리터럴 유니온 + 함수. `class`는 상속 없이(2.1절) |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
 | `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()`·`reverse()`·`splice()`·`fill()` (원본을 바꾸는 메서드) | 새 값을 돌려주는 ES2023 이름: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)`·`toReversed()`·`toSpliced(…)`·`with(i, x)`. `let xs = …; xs = [...xs, x];`처럼 다시 묶으면 하나뿐인 값은 제자리에서 고쳐 쓴다(Perceus) |
 | `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)`. 고르는 법: 자르고 찾을 때는 `.length`, 사람이 보는 글자 수 제한("1~200자")은 `str.len` |
@@ -98,7 +113,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E100 | `any`·`unknown`·`never`·`object` 타입 없음 |
 | MMX-E101 | `null`·`undefined`·`?.`·`??`·선택 속성·선택 매개변수 없음 |
 | MMX-E102 | `throw`·`try` 없음 |
-| MMX-E103 | `class`·`this`·`new`·`interface`·`extends` 없음 |
+| MMX-E103 | `interface` 없음, class 밖의 `this`·`new` 없음 (`new`는 이 프로그램의 class에만) |
 | MMX-E104 | `==`·`!=` 없음 |
 | MMX-E105 | `number` 타입 없음 |
 | MMX-E106 | 값을 고칠 수 없음 (필드·인덱스 대입, `push`·`sort`·`set` 등, 모듈 전역 `let`) |
@@ -114,6 +129,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E116 | 타입 매개변수 제약·기본값, 제네릭 화살표 함수 없음 |
 | MMX-E117 | 순환 import |
 | MMX-E118 | 가져올 파일·이름이 없거나 export되지 않음 |
+| MMX-E119 | class 제한: `extends`·`abstract`·`static`·`private`/`protected`·`#필드`·`get`/`set`·`override`·class 식 없음, 필드는 모두 정하고 생성자 맨 위 단계에서 한 번씩(`this`를 값으로 쓰기·`return` 없음), 필드 초깃값은 생성자 매개변수를 못 봄 |
 | MMX-E199 | TS 문법 오류 |
 | MMX-E200 | 없는 이름 |
 | MMX-E201 | 타입이 맞지 않음 |

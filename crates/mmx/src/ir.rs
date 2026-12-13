@@ -196,7 +196,22 @@ pub struct TypeDef {
     pub params: Vec<String>,
     pub exported: bool,
     pub ty: Ty,
+    /// From a `class`: its fields as a record type. Values of the type come only from
+    /// `new Name(…)` (the constructor function `Name.new`); methods are functions `Name.m`
+    /// taking `this` first. `implements` lists the types the class must fit.
+    pub class: Option<ClassInfo>,
     pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassInfo {
+    pub implements: Vec<(Ty, Span)>,
+}
+
+/// Name of a class's constructor function and methods: `Point.new`, `Point.norm`.
+/// `.` cannot appear in a source identifier, so these never clash with user names.
+pub fn member_name(class: &str, member: &str) -> String {
+    format!("{class}.{member}")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -462,7 +477,12 @@ fn item_json(it: &Item) -> Json {
             if !t.params.is_empty() {
                 o.put("tparams", Json::Arr(t.params.iter().map(|p| Json::Str(p.clone())).collect()));
             }
-            o.put("ty", ty_json(&t.ty)).put("span", span_json(t.span));
+            o.put("ty", ty_json(&t.ty));
+            if let Some(c) = &t.class {
+                let imp = c.implements.iter().map(|(t, _)| ty_json(t)).collect();
+                o.put("class", Json::Arr(imp));
+            }
+            o.put("span", span_json(t.span));
         }
         Item::Fn(f) => {
             o.str("item", "fn").str("name", &f.name).bool("exported", f.exported);

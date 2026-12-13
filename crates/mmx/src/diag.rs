@@ -9,7 +9,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E100", "any·unknown·never·object 타입 없음"),
     ("MMX-E101", "null·undefined·?.·??·선택 속성 없음"),
     ("MMX-E102", "throw·try 없음"),
-    ("MMX-E103", "class·this·new·interface·extends 없음"),
+    ("MMX-E103", "interface·this·new 없음 (class 밖)"),
     ("MMX-E104", "== 와 != 없음"),
     ("MMX-E105", "number 타입 없음"),
     ("MMX-E106", "값을 고칠 수 없음"),
@@ -25,6 +25,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E116", "타입 매개변수 제약·기본값 없음"),
     ("MMX-E117", "순환 import"),
     ("MMX-E118", "가져올 파일·이름 없음"),
+    ("MMX-E119", "class 제한 (상속·static·접근자 없음, 필드는 생성자에서 한 번)"),
     ("MMX-E199", "TS 문법 오류"),
     // E2xx: names and types
     ("MMX-E200", "없는 이름"),

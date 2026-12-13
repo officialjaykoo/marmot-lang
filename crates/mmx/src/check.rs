@@ -47,6 +47,8 @@ pub struct Checker {
     cur: usize,
     local_fns: HashSet<String>,
     types: HashMap<String, Ty>,
+    /// Qualified names of class types: their values come only from `new` (nominal).
+    classes: HashSet<String>,
     /// Type parameters of generic aliases.
     type_params: HashMap<String, Vec<String>>,
     /// Substitution found by the last `apply_sig` (type arguments of that call).
@@ -181,6 +183,7 @@ impl Checker {
             cur: 0,
             local_fns: HashSet::new(),
             types: HashMap::new(),
+            classes: HashSet::new(),
             type_params: HashMap::new(),
             last_subst: Vec::new(),
             fns: HashMap::new(),
@@ -193,6 +196,11 @@ impl Checker {
             in_const_init: false,
             facts: Facts::default(),
         }
+    }
+
+    /// `file#P.m` where `P` is a class and `m` is not the constructor.
+    fn is_method(&self, name: &str) -> bool {
+        name.rsplit_once('.').is_some_and(|(c, m)| m != "new" && self.classes.contains(c))
     }
 
     fn err(&mut self, d: Diagnostic) {
@@ -240,6 +248,21 @@ impl Checker {
         }
     }
 
+    /// Like `variants`, but each paired with what to keep after narrowing: a class variant
+    /// keeps its name (its methods), others their expansion.
+    fn variants_kept(&self, t: &Ty) -> Vec<(Ty, Ty)> {
+        if let Ty::Named(c) | Ty::App(c, _) = t {
+            if self.classes.contains(c) {
+                return vec![(t.clone(), self.resolve(t))];
+            }
+        }
+        match self.resolve(t) {
+            Ty::Union(items) => items.iter().flat_map(|i| self.variants_kept(i)).collect(),
+            Ty::Option(_) | Ty::Result(..) => self.variants(t).into_iter().map(|v| (v.clone(), v)).collect(),
+            other => vec![(other.clone(), other)],
+        }
+    }
+
     fn variants(&self, t: &Ty) -> Vec<Ty> {
         match self.expand(t) {
             Ty::Union(items) => items.into_iter().flat_map(|i| self.variants(&i)).collect(),
@@ -269,11 +292,23 @@ impl Checker {
                 return xa.iter().zip(ya.iter()).all(|(p, q)| self.sub_d(p, q, d) && self.sub_d(q, p, d));
             }
         }
-        if matches!(a, Ty::Named(_) | Ty::App(..)) {
+        // A class type takes only its own instances (made by `new`), as in TS where a plain
+        // object lacks the methods.
+        if let Ty::Named(y) | Ty::App(y, _) = b {
+            if self.classes.contains(y) {
+                return false;
+            }
+        }
+        // a class value keeps its name until it meets a union (which may list the class)
+        let a_class = matches!(a, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));
+        if matches!(a, Ty::Named(_) | Ty::App(..)) && !a_class {
             return self.sub_d(&self.resolve(a), b, d);
         }
         if matches!(b, Ty::Named(_) | Ty::App(..)) {
             return self.sub_d(a, &self.resolve(b), d);
+        }
+        if a_class && !matches!(b, Ty::Union(_) | Ty::Option(_) | Ty::Result(..)) {
+            return self.sub_d(&self.resolve(a), b, d);
         }
         if let Ty::Union(items) = a {
             return items.iter().all(|i| self.sub_d(i, b, d));
@@ -460,6 +495,9 @@ impl Checker {
                         continue;
                     }
                     self.type_params.insert(q(m, &t.name), t.params.clone());
+                    if t.class.is_some() {
+                        self.classes.insert(q(m, &t.name));
+                    }
                     if self.types.insert(q(m, &t.name), t.ty.clone()).is_some() {
                         self.err(Diagnostic::new("MMX-E214", t.span, format!("type `{}`가 두 번 있습니다", t.name)));
                     }
@@ -472,6 +510,27 @@ impl Checker {
                 if let Item::Type(t) = it {
                     let ty = t.ty.clone();
                     self.validate_ty(&ty, t.span, false);
+                    for (i, span) in t.class.iter().flat_map(|c| c.implements.iter()) {
+                        self.validate_ty(i, *span, false);
+                        let me = if t.params.is_empty() {
+                            Ty::Named(q(m, &t.name))
+                        } else {
+                            Ty::App(q(m, &t.name), t.params.iter().map(|p| Ty::Param(p.clone())).collect())
+                        };
+                        let ok = self.sub(&self.resolve(&me), i);
+                        if !ok {
+                            self.err(
+                                Diagnostic::new(
+                                    "MMX-E201",
+                                    *span,
+                                    format!("class {}의 필드 {}가 {}와 맞지 않습니다", t.name, ty.show(), i.show()),
+                                )
+                                .ts("implements는 그 모양을 갖췄는지 봅니다.")
+                                .hint("레코드 타입은 필드가 정확히 같아야 합니다. 메서드는 필드가 아니라서 implements로 요구할 수 없습니다.")
+                                .fix(format!("type {} = {};", i.show(), ty.show())),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -689,6 +748,9 @@ impl Checker {
         if contains_cap(&ret) {
             self.err(cap_leak(f.span, "돌려줄"));
         }
+        // a class constructor builds the record of its fields
+        let is_ctor = self.current_fn.strip_suffix(".new").is_some_and(|c| self.classes.contains(c));
+        let ret = if is_ctor { self.resolve(&ret) } else { ret };
         self.ret_stack.push(Some(ret));
         let exits = self.check_block(&mut f.body);
         self.ret_stack.pop();
@@ -1104,14 +1166,14 @@ impl Checker {
             // `switch (s) { case "a": ... }` on a plain string: s is "a" inside the case
             return positive.then(|| Ty::union(labels.iter().map(|l| Ty::lit(l)).collect()));
         }
-        let vars = self.variants(t);
+        let vars = self.variants_kept(t);
         if vars.len() < 2 {
             return None;
         }
         let total = vars.len();
         let keep: Vec<Ty> = vars
             .into_iter()
-            .filter(|var| {
+            .filter(|(_, var)| {
                 let lit = match field {
                     Some(f) => match var {
                         Ty::Record(fs) => fs.iter().find(|(n, _)| n == f).and_then(|(_, t)| match t {
@@ -1130,6 +1192,7 @@ impl Checker {
                     None => true,
                 }
             })
+            .map(|(kept, _)| kept)
             .collect();
         (keep.len() != total).then(|| Ty::union(keep))
     }
@@ -1875,7 +1938,9 @@ impl Checker {
                         );
                     }
                     if args.len() != f.params.len() {
-                        self.err(arity(span, local_name(&name), f.params.len(), args.len()));
+                        // a method's receiver is its first parameter: count what was written
+                        let recv = usize::from(f.params.first().is_some_and(|_| self.is_method(&name)));
+                        self.err(arity(span, local_name(&name), f.params.len() - recv, args.len() - recv));
                     }
                     for (a, p) in args.iter_mut().zip(f.params.iter()) {
                         if matches!(p, Ty::Cap(_)) {
@@ -1903,7 +1968,18 @@ impl Checker {
                 for a in args.iter_mut() {
                     self.infer(a, None);
                 }
-                if !FORBIDDEN_GLOBALS.contains(&name.as_str()) {
+                if let Some(class) = name.strip_suffix(".new") {
+                    self.err(
+                        Diagnostic::new(
+                            "MMX-E103",
+                            span,
+                            format!("`{}`는 class가 아니라 new를 쓸 수 없습니다", local_name(class)),
+                        )
+                        .ts("new로 객체를 만듭니다.")
+                        .hint("new는 이 프로그램의 class에만 씁니다. 레코드는 리터럴로 만듭니다.")
+                        .fix("const p: Point = { x: 1, y: 2 };"),
+                    );
+                } else if !FORBIDDEN_GLOBALS.contains(&name.as_str()) {
                     if self.lookup(&name).is_some() {
                         self.err(Diagnostic::new("MMX-E113", span, format!("`{name}`는 함수가 아닙니다")));
                     } else {
@@ -1949,8 +2025,27 @@ impl Checker {
                 if let ExprKind::Var(_) = recv.kind {
                     self.allowed_cap = Some(recv.span);
                 }
+                let before = self.diags.len();
                 let rt = self.infer(recv, None);
                 self.allowed_cap = None;
+                // a class method: `x.m(a)` → `P.m(x, a)`
+                if let Ty::Named(c) | Ty::App(c, _) = &rt {
+                    let full = member_name(c, &name);
+                    if self.classes.contains(c) && self.fns.contains_key(&full) {
+                        // the receiver is checked again as the first argument
+                        self.diags.truncate(before);
+                        let recv = std::mem::replace(recv, Box::new(Expr::new(ExprKind::Int(0), span)));
+                        let mut all = vec![*recv];
+                        all.append(args);
+                        // explicit `x.m<U>()` names only the method's own type parameters
+                        let targs = match (&rt, explicit.is_empty()) {
+                            (Ty::App(_, cargs), false) => cargs.iter().cloned().chain(explicit).collect(),
+                            _ => explicit,
+                        };
+                        e.kind = ExprKind::Call { name: full, args: all, targs };
+                        return self.call(e, want);
+                    }
+                }
                 let r = self.resolve(&rt);
                 if r == Ty::Unknown {
                     for a in args.iter_mut() {
@@ -2407,6 +2502,7 @@ impl Checker {
             Ty::Map(a, b) | Ty::Result(a, b) => self.plain_data(a, seen) && self.plain_data(b, seen),
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
+            Ty::Named(n) | Ty::App(n, _) if self.classes.contains(n) => false,
             Ty::Named(_) | Ty::App(..) => {
                 let key = t.show();
                 if seen.contains(&key) {
@@ -2459,7 +2555,7 @@ impl Checker {
                             span,
                             format!("json.decode는 {}로 읽을 수 없습니다", want.show()),
                         )
-                        .hint("읽을 타입은 구체적인 데이터 타입(수·글·논리값·decimal·배열·Map·레코드·유니언)이어야 합니다. 타입 매개변수·함수·능력·정규식·테이블은 안 됩니다.")
+                        .hint("읽을 타입은 구체적인 데이터 타입(수·글·논리값·decimal·배열·Map·레코드·유니언)이어야 합니다. 타입 매개변수·함수·능력·정규식·테이블·class는 안 됩니다 (class 값은 new로 만듭니다).")
                         .fix("json.decode<{ title: string }>(text)"),
                     );
                 }
