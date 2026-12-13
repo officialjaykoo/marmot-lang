@@ -1611,6 +1611,7 @@ impl FnGen<'_, '_, '_> {
             "map.values" => Some("mmx_map_values"),
             "map.get" => Some("mmx_map_get"),
             "list.get" => Some("mmx_arr_at"),
+            "http.match" => Some("mmx_http_match"),
             _ => None,
         };
         if let Some(f) = f {

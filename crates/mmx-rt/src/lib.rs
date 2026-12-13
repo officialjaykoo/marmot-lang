@@ -2490,3 +2490,115 @@ fn run() {
     }
     std::process::exit(code.clamp(0, 255) as i32);
 }
+
+// ---------- HTTP server (`export function handle(req: HttpRequest, …): HttpResponse`) ----------
+
+/// The value of `--name value` / `--name=value` on the command line.
+fn flag(name: &str) -> Option<String> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < argv.len() {
+        if let Some(rest) = argv[i].strip_prefix("--") {
+            match rest.split_once('=') {
+                Some((k, v)) if k == name => return Some(v.to_string()),
+                Some(_) => {}
+                None if rest == name => return argv.get(i + 1).cloned(),
+                None => i += 1,
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn respond(rq: tiny_http::Request, status: i64, body: String) {
+    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("static header");
+    let res = tiny_http::Response::from_string(body).with_status_code(status as u16).with_header(header);
+    let _ = rq.respond(res);
+}
+
+/// Serves HTTP on `--port` (default 8080, 0 = any free port) of `--host` (default 127.0.0.1),
+/// one request at a time: each becomes an `HttpRequest` record for `handler` (the compiled
+/// `handle`, which consumes it), whose `HttpResponse` is sent as JSON. Prints
+/// `listening on http://host:port` first. Returns only when the server cannot start (code 2).
+#[no_mangle]
+pub extern "C" fn mmx_serve(handler: i64) -> i64 {
+    let host = flag("host").unwrap_or_else(|| "127.0.0.1".into());
+    let port = flag("port").unwrap_or_else(|| "8080".into());
+    let server = match tiny_http::Server::http(format!("{host}:{port}")) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("mmx: cannot listen on {host}:{port}: {e}");
+            return 2;
+        }
+    };
+    let bound = server.server_addr().to_ip().map_or(port, |a| a.port().to_string());
+    println!("listening on http://{host}:{bound}");
+    let _ = std::io::stdout().flush();
+    // SAFETY: `handler` is the address of the compiled `fn(HttpRequest) -> HttpResponse` wrapper.
+    let handle: extern "C" fn(V) -> V = unsafe { std::mem::transmute::<i64, extern "C" fn(V) -> V>(handler) };
+    for mut rq in server.incoming_requests() {
+        let mut body = String::new();
+        if std::io::Read::read_to_string(rq.as_reader(), &mut body).is_err() {
+            respond(rq, 400, "{\"error\":\"body is not UTF-8\"}".into());
+            continue;
+        }
+        let url = rq.url().to_string();
+        let (path, q) = url.split_once('?').unwrap_or((&url, ""));
+        let query = mmx_map_new(1, 1);
+        for (k, v) in form_urlencoded::parse(q.as_bytes()) {
+            map_insert(query, new_str(k.into_owned()), new_str(v.into_owned()));
+        }
+        let req = record(&[
+            ("body", new_str(body), true),
+            ("method", new_str(rq.method().as_str().to_string()), true),
+            ("path", new_str(path.to_string()), true),
+            ("query", query, true),
+        ]);
+        // HttpResponse = { body: Json; status: int } in field order.
+        let res = handle(req);
+        let status = field(res, 1);
+        let mut text = String::new();
+        stringify(field(res, 0), &mut text);
+        mmx_drop(res);
+        if (100..=599).contains(&status) {
+            respond(rq, status, text);
+        } else {
+            eprintln!("mmx: handle returned status {status} (must be 100..599)");
+            respond(rq, 500, "{\"error\":\"bad status\"}".into());
+        }
+    }
+    0
+}
+
+/// `http.match(req, method, pattern)`: the `:name` segments of `pattern` (percent-decoded) when
+/// the method and every other segment match, else `none`. Borrows its arguments.
+#[no_mangle]
+pub extern "C" fn mmx_http_match(req: V, method: V, pattern: V) -> V {
+    // HttpRequest = { body, method, path, query } in field order.
+    if s(field(req, 1)) != s(method) {
+        return none();
+    }
+    let got: Vec<&str> = s(field(req, 2)).split('/').collect();
+    let want: Vec<&str> = s(pattern).split('/').collect();
+    if got.len() != want.len() {
+        return none();
+    }
+    let params = mmx_map_new(1, 1);
+    for (w, g) in want.iter().zip(&got) {
+        if let Some(name) = w.strip_prefix(':') {
+            let decoded = percent_encoding::percent_decode_str(g).decode_utf8();
+            match decoded {
+                Ok(v) if !g.is_empty() => map_insert(params, new_str(name.to_string()), new_str(v.into_owned())),
+                _ => {
+                    mmx_drop(params);
+                    return none();
+                }
+            }
+        } else if w != g {
+            mmx_drop(params);
+            return none();
+        }
+    }
+    some(params, true)
+}

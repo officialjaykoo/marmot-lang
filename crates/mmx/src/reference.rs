@@ -210,6 +210,8 @@ pub const ENTRIES: &[Entry] = &[
     e(N("json"), "stringify", "value", "`Json` 값을 JSON 글로.", "`JSON.stringify` 대신.", "json.stringify(json.encode(1))"),
     e(N("json"), "encode", "value", "아무 값(레코드·배열·Map…)을 `Json`으로. `decimal`은 문자열.", "", "json.encode({ id: \"a\", done: false })"),
     e(N("json"), "get", "value, key", "객체의 필드.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
+    // ---- http
+    e(N("http"), "match", "req, method, pattern", "메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들(퍼센트 디코딩). 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.", "Express식 라우터 대신 함수 하나.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
     // ---- capabilities
     e(C(Cap::Fs), "readText", "path", "작업 폴더 안 파일 읽기.", "전역 `fs` 대신 능력 매개변수.", "fs.readText(\"notes.txt\")"),
     e(C(Cap::Fs), "writeText", "path, text", "파일 쓰기(폴더는 만듦). 쓴 글자 수.", "", "fs.writeText(\"out/a.txt\", \"hi\")"),
@@ -402,6 +404,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("number", "수", "`int`·`float` 메서드, `Math`, `Number`."),
     ("decimal", "decimal", "정확한 소수 `decimal`과 `dec.*`."),
     ("json", "JSON", "`Json` 값과 `json.*`."),
+    ("http", "HTTP", "HTTP 서버 진입점 `handle`과 `http.*`. `mmx run f.mmx.ts --port 8080 --db 파일`."),
     ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`)."),
     ("types", "표준 타입", "import 없이 쓰는 타입."),
 ];

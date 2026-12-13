@@ -215,15 +215,9 @@ fn recursion_and_entry_shapes() {
             "export function main(cli: Cli, x: int): Exit { return { code: x, stdout: \"\", stderr: \"\" }; }",
             "MMX-E215",
         ),
-        // HTTP server entry and http.match: not supported yet (owner decision 2026-12-13)
-        (
-            "export function handle(req: HttpRequest): HttpResponse { return { status: 200, body: { kind: \"null\" } }; }",
-            "MMX-E216",
-        ),
-        (
-            "export function main(cli: Cli): Exit { const r: HttpRequest = { method: \"GET\", path: \"/\", query: new Map(), body: \"\" }; const m = http.match(r, \"GET\", \"/\"); return { code: 0, stdout: \"\", stderr: \"\" }; }",
-            "MMX-E216",
-        ),
+        // HTTP server entry: first parameter HttpRequest, the rest capabilities, returns HttpResponse
+        ("export function handle(req: HttpRequest, n: int): HttpResponse { return { status: 200, body: json.encode(n) }; }", "MMX-E215"),
+        ("export function handle(req: HttpRequest): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MMX-E215"),
     ];
     for (body, code) in cases {
         assert_code(&with_prelude(body), code);
@@ -283,6 +277,16 @@ fn int64_literals_and_string_length() {
     // .length is the UTF-16 length, as in TS; str.len counts code points
     assert_clean("function f(s: string): int { return s.length + str.len(s); }");
     assert_code("function f(s: string): Option<string> { return s[0]; }", "MMX-E107");
+}
+
+#[test]
+fn http_entry_and_match() {
+    assert_clean(
+        "export function handle(req: HttpRequest, db: Db): HttpResponse { \
+         const m = http.match(req, \"GET\", \"/todos/:id\"); \
+         if (m.kind === \"some\") { return { status: 200, body: json.encode(unwrapOr(m.value.get(\"id\"), \"\")) }; } \
+         return { status: 404, body: json.encode(req.query.size) }; }",
+    );
 }
 
 #[test]

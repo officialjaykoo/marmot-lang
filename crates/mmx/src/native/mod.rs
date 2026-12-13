@@ -153,6 +153,14 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         let product = g.module.finish();
         return product.emit().map_err(|e| e.to_string());
     }
+    // `handle`: an HTTP server that calls it for every request.
+    let qh = prog.qualify(entry, "handle");
+    if let Some((_, h)) = g.fns.get(&qh).copied().filter(|(_, h)| h.exported) {
+        let id = g.instance(&qh, &[], entry, h.span)?;
+        g.drain()?;
+        g.server_wrapper(id, h.params.len())?;
+        return g.module.finish().emit().map_err(|e| e.to_string());
+    }
     // No `main`: every exported non-generic function is an entry, called by name with its
     // arguments as one JSON object (`mmx run 파일 함수 '{"이름": 값}'`).
     let mut targets = Vec::new();
@@ -603,6 +611,60 @@ impl<'p> Gen<'p> {
             .define_function(id, &mut ctx)
             .map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))?;
         self.module.finish().emit().map_err(|e| e.to_string())
+    }
+
+    /// `mmx_handler(req) -> res` calls `handle(req, capabilities...)`; `mmx_main` runs the
+    /// runtime's HTTP server (`mmx_serve`) with it.
+    fn server_wrapper(&mut self, handle: FuncId, nparams: usize) -> Result<(), String> {
+        let gen_err = |e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}");
+        let mut hsig = self.module.make_signature();
+        hsig.params.push(AbiParam::new(I64));
+        hsig.returns.push(AbiParam::new(I64));
+        let hid = self.module.declare_function("mmx_handler", Linkage::Local, &hsig).map_err(|e| e.to_string())?;
+        let frontend = self.module.isa().frontend_config();
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = hsig;
+        let mut fctx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+            let blk = b.create_block();
+            b.append_block_params_for_function_params(blk);
+            b.switch_to_block(blk);
+            b.seal_block(blk);
+            let req = b.block_params(blk)[0];
+            let zero = b.ins().iconst(I64, 0);
+            let mut args = vec![req];
+            args.extend((1..nparams).map(|_| zero));
+            let f = self.module.declare_func_in_func(handle, b.func);
+            let c = b.ins().call(f, &args);
+            let res = b.inst_results(c)[0];
+            b.ins().return_(&[res]);
+            b.finalize(frontend);
+        }
+        self.module.define_function(hid, &mut ctx).map_err(gen_err)?;
+        self.module.clear_context(&mut ctx);
+
+        let mut sig = self.module.make_signature();
+        sig.params.extend([AbiParam::new(I64), AbiParam::new(I64)]);
+        sig.returns.push(AbiParam::new(I64));
+        let id = self.module.declare_function("mmx_main", Linkage::Export, &sig).map_err(|e| e.to_string())?;
+        let serve = self.rt_fn("mmx_serve", 1, true);
+        ctx.func.signature = sig;
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+            let blk = b.create_block();
+            b.append_block_params_for_function_params(blk);
+            b.switch_to_block(blk);
+            b.seal_block(blk);
+            let h = self.module.declare_func_in_func(hid, b.func);
+            let addr = b.ins().func_addr(I64, h);
+            let s = self.module.declare_func_in_func(serve, b.func);
+            let c = b.ins().call(s, &[addr]);
+            let code = b.inst_results(c)[0];
+            b.ins().return_(&[code]);
+            b.finalize(frontend);
+        }
+        self.module.define_function(id, &mut ctx).map_err(gen_err)
     }
 
     /// `mmx_main(argc, argv) -> exit code`: calls main and prints or returns its result.

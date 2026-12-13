@@ -591,13 +591,12 @@ impl Checker {
         }
     }
 
-    /// `main(cli: Cli, caps...): Exit`. The HTTP server entry `handle` is not supported yet.
+    /// `main(cli: Cli, caps...): Exit` and the HTTP server `handle(req: HttpRequest, caps...): HttpResponse`.
     fn check_entry(&mut self, f: &FnDef) {
         let (first, ret, example) = match (f.exported, f.name.as_str()) {
             (true, "main") => ("Cli", "Exit", "export function main(cli: Cli, fs: Fs): Exit"),
             (true, "handle") => {
-                self.err(not_yet(f.span, "HTTP 서버 진입점 `handle`"));
-                return;
+                ("HttpRequest", "HttpResponse", "export function handle(req: HttpRequest, db: Db): HttpResponse")
             }
             _ => return,
         };
@@ -1884,9 +1883,7 @@ impl Checker {
                         for a in args.iter_mut() {
                             self.infer(a, None);
                         }
-                        if ns == "http" {
-                            self.err(not_yet(span, &format!("`{name}`")));
-                        } else if let Some((code, hint, fix)) = stdlib::missing_ns_advice(ns, f) {
+                        if let Some((code, hint, fix)) = stdlib::missing_ns_advice(ns, f) {
                             self.err(Diagnostic::new(code, span, format!("`{name}`는 없습니다")).hint(hint).fix(fix));
                         } else if stdlib::ns_const(ns, f).is_some() {
                             // reported where the call was rewritten
@@ -2412,13 +2409,6 @@ fn kind_name(k: VarKind) -> &'static str {
         VarKind::Loop => "반복 변수",
         VarKind::Global => "모듈 const",
     }
-}
-
-/// E216: part of the language that waits for the native HTTP server (owner decision 2026-12-13).
-fn not_yet(span: Span, what: &str) -> Diagnostic {
-    Diagnostic::new("MMX-E216", span, format!("{what}은(는) 아직 지원하지 않습니다"))
-        .hint("HTTP 서버(handle·http.match)는 네이티브 HTTP 서버와 함께 다시 들어옵니다. 지금은 명령줄 프로그램 `export function main(cli: Cli, …): Exit`이나 내보낸 함수(`mmx run 파일 함수 '<JSON>'`)로 씁니다.")
-        .fix("export function main(cli: Cli, db: Db): Exit { ... }")
 }
 
 fn unknown_name(span: Span, name: &str) -> Diagnostic {

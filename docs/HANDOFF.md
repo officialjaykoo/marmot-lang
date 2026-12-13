@@ -4,7 +4,7 @@
 
 ## 지금 상태
 
-- main `ad1d890` 기준. 태그 **`legacy-ts`**(`6118fd6`) = TS 뒷단과 옛 TS 구현을 지우기 직전 상태.
+- main 최신 커밋 기준. 태그 **`legacy-ts`**(`6118fd6`) = TS 뒷단과 옛 TS 구현을 지우기 직전 상태.
 - 흐름은 하나: **TS 문법(`.mmx.ts`, oxc) → Rust 컴파일러 `mmx`(검증) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. TS 출력·Bun·Node는 없다.
 - 완료 판정: `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` 종료 코드 0 (golden 비교 `crates/mmx-cli/tests/golden.rs`가 약 45초).
 - 2026-12-13에 끝낸 것 (소유자 결정 묶음):
@@ -13,14 +13,37 @@
   3. 문서: 옛 문서는 `docs/archive/`, README·AGENTS.md·08·`docs/marmot-rules.md` 갱신.
   4. TS 내장 함수(같은 이름·같은 동작): String·Array·Math·Number. 표는 `docs/builtins.md`. 원본을 바꾸는 메서드는 금지(E106)하고 ES2023 새 값 메서드(`toSorted`·`toReversed`·`toSpliced`·`with`)로 — 08 Q19. golden `tests/native/builtin*`의 기대 출력은 같은 프로그램을 JS 엔진(Bun)으로 돌린 결과와 같다.
   5. 불변 규칙 점검: `check_errors.rs`의 `immutability_is_enforced` + golden `aliasing`. 빈틈 하나(화살표 함수 안에서 바깥 `let` 다시 묶기)를 E210으로 막았다.
+  6. 다른 운영체제: Linux(x86-64·ARM64)·macOS(Apple 실리콘·Intel). CI(`.github/workflows/check.yml`)가 5개 대상에서 검증 명령 전체를 돌린다. `benchmarks/`는 지웠다(태그 `legacy-ts`).
+  7. API 레퍼런스: `mmx doc`이 `docs/reference/`를 컴파일러 정의에서 만든다(시험이 최신인지·예가 검증기를 통과하는지 확인).
+  8. HTTP 서버 `handle`·`http.match`(`tiny_http`, E216 없앰)와 첫 실제 프로그램 `apps/todo-api`(시험 `crates/mmx-cli/tests/todo_api.rs`).
+
+## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
+
+`apps/todo-api`(GET·POST·PATCH·DELETE, SQLite)는 검증기를 한 번에 통과했고 동작도 맞았다. 대신 아래가 걸렸다. 위가 더 급하다.
+
+1. **`db`에 지우기가 없다.** `DELETE`를 `deleted: boolean` 필드로 흉내 내고, 읽는 곳마다 걸러야 했다(`live()` 도우미). `db.delete(t, id): Result<T, DbError>`가 필요하다.
+2. **`db`에 조건 조회가 없다.** 목록·검색은 `db.all` 뒤 메모리에서 `filter` — 행이 많으면 요청마다 전부 읽는다. 최소한 정렬·개수 제한, 나아가 필드 같음 조건.
+3. **JSON 본문을 타입으로 바로 읽을 수 없다.** `json.parse` → `json.get` → `kind` 검사를 필드마다 손으로 쓴다(`field()` 도우미, 타입 검사 분기). 런타임에는 이미 타입 설명으로 JSON을 값으로 바꾸는 코드(함수 진입점)가 있으니 `json.decode<T>(text): Result<T, string>`을 열면 줄 수가 크게 준다.
+4. **응답이 늘 JSON이고 헤더를 못 준다.** `204 No Content`, `201`의 `Location`, CORS, 텍스트·HTML 응답이 안 된다. 요청 헤더도 못 읽는다(인증 토큰, `Content-Type` 검사 불가).
+5. **`handle` 안에서 실행 중 멈춤이 서버 전체를 끝낸다.** int 넘침·DB 오류가 나면 프로세스가 101로 끝난다. 그 요청에만 500을 돌려주고 계속 받는 쪽이 맞다.
+6. **테스트 함수가 능력을 받을 수 없다.** `test…(): Check[]`는 매개변수가 없어서 `db`를 쓰는 `handle`을 `mmx test`로 시험할 수 없다. 지금은 밖에서 HTTP로만(Rust 시험) 확인한다. 테스트용 메모리 `db`를 넘겨주는 길이 필요하다.
+7. **필드 경로로는 타입이 좁혀지지 않는다.** `if (r.value.kind !== "string") return …; r.value.value`가 E201이라 `const j = r.value;`를 한 번 더 써야 한다(좁히기는 `const`·매개변수만).
+8. **라우트 인자 꺼내기가 번거롭다.** `http.match`가 `Map`을 돌려줘서, 패턴에 있어 반드시 있는 `:id`도 `unwrapOr(m.value.get("id"), "")`로 꺼낸다.
+9. **길이 검사 단위가 헷갈린다.** "제목 1~200자"를 `title.length`(UTF-16)로 쓸지 `str.len`(코드 포인트)으로 쓸지 매번 골라야 한다(이모지는 2로 셈).
+10. **로그를 남길 수 없다.** `handle`에는 stderr도 `console`도 없다(전역 I/O 금지). 요청 로그용 능력(예: `log: Log`)이 필요하다.
+11. **요청을 하나씩만 처리한다.** 느린 요청 하나가 모두를 막는다(동시성 없음 — 1단계 결정 Q10). 작은 내부 도구에는 충분.
+12. **`json.encode`의 필드 순서가 이름 순이다**(`{"done":…,"id":…,"title":…}`). JS `JSON.stringify`는 적은 순서라 TS 습관과 다르다(결정론 때문에 고른 규칙이지만 문서에 더 드러낼 것).
+13. **id 만들기:** `rand.uuid()`뿐이라 정렬용으로 `clock` 능력과 `createdMs` 필드를 따로 둬야 했다.
+14. **실행 파일 크기:** Windows 기준 디버그 빌드 `mmx`로 69MB, 릴리스 16MB, 디버그 정보를 떼면 7.1MB. `mmx build`가 떼는 선택(`-s`)이 있으면 좋다.
+15. (언어 밖) Windows Git Bash의 `curl -d '한글'`은 UTF-8이 아니게 보내 400이 난다 — 서버는 맞게 거부한 것. 파일로 보내면(`--data-binary @body.json`) 된다.
 
 ## 남은 일 (순서)
 
-1. **`handle` 네이티브 재도입** (`tiny_http` 후보) + `http.match`. 지금은 E216. 예제 t7은 `docs/archive/t7_notes_api.mmx.ts`에 보관.
-2. 다른 운영체제: Linux(x86-64·ARM64)·macOS(Apple 실리콘·Intel)를 지원하고 CI(`.github/workflows/check.yml`)가 5개 대상에서 확인한다(README "지원 대상"). 남은 것: 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커가 필요), MSVC 대상. `benchmarks/`는 지웠다(태그 `legacy-ts`에 남음).
-3. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산. 넣을 때도 같은 이름이면 같은 동작, JS로 기대 출력 확인.
+1. 위 목록의 1~6을 판단해 고르기(소유자 결정). 1·3·5·6이 작고 효과가 크다.
+2. 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커), MSVC 대상.
+3. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산.
 4. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.
-5. 미룬 것: MSVC 대상 링크, 링커(lld)를 `mmx`와 함께 배포, `decimal`의 i128 넘는 값.
+5. 미룬 것: 링커(lld)를 `mmx`와 함께 배포, `decimal`의 i128 넘는 값.
 
 ## 알아 둘 것
 

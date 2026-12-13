@@ -197,6 +197,9 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
+        ("http", "match") => {
+            sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::map(Ty::Str, Ty::Str)))
+        }
         // int → int or float → float (checked after inference)
         ("Math", "abs" | "sign") => sig(1, vec![v(0)], v(0)),
         ("Math", "min" | "max") => rest(sig(1, vec![v(0)], v(0))),

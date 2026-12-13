@@ -605,6 +605,8 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 
 *다른 운영체제 (owner decision 2026-12-13)* — Windows(gnu)에 더해 Linux x86-64·ARM64, macOS Apple 실리콘·Intel에서 `mmx`가 그 컴퓨터용 실행 파일을 만든다. 바꾼 것은 Linux·macOS에서 Cranelift 목적 파일을 PIC로 내는 것뿐이다(형식·호출 규약·심볼 이름은 Cranelift가 대상에 맞춤, 링크 라이브러리는 `rustc --print native-static-libs`). GitHub Actions가 5개 대상에서 완료 판정 명령 전체를 돌린다(첫 실행에서 모두 통과). 표는 README "지원 대상". 크로스 컴파일과 MSVC 대상은 남음.
 
+*HTTP 서버와 첫 실제 프로그램 (owner decision 2026-12-13)* — `handle`·`http.match`를 네이티브로 되살렸다(`MMX-E216`은 없앴고 다시 쓰지 않는다). 런타임 `mmx_serve`가 `tiny_http`(동기, 요청 하나씩)로 `--port`(0이면 빈 포트)·`--host`에서 받고, 요청을 `HttpRequest` 레코드로 만들어 컴파일된 `handle`(능력 자리는 0)에 넘기고, `HttpResponse`의 `body`(Json)를 JSON으로 보낸다. 질의는 `form_urlencoded`, `:이름` 조각은 `percent-encoding`으로 푼다. 첫 실제 프로그램 `apps/todo-api`(할 일 REST API, SQLite)와 그 시나리오 시험 `crates/mmx-cli/tests/todo_api.rs`. 만들며 드러난 불편·빠진 기능은 `docs/HANDOFF.md`.
+
 *기본 불변 규칙 점검 (2026-12-13)* — 검증기가 불변 규칙을 실제로 막는지 시험으로 확인했다(`crates/mmx/tests/check_errors.rs`의 `immutability_is_enforced`, 런타임은 golden `tests/native/aliasing`).
 - 막힘: `const`·매개변수 다시 묶기(`=`·`+=`·`++`, E210), 반복 변수(E403), 필드·인덱스·`length`·문자열 칸 대입과 `delete`(E106), 바꾸는 메서드(E106), 모듈 전역 `let`(E106), 구조 분해 대입·식 안의 대입(E114), `Object.assign`(E108), `var`(E112), 능력 값을 다른 이름에 담기(E301).
 - 빈틈 하나를 찾아 막았다: 블록 본문 화살표 함수 안에서 바깥 `let`을 다시 묶는 것이 통과했다. 화살표 함수는 그 자리에 펼쳐 넣으므로 `map` 등에선 JS와 결과가 같았지만, `toSorted` 비교 함수는 비교 순서가 JS와 달라 바깥 변수(예: 비교 횟수)가 달라질 수 있다 — "다르게 실행 금지"(3.1 원칙 2) 위반. 이제 E210이고, 화살표 함수 안에서 선언한 `let`만 다시 묶을 수 있다.

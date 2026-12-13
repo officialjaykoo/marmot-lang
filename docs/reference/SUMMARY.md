@@ -10,5 +10,6 @@
   - [수](number.md)
   - [decimal](decimal.md)
   - [JSON](json.md)
+  - [HTTP](http.md)
   - [능력](capabilities.md)
   - [표준 타입](types.md)

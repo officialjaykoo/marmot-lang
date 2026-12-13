@@ -2,7 +2,7 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 아직 없다(`MMX-E216`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
+- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트, 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 네이티브(첫 실제 프로그램 `apps/todo-api`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (설계, 결정 Q1~Q18과 소유자 결정). 언어 규칙 한 장 요약은 `docs/marmot-rules.md`. 옛 설계(JSON IR + TS 트랜스파일러, v0.4) 문서는 `docs/archive/`에 기록으로만 둔다.
 
 ## 0. Agent-Neutral Principle (도구 중립)
@@ -18,7 +18,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 2. **개발 스택:**
    - 컴파일러(`mmx`)는 **Rust**(cargo 작업 공간 `crates/`)로 만든다. TS 파서는 **oxc**를 쓰고 파서를 직접 만들지 않는다 (08 Q1).
    - 출력은 **네이티브 실행 파일 하나**다(Windows gnu·Linux·macOS, README "지원 대상"; CI가 5개 대상에서 검증 명령을 돌림): Cranelift가 만든 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`)와 묶는다. TS 출력·Bun·Node는 쓰지 않는다.
-   - 런타임은 Rust 표준 라이브러리 위에 얇게 만든다. 자료구조·알고리즘을 직접 만들지 않고 표준이나 검증된 크레이트를 쓴다: 정규식 `regress`(ECMAScript, Rust `regex`·`fancy-regex` 금지), HTTP 클라이언트 `ureq`+`rustls`(OpenSSL 금지), DB `rusqlite`(bundled), JSON `serde_json`. HTTP 서버는 나중에 `tiny_http` 후보.
+   - 런타임은 Rust 표준 라이브러리 위에 얇게 만든다. 자료구조·알고리즘을 직접 만들지 않고 표준이나 검증된 크레이트를 쓴다: 정규식 `regress`(ECMAScript, Rust `regex`·`fancy-regex` 금지), HTTP 클라이언트 `ureq`+`rustls`(OpenSSL 금지), DB `rusqlite`(bundled), JSON `serde_json`. HTTP 서버 `tiny_http`(동기, 요청 하나씩).
 3. **No Type Safety Bypass (타입 우회 금지):** marmot 언어에는 `any`·`unknown`·타입 단언(`as`)·`@ts-ignore`가 없고, 검증기는 이것을 거부한다(E100·E114). 검증기를 통과한 프로그램이 런타임에서 타입이 어긋나면 **컴파일러 버그**다. 런타임·컴파일러의 Rust 코드에서 `unsafe`는 값 표현(포인터 ↔ `Rc`) 경계에만 쓴다.
 4. **범위 제한 (No Scope Creep):**
    - **언어 표면은 TS 문법의 부분집합이다.** 새 키워드·기호를 만들지 않는다. TS처럼 보이는데 다르게 실행되는 것은 금지(거부는 허용). 다른 점은 다른 이름으로 드러낸다. **검증기가 판단할 수 있는 것만** 추가한다 (08 3.1절).
