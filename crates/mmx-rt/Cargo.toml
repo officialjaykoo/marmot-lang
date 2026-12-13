@@ -3,7 +3,7 @@ name = "mmx-rt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "MarmotLang native runtime, linked into every `mmx build --target native` program"
+description = "MarmotLang native runtime, linked into every program `mmx build` makes"
 
 [lib]
 crate-type = ["staticlib"]

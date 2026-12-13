@@ -107,6 +107,10 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
 pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
+    // Linux and macOS link position-independent executables (PIE): the object must be PIC.
+    if !cfg!(windows) {
+        flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    }
     let isa = cranelift_native::builder()
         .map_err(|e| format!("이 컴퓨터는 네이티브 출력을 지원하지 않습니다: {e}"))?
         .finish(settings::Flags::new(flags))

@@ -1,5 +1,6 @@
-//! Records, for `mmx build --target native`, how to link a program without rustc: the C
-//! linker driver and the system libraries the runtime static library (`mmx-rt`) needs.
+//! Records, for `mmx build`, how to link a program without rustc on this host (Windows gnu,
+//! Linux, macOS): the C linker driver and the system libraries the runtime static library
+//! (`mmx-rt`) needs, as rustc reports them with `--print native-static-libs`.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

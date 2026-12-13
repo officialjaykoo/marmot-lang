@@ -1,0 +1,36 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest # x86_64-pc-windows-gnu
+            toolchain: stable-x86_64-pc-windows-gnu
+          - os: ubuntu-latest # x86_64-unknown-linux-gnu
+            toolchain: stable
+          - os: ubuntu-24.04-arm # aarch64-unknown-linux-gnu
+            toolchain: stable
+          - os: macos-latest # aarch64-apple-darwin
+            toolchain: stable
+          - os: macos-15-intel # x86_64-apple-darwin
+            toolchain: stable
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+          rustup default ${{ matrix.toolchain }}
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2
+      - name: Check (the one completion command)
+        shell: bash
+        run: cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q
