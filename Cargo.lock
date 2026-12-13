@@ -601,6 +601,7 @@ name = "mmx-cli"
 version = "0.1.0"
 dependencies = [
  "mmx",
+ "serde_json",
 ]
 
 [[package]]

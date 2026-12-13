@@ -1,0 +1,145 @@
+{
+  "entry": "../../../examples/t1_invoice_total.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":2,\"unit_price\":\"12.50\"},{\"sku\":\"b\",\"qty\":1,\"unit_price\":\"4.00\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"0\",\"item_count\":3,\"subtotal\":\"29.00\",\"total\":\"29.00\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":3,\"unit_price\":\"0.10\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"0\",\"item_count\":3,\"subtotal\":\"0.30\",\"total\":\"0.30\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"0.10\"},{\"sku\":\"b\",\"qty\":1,\"unit_price\":\"0.20\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"0\",\"item_count\":2,\"subtotal\":\"0.30\",\"total\":\"0.30\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":3,\"unit_price\":\"33.33\"}],\"coupon\":\"SAVE10\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"9.999\",\"item_count\":3,\"subtotal\":\"99.99\",\"total\":\"89.991\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":2,\"unit_price\":\"7.25\"}],\"coupon\":\"FLAT5\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"5.00\",\"item_count\":2,\"subtotal\":\"14.50\",\"total\":\"9.50\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":3,\"unit_price\":\"0.10\"}],\"coupon\":\"FLAT5\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"0.30\",\"item_count\":3,\"subtotal\":\"0.30\",\"total\":\"0.00\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"free\",\"qty\":4,\"unit_price\":\"0.00\"},{\"sku\":\"b\",\"qty\":1,\"unit_price\":\"1.05\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"discount\":\"0\",\"item_count\":5,\"subtotal\":\"1.05\",\"total\":\"1.05\"}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"EMPTY_INVOICE\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"},{\"sku\":\"b\",\"qty\":0,\"unit_price\":\"1.00\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_QUANTITY\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":-2,\"unit_price\":\"1.00\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_QUANTITY\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"},{\"sku\":\"a\",\"qty\":2,\"unit_price\":\"2.00\"}],\"coupon\":null}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"DUPLICATE_SKU\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"}],\"coupon\":\"save10\"}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"UNKNOWN_COUPON\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":0,\"unit_price\":\"1.00\"},{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"}],\"coupon\":\"BOGUS\"}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_QUANTITY\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "invoice_total",
+        "{\"lines\":[{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"},{\"sku\":\"a\",\"qty\":1,\"unit_price\":\"1.00\"}],\"coupon\":\"BOGUS\"}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"DUPLICATE_SKU\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    }
+  ]
+}

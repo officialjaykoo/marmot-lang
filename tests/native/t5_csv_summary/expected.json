@@ -1,0 +1,415 @@
+{
+  "entry": "../../../examples/t5_csv_summary.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "sales.csv"
+      ],
+      "files": {
+        "sales.csv": "category,amount\nfood,0.10\nfood,0.20\ntools,12\nfood,3.5\ntools,0.05\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":5}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[{\"category\":\"food\",\"count\":3,\"total\":\"3.80\"},{\"category\":\"tools\",\"count\":2,\"total\":\"12.05\"}],\"rows\":5}\n"
+      }
+    },
+    {
+      "args": [
+        "many.csv"
+      ],
+      "files": {
+        "many.csv": "category,amount\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\nx,0.1\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":10}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[{\"category\":\"x\",\"count\":10,\"total\":\"1.0\"}],\"rows\":10}\n"
+      }
+    },
+    {
+      "args": [
+        "neg.csv"
+      ],
+      "files": {
+        "neg.csv": "category,amount\nrefund,-5.25\nrefund,2\nsale,-0.10\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":3}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[{\"category\":\"refund\",\"count\":2,\"total\":\"-3.25\"},{\"category\":\"sale\",\"count\":1,\"total\":\"-0.10\"}],\"rows\":3}\n"
+      }
+    },
+    {
+      "args": [
+        "sort.csv"
+      ],
+      "files": {
+        "sort.csv": "category,amount\n b ,1\nB,2\na, 3 \n_z,4\nb,5\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":5}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[{\"category\":\"B\",\"count\":1,\"total\":\"2\"},{\"category\":\"_z\",\"count\":1,\"total\":\"4\"},{\"category\":\"a\",\"count\":1,\"total\":\"3\"},{\"category\":\"b\",\"count\":2,\"total\":\"6\"}],\"rows\":5}\n"
+      }
+    },
+    {
+      "args": [
+        "in.csv",
+        "--out=out/s.json"
+      ],
+      "files": {
+        "in.csv": "category,amount\na,1.5\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"out/s.json\",\"rows\":1}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "out/s.json": "{\"categories\":[{\"category\":\"a\",\"count\":1,\"total\":\"1.5\"}],\"rows\":1}\n"
+      }
+    },
+    {
+      "args": [
+        "crlf.csv"
+      ],
+      "files": {
+        "crlf.csv": "\r\ncategory,amount\r\n\r\na,1.25\r\n  \r\na,2\r\nb,3\r\n\r\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":3}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[{\"category\":\"a\",\"count\":2,\"total\":\"3.25\"},{\"category\":\"b\",\"count\":1,\"total\":\"3\"}],\"rows\":3}\n"
+      }
+    },
+    {
+      "args": [
+        "head.csv"
+      ],
+      "files": {
+        "head.csv": "category,amount\n"
+      },
+      "dirs": [],
+      "stdout": "{\"output_path\":\"summary.json\",\"rows\":0}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "summary.json": "{\"categories\":[],\"rows\":0}\n"
+      }
+    },
+    {
+      "args": [
+        "h1.csv"
+      ],
+      "files": {
+        "h1.csv": "name,amount\na,1\n",
+        "h2.csv": "category,amount,extra\na,1,2\n",
+        "h3.csv": "a,1\n",
+        "h4.csv": "\n  \n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_HEADER\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "h2.csv"
+      ],
+      "files": {
+        "h1.csv": "name,amount\na,1\n",
+        "h2.csv": "category,amount,extra\na,1,2\n",
+        "h3.csv": "a,1\n",
+        "h4.csv": "\n  \n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_HEADER\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "h3.csv"
+      ],
+      "files": {
+        "h1.csv": "name,amount\na,1\n",
+        "h2.csv": "category,amount,extra\na,1,2\n",
+        "h3.csv": "a,1\n",
+        "h4.csv": "\n  \n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_HEADER\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "h4.csv"
+      ],
+      "files": {
+        "h1.csv": "name,amount\na,1\n",
+        "h2.csv": "category,amount,extra\na,1,2\n",
+        "h3.csv": "a,1\n",
+        "h4.csv": "\n  \n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_HEADER\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad0.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad1.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad2.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad3.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad4.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad5.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad6.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n",
+        "bad6.csv": "category,amount\nok,1\na,1.234\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad7.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n",
+        "bad6.csv": "category,amount\nok,1\na,1.234\n",
+        "bad7.csv": "category,amount\nok,1\na,.5\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad8.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n",
+        "bad6.csv": "category,amount\nok,1\na,1.234\n",
+        "bad7.csv": "category,amount\nok,1\na,.5\n",
+        "bad8.csv": "category,amount\nok,1\na,1.\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad9.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n",
+        "bad6.csv": "category,amount\nok,1\na,1.234\n",
+        "bad7.csv": "category,amount\nok,1\na,.5\n",
+        "bad8.csv": "category,amount\nok,1\na,1.\n",
+        "bad9.csv": "category,amount\nok,1\na,+1\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "bad10.csv"
+      ],
+      "files": {
+        "bad0.csv": "category,amount\nok,1\na\n",
+        "bad1.csv": "category,amount\nok,1\na,1,2\n",
+        "bad10.csv": "category,amount\nok,1\na,1e3\n",
+        "bad2.csv": "category,amount\nok,1\n,5\n",
+        "bad3.csv": "category,amount\nok,1\n  ,5\n",
+        "bad4.csv": "category,amount\nok,1\na,abc\n",
+        "bad5.csv": "category,amount\nok,1\na,\n",
+        "bad6.csv": "category,amount\nok,1\na,1.234\n",
+        "bad7.csv": "category,amount\nok,1\na,.5\n",
+        "bad8.csv": "category,amount\nok,1\na,1.\n",
+        "bad9.csv": "category,amount\nok,1\na,+1\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ROW\",\"message\":\"the CSV file is malformed\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "nope.csv"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"FILE_NOT_FOUND\",\"message\":\"file not found\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "../x.csv"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"PATH_OUTSIDE_WORKSPACE\",\"message\":\"path is outside the workspace\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "/etc/x.csv"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"PATH_OUTSIDE_WORKSPACE\",\"message\":\"path is outside the workspace\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ARGUMENTS\",\"message\":\"missing argument input_path\"}}\n",
+      "code": 2,
+      "after": {}
+    }
+  ]
+}

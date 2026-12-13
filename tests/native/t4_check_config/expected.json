@@ -1,0 +1,335 @@
+{
+  "entry": "../../../examples/t4_check_config.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"api\\\",\\\"port\\\":8080,\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[],\"valid\":true}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"x\\\",\\\"port\\\":1}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[],\"valid\":true}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"port\\\":65535,\\\"name\\\":\\\"x\\\",\\\"tags\\\":[]}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[],\"valid\":true}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\": \"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"INVALID_JSON\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"INVALID_JSON\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"not json\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"INVALID_JSON\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"[{\\\"name\\\":\\\"a\\\",\\\"port\\\":1}]\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_OBJECT\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"null\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_OBJECT\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"42\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_OBJECT\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"\\\"hello\\\"\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_OBJECT\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"true\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_OBJECT\",\"path\":\"\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"MISSING_FIELD\",\"path\":\"name\"},{\"code\":\"MISSING_FIELD\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":123,\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":null,\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":true,\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":[\\\"a\\\"],\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"   \\\",\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"EMPTY_STRING\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"\\\",\\\"port\\\":80}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"EMPTY_STRING\",\"path\":\"name\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":3.5}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"NOT_INTEGER\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":70000}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"OUT_OF_RANGE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":65536}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"OUT_OF_RANGE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":0}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"OUT_OF_RANGE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":-1}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"OUT_OF_RANGE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":\\\"80\\\"}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":null}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":false}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"port\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":80,\\\"tags\\\":\\\"a\\\"}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"tags\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":80,\\\"tags\\\":null}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"tags\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":80,\\\"tags\\\":{\\\"0\\\":\\\"a\\\"}}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"tags\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":80,\\\"tags\\\":5}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"tags\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"name\\\":\\\"a\\\",\\\"port\\\":80,\\\"tags\\\":[\\\"ok\\\",1,\\\"fine\\\",null,[\\\"x\\\"],{\\\"k\\\":1},\\\"z\\\"]}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"tags.1\"},{\"code\":\"WRONG_TYPE\",\"path\":\"tags.3\"},{\"code\":\"WRONG_TYPE\",\"path\":\"tags.4\"},{\"code\":\"WRONG_TYPE\",\"path\":\"tags.5\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"zeta\\\":1,\\\"name\\\":\\\"a\\\",\\\"b\\\":2,\\\"_x\\\":3,\\\"port\\\":80,\\\"B\\\":4,\\\"a1\\\":5}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"UNKNOWN_FIELD\",\"path\":\"B\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"_x\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"a1\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"b\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"zeta\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "check_config",
+        "{\"text\":\"{\\\"extra\\\":true,\\\"tags\\\":[1],\\\"port\\\":\\\"x\\\",\\\"name\\\":null,\\\"another\\\":1}\"}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"errors\":[{\"code\":\"WRONG_TYPE\",\"path\":\"name\"},{\"code\":\"WRONG_TYPE\",\"path\":\"port\"},{\"code\":\"WRONG_TYPE\",\"path\":\"tags.0\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"another\"},{\"code\":\"UNKNOWN_FIELD\",\"path\":\"extra\"}],\"valid\":false}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    }
+  ]
+}

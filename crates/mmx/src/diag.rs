@@ -43,6 +43,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E213", "잘못된 리터럴"),
     ("MMX-E214", "같은 이름 두 번"),
     ("MMX-E215", "진입 함수 모양"),
+    ("MMX-E216", "아직 지원하지 않음 (handle·http.match)"),
     // E3xx: effects
     ("MMX-E300", "전역 I/O 없음"),
     ("MMX-E301", "능력 값 유출"),

@@ -1,0 +1,17 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "$BASE/"
+      ],
+      "stdout": "글ab 7 4,10 true 베타 ALPHA/베타/gamma y 3 5 43 alpha|베타|gamma a.txt INVALID_URL 200:hello\n",
+      "stderr": "",
+      "code": 0,
+      "net": true,
+      "after": {
+        "out/a.txt": "alpha|베타|gamma"
+      }
+    }
+  ]
+}

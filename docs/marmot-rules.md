@@ -5,7 +5,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 ## 1. 파일·명령
 
 - 소스는 `.mmx.ts` 파일. 다른 파일은 `import { a, B } from "./x.mmx.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.mmx.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
-- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` TS 출력 · `mmx build --target native f.mmx.ts` 실행 파일(아래 6절, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 실행 (Bun 필요): `main`은 인자·플래그를 받고, `handle`은 HTTP 서버(`--port`, `--db`), 그 밖에는 `mmx run f.mmx.ts 함수 '{"인자": 값}'`.
+- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `mmx run f.mmx.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
 - 모듈 맨 위에는 `type`, `function`, `const`만 둔다. 함수는 매개변수·반환 타입을 꼭 적는다.
 
 ## 2. 타입
@@ -59,7 +59,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열), `json.get(v, key): Option<Json>`.
-- HTTP: `http.match(req, "GET", "/v1/notes/:id"): Option<Map<string, string>>`.
+- HTTP: `http.match`는 아직 없다(`MMX-E216`, HTTP 서버와 함께 다시 들어옴).
 - 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
 
 ## 5. 능력 (부작용은 이것으로만)
@@ -73,12 +73,12 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 6. 진입점
 
-- 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온).
+- 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온). `main`이 없는 파일에서 `mmx run f.mmx.ts name '{"인자": 값}'`: 인자는 이름으로 받은 JSON 객체(`decimal`은 문자열이나 수, `Option`은 `null`이나 값), 결과는 한 줄 `{"ok":true,"value":…}` 또는 `{"ok":false,"code":"E"}`(종료 코드 1).
 - CLI: `export function main(cli: Cli, fs: Fs): Exit` (능력은 필요한 것만; `db: Db`는 `--db` 파일, 없으면 메모리) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
-- HTTP: `export function handle(req: HttpRequest, db: Db, rand: Rand): HttpResponse` — `HttpRequest = { method: string; path: string; query: Map<string, string>; body: string }`, `HttpResponse = { status: int; body: Json }`. 능력 매개변수는 필요한 것만, 순서 자유.
+- HTTP 서버 `export function handle(...)`는 아직 없다(`MMX-E216`). 네이티브 HTTP 서버와 함께 다시 들어온다.
 
-- 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다. 네이티브 출력(`--target native`)은 이 진입점과 `main(cli: Cli, …능력): Exit`를 다루고, 언어 전체(문자열·`float`·`decimal`·배열·Map·레코드·유니온·`switch`·제네릭·화살표 함수)·정규식과 능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 TS 출력과 같은 결과로 만든다. 아직 안 되는 것 — `handle`·함수 진입점, `http.match`, `assertEqual`·`assertTrue`(`mmx test`) — 은 위치와 함께 거부한다(TS 출력은 된다). `decimal`이 i128 범위를 넘으면 네이티브만 멈춘다.
-- 실행 중 멈춤(int 넘침, 0으로 나누기)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다(TS·네이티브 같음).
+- 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다.
+- 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다.
 - 테스트: `*.test.mmx.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음). `mmx test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
 
 ## 7. 보장하는 것 / 하지 않는 것
@@ -125,7 +125,8 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E212 | 인자 개수 |
 | MMX-E213 | 잘못된 리터럴 |
 | MMX-E214 | 같은 이름 두 번, 예약된 이름 |
-| MMX-E215 | 진입 함수(`main`·`handle`) 모양 |
+| MMX-E215 | 진입 함수(`main`·테스트 함수) 모양 |
+| MMX-E216 | 아직 지원하지 않음: HTTP 서버 `handle`, `http.match` (네이티브 HTTP 서버와 함께 다시 들어옴) |
 | MMX-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
 | MMX-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
 | MMX-E302 | 능력 타입은 함수 매개변수에만 |

@@ -216,7 +216,15 @@ fn recursion_and_entry_shapes() {
             "export function main(cli: Cli, x: int): Exit { return { code: x, stdout: \"\", stderr: \"\" }; }",
             "MMX-E215",
         ),
-        ("export function handle(req: HttpRequest): Json { return { kind: \"null\" }; }", "MMX-E215"),
+        // HTTP server entry and http.match: not supported yet (owner decision 2026-12-13)
+        (
+            "export function handle(req: HttpRequest): HttpResponse { return { status: 200, body: { kind: \"null\" } }; }",
+            "MMX-E216",
+        ),
+        (
+            "export function main(cli: Cli): Exit { const r: HttpRequest = { method: \"GET\", path: \"/\", query: new Map(), body: \"\" }; const m = http.match(r, \"GET\", \"/\"); return { code: 0, stdout: \"\", stderr: \"\" }; }",
+            "MMX-E216",
+        ),
     ];
     for (body, code) in cases {
         assert_code(&with_prelude(body), code);

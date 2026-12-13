@@ -1,0 +1,235 @@
+{
+  "entry": "../../../examples/t6_docs_index.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/a.md": "# Alpha\n",
+        "docs/b.md": "# Beta guide\n\ntext\n"
+      },
+      "dirs": [
+        "docs"
+      ],
+      "stdout": "{\"count\":2,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [Alpha](a.md)\n- [Beta guide](b.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/guide/deep/more.md": "# More\n",
+        "docs/guide/intro.md": "# Intro\n",
+        "docs/top.md": "# Top\n"
+      },
+      "dirs": [
+        "docs",
+        "docs/guide",
+        "docs/guide/deep"
+      ],
+      "stdout": "{\"count\":3,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [More](guide/deep/more.md)\n- [Intro](guide/intro.md)\n- [Top](top.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/notes.md": "just text\nno heading here\n",
+        "docs/sub/plain.v2.md": ""
+      },
+      "dirs": [
+        "docs",
+        "docs/sub"
+      ],
+      "stdout": "{\"count\":2,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [notes](notes.md)\n- [plain.v2](sub/plain.v2.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/late.md": "intro text\n## Not a title\n#NoSpace\n#  Real title  \n# Second heading\n"
+      },
+      "dirs": [
+        "docs"
+      ],
+      "stdout": "{\"count\":1,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [Real title](late.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/a.md": "# A\n",
+        "docs/b.txt": "# B\n",
+        "docs/c.md.bak": "# C\n",
+        "docs/d.MD": "# D\n",
+        "docs/sub/e.json": "{}"
+      },
+      "dirs": [
+        "docs",
+        "docs/sub"
+      ],
+      "stdout": "{\"count\":1,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [A](a.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/B.md": "# Capital\n",
+        "docs/_x.md": "# Underscore\n",
+        "docs/a/b.md": "# In folder\n",
+        "docs/a.md": "# Plain\n"
+      },
+      "dirs": [
+        "docs",
+        "docs/a"
+      ],
+      "stdout": "{\"count\":4,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [Capital](B.md)\n- [Underscore](_x.md)\n- [Plain](a.md)\n- [In folder](a/b.md)\n"
+      }
+    },
+    {
+      "args": [
+        "empty"
+      ],
+      "files": {},
+      "dirs": [
+        "empty"
+      ],
+      "stdout": "{\"count\":0,\"output_path\":\"empty/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "empty/INDEX.md": "# Index\n\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/a.md": "# A\n",
+        "docs/sub/INDEX.md": "# Sub index\n"
+      },
+      "dirs": [
+        "docs",
+        "docs/sub"
+      ],
+      "stdout": "{\"count\":2,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "docs/INDEX.md": "# Index\n\n- [A](a.md)\n- [Sub index](sub/INDEX.md)\n"
+      }
+    },
+    {
+      "args": [
+        "docs"
+      ],
+      "files": {
+        "docs/INDEX.md": "# Index\n\n- [A](a.md)\n- [Sub index](sub/INDEX.md)\n",
+        "docs/a.md": "# A\n",
+        "docs/sub/INDEX.md": "# Sub index\n"
+      },
+      "dirs": [
+        "docs",
+        "docs/sub"
+      ],
+      "stdout": "{\"count\":2,\"output_path\":\"docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {}
+    },
+    {
+      "args": [
+        "site/docs"
+      ],
+      "files": {
+        "site/docs/a.md": "# A\n"
+      },
+      "dirs": [
+        "site",
+        "site/docs"
+      ],
+      "stdout": "{\"count\":1,\"output_path\":\"site/docs/INDEX.md\"}\n",
+      "stderr": "",
+      "code": 0,
+      "after": {
+        "site/docs/INDEX.md": "# Index\n\n- [A](a.md)\n"
+      }
+    },
+    {
+      "args": [
+        "nope"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"DIR_NOT_FOUND\",\"message\":\"folder not found\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "../docs"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"PATH_OUTSIDE_WORKSPACE\",\"message\":\"path is outside the workspace\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [
+        "/tmp"
+      ],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"PATH_OUTSIDE_WORKSPACE\",\"message\":\"path is outside the workspace\"}}\n",
+      "code": 1,
+      "after": {}
+    },
+    {
+      "args": [],
+      "files": {},
+      "dirs": [],
+      "stdout": "",
+      "stderr": "{\"error\":{\"code\":\"INVALID_ARGUMENTS\",\"message\":\"missing argument dir\"}}\n",
+      "code": 2,
+      "after": {}
+    }
+  ]
+}

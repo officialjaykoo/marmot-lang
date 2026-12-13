@@ -1,5 +1,5 @@
 //! Standard library surface: std types, global functions, namespace functions, methods.
-//! Must match `docs/marmot-rules.md` section 4–6 and the TS runtime `std/ts/rt.ts`.
+//! Must match `docs/marmot-rules.md` section 4–6 and the native runtime `crates/mmx-rt`.
 
 use crate::ir::{Cap, Ty};
 
@@ -124,9 +124,6 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
-        ("http", "match") => {
-            sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::map(Ty::Str, Ty::Str)))
-        }
         _ => None,
     }
 }

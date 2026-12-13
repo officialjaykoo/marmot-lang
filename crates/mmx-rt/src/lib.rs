@@ -1751,6 +1751,27 @@ pub extern "C" fn mmx_db_update(_db: V, t: V, row: V, ptr: V, len: i64) -> V {
 /// A value of type `t` from JSON written by `encode` (`None` when it does not fit). A union
 /// takes its first variant that fits.
 fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
+    decode_in(v, t, ds, false)
+}
+
+/// The two variants of an `Option`: `{kind}` and `{kind, value}` (the value's description).
+fn option_value<'a>(vs: &'a [D], ds: &'a Descs) -> Option<&'a D> {
+    if vs.len() != 2 {
+        return None;
+    }
+    let one = |a: &'a D, b: &'a D| match (deref(a, ds), deref(b, ds)) {
+        (D::Rec(a, _), D::Rec(b, _)) if a.len() == 1 && a[0].0 == "kind" && b.len() == 2 => {
+            (b[0].0 == "kind" && b[1].0 == "value").then_some(&b[1].1)
+        }
+        _ => None,
+    };
+    one(&vs[0], &vs[1]).or_else(|| one(&vs[1], &vs[0]))
+}
+
+/// `lenient` (arguments of a function entry, as JSON a caller writes): a missing record field
+/// is `null`, extra fields are ignored, a decimal may be a number, and an `Option` is `null`
+/// (none) or the value itself (some) as well as `{kind, value}`.
+fn decode_in(v: &serde_json::Value, t: &D, ds: &Descs, lenient: bool) -> Option<V> {
     let drop_all = |xs: &[V], heap: bool| {
         if heap {
             xs.iter().for_each(|x| mmx_drop(*x));
@@ -1761,12 +1782,15 @@ fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
         D::Float => v.as_f64().map(|x| x.to_bits() as i64),
         D::Bool => v.as_bool().map(i64::from),
         D::Str => v.as_str().map(|x| new_str(x.to_string())),
-        D::Dec => v.as_str().and_then(parse_dec).map(|(u, sc)| new_dec(u, sc)),
+        D::Dec => match v {
+            serde_json::Value::Number(n) if lenient => parse_dec(&n.to_string()).map(|(u, sc)| new_dec(u, sc)),
+            _ => v.as_str().and_then(parse_dec).map(|(u, sc)| new_dec(u, sc)),
+        },
         D::Arr(e) => {
             let h = heap(e, ds);
             let mut out = Vec::new();
             for x in v.as_array()? {
-                match decode(x, e, ds) {
+                match decode_in(x, e, ds, lenient) {
                     Some(y) => out.push(y),
                     None => {
                         drop_all(&out, h);
@@ -1781,7 +1805,7 @@ fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
             let m = mmx_map_new(i64::from(skeys), i64::from(heap(vt, ds)));
             for (key, x) in v.as_object()? {
                 let kv = if skeys { Some(new_str(key.clone())) } else { key.parse::<i64>().ok() };
-                let val = kv.and_then(|kv| match decode(x, vt, ds) {
+                let val = kv.and_then(|kv| match decode_in(x, vt, ds, lenient) {
                     Some(y) => Some((kv, y)),
                     None => {
                         drop_all(&[kv], skeys);
@@ -1800,12 +1824,16 @@ fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
         }
         D::Rec(fs, sh) => {
             let o = v.as_object()?;
-            if o.len() != fs.len() {
+            if o.len() != fs.len() && !lenient {
                 return None;
             }
             let mut vals: Vec<(V, bool)> = Vec::new();
             for (n, ft) in fs {
-                let y = o.get(n).and_then(|x| decode(x, ft, ds));
+                let y = match o.get(n) {
+                    Some(x) => decode_in(x, ft, ds, lenient),
+                    None if lenient => decode_in(&serde_json::Value::Null, ft, ds, lenient),
+                    None => None,
+                };
                 match y {
                     Some(y) => vals.push((y, heap(ft, ds))),
                     None => {
@@ -1821,9 +1849,183 @@ fn decode(v: &serde_json::Value, t: &D, ds: &Descs) -> Option<V> {
             }
             Some(p)
         }
-        D::Union(vs) => vs.iter().find_map(|x| decode(v, x, ds)),
+        D::Union(vs) => {
+            if lenient {
+                if let Some(e) = option_value(vs, ds) {
+                    let tagged = v.as_object().and_then(|o| match (o.get("kind").and_then(|k| k.as_str()), o.len()) {
+                        (Some("none"), 1) => Some(None),
+                        (Some("some"), 2) => o.get("value").map(Some),
+                        _ => None,
+                    });
+                    let inner = match tagged {
+                        Some(inner) => inner,
+                        None if v.is_null() => None,
+                        None => Some(v),
+                    };
+                    return match inner {
+                        None => Some(none()),
+                        Some(x) => decode_in(x, e, ds, true).map(|y| some(y, heap(e, ds))),
+                    };
+                }
+            }
+            vs.iter().find_map(|x| decode_in(v, x, ds, lenient))
+        }
         D::Ref(_) => None,
     }
+}
+
+// ---------- function and test entries ----------
+
+thread_local! {
+    static ENTRY_ARGS: std::cell::RefCell<Option<serde_json::Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The position of the first command-line argument in `names` (one per line), or -1 after
+/// printing the usage.
+#[no_mangle]
+pub extern "C" fn mmx_entry_index(ptr: V, len: i64) -> i64 {
+    let names: Vec<&str> = bytes(ptr, len).split('\n').collect();
+    let want = std::env::args().nth(1).unwrap_or_default();
+    match names.iter().position(|n| *n == want) {
+        Some(i) => i as i64,
+        None => {
+            eprintln!("usage: mmx run <file> <function> '<json args>'   (functions: {})", names.join(", "));
+            -1
+        }
+    }
+}
+
+/// The argument named `name` of a function entry, from the JSON object in the second
+/// command-line argument; stops the program (code 2) when it does not fit the description.
+#[no_mangle]
+pub extern "C" fn mmx_entry_arg(name: V, name_len: i64, ptr: V, len: i64) -> V {
+    let name = bytes(name, name_len);
+    let x = ENTRY_ARGS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            let text = std::env::args().nth(2).unwrap_or_else(|| "{}".to_string());
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(v) => *c = Some(if v.is_object() { v } else { serde_json::json!({}) }),
+                Err(_) => {
+                    eprintln!("arguments must be a JSON object, e.g. '{{\"text\":\"a b\",\"limit\":2}}'");
+                    std::process::exit(2);
+                }
+            }
+        }
+        c.as_ref().and_then(|v| v.get(name)).cloned().unwrap_or(serde_json::Value::Null)
+    });
+    let ds = descs(ptr, len);
+    match decode_in(&x, &ds.main, &ds, true) {
+        Some(v) => v,
+        None => {
+            eprintln!("argument `{name}` does not match its type: {x}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn json_text(v: V, t: &D, ds: &Descs) -> String {
+    let j = encode(v, t, ds);
+    let mut out = String::new();
+    stringify(j, &mut out);
+    mmx_drop(j);
+    out
+}
+
+/// Prints a function entry's result as `{"ok":true,"value":...}`, or for a `Result` error
+/// `{"ok":false,"code":...}` (the error itself when it is a string, else its `code` field, else
+/// its JSON). Consumes `v`; returns the exit code.
+#[no_mangle]
+pub extern "C" fn mmx_entry_result(v: V, ptr: V, len: i64, is_result: i64) -> i64 {
+    let ds = descs(ptr, len);
+    let mut code = 0;
+    let line = match deref(&ds.main, &ds) {
+        D::Union(vs) if is_result != 0 => {
+            let D::Rec(fs, _) = deref(variant(vs, v, &ds), &ds) else { panic_msg("not a Result") };
+            if fs[0].0 == "kind" {
+                format!("{{\"ok\":true,\"value\":{}}}", json_text(field(v, 1), &fs[1].1, &ds))
+            } else {
+                code = 1;
+                let e = encode(field(v, 0), &fs[0].1, &ds);
+                let text = match j_kind(e) {
+                    "string" => s(field(e, 1)).to_string(),
+                    "object" => {
+                        let m = map(field(e, 0));
+                        let c = (0..m.keys.len()).find(|i| s(m.keys[*i]) == "code").map(|i| m.vals[i]);
+                        match c {
+                            Some(c) if j_kind(c) == "string" => s(field(c, 1)).to_string(),
+                            _ => {
+                                let mut o = String::new();
+                                stringify(e, &mut o);
+                                o
+                            }
+                        }
+                    }
+                    _ => {
+                        let mut o = String::new();
+                        stringify(e, &mut o);
+                        o
+                    }
+                };
+                mmx_drop(e);
+                let mut q = String::new();
+                quote_json(&text, &mut q);
+                format!("{{\"ok\":false,\"code\":{q}}}")
+            }
+        }
+        _ => format!("{{\"ok\":true,\"value\":{}}}", json_text(v, &ds.main, &ds)),
+    };
+    if heap(&ds.main, &ds) {
+        mmx_drop(v);
+    }
+    println!("{line}");
+    code
+}
+
+/// `assertEqual(actual, expected)` at `at` (`module:line:col`): a `Check`. Borrows its values.
+#[no_mangle]
+pub extern "C" fn mmx_assert_equal(a: V, b: V, ptr: V, len: i64, at: V) -> V {
+    let ds = descs(ptr, len);
+    let message = if eq(a, b, &ds.main, &ds) {
+        String::new()
+    } else {
+        format!("assertEqual: 기대 {}, 실제 {}", json_text(b, &ds.main, &ds), json_text(a, &ds.main, &ds))
+    };
+    check(message.is_empty(), message, at)
+}
+
+/// `assertTrue(cond)` at `at`.
+#[no_mangle]
+pub extern "C" fn mmx_assert_true(c: i64, at: V) -> V {
+    let message = if c != 0 { String::new() } else { "assertTrue: 조건이 거짓입니다".to_string() };
+    check(c != 0, message, at)
+}
+
+fn check(ok: bool, message: String, at: V) -> V {
+    mmx_dup(at);
+    // Check = { at, message, ok } in field order.
+    record(&[("at", at, true), ("message", new_str(message), true), ("ok", i64::from(ok), false)])
+}
+
+/// Prints a test's outcome for `mmx test` (`PASS\tname` or `FAIL\tname` and an
+/// `AT\tmodule:line:col\tmessage` line per failed check). Consumes the checks; returns the exit code.
+#[no_mangle]
+pub extern "C" fn mmx_test_report(checks: V) -> i64 {
+    let name = std::env::args().nth(1).unwrap_or_default();
+    let one_line = |x: &str| x.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n");
+    let bad: Vec<V> = arr(checks).v.iter().copied().filter(|c| field(*c, 2) == 0).collect();
+    let code = if bad.is_empty() {
+        println!("PASS\t{name}");
+        0
+    } else {
+        println!("FAIL\t{name}");
+        for c in bad {
+            println!("AT\t{}\t{}", s(field(c, 0)), one_line(s(field(c, 1))));
+        }
+        1
+    };
+    mmx_drop(checks);
+    code
 }
 
 // ---------- printing and entry ----------

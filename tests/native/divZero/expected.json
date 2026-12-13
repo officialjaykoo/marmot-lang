@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "",
+      "stderr": "mmx: division by zero in intDiv\n",
+      "code": 101
+    }
+  ]
+}

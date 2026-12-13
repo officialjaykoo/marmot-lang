@@ -1,0 +1,13 @@
+{
+  "entry": "app/main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "box"
+      ],
+      "stdout": "box 360 max=5\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

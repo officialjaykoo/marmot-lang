@@ -200,6 +200,14 @@ impl FnGen<'_, '_, '_> {
         self.b.block_params(done)[0]
     }
 
+    /// `module:line:col` of a source position, as an immortal string.
+    fn at(&mut self, span: Span) -> Value {
+        let f = &self.g.prog.files[self.m];
+        let (line, col) = crate::diag::LineIndex::new(&f.src).pos(span.start);
+        let text = format!("{}:{line}:{col}", f.id);
+        self.str_lit(&text)
+    }
+
     /// (address, length) of read-only bytes.
     fn blob(&mut self, s: &str) -> (Value, Value) {
         let id = self.g.blob(s);
@@ -1330,6 +1338,23 @@ impl FnGen<'_, '_, '_> {
                 self.release(y, oy);
                 Ok((r, NTy::Bool))
             }
+            ("assertEqual", [a, b]) => {
+                let bt = self.ty_of(b)?;
+                let d = self.g.desc(&bt);
+                let at = self.at(e.span);
+                let (x, _, ox) = self.borrow(a)?;
+                let (y, _, oy) = self.borrow(b)?;
+                let (addr, len) = self.blob(&d);
+                let r = self.rt("mmx_assert_equal", &[x, y, addr, len, at]);
+                self.release(x, ox);
+                self.release(y, oy);
+                Ok((r, t?))
+            }
+            ("assertTrue", [c]) => {
+                let at = self.at(e.span);
+                let v = int(self, c)?;
+                Ok((self.rt("mmx_assert_true", &[v, at]), t?))
+            }
             ("range", [a, b]) => {
                 let (a, b) = (int(self, a)?, int(self, b)?);
                 Ok((self.rt("mmx_range", &[a, b]), t?))
@@ -1368,6 +1393,11 @@ impl FnGen<'_, '_, '_> {
         let t = self.ty_of(e);
         let rt = self.res(&self.ty_of(recv)?);
         let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
+        if let (NTy::Arr(_), "slice", [_]) = (&rt, name, args) {
+            // `xs.slice(start)`: to the end
+            let end = self.b.ins().iconst(I64, i64::MAX);
+            return Ok((self.rt_borrowed_with("mmx_arr_slice", &all, &[end])?, t?));
+        }
         let simple = |n: &'static str| Some(n);
         let f = match (&rt, name) {
             (NTy::Str, "trim") => simple("mmx_str_trim"),

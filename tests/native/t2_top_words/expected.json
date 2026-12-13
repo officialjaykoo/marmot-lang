@@ -1,0 +1,135 @@
+{
+  "entry": "../../../examples/t2_top_words.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"The cat and the dog and THE bird\",\"limit\":10}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":3,\"word\":\"the\"},{\"count\":2,\"word\":\"and\"},{\"count\":1,\"word\":\"bird\"},{\"count\":1,\"word\":\"cat\"},{\"count\":1,\"word\":\"dog\"}],\"total_words\":8,\"unique_words\":5}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"pear apple mango apple pear mango zz\",\"limit\":10}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":2,\"word\":\"apple\"},{\"count\":2,\"word\":\"mango\"},{\"count\":2,\"word\":\"pear\"},{\"count\":1,\"word\":\"zz\"}],\"total_words\":7,\"unique_words\":4}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"aa bb bb cc cc cc dd\",\"limit\":2}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":3,\"word\":\"cc\"},{\"count\":2,\"word\":\"bb\"}],\"total_words\":7,\"unique_words\":4}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"a I x ok ok b 7 42\",\"limit\":10}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":2,\"word\":\"ok\"},{\"count\":1,\"word\":\"42\"}],\"total_words\":3,\"unique_words\":2}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"foo_bar,foo-bar.foo!  v2 v2 2v\",\"limit\":10}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":3,\"word\":\"foo\"},{\"count\":2,\"word\":\"bar\"},{\"count\":2,\"word\":\"v2\"},{\"count\":1,\"word\":\"2v\"}],\"total_words\":8,\"unique_words\":4}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"café naïve 안녕hello세상 hello\",\"limit\":10}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":2,\"word\":\"hello\"},{\"count\":1,\"word\":\"caf\"},{\"count\":1,\"word\":\"na\"},{\"count\":1,\"word\":\"ve\"}],\"total_words\":5,\"unique_words\":4}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"\",\"limit\":5}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[],\"total_words\":0,\"unique_words\":0}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"a b c ... ! 1 2\",\"limit\":5}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[],\"total_words\":0,\"unique_words\":0}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"xx yy yy\",\"limit\":1}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":2,\"word\":\"yy\"}],\"total_words\":3,\"unique_words\":2}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"w00 w01 w02 w03 w04 w05 w06 w07 w08 w09 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59\",\"limit\":50}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"top\":[{\"count\":1,\"word\":\"w00\"},{\"count\":1,\"word\":\"w01\"},{\"count\":1,\"word\":\"w02\"},{\"count\":1,\"word\":\"w03\"},{\"count\":1,\"word\":\"w04\"},{\"count\":1,\"word\":\"w05\"},{\"count\":1,\"word\":\"w06\"},{\"count\":1,\"word\":\"w07\"},{\"count\":1,\"word\":\"w08\"},{\"count\":1,\"word\":\"w09\"},{\"count\":1,\"word\":\"w10\"},{\"count\":1,\"word\":\"w11\"},{\"count\":1,\"word\":\"w12\"},{\"count\":1,\"word\":\"w13\"},{\"count\":1,\"word\":\"w14\"},{\"count\":1,\"word\":\"w15\"},{\"count\":1,\"word\":\"w16\"},{\"count\":1,\"word\":\"w17\"},{\"count\":1,\"word\":\"w18\"},{\"count\":1,\"word\":\"w19\"},{\"count\":1,\"word\":\"w20\"},{\"count\":1,\"word\":\"w21\"},{\"count\":1,\"word\":\"w22\"},{\"count\":1,\"word\":\"w23\"},{\"count\":1,\"word\":\"w24\"},{\"count\":1,\"word\":\"w25\"},{\"count\":1,\"word\":\"w26\"},{\"count\":1,\"word\":\"w27\"},{\"count\":1,\"word\":\"w28\"},{\"count\":1,\"word\":\"w29\"},{\"count\":1,\"word\":\"w30\"},{\"count\":1,\"word\":\"w31\"},{\"count\":1,\"word\":\"w32\"},{\"count\":1,\"word\":\"w33\"},{\"count\":1,\"word\":\"w34\"},{\"count\":1,\"word\":\"w35\"},{\"count\":1,\"word\":\"w36\"},{\"count\":1,\"word\":\"w37\"},{\"count\":1,\"word\":\"w38\"},{\"count\":1,\"word\":\"w39\"},{\"count\":1,\"word\":\"w40\"},{\"count\":1,\"word\":\"w41\"},{\"count\":1,\"word\":\"w42\"},{\"count\":1,\"word\":\"w43\"},{\"count\":1,\"word\":\"w44\"},{\"count\":1,\"word\":\"w45\"},{\"count\":1,\"word\":\"w46\"},{\"count\":1,\"word\":\"w47\"},{\"count\":1,\"word\":\"w48\"},{\"count\":1,\"word\":\"w49\"}],\"total_words\":60,\"unique_words\":60}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"hello world\",\"limit\":0}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_LIMIT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"hello\",\"limit\":-3}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_LIMIT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "top_words",
+        "{\"text\":\"hello\",\"limit\":51}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_LIMIT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    }
+  ]
+}

@@ -1,0 +1,165 @@
+{
+  "entry": "../../../examples/t3_apply_events.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"pay\",\"ship\",\"deliver\"]}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"history\":[\"PAID\",\"SHIPPED\",\"DELIVERED\"],\"state\":\"DELIVERED\",\"steps\":3}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"SHIPPED\",\"events\":[]}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"history\":[],\"state\":\"SHIPPED\",\"steps\":0}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PAID\",\"events\":[\"ship\",\"deliver\"]}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"history\":[\"SHIPPED\",\"DELIVERED\"],\"state\":\"DELIVERED\",\"steps\":2}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"cancel\"]}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"history\":[\"CANCELLED\"],\"state\":\"CANCELLED\",\"steps\":1}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"pay\",\"cancel\"]}"
+      ],
+      "stdout": "{\"ok\":true,\"value\":{\"history\":[\"PAID\",\"CANCELLED\"],\"state\":\"CANCELLED\",\"steps\":2}}\n",
+      "stderr": "",
+      "code": 0,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"pending\",\"events\":[\"pay\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_STATE\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"\",\"events\":[]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_STATE\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"pay\",\"refund\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"UNKNOWN_EVENT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"Pay\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"UNKNOWN_EVENT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"deliver\",\"refund\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"UNKNOWN_EVENT\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"LOST\",\"events\":[\"refund\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_STATE\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"ship\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_TRANSITION\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"pay\",\"ship\",\"cancel\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_TRANSITION\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"CANCELLED\",\"events\":[\"pay\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_TRANSITION\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"DELIVERED\",\"events\":[\"cancel\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_TRANSITION\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    },
+    {
+      "args": [
+        "apply_events",
+        "{\"initial\":\"PENDING\",\"events\":[\"pay\",\"pay\"]}"
+      ],
+      "stdout": "{\"ok\":false,\"code\":\"INVALID_TRANSITION\"}\n",
+      "stderr": "",
+      "code": 1,
+      "json": true
+    }
+  ]
+}

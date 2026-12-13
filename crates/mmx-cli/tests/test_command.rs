@@ -1,0 +1,24 @@
+//! `mmx test`: runs test functions natively, reports each failing check at its source line, and
+//! a runtime stop (int overflow) fails only its own test.
+
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn mmx_test_reports_passes_failures_and_stops() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let res = Command::new(env!("CARGO_BIN_EXE_mmx"))
+        .args(["test", "tests/test-command"])
+        .current_dir(&root)
+        .output()
+        .expect("mmx runs");
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+    assert!(lines.contains(&"통과  testAdd"), "{stdout}");
+    assert!(lines.contains(&"실패  testWrong"), "{stdout}");
+    assert!(lines.contains(&"tests/test-command/math.test.mmx.ts:6:38  assertEqual: 기대 5, 실제 4"), "{stdout}");
+    assert!(lines.contains(&"실패  testStop"), "{stdout}");
+    assert!(lines.iter().any(|l| l.starts_with("실행 중 멈춤: mmx: int overflow")), "{stdout}");
+    assert!(lines.contains(&"결과: 통과 1 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
+    assert_eq!(res.status.code(), Some(1));
+}

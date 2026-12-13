@@ -1,4 +1,4 @@
-//! MarmotLang compiler library: parse (oxc) → MMX-IR → verify → TS backend.
+//! MarmotLang compiler library: parse (oxc) → MMX-IR → verify → native code (Cranelift).
 
 pub mod check;
 pub mod diag;
@@ -9,7 +9,6 @@ pub mod native;
 pub mod program;
 pub mod std;
 pub mod syntax;
-pub mod ts;
 
 use diag::Diagnostic;
 use program::Program;
@@ -77,10 +76,10 @@ pub fn effects_report(module: &ir::Module) -> String {
 
 /// Native backend: the object file of a checked program (link it with the runtime library `mmx-rt`).
 pub fn build_native(prog: &Program) -> Result<Vec<u8>, String> {
-    native::build_object(prog)
+    native::build_object(prog, false)
 }
 
-/// TS backend: (relative path, contents) of every generated file of a checked program.
-pub fn build_ts(prog: &Program) -> Result<Vec<(String, String)>, String> {
-    ts::build(prog)
+/// Native backend for `mmx test`: the program runs the test function named by its first argument.
+pub fn build_native_tests(prog: &Program) -> Result<Vec<u8>, String> {
+    native::build_object(prog, true)
 }

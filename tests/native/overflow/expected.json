@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond ±(2^53-1))\n",
+      "code": 101
+    }
+  ]
+}

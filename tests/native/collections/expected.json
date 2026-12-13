@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "703640346\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

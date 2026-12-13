@@ -588,12 +588,13 @@ impl Checker {
         }
     }
 
-    /// `main(cli: Cli, caps...): Exit` and `handle(req: HttpRequest, caps...): HttpResponse`.
+    /// `main(cli: Cli, caps...): Exit`. The HTTP server entry `handle` is not supported yet.
     fn check_entry(&mut self, f: &FnDef) {
         let (first, ret, example) = match (f.exported, f.name.as_str()) {
             (true, "main") => ("Cli", "Exit", "export function main(cli: Cli, fs: Fs): Exit"),
             (true, "handle") => {
-                ("HttpRequest", "HttpResponse", "export function handle(req: HttpRequest, db: Db): HttpResponse")
+                self.err(not_yet(f.span, "HTTP 서버 진입점 `handle`"));
+                return;
             }
             _ => return,
         };
@@ -1848,10 +1849,14 @@ impl Checker {
                         for a in args.iter_mut() {
                             self.infer(a, None);
                         }
-                        self.err(
-                            Diagnostic::new("MMX-E205", span, format!("표준 함수 `{name}`는 없습니다"))
-                                .hint("표준 함수 목록은 docs/marmot-rules.md 4절에 있습니다."),
-                        );
+                        if ns == "http" {
+                            self.err(not_yet(span, &format!("`{name}`")));
+                        } else {
+                            self.err(
+                                Diagnostic::new("MMX-E205", span, format!("표준 함수 `{name}`는 없습니다"))
+                                    .hint("표준 함수 목록은 docs/marmot-rules.md 4절에 있습니다."),
+                            );
+                        }
                         Ty::Unknown
                     }
                 }
@@ -2327,6 +2332,13 @@ fn kind_name(k: VarKind) -> &'static str {
         VarKind::Loop => "반복 변수",
         VarKind::Global => "모듈 const",
     }
+}
+
+/// E216: part of the language that waits for the native HTTP server (owner decision 2026-12-13).
+fn not_yet(span: Span, what: &str) -> Diagnostic {
+    Diagnostic::new("MMX-E216", span, format!("{what}은(는) 아직 지원하지 않습니다"))
+        .hint("HTTP 서버(handle·http.match)는 네이티브 HTTP 서버와 함께 다시 들어옵니다. 지금은 명령줄 프로그램 `export function main(cli: Cli, …): Exit`이나 내보낸 함수(`mmx run 파일 함수 '<JSON>'`)로 씁니다.")
+        .fix("export function main(cli: Cli, db: Db): Exit { ... }")
 }
 
 fn unknown_name(span: Span, name: &str) -> Diagnostic {

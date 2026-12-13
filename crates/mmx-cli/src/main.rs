@@ -6,9 +6,9 @@ use std::process::ExitCode;
 const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
-  mmx build <파일.mmx.ts> [--out 폴더]                          TS 출력 (기본 폴더: .mmx-out/<이름>)
-  mmx build --target native <파일.mmx.ts> [--out 폴더]          실행 파일 (Cranelift, C 링커로 링크)
-  mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 Bun으로 실행
+  mmx build <파일.mmx.ts> [--out 폴더]                          실행 파일 (기본 폴더: .mmx-out/<이름>)
+  mmx run <파일.mmx.ts> [인자...] [--이름 값...]                 빌드 후 실행
+  mmx run <파일.mmx.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
 ";
 
@@ -83,11 +83,10 @@ struct Opts {
     format_json: bool,
     effects: bool,
     out: Option<String>,
-    native: bool,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, u8> {
-    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None, native: false };
+    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -103,17 +102,6 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                 }
             }
             "--effects" => o.effects = true,
-            "--target" => {
-                i += 1;
-                match args.get(i).map(|s| s.as_str()) {
-                    Some("native") => o.native = true,
-                    Some("ts") => o.native = false,
-                    _ => {
-                        eprintln!("--target 은 ts 또는 native 입니다");
-                        return Err(2);
-                    }
-                }
-            }
             "--out" => {
                 i += 1;
                 match args.get(i) {
@@ -201,22 +189,27 @@ fn stem(path: &str) -> String {
     name.trim_end_matches(".mmx.ts").to_string()
 }
 
-/// Native build: `<out>/<stem>.o` from Cranelift, linked by the C linker with the runtime static
-/// library (`mmx-rt`, built by cargo next to `mmx`) into `<out>/<stem>` (`.exe` on Windows).
-/// No rustc runs here.
-fn build_native(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
+/// Loads, checks and builds `file` into `out_dir`; returns the executable's path.
+fn build_file(file: &str, out_dir: &Path) -> Result<PathBuf, u8> {
     let prog = load(file)?;
     if report(&prog, true) > 0 {
         return Err(1);
     }
-    let obj = match mmx::build_native(&prog) {
+    build_native(&prog, &stem(file), out_dir, false)
+}
+
+/// Native build: `<out>/<name>.o` from Cranelift, linked by the C linker with the runtime static
+/// library (`mmx-rt`, built by cargo next to `mmx`) into `<out>/<name>` (`.exe` on Windows).
+/// No rustc runs here. `tests`: the program runs the test function its first argument names.
+fn build_native(prog: &mmx::program::Program, name: &str, out_dir: &Path, tests: bool) -> Result<PathBuf, u8> {
+    let built = if tests { mmx::build_native_tests(prog) } else { mmx::build_native(prog) };
+    let obj = match built {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("{msg}");
             return Err(1);
         }
     };
-    let name = stem(file);
     let obj_path = out_dir.join(format!("{name}.o"));
     if let Err(e) = std::fs::create_dir_all(out_dir).and_then(|_| std::fs::write(&obj_path, &obj)) {
         eprintln!("파일을 쓸 수 없습니다: {}: {e}", obj_path.display());
@@ -267,41 +260,6 @@ fn runtime_lib() -> Result<PathBuf, u8> {
     }
 }
 
-/// Builds `file` (and its imports) into `out_dir`; returns (entry module, runner) paths.
-fn build_to(file: &str, out_dir: &Path) -> Result<(PathBuf, PathBuf), u8> {
-    let prog = load(file)?;
-    if report(&prog, true) > 0 {
-        return Err(1);
-    }
-    write_build(&prog, out_dir)
-}
-
-/// Writes the TS build of a checked program into `out_dir`.
-fn write_build(prog: &mmx::program::Program, out_dir: &Path) -> Result<(PathBuf, PathBuf), u8> {
-    let files = match mmx::build_ts(prog) {
-        Ok(f) => f,
-        Err(msg) => {
-            eprintln!("컴파일러 내부 오류 (우리 잘못입니다): {msg}");
-            return Err(3);
-        }
-    };
-    for (rel, text) in &files {
-        let p = out_dir.join(rel);
-        if let Some(dir) = p.parent() {
-            if let Err(e) = std::fs::create_dir_all(dir) {
-                eprintln!("폴더를 만들 수 없습니다: {}: {e}", dir.display());
-                return Err(2);
-            }
-        }
-        if let Err(e) = std::fs::write(&p, text) {
-            eprintln!("파일을 쓸 수 없습니다: {}: {e}", p.display());
-            return Err(2);
-        }
-    }
-    let id = &prog.files[prog.entry].id;
-    Ok((out_dir.join(mmx::ts::out_path(id)), out_dir.join(mmx::ts::run_path(id))))
-}
-
 fn cmd_build(args: &[String]) -> u8 {
     let opts = match parse_opts(args) {
         Ok(o) => o,
@@ -309,22 +267,20 @@ fn cmd_build(args: &[String]) -> u8 {
     };
     let f = &opts.files[0];
     let out = opts.out.clone().unwrap_or_else(|| format!(".mmx-out/{}", stem(f)));
-    if opts.native {
-        return match build_native(f, Path::new(&out)) {
-            Ok(exe) => {
-                println!("{}", display_path(&exe.to_string_lossy()));
-                0
-            }
-            Err(c) => c,
-        };
-    }
-    match build_to(f, Path::new(&out)) {
-        Ok((entry, _)) => {
-            println!("{}", display_path(&entry.to_string_lossy()));
+    match build_file(f, Path::new(&out)) {
+        Ok(exe) => {
+            println!("{}", display_path(&exe.to_string_lossy()));
             0
         }
         Err(c) => c,
     }
+}
+
+/// A folder of its own under the temporary folder for building `file`.
+fn scratch(kind: &str, file: &str) -> PathBuf {
+    let abs = std::fs::canonicalize(file).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| file.to_string());
+    let tag = mmx::native::shape(&[abs.as_str()]) as u64;
+    std::env::temp_dir().join(kind).join(format!("{}-{tag:016x}", stem(file)))
 }
 
 fn cmd_run(args: &[String]) -> u8 {
@@ -332,16 +288,15 @@ fn cmd_run(args: &[String]) -> u8 {
         eprint!("{USAGE}");
         return 2;
     };
-    let out = std::env::temp_dir().join("mmx-run").join(stem(file));
-    let runner = match build_to(file, &out) {
-        Ok((_, r)) => r,
+    let exe = match build_file(file, &scratch("mmx-run", file)) {
+        Ok(e) => e,
         Err(c) => return c,
     };
-    let status = std::process::Command::new("bun").arg(&runner).args(&args[1..]).status();
+    let status = std::process::Command::new(&exe).args(&args[1..]).status();
     match status {
         Ok(s) => s.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1),
         Err(e) => {
-            eprintln!("bun을 실행할 수 없습니다: {e}");
+            eprintln!("실행 파일을 실행할 수 없습니다: {}: {e}", exe.display());
             2
         }
     }
@@ -418,69 +373,73 @@ fn cmd_test(args: &[String]) -> u8 {
             broken += 1;
             continue;
         }
-        let out = std::env::temp_dir().join("mmx-test").join(format!("{k}-{}", stem(file)));
-        let _ = std::fs::remove_dir_all(&out);
-        let entry = match write_build(&prog, &out) {
-            Ok((e, _)) => e,
-            Err(c) => return c,
-        };
-        let entry_name = entry.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let runner = entry.with_file_name("__test.ts");
-        let rt = mmx::ts::out_path(&prog.files[prog.entry].id).matches('/').count();
-        let rt = if rt == 0 { "./".to_string() } else { "../".repeat(rt) };
-        let text = format!(
-            "import * as __rt from \"{rt}mmx_rt.ts\";\nimport {{ __tests }} from \"./{entry_name}\";\n\n\
-             process.exitCode = __rt.runTests(__tests) > 0 ? 1 : 0;\n"
-        );
-        if let Err(e) = std::fs::write(&runner, text) {
-            eprintln!("파일을 쓸 수 없습니다: {}: {e}", runner.display());
-            return 2;
+        let tests: Vec<String> = prog.modules[prog.entry]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                mmx::ir::Item::Fn(f) if f.name.starts_with("test") => Some(f.name.clone()),
+                _ => None,
+            })
+            .collect();
+        if tests.is_empty() {
+            println!("  (test 함수 없음)");
+            continue;
         }
-        let output = match std::process::Command::new("bun").arg(&runner).output() {
-            Ok(o) => o,
-            Err(e) => {
-                eprintln!("bun을 실행할 수 없습니다: {e}");
-                return 2;
+        let out = scratch("mmx-test", &format!("{k}-{file}"));
+        let _ = std::fs::remove_dir_all(&out);
+        let exe = match build_native(&prog, &stem(file), &out, true) {
+            Ok(e) => e,
+            Err(_) => {
+                broken += 1;
+                continue;
             }
         };
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut file_tests = 0;
-        for line in stdout.lines() {
-            let mut parts = line.splitn(3, '\t');
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some("PASS"), Some(name), _) => {
-                    passed += 1;
-                    file_tests += 1;
-                    println!("  통과  {name}");
+        for name in &tests {
+            let output = match std::process::Command::new(&exe).arg(name).output() {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("실행 파일을 실행할 수 없습니다: {}: {e}", exe.display());
+                    return 2;
                 }
-                (Some("FAIL"), Some(name), _) => {
-                    failed += 1;
-                    file_tests += 1;
-                    println!("  실패  {name}");
-                }
-                (Some("AT"), Some(at), Some(msg)) => {
-                    // module id → the path the user knows
-                    let shown = match at.split_once(':') {
-                        Some((id, pos)) => match prog.files.iter().find(|f| f.id == id) {
-                            Some(f) => format!("{}:{pos}", f.path),
+            };
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut seen = false;
+            for line in stdout.lines() {
+                let mut parts = line.splitn(3, '\t');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some("PASS"), Some(name), _) => {
+                        passed += 1;
+                        seen = true;
+                        println!("  통과  {name}");
+                    }
+                    (Some("FAIL"), Some(name), _) => {
+                        failed += 1;
+                        seen = true;
+                        println!("  실패  {name}");
+                    }
+                    (Some("AT"), Some(at), Some(msg)) => {
+                        // module id → the path the user knows
+                        let shown = match at.rsplit_once(':').and_then(|(rest, col)| {
+                            rest.rsplit_once(':').map(|(id, line)| (id, format!("{line}:{col}")))
+                        }) {
+                            Some((id, pos)) => match prog.files.iter().find(|f| f.id == id) {
+                                Some(f) => format!("{}:{pos}", f.path),
+                                None => at.to_string(),
+                            },
                             None => at.to_string(),
-                        },
-                        None => at.to_string(),
-                    };
-                    if shown.is_empty() {
-                        println!("        {}", unescape_line(msg));
-                    } else {
+                        };
                         println!("        {shown}  {}", unescape_line(msg));
                     }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        if !output.status.success() && file_tests == 0 {
-            broken += 1;
-            eprint!("{}", String::from_utf8_lossy(&output.stderr));
-        } else if file_tests == 0 {
-            println!("  (test 함수 없음)");
+            if !seen {
+                // the test stopped (a runtime stop such as int overflow): its message is on stderr
+                failed += 1;
+                println!("  실패  {name}");
+                let msg = String::from_utf8_lossy(&output.stderr);
+                println!("        실행 중 멈춤: {}", msg.trim());
+            }
         }
     }
     println!("결과: 통과 {passed} · 실패 {failed} · 컴파일 실패 파일 {broken}");

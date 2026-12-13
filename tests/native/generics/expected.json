@@ -1,0 +1,11 @@
+{
+  "entry": "gen.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "{\"ls\":[\"a\",\"b\"],\"n\":7,\"p\":{\"first\":\"one\",\"second\":1}}\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "$BASE"
+      ],
+      "stdout": "200 héllo ✓\n404 nope\n200 héllo ✓\nINVALID_URL\nINVALID_URL\nNETWORK_ERROR\n",
+      "stderr": "",
+      "code": 0,
+      "net": true
+    }
+  ]
+}

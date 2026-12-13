@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "ok ok {\"error\":\"DUPLICATE_ID\",\"kind\":\"err\"} ok {\"error\":\"NOT_FOUND\",\"kind\":\"err\"}\nb2:Ünïcode ✓:3:19.990:x+y:#f00:4\nnone\na1:plain:9:2::-:-1 | b2:Ünïcode ✓:3:19.990:x+y:#f00:4\none/two/three/four\na/1/b/22/c\na/b/c\nprice: 42/USD\ntrue,false,true,false,true\n1 0\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

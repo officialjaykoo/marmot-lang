@@ -22,6 +22,7 @@ mod live;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::I64;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, Signature};
 use cranelift_codegen::settings::{self, Configurable};
@@ -103,7 +104,7 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
 
 /// Compiles the program's entry and everything it reaches into an object file whose
 /// `mmx_main(argc, argv)` runs the program and returns its exit code.
-pub fn build_object(prog: &Program) -> Result<Vec<u8>, String> {
+pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -114,23 +115,75 @@ pub fn build_object(prog: &Program) -> Result<Vec<u8>, String> {
     let mut g = Gen::new(prog, ObjectModule::new(builder));
 
     let entry = prog.entry;
-    let q = prog.qualify(entry, "main");
-    let Some((_, main)) = g.fns.get(&q).copied() else {
-        return Err(format!("{}: 네이티브 출력의 진입점은 `export function main`입니다", prog.files[entry].id));
-    };
-    let kind = match (main.params.is_empty(), g.nty(&main.ret)) {
-        (true, Some(NTy::Int)) => Entry::Int,
-        (true, Some(NTy::Bool)) => Entry::Bool,
-        (false, _) if main.params.first().is_some_and(|p| matches!(&p.ty, Ty::Named(n) if n == "Cli")) => Entry::Cli,
-        _ => return Err(g.err(entry, main.span, "이런 모양의 main")),
-    };
-    let main_id = g.instance(&q, &[], entry, main.span)?;
-    while let Some(key) = g.queue.pop_front() {
-        g.compile(&key)?;
+    let own: Vec<&FnDef> = prog.modules[entry]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Fn(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    if tests {
+        // `mmx test`: the program runs the test named by its first argument.
+        let mut targets = Vec::new();
+        for f in own.iter().filter(|f| f.name.starts_with("test")) {
+            let id = g.instance(&prog.qualify(entry, &f.name), &[], entry, f.span)?;
+            targets.push(Target { name: f.name.clone(), id, args: Vec::new(), ret: None });
+        }
+        g.drain()?;
+        return g.finish_dispatch(targets);
     }
-    g.entry_wrapper(main_id, kind, main.params.len())?;
-    let product = g.module.finish();
-    product.emit().map_err(|e| e.to_string())
+    let q = prog.qualify(entry, "main");
+    if let Some((_, main)) = g.fns.get(&q).copied() {
+        let kind = match (main.params.is_empty(), g.nty(&main.ret)) {
+            (true, Some(NTy::Int)) => Entry::Int,
+            (true, Some(NTy::Bool)) => Entry::Bool,
+            (false, _) if main.params.first().is_some_and(|p| matches!(&p.ty, Ty::Named(n) if n == "Cli")) => {
+                Entry::Cli
+            }
+            _ => return Err(g.err(entry, main.span, "이런 모양의 main")),
+        };
+        let main_id = g.instance(&q, &[], entry, main.span)?;
+        g.drain()?;
+        g.entry_wrapper(main_id, kind, main.params.len())?;
+        let product = g.module.finish();
+        return product.emit().map_err(|e| e.to_string());
+    }
+    // No `main`: every exported non-generic function is an entry, called by name with its
+    // arguments as one JSON object (`mmx run 파일 함수 '{"이름": 값}'`).
+    let mut targets = Vec::new();
+    for f in own.iter().filter(|f| f.exported && f.tparams.is_empty()) {
+        let id = g.instance(&prog.qualify(entry, &f.name), &[], entry, f.span)?;
+        let mut args = Vec::new();
+        for p in &f.params {
+            let t = g.nty(&p.ty).ok_or_else(|| g.err(entry, p.span, "이 매개변수 타입"))?;
+            args.push(match t {
+                NTy::Cap(_) => None,
+                t => Some((p.name.clone(), g.desc(&t))),
+            });
+        }
+        let rt = g.nty(&f.ret).ok_or_else(|| g.err(entry, f.span, "이 반환 타입"))?;
+        let is_result = matches!(&f.ret, Ty::Result(..));
+        targets.push(Target { name: f.name.clone(), id, args, ret: Some((g.desc(&rt), is_result)) });
+    }
+    if targets.is_empty() {
+        return Err(format!(
+            "{}: 진입점이 없습니다: `export function main` 또는 내보낸 함수가 필요합니다",
+            prog.files[entry].id
+        ));
+    }
+    g.drain()?;
+    g.finish_dispatch(targets)
+}
+
+/// An entry chosen by name at run time: a test (no arguments, `Check[]`) or an exported function
+/// (arguments by name and type description, `None` for a capability; result description and
+/// whether it is a `Result`).
+struct Target {
+    name: String,
+    id: FuncId,
+    args: Vec<Option<(String, String)>>,
+    ret: Option<(String, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -200,7 +253,7 @@ impl<'p> Gen<'p> {
     fn err(&self, m: usize, span: Span, what: &str) -> String {
         let f = &self.prog.files[m];
         let (line, col) = LineIndex::new(&f.src).pos(span.start);
-        format!("{}:{line}:{col}: 네이티브 출력은 아직 {what}을(를) 다루지 않습니다 (TS 출력은 됩니다)", f.id)
+        format!("{}:{line}:{col}: 네이티브 출력은 아직 {what}을(를) 다루지 않습니다 (컴파일러 버그)", f.id)
     }
 
     // ---------- types ----------
@@ -457,6 +510,95 @@ impl<'p> Gen<'p> {
 
     fn compile(&mut self, key: &str) -> Result<(), String> {
         func::compile(self, key)
+    }
+
+    fn drain(&mut self) -> Result<(), String> {
+        while let Some(key) = self.queue.pop_front() {
+            self.compile(&key)?;
+        }
+        Ok(())
+    }
+
+    /// `mmx_main` for entries chosen by the first command-line argument, then the object file.
+    fn finish_dispatch(mut self, targets: Vec<Target>) -> Result<Vec<u8>, String> {
+        let mut sig = self.module.make_signature();
+        sig.params.extend([AbiParam::new(I64), AbiParam::new(I64)]);
+        sig.returns.push(AbiParam::new(I64));
+        let id = self.module.declare_function("mmx_main", Linkage::Export, &sig).map_err(|e| e.to_string())?;
+        let names = targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join("\n");
+        let index = self.rt_fn("mmx_entry_index", 2, true);
+        let arg = self.rt_fn("mmx_entry_arg", 4, true);
+        let result = self.rt_fn("mmx_entry_result", 4, true);
+        let report = self.rt_fn("mmx_test_report", 1, true);
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = sig;
+        let mut fctx = FunctionBuilderContext::new();
+        let frontend = self.module.isa().frontend_config();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+            let blk = b.create_block();
+            b.append_block_params_for_function_params(blk);
+            b.switch_to_block(blk);
+            b.seal_block(blk);
+            let bytes = |g: &mut Self, b: &mut FunctionBuilder, text: &str| {
+                let data = g.blob(text);
+                let gv = g.module.declare_data_in_func(data, b.func);
+                let addr = b.ins().symbol_value(I64, gv);
+                let len = b.ins().iconst(I64, text.len() as i64);
+                (addr, len)
+            };
+            let (na, nl) = bytes(&mut self, &mut b, &names);
+            let index_ref = self.module.declare_func_in_func(index, b.func);
+            let c = b.ins().call(index_ref, &[na, nl]);
+            let k = b.inst_results(c)[0];
+            for (i, t) in targets.iter().enumerate() {
+                let (this, next) = (b.create_block(), b.create_block());
+                let hit = b.ins().icmp_imm_s(IntCC::Equal, k, i as i64);
+                b.ins().brif(hit, this, &[], next, &[]);
+                b.switch_to_block(this);
+                b.seal_block(this);
+                let mut vals = Vec::new();
+                for a in &t.args {
+                    match a {
+                        None => vals.push(b.ins().iconst(I64, 0)),
+                        Some((name, desc)) => {
+                            let (pa, pl) = bytes(&mut self, &mut b, name);
+                            let (da, dl) = bytes(&mut self, &mut b, desc);
+                            let r = self.module.declare_func_in_func(arg, b.func);
+                            let c = b.ins().call(r, &[pa, pl, da, dl]);
+                            vals.push(b.inst_results(c)[0]);
+                        }
+                    }
+                }
+                let f = self.module.declare_func_in_func(t.id, b.func);
+                let c = b.ins().call(f, &vals);
+                let v = b.inst_results(c)[0];
+                let code = match &t.ret {
+                    None => {
+                        let r = self.module.declare_func_in_func(report, b.func);
+                        let c = b.ins().call(r, &[v]);
+                        b.inst_results(c)[0]
+                    }
+                    Some((desc, is_result)) => {
+                        let (da, dl) = bytes(&mut self, &mut b, desc);
+                        let flag = b.ins().iconst(I64, i64::from(*is_result));
+                        let r = self.module.declare_func_in_func(result, b.func);
+                        let c = b.ins().call(r, &[v, da, dl, flag]);
+                        b.inst_results(c)[0]
+                    }
+                };
+                b.ins().return_(&[code]);
+                b.switch_to_block(next);
+                b.seal_block(next);
+            }
+            let two = b.ins().iconst(I64, 2);
+            b.ins().return_(&[two]);
+            b.finalize(frontend);
+        }
+        self.module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))?;
+        self.module.finish().emit().map_err(|e| e.to_string())
     }
 
     /// `mmx_main(argc, argv) -> exit code`: calls main and prints or returns its result.

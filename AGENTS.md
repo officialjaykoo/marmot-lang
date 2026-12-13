@@ -2,38 +2,37 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
-- **현재 상태 (2026-12-13):** 1단계 진행 중. Rust 컴파일러 `mmx check`·`build`·`run`·`test`(TS 뒷단)가 돌아가고 여러 파일(import)·사용자 제네릭·최소 표준 라이브러리를 다루며, `mmx build --target native`(Cranelift, Perceus 참조 카운트·제자리 재사용)가 언어 전체와 정규식·`Fs`·`Rand`·`Clock`·`Net`·`Db`를 다루며(HTTP 진입점·함수 진입점·테스트는 아직 TS 출력만), t1~t7 예제(`examples/`)가 판정 테스트를 모두 통과한다. 남은 1단계 작업(`e0_example`, 1-5 재실행)과 언어 기능 기록은 `docs/spec/08-redesign.md` 8장 1단계의 구현 기록에 있다.
-- **기준 문서:** `docs/spec/08-redesign.md` (새 설계, 결정 Q1~Q18). `docs/spec/`의 00~06은 이전 설계(JSON IR + TS 트랜스파일러, v0.4) 기록이다. 08과 다르면 **08이 우선**이다.
-- **기존 TS 구현 (`src/`, `tests/`, `fixtures/`):** v0.4 JSON IR 구현이다. 참고·비교용으로만 두며 **새 기능을 넣지 않는다**. 1단계가 끝나면 태그(`v0.4-json-ir`)를 붙이고 지운다 (08 Q12).
+- **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.mmx.ts`, oxc로 읽음) → Rust 컴파일러(`mmx`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/mmx-rt`, Perceus 참조 카운트)**. `mmx check`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`를 다룬다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠다(태그 `legacy-ts`). HTTP 서버 진입점 `handle`·`http.match`는 아직 없다(`MMX-E216`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
+- **기준 문서:** `docs/spec/08-redesign.md` (설계, 결정 Q1~Q18과 소유자 결정). 언어 규칙 한 장 요약은 `docs/marmot-rules.md`. 옛 설계(JSON IR + TS 트랜스파일러, v0.4) 문서는 `docs/archive/`에 기록으로만 둔다.
 
 ## 0. Agent-Neutral Principle (도구 중립)
 
 - 이 파일이 모든 AI 코딩 도구와 사람이 따르는 **유일한 규칙 원천**이다. 규칙은 여기에만 쓴다.
 - `CLAUDE.md`는 이 파일을 가져오는 한 줄(`@AGENTS.md`)만 둔다. 다른 도구는 이 파일을 직접 읽는다. 도구별 안내 파일을 새로 만들지 않는다.
 - 특정 AI 제품 이름을 규칙·명세 본문에 쓰지 않는다.
-- 완료는 에이전트의 보고가 아니라 도구가 판정한다: `bun run check` (하드 제약 8).
+- 완료는 에이전트의 보고가 아니라 도구가 판정한다: 아래 검증 명령 하나 (하드 제약 8).
 
 ## 1. Hard Constraints (하드 제약 — 어기지 말 것)
 
 1. **Zero-API / Zero-MCP:** LLM API 클라이언트(`@google/genai`, `openai`, `@anthropic-ai/sdk` 등), API 키 입력, HTTP 에이전트 데몬, MCP 서버(`@modelcontextprotocol/sdk`)를 설치하거나 구현하지 않는다. `mmx`는 100% 오프라인 도구다.
 2. **개발 스택:**
    - 컴파일러(`mmx`)는 **Rust**(cargo 작업 공간 `crates/`)로 만든다. TS 파서는 **oxc**를 쓰고 파서를 직접 만들지 않는다 (08 Q1).
-   - **Bun**은 TS 뒷단 출력의 실행·테스트, 벤치마크 하네스, 기존 TS 구현에만 쓴다. TS 쪽 도구에 Express, Prisma, Jest, ESLint, Prettier를 들이지 않는다.
-   - 출력 TS가 쓸 웹·DB 라이브러리는 고정하지 않는다. 백엔드 API를 첫 쓸 곳으로 고를 때 정한다 (08 7장).
-3. **No Type Safety Bypass (타입 우회 금지):** marmot 언어에는 `any`가 없다. 생성 TS와 저장소의 TS 코드에도 `any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`를 쓰지 않고, `tsconfig.json`의 `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`를 완화하지 않는다.
+   - 출력은 **네이티브 실행 파일 하나**다: Cranelift가 만든 목적 파일을 C 링커로 런타임 정적 라이브러리(`crates/mmx-rt`)와 묶는다. TS 출력·Bun·Node는 쓰지 않는다.
+   - 런타임은 Rust 표준 라이브러리 위에 얇게 만든다. 자료구조·알고리즘을 직접 만들지 않고 표준이나 검증된 크레이트를 쓴다: 정규식 `regress`(ECMAScript, Rust `regex`·`fancy-regex` 금지), HTTP 클라이언트 `ureq`+`rustls`(OpenSSL 금지), DB `rusqlite`(bundled), JSON `serde_json`. HTTP 서버는 나중에 `tiny_http` 후보.
+3. **No Type Safety Bypass (타입 우회 금지):** marmot 언어에는 `any`·`unknown`·타입 단언(`as`)·`@ts-ignore`가 없고, 검증기는 이것을 거부한다(E100·E114). 검증기를 통과한 프로그램이 런타임에서 타입이 어긋나면 **컴파일러 버그**다. 런타임·컴파일러의 Rust 코드에서 `unsafe`는 값 표현(포인터 ↔ `Rc`) 경계에만 쓴다.
 4. **범위 제한 (No Scope Creep):**
    - **언어 표면은 TS 문법의 부분집합이다.** 새 키워드·기호를 만들지 않는다. TS처럼 보이는데 다르게 실행되는 것은 금지(거부는 허용). 다른 점은 다른 이름으로 드러낸다. **검증기가 판단할 수 있는 것만** 추가한다 (08 3.1절).
-   - **뒷단:** 1·2단계는 TS 출력(정답 비교용 오라클). 최종 네이티브 출력은 **Cranelift**이며, 08 8장의 3단계 시작 조건(2단계 성공 + 실제로 속도가 필요함)을 넘은 뒤에만 넓힌다. 예외: 첫 조각은 소유자 결정(2026-12-13)으로 먼저 만들었다 (08 8장 3단계). 네이티브 결과는 언제나 TS 출력과 같아야 한다. LLVM은 Cranelift로 목표 속도가 안 나올 때만 검토한다. **자체 바이트코드 VM이나 IR 해석기는 만들지 않는다.**
+   - **뒷단:** 네이티브(**Cranelift**) 하나. 동작 기준은 TS 출력을 지우기 직전에 저장한 golden 파일(`tests/native/`)과 ECMAScript 명세(TS 내장 함수와 같은 이름이면 같은 동작)다. LLVM은 Cranelift로 목표 속도가 안 나올 때만 검토한다. **자체 바이트코드 VM이나 IR 해석기는 만들지 않는다.**
    - **메모리:** Perceus 참조 카운트(08 5장). Rust식 소유권·빌림 검사와 GC는 넣지 않는다.
    - **부작용:** 능력 매개변수(`db: Db`, `fs: Fs` 등)로만. 전역 I/O(`fetch`, `process`, `Date.now`, `Math.random`)는 없다 (08 3.3.6절).
    - **1단계에 넣지 않는 것:** 재귀, `while`, 공유 가변 값(`mut`), `async`/동시성, `custom/` 탈출구, npm 패키지 `import` (08 Q3·Q4·Q10·Q11).
    - 분산 SAGA 보상 트랜잭션을 만들지 않는다. 셀프 호스팅은 보류다 (08 Q13).
-5. **Deterministic Code Generation (결정론):** 같은 입력은 바이트 단위로 같은 출력을 낸다(TS 출력, MMX-IR JSON 덤프, 생성 파일 목록). 생성물에 시각·난수·OS별 경로 구분자(`\`)를 넣지 않는다. 컴파일러가 정하는 모든 정렬은 유니코드 코드 포인트 순서다. 같은 입력으로 두 번 빌드하면 `git diff`가 0바이트여야 한다.
-6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`, JS `number`)으로 바꾸지 않는다.
+5. **Deterministic Code Generation (결정론):** 같은 입력은 바이트 단위로 같은 출력을 낸다(목적 파일, MMX-IR JSON 덤프, 진단). 생성물에 시각·난수·OS별 경로 구분자(`\`)를 넣지 않는다. 컴파일러가 정하는 모든 정렬은 유니코드 코드 포인트 순서다. 같은 입력으로 두 번 빌드하면 `git diff`가 0바이트여야 한다.
+6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`)으로 바꾸지 않는다.
 7. **이름과 라이선스:** 저장소 `marmot-lang`, CLI `mmx`, 소스 확장자 **`.mmx.ts`**, 내부 표현 이름 `MMX-IR`(JSON 덤프 확장자 `.mmx.json`), MIT 라이선스. 새 언어의 오류 코드는 `MMX-E100`부터(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx). `MMX-E001`~`E015`는 옛 JSON IR의 뜻으로 남겨 두고 다시 쓰지 않는다 (08 Q15).
-8. **No Unverified Completion Reports (검증 없는 완료 보고 금지):** 작업은 `bun run check`가 종료 코드 `0`으로 끝난 실제 출력이 있어야 완료다.
-   - 지금 `bun run check` = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q && bunx tsc --noEmit && bunx biome check . && bun test` (Rust 컴파일러 검사 + 기존 TS 구현·TS 뒷단 출력 검사). 완료 판정 명령은 계속 이것 하나다. Rust만 빨리 볼 때는 `bun run check:rust`.
-   - TS 뒷단의 생성 코드는 테스트 묶음 전체에서 엄격 `tsc`를 통과해야 한다. 생성 TS 오류는 사용자 오류가 아니라 **컴파일러 버그**다.
+8. **No Unverified Completion Reports (검증 없는 완료 보고 금지):** 작업은 아래 검증 명령이 종료 코드 `0`으로 끝난 실제 출력이 있어야 완료다.
+   - 검증 명령 = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` (서식, lint, 런타임 라이브러리까지 빌드, 테스트 — golden 비교 `crates/mmx-cli/tests/golden.rs` 포함). 완료 판정 명령은 이것 하나다.
+   - 네이티브 출력이 golden과 다르거나 남은 힙 값이 있으면(`MMX_LEAK_CHECK=1`) **컴파일러 버그**다.
 9. **단계 관문:** 다음 단계는 앞 단계의 성공 기준을 넘었을 때만 시작하고, 중단 기준에 걸리면 멈추고 보고한다 (08 8장). 1단계 예산은 실작업 4주다.
 
 ## 2. Standard Execution Loop (작업 순서)
@@ -41,10 +40,10 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 모든 작업에서 다음 5단계를 반복한다.
 
 1. **명세 확인:** `docs/spec/08-redesign.md`의 해당 절을 읽고 바꿀 파일을 먼저 정한다. 언어 규칙(문법·검증 규칙·표준 함수·오류 코드)이 바뀌면 08 문서와 한 장 규칙 요약(`docs/marmot-rules.md`, 1단계에서 만듦)을 **같은 작업에서** 고친다. 한 장 요약에 없는 규칙은 검증기에도 넣지 않는다.
-2. **실패하는 테스트 먼저:** 구현보다 테스트를 먼저 쓴다 (Rust는 `cargo test`, TS 쪽은 `tests/`).
+2. **실패하는 테스트 먼저:** 구현보다 테스트를 먼저 쓴다 (`cargo test`; 프로그램 단위 동작은 `tests/native/<이름>/`의 golden).
 3. **최소 구현:** 명세가 정한 것만 구현한다. 쓰지 않는 추상화·도구를 만들지 않는다.
 4. **검증 (단일 명령, 모든 도구·사람 공통):**
    ```bash
-   bun run check
+   cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q
    ```
 5. **고치고 다시 검증:** 오류 원인을 고쳐 종료 코드 0이 될 때까지 반복한 뒤, 작업 단위로 커밋한다.

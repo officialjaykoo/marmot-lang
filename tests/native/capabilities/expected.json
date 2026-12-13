@@ -1,0 +1,19 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "in.txt",
+        "--mode=fast",
+        "--n",
+        "3",
+        "out",
+        "--mode",
+        "slow"
+      ],
+      "stdout": "uuid 8.4.4.4.12 4 true\ndata/out.txt=3-x-12-b\ndata/sub/z.txt=héllo\ndata/missing.txt!NOT_FOUND\n../escape.txt!OUTSIDE_ROOT\nwrote 8 ok\nfiles out.txt,sub/z.txt\nargs in.txt out\nflags mode,n mode=slow n=3\nnw true\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}
