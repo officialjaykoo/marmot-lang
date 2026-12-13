@@ -22,6 +22,17 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`mmx lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
+## 다음 묶음: 메모리·FFI 안전 시험 (소유자 지시 2026-12-13 "메모리. Ffi 안전 테스트로 가자")
+
+목표: 검증을 통과한 프로그램이 새지 않고(누수), 두 번 풀지 않고, 푼 값을 쓰지 않으며(메모리 망가짐 없음), C 경계가 marmot의 타입 약속을 깨지 못한다는 강한 증거. 찾은 버그는 모두 고치고 회귀 시험을 붙인다. Windows에서만, 단계마다 커밋·푸시.
+
+이번 세션이 정해 둔 방식 (다음 세션이 그대로 시작):
+1. **두 번 풀기·푼 값 쓰기 잡기:** 런타임에 검사 모드(`MMX_RC_CHECK=1`)를 둔다 — 풀린 객체의 태그 자리를 독(poison) 값으로 바꾸고 `dup`·`drop`·필드 읽기에서 독 값을 만나면 즉시 멈춤. `MMX_LEAK_CHECK`(남은 값 수)와 함께 golden 전체·`tests/native/workers`·`tests/http/concurrent`(멈춘 요청 되돌리기 경로)를 이 모드로 돌린다.
+2. **Miri:** `mmx-rt`의 순수 Rust 부분(값 복사 `to_plain`/`from_plain`, Map·배열 `make_mut`, 레코드 `drop`)에 단위 시험을 만들고 `cargo +nightly miri test -p mmx-rt`로 돌린다(지금 `test = false` — 시험용 lib 대상 추가 필요). Cranelift 코드는 Miri 밖.
+3. **AddressSanitizer:** Windows gnu 대상(mingw)에는 ASan이 없다 — 대신 1의 검사 모드 + Windows 페이지 힙(`gflags /p /enable main.exe`, 깔려 있으면)을 쓴다. 안 되면 문서에 이유를 적고 건너뛴다.
+4. **무작위 프로그램:** `proptest`로 타입이 맞는 작은 marmot 프로그램(레코드·배열·Map·문자열·class·클로저·`let` 다시 묶기·분기)을 만들어 (a) 검증기 통과 → 네이티브 실행이 `MMX_LEAK_CHECK=1`·`MMX_RC_CHECK=1`에서 0으로 끝나는지, (b) 같은 프로그램을 TS로 Bun/Node에서 돌린 출력과 같은지(차등 시험; 로컬에만 있는 Node는 시험이 있으면 쓰고 없으면 건너뜀) 본다. 실패 사례는 줄여서 `tests/native/`에 golden으로 남긴다.
+5. **FFI 경계:** 시험용 C 라이브러리(테스트가 gcc로 빌드)로: 잘못된 UTF-8 글, NULL `char*`(문서상 `""`), `bool`에 0/1 아닌 값, NaN·무한대 `double`, `int64` 끝값을 돌려받기; 넘긴 글은 호출 뒤 풀리는지(C가 붙잡으면 안 됨 — 문서화), 받은 글은 복사되는지. 잘못된 UTF-8은 지금 어떻게 되는지 먼저 확인하고 U+FFFD로 바꾸거나 멈춤으로 정한다(08에 기록).
+
 ## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
 
 `apps/todo-api`(GET·POST·PATCH·DELETE, SQLite)는 검증기를 한 번에 통과했고 동작도 맞았다. 대신 아래가 걸렸다. 위가 더 급하다. **1~10, 12~15는 고쳤거나 문서로 정리했다(위 9·10).** 남은 것은 11.
