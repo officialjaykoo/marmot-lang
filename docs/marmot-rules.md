@@ -15,7 +15,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
-- 판별 유니온은 `kind` 같은 문자열 리터럴 필드로 나눈다. `if (x.kind === "some")`, `switch (x.kind)` 안에서 `x`가 그 갈래로 좁혀진다 (`const`·매개변수만).
+- 판별 유니온은 `kind` 같은 문자열 리터럴 필드로 나눈다. `if (x.kind === "some")`, `switch (x.kind)` 안에서 `x`가 그 갈래로 좁혀진다. 필드 경로도 좁혀진다: `if (r.value.kind === "string") r.value.value`, `w.box.mode === "on"` (뿌리가 `const`·매개변수·반복 변수일 때; 값은 바뀌지 않으므로 TS의 경로 좁히기와 같다).
 - 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적거나 타입 인자를 준다: `const xs: string[] = [];`, `map.empty<string, int>()`.
 - 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`json.decode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
 

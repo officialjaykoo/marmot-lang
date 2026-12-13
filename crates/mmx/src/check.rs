@@ -107,6 +107,19 @@ pub fn subst_params(t: &Ty, names: &[String], args: &[Ty]) -> Ty {
     }
 }
 
+/// `x.a.b` as (`x`, [`a`, `b`]).
+fn ref_path(e: &Expr) -> Option<(String, Vec<String>)> {
+    match &e.kind {
+        ExprKind::Var(n) => Some((n.clone(), Vec::new())),
+        ExprKind::Field(x, f) => {
+            let (n, mut path) = ref_path(x)?;
+            path.push(f.clone());
+            Some((n, path))
+        }
+        _ => None,
+    }
+}
+
 pub fn contains_param(t: &Ty) -> bool {
     match t {
         Ty::Param(_) => true,
@@ -1005,20 +1018,13 @@ impl Checker {
         if complete {
             self.facts.complete_switches.insert(span);
         }
-        // narrowing target: `x.kind` or `x`
-        let target: Option<(String, Option<String>)> = match &on.kind {
-            ExprKind::Field(r, f) => match &r.kind {
-                ExprKind::Var(n) => Some((n.clone(), Some(f.clone()))),
-                _ => None,
-            },
-            ExprKind::Var(n) => Some((n.clone(), None)),
-            _ => None,
-        };
+        // narrowing target: `x`, `x.kind`, `x.a.kind` …
+        let target = ref_path(on);
         let mut all_exit = true;
         for c in cases.iter_mut() {
             let labels: Vec<String> = c.labels.iter().map(|(l, _)| l.clone()).collect();
             let narrows = match &target {
-                Some((n, f)) => self.narrow_by_labels(n, f.as_deref(), &labels, true),
+                Some((n, path)) => self.narrow_by_labels(n, path, &labels, true),
                 None => vec![],
             };
             self.narrow_frame(&narrows);
@@ -1033,29 +1039,48 @@ impl Checker {
         complete && all_exit
     }
 
-    /// Narrowings for `name` (or `name.field`) being one of `labels` (`positive`) or none of them.
-    fn narrow_by_labels(
-        &self,
-        name: &str,
-        field: Option<&str>,
-        labels: &[String],
-        positive: bool,
-    ) -> Vec<(String, Ty)> {
+    /// Narrowings for the path `name.a.b…` being one of `labels` (`positive`) or none of them.
+    /// The last field is first taken as a discriminant of the object before it (`x.a.kind`
+    /// narrows `x.a`), else the value at the path itself is narrowed (`x.mode`). Values are
+    /// immutable, so a path from a `const`, parameter or loop variable keeps its type.
+    fn narrow_by_labels(&self, name: &str, path: &[String], labels: &[String], positive: bool) -> Vec<(String, Ty)> {
         let Some(v) = self.lookup(name) else { return vec![] };
         if !matches!(v.kind, VarKind::Const | VarKind::Param | VarKind::Global | VarKind::Loop) {
             return vec![];
         }
-        if field.is_none() && self.resolve(&v.ty) == Ty::Str {
+        let attempt = |obj: &[String], field: Option<&str>| {
+            self.replace_at(&v.ty, obj, &|t| self.narrow_ty(t, field, labels, positive))
+        };
+        let narrowed = match path.split_last() {
+            Some((f, obj)) => attempt(obj, Some(f)).or_else(|| attempt(path, None)),
+            None => attempt(&[], None),
+        };
+        narrowed.map(|t| vec![(name.to_string(), t)]).unwrap_or_default()
+    }
+
+    /// `t` with the type at `path` replaced by `f` of it (`None` when it cannot be or `f` changes
+    /// nothing). Every step must be a single record.
+    fn replace_at(&self, t: &Ty, path: &[String], f: &dyn Fn(&Ty) -> Option<Ty>) -> Option<Ty> {
+        let Some((first, rest)) = path.split_first() else { return f(t) };
+        let vars = self.variants(t);
+        let [Ty::Record(fs)] = &vars[..] else { return None };
+        let i = fs.iter().position(|(n, _)| n == first)?;
+        let inner = self.replace_at(&fs[i].1, rest, f)?;
+        let mut fs = fs.clone();
+        fs[i].1 = inner;
+        Some(Ty::Record(fs))
+    }
+
+    /// `t` (or its discriminant `field`) being one of `labels` or none of them; `None` when that
+    /// changes nothing.
+    fn narrow_ty(&self, t: &Ty, field: Option<&str>, labels: &[String], positive: bool) -> Option<Ty> {
+        if field.is_none() && self.resolve(t) == Ty::Str {
             // `switch (s) { case "a": ... }` on a plain string: s is "a" inside the case
-            return if positive {
-                vec![(name.to_string(), Ty::union(labels.iter().map(|l| Ty::lit(l)).collect()))]
-            } else {
-                vec![]
-            };
+            return positive.then(|| Ty::union(labels.iter().map(|l| Ty::lit(l)).collect()));
         }
-        let vars = self.variants(&v.ty);
+        let vars = self.variants(t);
         if vars.len() < 2 {
-            return vec![];
+            return None;
         }
         let total = vars.len();
         let keep: Vec<Ty> = vars
@@ -1080,10 +1105,7 @@ impl Checker {
                 }
             })
             .collect();
-        if keep.len() == total {
-            return vec![];
-        }
-        vec![(name.to_string(), Ty::union(keep))]
+        (keep.len() != total).then(|| Ty::union(keep))
     }
 
     /// (narrowings when true, narrowings when false)
@@ -1095,17 +1117,10 @@ impl Checker {
                     (None, Some(s)) => (r, s),
                     _ => return (vec![], vec![]),
                 };
-                let (name, field) = match &subject.kind {
-                    ExprKind::Field(x, f) => match &x.kind {
-                        ExprKind::Var(n) => (n.clone(), Some(f.clone())),
-                        _ => return (vec![], vec![]),
-                    },
-                    ExprKind::Var(n) => (n.clone(), None),
-                    _ => return (vec![], vec![]),
-                };
+                let Some((name, path)) = ref_path(subject) else { return (vec![], vec![]) };
                 let labels = vec![lit.to_string()];
-                let yes = self.narrow_by_labels(&name, field.as_deref(), &labels, true);
-                let no = self.narrow_by_labels(&name, field.as_deref(), &labels, false);
+                let yes = self.narrow_by_labels(&name, &path, &labels, true);
+                let no = self.narrow_by_labels(&name, &path, &labels, false);
                 if *op == BinOp::Eq {
                     (yes, no)
                 } else {

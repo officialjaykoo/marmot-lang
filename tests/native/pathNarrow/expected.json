@@ -1,0 +1,11 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "circle 1.5\nrect 6\nMILK\nnot a string: number\nmissing\non round 1.5\noff square 2\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

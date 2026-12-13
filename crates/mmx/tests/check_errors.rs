@@ -424,3 +424,19 @@ fn test_functions_take_nothing_or_db() {
     assert_eq!(codes("function testFiles(fs: Fs): Check[] { return []; }"), ["MMX-E215"]);
     assert_eq!(codes("function testN(n: int): Check[] { return []; }"), ["MMX-E215"]);
 }
+
+#[test]
+fn narrowing_follows_field_paths() {
+    let pre = "type S = { kind: \"a\"; n: int } | { kind: \"b\"; s: string };\ntype W = { inner: { s: S } };\n";
+    assert_clean(&format!(
+        "{pre}function f(w: W): int {{ if (w.inner.s.kind === \"a\") {{ return w.inner.s.n; }} return w.inner.s.s.length; }}"
+    ));
+    assert_clean(&format!(
+        "{pre}function f(w: W): int {{ switch (w.inner.s.kind) {{ case \"a\": return w.inner.s.n; case \"b\": return 0; }} }}"
+    ));
+    // a `let` can be bound again, so its paths are not narrowed
+    let bad = format!(
+        "{pre}function f(x: W): int {{ let w = x; if (w.inner.s.kind === \"a\") {{ return w.inner.s.n; }} return 0; }}"
+    );
+    assert!(!codes(&bad).is_empty(), "let paths must not narrow");
+}
