@@ -2,7 +2,8 @@
 //! program, a thin layer over the Rust standard library (and `serde_json` for parsing JSON).
 //!
 //! Every heap value is an `Rc` (`Rc::into_raw` pointer) whose first word is its tag: 0 record
-//! (`Rc<[i64]>`: `[0 | n << 8, heap-field mask, shape, fields...]`, laid out by the compiler),
+//! (`Rc<[i64]>`: `[0 | n << 8, heap-field mask, shape, fields...]`, laid out by the compiler;
+//! past 64 fields the mask word is 0 and the mask follows the fields, one word per 64 fields),
 //! 1 string, 2 array, 3 Map, 4 decimal. String literals are immortal (one reference is never
 //! released). Unless a function says it consumes an argument, it borrows its arguments and
 //! returns a new reference; consuming functions update in place through `Rc::make_mut` when
@@ -194,14 +195,51 @@ fn new_obj<T>(o: T) -> V {
     Rc::into_raw(Rc::new(o)) as V
 }
 
-/// A record's `Rc<[i64]>` pointer (its length is in the first word).
-fn rec_ptr(p: V) -> *const [i64] {
-    std::ptr::slice_from_raw_parts(p as *const i64, REC_HEADER + rec_len(p))
+/// Mask words after the fields: none up to 64 fields (the mask is in the header).
+fn wide_mask_words(n: usize) -> usize {
+    if n <= 64 {
+        0
+    } else {
+        n.div_ceil(64)
+    }
 }
 
+/// A record's `Rc<[i64]>` pointer (its length follows from the first word).
+fn rec_ptr(p: V) -> *const [i64] {
+    let n = rec_len(p);
+    std::ptr::slice_from_raw_parts(p as *const i64, REC_HEADER + n + wide_mask_words(n))
+}
+
+/// Whether field `i` of the record words `w` (header first) holds a heap value.
+fn heap_bit(w: &[i64], i: usize) -> bool {
+    let n = (w[0] >> 8) as usize;
+    let word = if n <= 64 { w[1] } else { w[REC_HEADER + n + i / 64] };
+    (word >> (i % 64)) & 1 == 1
+}
+
+fn heap_field(p: V, i: usize) -> bool {
+    // SAFETY: p is a live record; `rec_ptr` covers its header, fields and mask words.
+    heap_bit(unsafe { &*rec_ptr(p) }, i)
+}
+
+/// A record of `heap.len()` fields (all 0) with the heap-field mask set; the caller stores them.
+fn alloc_rec(heap: &[bool], shape: i64) -> V {
+    let n = heap.len();
+    let p = mmx_alloc(n as i64, 0, shape);
+    // SAFETY: just made, only this reference: the mask words are ours to write.
+    let w = unsafe { &mut *(rec_ptr(p) as *mut [i64]) };
+    for (i, _) in heap.iter().enumerate().filter(|(_, h)| **h) {
+        let at = if n <= 64 { 1 } else { REC_HEADER + n + i / 64 };
+        w[at] |= 1i64 << (i % 64);
+    }
+    p
+}
+
+/// A record of `n` fields; `mask` marks the heap fields when `n <= 64`. Wider records get their
+/// mask words after the fields (the compiler stores them; see `wide_mask_words`).
 #[no_mangle]
 pub extern "C" fn mmx_alloc(n: i64, mask: i64, shape: i64) -> V {
-    let mut words = vec![0i64; REC_HEADER + n as usize];
+    let mut words = vec![0i64; REC_HEADER + n as usize + wide_mask_words(n as usize)];
     words[0] = T_REC | (n << 8);
     words[1] = mask;
     words[2] = shape;
@@ -224,11 +262,6 @@ fn set_field(p: V, i: usize, v: V) {
 fn rec_len(p: V) -> usize {
     // SAFETY: p is a record.
     (unsafe { *(p as *const i64) } >> 8) as usize
-}
-
-fn rec_mask(p: V) -> i64 {
-    // SAFETY: p is a record.
-    unsafe { *(p as *const i64).add(1) }
 }
 
 fn rec_shape(p: V) -> i64 {
@@ -294,9 +327,8 @@ pub extern "C" fn mmx_drop(p: V) {
             T_REC => {
                 if strong(p) == 1 {
                     live_add(-1);
-                    let mask = rec_mask(p);
                     for i in 0..rec_len(p) {
-                        if (mask >> i) & 1 == 1 {
+                        if heap_field(p, i) {
                             mmx_drop(field(p, i));
                         }
                     }
@@ -332,9 +364,9 @@ fn poison(p: V) {
     unsafe {
         match tag(p) {
             T_REC => contents(rec_ptr(p), |w| {
-                let (mask, n) = (w[1], w.len() - REC_HEADER);
+                let n = (w[0] >> 8) as usize;
                 for i in 0..n {
-                    if (mask >> i) & 1 == 1 {
+                    if heap_bit(w, i) {
                         mmx_drop(w[REC_HEADER + i]);
                     }
                     w[REC_HEADER + i] = &POISONED as *const i64 as V;
@@ -444,8 +476,8 @@ fn shape(names: &[&str]) -> i64 {
 /// A record from (name, value, is-heap) in sorted name order.
 fn record(fields: &[(&str, V, bool)]) -> V {
     let names: Vec<&str> = fields.iter().map(|f| f.0).collect();
-    let mask = fields.iter().enumerate().filter(|(_, f)| f.2).map(|(i, _)| 1i64 << i).sum();
-    let p = mmx_alloc(fields.len() as i64, mask, shape(&names));
+    let heap: Vec<bool> = fields.iter().map(|f| f.2).collect();
+    let p = alloc_rec(&heap, shape(&names));
     for (i, f) in fields.iter().enumerate() {
         set_field(p, i, f.1);
     }
@@ -2696,8 +2728,8 @@ fn decode_at(v: &serde_json::Value, t: &D, ds: &Descs, lenient: bool, path: &mut
                     }
                 }
             }
-            let mask = vals.iter().enumerate().filter(|(_, (_, h))| *h).map(|(i, _)| 1i64 << i).sum();
-            let p = mmx_alloc(vals.len() as i64, mask, *sh);
+            let heap: Vec<bool> = vals.iter().map(|(_, h)| *h).collect();
+            let p = alloc_rec(&heap, *sh);
             for (i, (x, _)) in vals.iter().enumerate() {
                 set_field(p, i, *x);
             }
@@ -3466,8 +3498,8 @@ enum Plain {
         ints: HashMap<i64, usize>,
         strs: HashMap<String, usize>,
     },
-    /// Header words (tag and length, heap-field mask, shape) and fields.
-    Rec([i64; 3], Vec<Plain>),
+    /// Shape and (is-heap, field) pairs.
+    Rec(i64, Vec<(bool, Plain)>),
 }
 
 /// Copies `v` (a heap value when `heap`) out of this thread's heap; borrows `v`.
@@ -3496,11 +3528,13 @@ fn to_plain(v: V, heap: bool) -> Plain {
             }
         }
         _ => {
-            let mask = rec_mask(v);
-            // SAFETY: `v` is a record: its first word holds the tag and length.
-            let head = unsafe { *(v as *const i64) };
-            let fields = (0..rec_len(v)).map(|i| to_plain(field(v, i), (mask >> i) & 1 == 1)).collect();
-            Plain::Rec([head, mask, rec_shape(v)], fields)
+            let fields = (0..rec_len(v))
+                .map(|i| {
+                    let h = heap_field(v, i);
+                    (h, to_plain(field(v, i), h))
+                })
+                .collect();
+            Plain::Rec(rec_shape(v), fields)
         }
     }
 }
@@ -3521,9 +3555,10 @@ fn from_plain(p: Plain) -> V {
             ints,
             strs,
         }),
-        Plain::Rec([head, mask, shape], fields) => {
-            let p = mmx_alloc(head >> 8, mask, shape);
-            for (i, f) in fields.into_iter().enumerate() {
+        Plain::Rec(shape, fields) => {
+            let heap: Vec<bool> = fields.iter().map(|(h, _)| *h).collect();
+            let p = alloc_rec(&heap, shape);
+            for (i, (_, f)) in fields.into_iter().enumerate() {
                 set_field(p, i, from_plain(f));
             }
             p

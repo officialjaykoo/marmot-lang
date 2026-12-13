@@ -467,16 +467,25 @@ impl FnGen<'_, '_, '_> {
     }
 
     fn alloc_rec(&mut self, layout: &[(String, NTy)], vals: &[Value]) -> Value {
-        let mask: i64 = layout.iter().enumerate().filter(|(_, (_, t))| t.heap()).map(|(i, _)| 1i64 << i).sum();
+        let (mask, wide) = rec_masks(layout);
         let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
         let n = self.b.ins().iconst(I64, layout.len() as i64);
         let mk = self.b.ins().iconst(I64, mask);
         let sh = self.b.ins().iconst(I64, shape(&names));
         let p = self.rt("mmx_alloc", &[n, mk, sh]);
+        self.store_wide_mask(p, layout.len(), &wide);
         for (i, v) in vals.iter().enumerate() {
             self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
         }
         p
+    }
+
+    /// The mask words after the fields of a record wider than 64 fields (`rec_masks`).
+    fn store_wide_mask(&mut self, p: Value, n: usize, wide: &[i64]) {
+        for (k, w) in wide.iter().enumerate() {
+            let v = self.b.ins().iconst(I64, *w);
+            self.b.ins().store(MemFlagsData::trusted(), v, p, (HEADER + (n + k) as i32) * 8);
+        }
     }
 
     /// A new record whose fields are already evaluated. When an owned local record of the same
@@ -514,12 +523,14 @@ impl FnGen<'_, '_, '_> {
             }
         }
         if *old_layout != layout {
-            let mask: i64 = layout.iter().enumerate().filter(|(_, (_, t))| t.heap()).map(|(i, _)| 1i64 << i).sum();
+            // same field count, so the same words: rewrite mask and shape
+            let (mask, wide) = rec_masks(layout);
             let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
             let mk = self.b.ins().iconst(I64, mask);
             let sh = self.b.ins().iconst(I64, shape(&names));
             self.b.ins().store(MemFlagsData::trusted(), mk, p, 8);
             self.b.ins().store(MemFlagsData::trusted(), sh, p, 2 * 8);
+            self.store_wide_mask(p, layout.len(), &wide);
         }
         for (i, v) in vals.iter().enumerate() {
             self.b.ins().store(MemFlagsData::trusted(), *v, p, (HEADER + i as i32) * 8);
@@ -2405,5 +2416,21 @@ impl FnGen<'_, '_, '_> {
         let d = self.b.use_var(dst);
         self.drop_val(d);
         Ok((self.b.use_var(src), t))
+    }
+}
+
+/// A record's heap-field mask: one header word up to 64 fields; past that the header word is 0
+/// and one word per 64 fields follows the fields (the runtime's `heap_bit` reads them).
+fn rec_masks(layout: &[(String, NTy)]) -> (i64, Vec<i64>) {
+    let mut words = vec![0i64; layout.len().div_ceil(64).max(1)];
+    for (i, (_, t)) in layout.iter().enumerate() {
+        if t.heap() {
+            words[i / 64] |= 1i64 << (i % 64);
+        }
+    }
+    if layout.len() <= 64 {
+        (words[0], Vec::new())
+    } else {
+        (0, words)
     }
 }

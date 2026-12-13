@@ -344,9 +344,6 @@ impl<'p> Gen<'p> {
                     out.push((n.clone(), self.nty_in(x, stack)?));
                 }
                 out.sort_by(|a, b| a.0.cmp(&b.0));
-                if out.len() > 62 {
-                    return None;
-                }
                 NTy::Rec(Rc::new(out))
             }
             Ty::Union(vs) => {
