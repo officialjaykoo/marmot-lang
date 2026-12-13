@@ -19,6 +19,13 @@ cranelift-module = "0.138.1"
 cranelift-native = "0.138.1"
 cranelift-object = "0.138.1"
 
+# Release: one optimized unit with link-time optimization, so the runtime that every program
+# carries is small (todo-api on Windows: 7.5 MB → 5.4 MB; opt-level "s" would give 3.6 MB but
+# slower code). Panics keep unwinding (default).
+[profile.release]
+lto = true
+codegen-units = 1
+
 # The native runtime is linked into user programs: keep it fast in debug builds too.
 [profile.dev.package.mmx-rt]
 opt-level = 2

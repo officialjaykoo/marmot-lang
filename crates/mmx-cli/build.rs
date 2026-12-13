@@ -43,6 +43,14 @@ fn main() {
         ),
         None => (Vec::new(), libs),
     };
+    // Smaller programs: drop unused sections and the symbol and debug tables (the runtime's
+    // debug information is most of a debug build's size; programs carry none of their own).
+    let mut post = post;
+    if target.contains("apple") {
+        post.push("-Wl,-dead_strip".into());
+    } else {
+        post.extend(["-Wl,--gc-sections".to_string(), "-s".into()]);
+    }
     println!("cargo:rustc-env=MMX_LINK_PRE={}", pre.join("|"));
     println!("cargo:rustc-env=MMX_LINK_POST={}", post.join("|"));
 }
