@@ -40,10 +40,14 @@ fn requests_run_at_once_and_db_work_is_one_transaction_each() {
         .expect("mmx build");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let exe = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    // each request must free what it made, and use no value after freeing it
+    let log = dir.join("stderr.log");
     let mut child = Command::new(&exe)
         .args(["--port", "0", "--threads", "4"])
+        .env("MMX_LEAK_CHECK", "1")
+        .env("MMX_RC_CHECK", "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&log).expect("log file"))
         .spawn()
         .expect("server starts");
     let mut line = String::new();
@@ -78,5 +82,8 @@ fn requests_run_at_once_and_db_work_is_one_transaction_each() {
     assert_eq!(call(port, "POST", "/boom").0, 500);
     assert_eq!(call(port, "GET", "/count"), (200, "40".to_string()));
     drop(server);
+    let err = std::fs::read_to_string(&log).expect("stderr");
+    assert!(!err.contains("values alive") && !err.contains("memory error"), "{err}");
+    assert!(err.contains("POST /boom crashed"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

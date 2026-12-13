@@ -84,60 +84,85 @@ fn check(dir: &Path, base: &str, scratch: &Path) -> Vec<String> {
     let mut fails = Vec::new();
     for (k, run) in spec["runs"].as_array().expect("runs").iter().enumerate() {
         let ws = out.join(format!("ws{k}"));
-        std::fs::create_dir_all(&ws).expect("workspace");
-        for d in run.get("dirs").and_then(Value::as_array).into_iter().flatten() {
-            std::fs::create_dir_all(ws.join(d.as_str().unwrap_or(""))).expect("dir");
-        }
-        for (rel, content) in run.get("files").and_then(Value::as_object).into_iter().flatten() {
-            let p = ws.join(rel);
-            std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
-            std::fs::write(&p, content.as_str().unwrap_or("")).expect("file");
-        }
+        prepare(&ws, run);
         let args: Vec<String> = run["args"]
             .as_array()
             .expect("args")
             .iter()
             .map(|a| a.as_str().unwrap_or("").replace("$BASE", base))
             .collect();
-        let res = Command::new(&exe).args(&args).current_dir(&ws).env("MMX_LEAK_CHECK", "1").output().expect("runs");
-        let label = format!("{name} run {k} {args:?}");
-        let stdout = String::from_utf8_lossy(&res.stdout).to_string();
-        let mut stderr = String::from_utf8_lossy(&res.stderr).to_string();
-        let code = res.status.code().unwrap_or(-1);
-        if i64::from(code) != run["code"].as_i64().unwrap_or(0) {
-            fails.push(format!("{label}: exit code {code}, expected {}\nstderr: {stderr}", run["code"]));
-        }
-        let want = text(run, "stdout");
-        let same = if run.get("json").and_then(Value::as_bool) == Some(true) {
-            serde_json::from_str::<Value>(&stdout).ok() == serde_json::from_str::<Value>(&want).ok()
-        } else {
-            stdout == want
-        };
-        if !same {
-            fails.push(format!("{label}: stdout\n  got:  {stdout:?}\n  want: {want:?}"));
-        }
-        // the leak report closes stderr when the program ends normally (not after a stop)
-        if let Some(i) = stderr.rfind("mmx: live objects: ") {
-            let report = stderr.split_off(i);
-            if !report.starts_with("mmx: live objects: 0\n") {
-                fails.push(format!("{label}: leaked: {report}"));
+        // once as shipped, once in check mode (freed values poisoned: a double free or a use
+        // after free stops the program with exit code 102)
+        for rc_check in [false, true] {
+            if rc_check {
+                // the run may have written files: start again from the given ones
+                let _ = std::fs::remove_dir_all(&ws);
+                prepare(&ws, run);
             }
-            if let Some(n) = run.get("reused").and_then(Value::as_i64) {
-                if !report.contains(&format!("mmx: reused: {n}\n")) {
-                    fails.push(format!("{label}: reuse count: {report}, expected {n}"));
-                }
+            let mut cmd = Command::new(&exe);
+            cmd.args(&args).current_dir(&ws).env("MMX_LEAK_CHECK", "1");
+            if rc_check {
+                cmd.env("MMX_RC_CHECK", "1");
             }
-        } else if code == 0 {
-            fails.push(format!("{label}: no leak report on stderr: {stderr:?}"));
+            let label = format!("{name} run {k} {args:?}{}", if rc_check { " (MMX_RC_CHECK)" } else { "" });
+            fails.extend(compare(&label, &cmd.output().expect("runs"), run, &ws));
         }
-        if stderr != text(run, "stderr") {
-            fails.push(format!("{label}: stderr\n  got:  {stderr:?}\n  want: {:?}", text(run, "stderr")));
+    }
+    fails
+}
+
+/// Makes a run's working folder: its `dirs` and `files`.
+fn prepare(ws: &Path, run: &Value) {
+    std::fs::create_dir_all(ws).expect("workspace");
+    for d in run.get("dirs").and_then(Value::as_array).into_iter().flatten() {
+        std::fs::create_dir_all(ws.join(d.as_str().unwrap_or(""))).expect("dir");
+    }
+    for (rel, content) in run.get("files").and_then(Value::as_object).into_iter().flatten() {
+        let p = ws.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+        std::fs::write(&p, content.as_str().unwrap_or("")).expect("file");
+    }
+}
+
+/// What one run got wrong against its expectations.
+fn compare(label: &str, res: &std::process::Output, run: &Value, ws: &Path) -> Vec<String> {
+    let mut fails = Vec::new();
+    let stdout = String::from_utf8_lossy(&res.stdout).to_string();
+    let mut stderr = String::from_utf8_lossy(&res.stderr).to_string();
+    let code = res.status.code().unwrap_or(-1);
+    if i64::from(code) != run["code"].as_i64().unwrap_or(0) {
+        fails.push(format!("{label}: exit code {code}, expected {}\nstderr: {stderr}", run["code"]));
+    }
+    let want = text(run, "stdout");
+    let same = if run.get("json").and_then(Value::as_bool) == Some(true) {
+        serde_json::from_str::<Value>(&stdout).ok() == serde_json::from_str::<Value>(&want).ok()
+    } else {
+        stdout == want
+    };
+    if !same {
+        fails.push(format!("{label}: stdout\n  got:  {stdout:?}\n  want: {want:?}"));
+    }
+    // the leak report closes stderr when the program ends normally (not after a stop)
+    if let Some(i) = stderr.rfind("mmx: live objects: ") {
+        let report = stderr.split_off(i);
+        if !report.starts_with("mmx: live objects: 0\n") {
+            fails.push(format!("{label}: leaked: {report}"));
         }
-        for (rel, content) in run.get("after").and_then(Value::as_object).into_iter().flatten() {
-            let got = std::fs::read_to_string(ws.join(rel)).unwrap_or_else(|e| format!("<{e}>"));
-            if got != content.as_str().unwrap_or("") {
-                fails.push(format!("{label}: file {rel}\n  got:  {got:?}\n  want: {content}"));
+        if let Some(n) = run.get("reused").and_then(Value::as_i64) {
+            if !report.contains(&format!("mmx: reused: {n}\n")) {
+                fails.push(format!("{label}: reuse count: {report}, expected {n}"));
             }
+        }
+    } else if code == 0 {
+        fails.push(format!("{label}: no leak report on stderr: {stderr:?}"));
+    }
+    if stderr != text(run, "stderr") {
+        fails.push(format!("{label}: stderr\n  got:  {stderr:?}\n  want: {:?}", text(run, "stderr")));
+    }
+    for (rel, content) in run.get("after").and_then(Value::as_object).into_iter().flatten() {
+        let got = std::fs::read_to_string(ws.join(rel)).unwrap_or_else(|e| format!("<{e}>"));
+        if got != content.as_str().unwrap_or("") {
+            fails.push(format!("{label}: file {rel}\n  got:  {got:?}\n  want: {content}"));
         }
     }
     fails

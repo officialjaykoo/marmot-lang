@@ -1,6 +1,7 @@
 //! `apps/todo-api`: builds the HTTP server, starts it on a free port (`--port 0`) with a fresh
 //! SQLite file, and walks through the REST scenario with plain HTTP/1.1 requests. A second start
-//! on the same file checks that the data was stored.
+//! on the same file checks that the data was stored. Servers run with `MMX_LEAK_CHECK=1` (each
+//! request must free every value it made) and `MMX_RC_CHECK=1` (no value used after it is freed).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -12,21 +13,30 @@ use serde_json::{json, Value};
 struct Server {
     child: Child,
     port: u16,
+    /// Where the server's stderr goes.
+    log: PathBuf,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let err = std::fs::read_to_string(&self.log).unwrap_or_default();
+        if !std::thread::panicking() {
+            assert!(!err.contains("values alive") && !err.contains("memory error"), "{err}");
+        }
     }
 }
 
 fn start(exe: &Path, db: &Path) -> Server {
+    let log = db.with_extension(format!("{}.log", std::process::id()));
     let mut child = Command::new(exe)
         .args(["--port", "0", "--db"])
         .arg(db)
+        .env("MMX_LEAK_CHECK", "1")
+        .env("MMX_RC_CHECK", "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&log).expect("log file"))
         .spawn()
         .expect("server starts");
     let mut line = String::new();
@@ -37,7 +47,7 @@ fn start(exe: &Path, db: &Path) -> Server {
         .next()
         .and_then(|p| p.parse().ok())
         .unwrap_or_else(|| panic!("listening line: {line:?}"));
-    Server { child, port }
+    Server { child, port, log }
 }
 
 /// One request; (status, JSON body or `null` when empty).
@@ -173,17 +183,19 @@ export function handle(req: HttpRequest, db: Db): HttpResponse {
         .expect("mmx build");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let exe = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let log = dir.join("stderr.log");
     let mut child = Command::new(&exe)
         .args(["--port", "0"])
+        .env("MMX_LEAK_CHECK", "1")
+        .env("MMX_RC_CHECK", "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(std::fs::File::create(&log).expect("log file"))
         .spawn()
         .expect("server starts");
     let mut line = String::new();
     BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("first line");
     let port: u16 = line.trim().rsplit(':').next().and_then(|p| p.parse().ok()).expect("port");
-    let mut stderr = child.stderr.take().expect("stderr");
-    let server = Server { child, port };
+    let server = Server { child, port, log: log.clone() };
 
     assert_eq!(call(port, "GET", "/add", ""), (200, json!({ "ok": true })));
     let internal = json!({ "error": "internal error" });
@@ -202,8 +214,7 @@ export function handle(req: HttpRequest, db: Db): HttpResponse {
     assert!(raw.to_ascii_lowercase().contains("content-type: text/plain; charset=utf-8"), "{raw}");
 
     drop(server);
-    let mut err = String::new();
-    stderr.read_to_string(&mut err).expect("stderr text");
+    let err = std::fs::read_to_string(&log).expect("stderr text");
     assert_eq!(err.matches("GET /crash crashed: division by zero in intDiv").count(), 2, "{err}");
     assert!(err.contains("bad header \"x-bad\""), "{err}");
     let _ = std::fs::remove_dir_all(&dir);

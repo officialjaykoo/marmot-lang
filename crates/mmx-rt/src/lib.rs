@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 type V = i64;
 
@@ -27,10 +27,41 @@ const REC_HEADER: usize = 3;
 const IMMORTAL: i64 = 1 << 16;
 /// `float` values that convert to `int` exactly: [-2^63, 2^63).
 const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+/// First word of a value freed in check mode (`MMX_RC_CHECK=1`); no live value has this tag.
+const POISON: i64 = 0xad;
+/// A value that is always freed: the heap fields of a freed record point here.
+static POISONED: i64 = POISON;
 
 static LIVE: AtomicI64 = AtomicI64::new(0);
 static REUSED: AtomicI64 = AtomicI64::new(0);
+thread_local! {
+    /// Values made minus values freed on this thread (each thread has its own heap): a request
+    /// or a worker message must leave it as it found it.
+    static HERE_LIVE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
 
+fn live_add(n: i64) {
+    LIVE.fetch_add(n, Ordering::Relaxed);
+    HERE_LIVE.with(|c| c.set(c.get() + n));
+}
+
+fn here_live() -> i64 {
+    HERE_LIVE.with(std::cell::Cell::get)
+}
+
+/// With `MMX_LEAK_CHECK`, reports on stderr when the values made while doing `what` (a request,
+/// a worker message) on this thread were not all freed (`before` from `here_live`).
+fn leak_check(before: i64, what: &str) {
+    let left = here_live() - before;
+    if left != 0 && std::env::var_os("MMX_LEAK_CHECK").is_some() {
+        eprintln!("mmx: {what} left {left} values alive");
+    }
+}
+
+/// `MMX_RC_CHECK=1`: freed values keep their memory, poisoned, and any later use stops.
+static RC_CHECK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(not(test))]
 extern "C" {
     fn mmx_main(argc: i64, argv: i64) -> i64;
 }
@@ -73,14 +104,14 @@ struct DecObj {
 // leaves the live count.
 impl Clone for StrObj {
     fn clone(&self) -> Self {
-        LIVE.fetch_add(1, Ordering::Relaxed);
+        live_add(1);
         StrObj { tag: T_STR, s: self.s.clone() }
     }
 }
 
 impl Clone for ArrObj {
     fn clone(&self) -> Self {
-        LIVE.fetch_add(1, Ordering::Relaxed);
+        live_add(1);
         let v = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
         ArrObj { tag: T_ARR, heap: self.heap, v }
     }
@@ -88,7 +119,7 @@ impl Clone for ArrObj {
 
 impl Clone for MapObj {
     fn clone(&self) -> Self {
-        LIVE.fetch_add(1, Ordering::Relaxed);
+        live_add(1);
         MapObj {
             tag: T_MAP,
             skeys: self.skeys,
@@ -103,19 +134,19 @@ impl Clone for MapObj {
 
 impl Drop for StrObj {
     fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
+        live_add(-1);
     }
 }
 
 impl Drop for DecObj {
     fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
+        live_add(-1);
     }
 }
 
 impl Drop for ArrObj {
     fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
+        live_add(-1);
         if self.heap == 1 {
             self.v.iter().for_each(|x| mmx_drop(*x));
         }
@@ -124,7 +155,7 @@ impl Drop for ArrObj {
 
 impl Drop for MapObj {
     fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
+        live_add(-1);
         if self.skeys == 1 {
             self.keys.iter().for_each(|x| mmx_drop(*x));
         }
@@ -136,13 +167,30 @@ impl Drop for MapObj {
 
 // ---------- memory ----------
 
+/// Stops when `p` was freed (check mode keeps freed memory, so reading its first word is safe).
+fn live(p: V) {
+    // SAFETY: every heap value starts with its tag word.
+    if unsafe { *(p as *const i64) } == POISON {
+        memory_error("a value was used after it was freed");
+    }
+}
+
+/// A memory error found by check mode is a compiler or runtime bug: the whole program stops
+/// (exit code 102), even inside a request or a worker.
+fn memory_error(what: &str) -> ! {
+    let _ = std::io::stdout().flush();
+    eprintln!("mmx: memory error: {what} (compiler or runtime bug)");
+    std::process::exit(102);
+}
+
 fn tag(p: V) -> i64 {
+    live(p);
     // SAFETY: every heap value starts with its tag word.
     unsafe { *(p as *const i64) & 0xff }
 }
 
 fn new_obj<T>(o: T) -> V {
-    LIVE.fetch_add(1, Ordering::Relaxed);
+    live_add(1);
     Rc::into_raw(Rc::new(o)) as V
 }
 
@@ -158,11 +206,12 @@ pub extern "C" fn mmx_alloc(n: i64, mask: i64, shape: i64) -> V {
     words[1] = mask;
     words[2] = shape;
     let rc: Rc<[i64]> = Rc::from(words);
-    LIVE.fetch_add(1, Ordering::Relaxed);
+    live_add(1);
     Rc::into_raw(rc) as *const i64 as V
 }
 
 fn field(p: V, i: usize) -> V {
+    live(p);
     // SAFETY: callers index within the record.
     unsafe { *(p as *const i64).add(REC_HEADER + i) }
 }
@@ -234,13 +283,17 @@ pub extern "C" fn mmx_drop(p: V) {
     if is_immortal(p) {
         return;
     }
+    if rc_check() && strong(p) == 1 {
+        poison(p);
+        return;
+    }
     // SAFETY: p is a live heap value and each reference is dropped once. Records have no
     // `Drop` of their own: the last reference drops their heap fields first.
     unsafe {
         match tag(p) {
             T_REC => {
                 if strong(p) == 1 {
-                    LIVE.fetch_sub(1, Ordering::Relaxed);
+                    live_add(-1);
                     let mask = rec_mask(p);
                     for i in 0..rec_len(p) {
                         if (mask >> i) & 1 == 1 {
@@ -254,6 +307,63 @@ pub extern "C" fn mmx_drop(p: V) {
             T_ARR => Rc::decrement_strong_count(p as *const ArrObj),
             T_MAP => Rc::decrement_strong_count(p as *const MapObj),
             _ => Rc::decrement_strong_count(p as *const DecObj),
+        }
+    }
+}
+
+fn rc_check() -> bool {
+    #[cfg(test)]
+    return tests::RC_CHECK_HERE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    RC_CHECK.load(Ordering::Relaxed)
+}
+
+/// Check mode's last `drop`: releases what `p` holds and marks it freed, but keeps its memory
+/// (one reference is never given back) so that a later use reads the mark instead of memory
+/// someone else now owns.
+fn poison(p: V) {
+    /// SAFETY: `q` comes from `Rc::into_raw` of an `Rc<T>` whose only reference the caller holds.
+    unsafe fn contents<T: ?Sized>(q: *const T, f: impl FnOnce(&mut T)) {
+        let mut rc = ManuallyDrop::new(Rc::from_raw(q));
+        f(Rc::get_mut(&mut rc).unwrap_or_else(|| memory_error("a freed value is still shared")));
+    }
+    live_add(-1);
+    // SAFETY: the tag says which `Rc` made `p`, and `strong(p) == 1`.
+    unsafe {
+        match tag(p) {
+            T_REC => contents(rec_ptr(p), |w| {
+                let (mask, n) = (w[1], w.len() - REC_HEADER);
+                for i in 0..n {
+                    if (mask >> i) & 1 == 1 {
+                        mmx_drop(w[REC_HEADER + i]);
+                    }
+                    w[REC_HEADER + i] = &POISONED as *const i64 as V;
+                }
+                w[0] = POISON;
+            }),
+            T_STR => contents(p as *const StrObj, |o| {
+                o.s = String::new();
+                o.tag = POISON;
+            }),
+            T_ARR => contents(p as *const ArrObj, |o| {
+                let v = std::mem::take(&mut o.v);
+                if o.heap == 1 {
+                    v.into_iter().for_each(|x| mmx_drop(x));
+                }
+                o.tag = POISON;
+            }),
+            T_MAP => contents(p as *const MapObj, |o| {
+                let (keys, vals) = (std::mem::take(&mut o.keys), std::mem::take(&mut o.vals));
+                if o.skeys == 1 {
+                    keys.into_iter().for_each(|x| mmx_drop(x));
+                }
+                if o.heap == 1 {
+                    vals.into_iter().for_each(|x| mmx_drop(x));
+                }
+                (o.ints, o.strs) = (HashMap::new(), HashMap::new());
+                o.tag = POISON;
+            }),
+            _ => contents(p as *const DecObj, |o| o.tag = POISON),
         }
     }
 }
@@ -345,6 +455,7 @@ fn immortal(s: String) -> V {
 }
 
 fn is_immortal(p: V) -> bool {
+    live(p);
     // SAFETY: every heap value starts with its tag word.
     unsafe { *(p as *const i64) & IMMORTAL != 0 }
 }
@@ -368,6 +479,7 @@ fn err(e: V, heap: bool) -> V {
 // ---------- strings ----------
 
 fn s<'a>(p: V) -> &'a str {
+    live(p);
     // SAFETY: p is a live string.
     unsafe { &(*(p as *const StrObj)).s }
 }
@@ -403,6 +515,7 @@ pub extern "C" fn mmx_sb_new() -> V {
 }
 
 fn sb<'a>(p: V) -> &'a mut String {
+    live(p);
     // SAFETY: the builder is a fresh string with a single owner.
     unsafe { &mut (*(p as *mut StrObj)).s }
 }
@@ -1018,6 +1131,7 @@ pub extern "C" fn mmx_note_reuse() {
 // ---------- decimal (exact; i128 units, beyond that the program stops) ----------
 
 fn d<'a>(p: V) -> &'a DecObj {
+    live(p);
     // SAFETY: p is a live decimal.
     unsafe { &*(p as *const DecObj) }
 }
@@ -1119,6 +1233,7 @@ pub extern "C" fn mmx_dec_to_string(a: V) -> V {
 // ---------- arrays ----------
 
 fn arr<'a>(p: V) -> &'a mut ArrObj {
+    live(p);
     // SAFETY: p is a live array; callers only mutate arrays they own alone.
     unsafe { &mut *(p as *mut ArrObj) }
 }
@@ -1316,6 +1431,7 @@ pub extern "C" fn mmx_range(a: i64, b: i64) -> V {
 // ---------- maps (insertion order) ----------
 
 fn map<'a>(p: V) -> &'a mut MapObj {
+    live(p);
     // SAFETY: p is a live Map; callers only mutate maps they own alone.
     unsafe { &mut *(p as *mut MapObj) }
 }
@@ -2792,13 +2908,16 @@ pub extern "C" fn mmx_print_bool(v: i64) {
 }
 
 /// The program's start, called by the C runtime.
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     run();
     0
 }
 
+#[cfg(not(test))]
 fn run() {
+    RC_CHECK.store(std::env::var_os("MMX_RC_CHECK").is_some(), Ordering::Relaxed);
     // SAFETY: `mmx_main` is the compiled program's entry, defined in the linked object.
     let code = unsafe { mmx_main(0, 0) };
     stop_workers();
@@ -2963,6 +3082,8 @@ fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, 
     let spawned = std::thread::Builder::new().name("mmx-handle".into()).stack_size(8 << 20).spawn(move || {
         for (job, reply) in rx {
             CRASH.with(|c| *c.borrow_mut() = Some(reply.clone()));
+            let before = here_live();
+            let what = format!("{} {}", job.method, job.path);
             let query = mmx_map_new(1, 1);
             for (k, v) in job.query {
                 map_insert(query, new_str(k), new_str(v));
@@ -2982,6 +3103,7 @@ fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, 
             let res = handle(req);
             let parts = response_parts(res);
             mmx_drop(res);
+            leak_check(before, &what);
             let parts = match unit_end() {
                 Ok(()) => parts,
                 Err(m) => Err(m),
@@ -3246,12 +3368,14 @@ pub extern "C" fn mmx_worker_start(entry: i64, out_heap: i64) -> i64 {
     let spawned = std::thread::Builder::new().name("mmx-worker".into()).stack_size(8 << 20).spawn(move || {
         WORKER_CRASH.with(|c| *c.borrow_mut() = Some(atx.clone()));
         for msg in inbox {
+            let before = here_live();
             unit_begin();
             let answer = f(from_plain(msg));
             let p = to_plain(answer, out_heap == 1);
             if out_heap == 1 {
                 mmx_drop(answer);
             }
+            leak_check(before, "a worker message");
             let sent = match unit_end() {
                 Ok(()) => atx.send(Ok(p)),
                 Err(m) => {
@@ -3348,5 +3472,333 @@ fn stop_workers() {
                 let _ = t.join();
             }
         }
+    }
+}
+
+// ---------- tests (also run under Miri: `cargo +nightly miri test -p mmx-rt`) ----------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Check mode for this test's thread only (tests run in parallel).
+        pub(super) static RC_CHECK_HERE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Runs `f` and checks that every value it made on this thread was freed.
+    fn balanced(check: bool, f: impl FnOnce()) {
+        RC_CHECK_HERE.with(|c| c.set(check));
+        let before = here_live();
+        f();
+        assert_eq!(here_live(), before, "values left alive");
+    }
+
+    /// Both ways: as shipped (freed memory goes back) and in check mode (poisoned).
+    fn both(f: impl Fn()) {
+        balanced(false, &f);
+        balanced(true, &f);
+    }
+
+    fn str_v(x: &str) -> V {
+        new_str(x.to_string())
+    }
+
+    fn text(v: V) -> String {
+        s(v).to_string()
+    }
+
+    /// A type description the runtime caches by address (so it must stay put).
+    fn desc(d: &'static str) -> (V, i64) {
+        (d.as_ptr() as V, d.len() as i64)
+    }
+
+    #[test]
+    fn strings_dup_and_drop() {
+        both(|| {
+            let a = str_v("héllo");
+            mmx_dup(a);
+            assert_eq!(strong(a), 2);
+            mmx_drop(a);
+            let b = mmx_str_concat(a, a);
+            assert_eq!(text(b), "héllohéllo");
+            mmx_drop(a);
+            mmx_drop(b);
+        });
+    }
+
+    #[test]
+    fn literals_are_never_freed() {
+        both(|| {
+            let l = lit("kind");
+            for _ in 0..3 {
+                mmx_dup(l);
+                mmx_drop(l);
+                mmx_drop(l);
+            }
+            assert_eq!(text(l), "kind");
+        });
+    }
+
+    #[test]
+    fn array_push_updates_in_place_or_copies() {
+        both(|| {
+            let a = mmx_arr_new(1);
+            let a = mmx_arr_push(a, str_v("x"));
+            mmx_dup(a); // a second holder: the next push must copy
+            let b = mmx_arr_push(a, str_v("y"));
+            assert_ne!(a, b);
+            assert_eq!((mmx_arr_len(a), mmx_arr_len(b)), (1, 2));
+            // the copy holds its own reference to the shared element
+            assert_eq!(strong(mmx_arr_get(a, 0)), 2);
+            let c = mmx_arr_push(b, str_v("z"));
+            assert_eq!(b, c, "the only holder updates in place");
+            mmx_drop(a);
+            assert_eq!(text(mmx_arr_get(c, 0)), "x");
+            mmx_drop(c);
+        });
+    }
+
+    #[test]
+    fn array_set_drops_what_it_replaces() {
+        both(|| {
+            let a = mmx_arr_push(mmx_arr_new(1), str_v("old"));
+            let r = mmx_arr_set(a, 0, str_v("new"));
+            let a2 = field(r, 1);
+            assert_eq!(text(mmx_arr_get(a2, 0)), "new");
+            mmx_drop(r);
+            // out of range: both arguments are consumed, the answer is none
+            let b = mmx_arr_push(mmx_arr_new(1), str_v("b"));
+            let r = mmx_arr_set(b, 5, str_v("lost"));
+            assert_eq!(text(field(r, 0)), "none");
+            mmx_drop(r);
+        });
+    }
+
+    #[test]
+    fn array_slices_extend_and_splice() {
+        both(|| {
+            let mut a = mmx_arr_new(1);
+            for x in ["a", "b", "c", "d"] {
+                a = mmx_arr_push(a, str_v(x));
+            }
+            let sl = mmx_arr_slice(a, 1, -1);
+            let rev = mmx_arr_reversed(a);
+            let z = str_v("z");
+            let with = mmx_arr_with(a, 0, z); // borrows `z`
+            let empty = mmx_arr_new(1);
+            let sp = mmx_arr_spliced(a, 1, 2, empty);
+            mmx_drop(empty);
+            mmx_dup(sl);
+            let ext = mmx_arr_extend(sl, rev);
+            assert_eq!(mmx_arr_len(ext), 6);
+            let sep = str_v(",");
+            let j = mmx_arr_join(ext, sep);
+            assert_eq!(text(j), "b,c,d,c,b,a");
+            assert_eq!(text(mmx_arr_get(with, 0)), "z");
+            assert_eq!(mmx_arr_len(sp), 2);
+            for v in [a, sl, rev, z, with, sp, ext, sep, j] {
+                mmx_drop(v);
+            }
+        });
+    }
+
+    #[test]
+    fn maps_overwrite_and_copy_on_write() {
+        both(|| {
+            let m = mmx_map_new(1, 1);
+            let m = mmx_map_set(m, str_v("k"), str_v("v1"));
+            let m = mmx_map_set(m, str_v("k"), str_v("v2")); // drops the new key and "v1"
+            assert_eq!(mmx_map_len(m), 1);
+            mmx_dup(m);
+            let n = mmx_map_set(m, str_v("j"), str_v("w"));
+            assert_ne!(m, n);
+            assert_eq!((mmx_map_len(m), mmx_map_len(n)), (1, 2));
+            let k = str_v("k");
+            let got = mmx_map_get(n, k);
+            assert_eq!(text(field(got, 1)), "v2");
+            let keys = mmx_map_keys(n);
+            let vals = mmx_map_values(n);
+            assert_eq!(mmx_arr_len(keys) + mmx_arr_len(vals), 4);
+            for v in [m, n, k, got, keys, vals] {
+                mmx_drop(v);
+            }
+            // int keys, int values: nothing to free inside
+            let m = mmx_map_set(mmx_map_new(0, 0), 7, 70);
+            let m = mmx_map_set(m, 7, 71);
+            assert_eq!(mmx_map_has(m, 7), 1);
+            mmx_drop(m);
+        });
+    }
+
+    #[test]
+    fn records_free_their_heap_fields() {
+        both(|| {
+            let child = str_v("inner");
+            let arr = mmx_arr_push(mmx_arr_new(1), child);
+            // { a: int, b: string[], c: string }: fields 1 and 2 are heap values
+            let r = mmx_alloc(3, 0b110, shape(&["a", "b", "c"]));
+            set_field(r, 0, 42);
+            set_field(r, 1, arr);
+            set_field(r, 2, str_v("c"));
+            mmx_dup(r);
+            assert_eq!(mmx_unique(r), 0);
+            mmx_drop(r);
+            assert_eq!(mmx_unique(r), 1);
+            let o = some(r, true);
+            mmx_drop(o);
+        });
+    }
+
+    #[test]
+    fn decimals() {
+        both(|| {
+            let a = mmx_dec_parse(str_v_static("1.25"));
+            let b = mmx_dec_from_int(3);
+            let c = mmx_dec_mul(field(a, 1), b);
+            let t = mmx_dec_to_string(c);
+            assert_eq!(text(t), "3.75");
+            for v in [a, b, c, t] {
+                mmx_drop(v);
+            }
+        });
+    }
+
+    /// A string the test keeps for the whole run (immortal, like a literal).
+    fn str_v_static(x: &'static str) -> V {
+        lit(x)
+    }
+
+    /// A nested value of type `{ m: Map<string, string[]>, n: int, s: string }`.
+    const NESTED: &str = "r3:1:mmsas1:ni1:ss";
+
+    fn nested() -> V {
+        let list = mmx_arr_push(mmx_arr_push(mmx_arr_new(1), str_v("a")), str_v("b"));
+        let m = mmx_map_set(mmx_map_new(1, 1), str_v("key"), list);
+        let r = mmx_alloc(3, 0b101, shape(&["m", "n", "s"]));
+        set_field(r, 0, m);
+        set_field(r, 1, -5);
+        set_field(r, 2, str_v("✓ text"));
+        r
+    }
+
+    #[test]
+    fn worker_copies_are_deep_and_freed() {
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            let v = nested();
+            let copy = from_plain(to_plain(v, true));
+            assert_eq!(mmx_equals(v, copy, ptr, len), 1);
+            // nothing is shared between the two
+            assert_eq!(strong(field(v, 0)), 1);
+            assert_eq!(strong(field(copy, 0)), 1);
+            mmx_drop(v);
+            let j = mmx_json_encode(copy, ptr, len);
+            let t = mmx_json_stringify(j);
+            assert_eq!(text(t), r#"{"m":{"key":["a","b"]},"n":-5,"s":"✓ text"}"#);
+            mmx_drop(copy);
+            mmx_drop(j);
+            let back = mmx_json_decode(t, ptr, len);
+            assert_eq!(text(field(back, 0)), "ok");
+            mmx_drop(t);
+            mmx_drop(back);
+        });
+    }
+
+    #[test]
+    fn json_decode_errors_free_what_was_built() {
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            for bad in [
+                r#"{"m":{"key":["a",1]},"n":1,"s":"x"}"#,
+                r#"{"m":{"key":["a"]},"n":1.5,"s":"x"}"#,
+                r#"{"m":{"key":["a"]},"n":1}"#,
+                r#"{"m":{"k1":["a"],"k2":"no"},"n":1,"s":"x"}"#,
+                "not json",
+            ] {
+                let t = str_v(bad);
+                let r = mmx_json_decode(t, ptr, len);
+                assert_eq!(text(field(r, 1)), "err", "{bad}");
+                mmx_drop(t);
+                mmx_drop(r);
+            }
+        });
+    }
+
+    // Check mode itself: each misuse must stop the program (exit code 102). Stopping ends the
+    // process, so each case runs in a child process: this test program again, given the name.
+
+    fn stops(name: &str, f: impl FnOnce()) {
+        if std::env::var("MMX_RT_CHILD").as_deref() == Ok(name) {
+            RC_CHECK_HERE.with(|c| c.set(true));
+            f();
+            std::process::exit(0);
+        }
+        let exe = std::env::current_exe().expect("test program");
+        let out = std::process::Command::new(exe)
+            .args([name, "--exact", "--test-threads=1", "--nocapture"])
+            .env("MMX_RT_CHILD", name)
+            .output()
+            .expect("runs");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(102), "{err}");
+        assert!(err.contains("mmx: memory error: a value was used after it was freed"), "{err}");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_double_free() {
+        stops("tests::check_mode_catches_a_double_free", || {
+            let a = str_v("x");
+            mmx_drop(a);
+            mmx_drop(a);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_dup_after_free() {
+        stops("tests::check_mode_catches_a_dup_after_free", || {
+            let a = mmx_arr_new(0);
+            mmx_drop(a);
+            mmx_dup(a);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_read_after_free() {
+        stops("tests::check_mode_catches_a_read_after_free", || {
+            let m = mmx_map_new(1, 0);
+            mmx_drop(m);
+            mmx_map_len(m);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_freed_field() {
+        stops("tests::check_mode_catches_a_freed_field", || {
+            // a record freed while someone still reads a heap field through it
+            let r = mmx_alloc(1, 1, shape(&["s"]));
+            set_field(r, 0, str_v("x"));
+            let stale = r;
+            mmx_drop(r);
+            mmx_str_len(field(stale, 0));
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_child_freed_twice() {
+        stops("tests::check_mode_catches_a_child_freed_twice", || {
+            // the record dropped its field, then the field is dropped again
+            let x = str_v("x");
+            let r = mmx_alloc(1, 1, shape(&["s"]));
+            set_field(r, 0, x);
+            mmx_drop(r);
+            mmx_drop(x);
+        });
     }
 }

@@ -7,9 +7,7 @@ description = "MarmotLang native runtime, linked into every program `mmx build` 
 
 [lib]
 crate-type = ["staticlib"]
-test = false
 doctest = false
-
 [dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 regress = "0.12"

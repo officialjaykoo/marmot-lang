@@ -33,7 +33,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
 7. **이름과 라이선스:** 저장소 `marmot-lang`, CLI `mmx`, 소스 확장자 **`.mmx.ts`**, 내부 표현 이름 `MMX-IR`(JSON 덤프 확장자 `.mmx.json`), MIT 라이선스. 새 언어의 오류 코드는 `MMX-E100`부터(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx). `MMX-E001`~`E015`는 옛 JSON IR의 뜻으로 남겨 두고 다시 쓰지 않는다 (08 Q15).
 8. **No Unverified Completion Reports (검증 없는 완료 보고 금지):** 작업은 아래 검증 명령이 종료 코드 `0`으로 끝난 실제 출력이 있어야 완료다.
    - 검증 명령 = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` (서식, lint, 런타임 라이브러리까지 빌드, 테스트 — golden 비교 `crates/mmx-cli/tests/golden.rs` 포함). 완료 판정 명령은 이것 하나다.
-   - 네이티브 출력이 golden과 다르거나 남은 힙 값이 있으면(`MMX_LEAK_CHECK=1`) **컴파일러 버그**다.
+   - 네이티브 출력이 golden과 다르거나 남은 힙 값이 있거나(`MMX_LEAK_CHECK=1`) 검사 모드(`MMX_RC_CHECK=1`)가 메모리 오류로 멈추면 **컴파일러 버그**다.
 9. **단계 관문:** 다음 단계는 앞 단계의 성공 기준을 넘었을 때만 시작하고, 중단 기준에 걸리면 멈추고 보고한다 (08 8장). 1단계 예산은 실작업 4주다.
 
 ## 2. Standard Execution Loop (작업 순서)
