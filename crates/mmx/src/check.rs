@@ -1398,15 +1398,8 @@ impl Checker {
         let r = self.resolve(rt);
         match &r {
             Ty::Unknown => return Ty::Unknown,
-            Ty::Str | Ty::StrLit(_) if f == "length" => {
-                self.err(
-                    Diagnostic::new("MMX-E107", span, "문자열 .length는 없습니다")
-                        .ts(".length는 UTF-16 단위 수입니다 (한글·이모지에서 어긋남).")
-                        .hint("글자 수는 str.len(s)(코드 포인트 수)입니다.")
-                        .fix("str.len(text)"),
-                );
-                return Ty::Int;
-            }
+            // TS `.length`: UTF-16 code units (`str.len` counts code points)
+            Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
             Ty::Array(_) if f == "length" => return Ty::Int,
             Ty::Map(..) if f == "size" => return Ty::Int,
             _ => {}

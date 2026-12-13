@@ -4,7 +4,7 @@
     {
       "args": [],
       "stdout": "",
-      "stderr": "mmx: int overflow (beyond ±(2^53-1))\n",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
       "code": 101
     }
   ]

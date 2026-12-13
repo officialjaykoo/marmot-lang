@@ -13,7 +13,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MMX-E104", "== 와 != 없음"),
     ("MMX-E105", "number 타입 없음"),
     ("MMX-E106", "값을 고칠 수 없음"),
-    ("MMX-E107", "문자열 .length·s[i] 없음"),
+    ("MMX-E107", "문자열 s[i]·UTF-16 위치 메서드 없음"),
     ("MMX-E108", "TS 전역 함수 없음"),
     ("MMX-E109", "async·await·Promise·generator 없음"),
     ("MMX-E110", "지원하지 않는 타입 문법"),

@@ -10,7 +10,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 2. 타입
 
-`int`(±2^53−1 정수) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock` · `Table<T>`.
+`int`(64비트 정수, 넘치면 실행 중 멈춤) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock` · `Table<T>`.
 
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
@@ -28,7 +28,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | `class`, `this`, `new`, `interface`, `extends`, `enum` | `type` 레코드·리터럴 유니온 + 함수 |
 | `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
 | `arr.push(x)`, `o.f = x`, `m.set(k, v)`, `arr.sort()` | 새 값: `[...arr, x]`, `{ ...o, f: x }`, `map.set(m, k, v)`, `arr.toSorted(cmp)` |
-| `s.length`, `s[i]`, `s.slice(a, b)` | `str.len(s)`(코드 포인트 수), `str.chars(s)`, `str.slice(s, a, b)` |
+| `s[i]`, `s.slice(a, b)` | `str.chars(s)`, `str.slice(s, a, b)`(코드 포인트). `s.length`는 TS와 같은 UTF-16 단위 수, 코드 포인트 수는 `str.len(s)` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
 | `a < b` (문자열) | `str.compare(a, b) < 0` (코드 포인트 순서) |
@@ -49,7 +49,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 4. 표준 함수 (인자 순서 그대로)
 
-- 전역: `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`, `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
+- 전역: `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`(`-?숫자`만, 64비트 범위 밖은 `none`), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`, `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
 - `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`, `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)`(코드 포인트 a 이상 b 미만, 범위 밖은 잘라 맞춤), `str.toFloat(s): Option<float>`(`-1.5`, `2e3` 꼴만), `str.fromInt(n)`, `str.fromFloat(x)`.
 - 문자열 메서드: `trim()`, `toLowerCase()`, `toUpperCase()`, `startsWith(p)`, `endsWith(p)`, `includes(p)`, `split(구분자 또는 정규식)`, `replaceAll(a, b)`.
 - 정규식: `/^\d+$/.test(s)`.
@@ -58,7 +58,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - Map: `m.get(k): Option<V>`, `m.has(k)`, `m.size`, `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
-- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열), `json.get(v, key): Option<Json>`.
+- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`.
 - HTTP: `http.match`는 아직 없다(`MMX-E216`, HTTP 서버와 함께 다시 들어옴).
 - 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
 
@@ -84,7 +84,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 ## 7. 보장하는 것 / 하지 않는 것
 
 - 보장: 타입이 맞음, null·undefined 없음, 처리 안 한 `Result` 없음, 빠진 `switch` 갈래 없음, 부작용은 시그니처의 능력으로만, 모든 함수가 끝남(재귀·`while` 없음).
-- 보장 안 함 (실행 중 멈춤): `int` 넘침, 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 요구사항과 다른 논리.
+- 보장 안 함 (실행 중 멈춤): `int` 넘침(64비트), 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 요구사항과 다른 논리.
 
 ## 8. 오류 코드
 
@@ -97,7 +97,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E104 | `==`·`!=` 없음 |
 | MMX-E105 | `number` 타입 없음 |
 | MMX-E106 | 값을 고칠 수 없음 (필드·인덱스 대입, `push`·`sort`·`set` 등, 모듈 전역 `let`) |
-| MMX-E107 | 문자열 `.length`·`s[i]` 없음 |
+| MMX-E107 | 문자열 `s[i]`·UTF-16 위치 메서드 없음 |
 | MMX-E108 | TS 전역 함수(`parseInt`, `JSON`, `Math`, `String` ...) 없음 |
 | MMX-E109 | `async`·`await`·`Promise`·generator 없음 |
 | MMX-E110 | 지원하지 않는 타입 문법(`enum`, `as`, `!`, 튜플, `&`, 조건부·매핑 타입 ...) |
@@ -123,7 +123,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 | MMX-E210 | 다시 묶을 수 없는 이름(`const`·매개변수·반복 변수) |
 | MMX-E211 | 타입을 알 수 없음(타입을 적으세요) |
 | MMX-E212 | 인자 개수 |
-| MMX-E213 | 잘못된 리터럴 |
+| MMX-E213 | 잘못된 리터럴 (64비트를 넘는 `int` 포함) |
 | MMX-E214 | 같은 이름 두 번, 예약된 이름 |
 | MMX-E215 | 진입 함수(`main`·테스트 함수) 모양 |
 | MMX-E216 | 아직 지원하지 않음: HTTP 서버 `handle`, `http.match` (네이티브 HTTP 서버와 함께 다시 들어옴) |

@@ -17,7 +17,6 @@ use crate::program::NameKind;
 
 type R<T> = Result<T, String>;
 
-const INT_MAX: i64 = (1 << 53) - 1;
 /// Words before a record's fields: `[0 | n << 8, heap-field mask, shape]`.
 const HEADER: i32 = 3;
 const P_OVERFLOW: i64 = 1;
@@ -338,12 +337,6 @@ impl FnGen<'_, '_, '_> {
             self.b.seal_block(pb);
             self.panic_now(code);
         }
-    }
-
-    fn check_range(&mut self, v: Value) {
-        let shifted = self.b.ins().iadd_imm_s(v, INT_MAX);
-        let bad = self.b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, shifted, 2 * INT_MAX);
-        self.panic_if(bad, P_OVERFLOW);
     }
 
     fn as_float(&mut self, v: Value) -> Value {
@@ -917,6 +910,7 @@ impl FnGen<'_, '_, '_> {
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {
                     NTy::Arr(_) if f == "length" => self.rt("mmx_arr_len", &[p]),
+                    NTy::Str if f == "length" => self.rt("mmx_str_utf16_len", &[p]),
                     NTy::Map(..) if f == "size" => self.rt("mmx_map_len", &[p]),
                     _ => self.read_field(p, &bt, f, e.span)?,
                 };
@@ -944,7 +938,11 @@ impl FnGen<'_, '_, '_> {
                         let n = self.b.ins().fneg(f);
                         (self.float_bits(n), NTy::Float)
                     }
-                    (UnOp::Neg, _) => (self.b.ins().ineg(v), NTy::Int),
+                    (UnOp::Neg, _) => {
+                        let min = self.b.ins().icmp_imm_s(IntCC::Equal, v, i64::MIN);
+                        self.panic_if(min, P_OVERFLOW);
+                        (self.b.ins().ineg(v), NTy::Int)
+                    }
                     (UnOp::Not, _) => (self.b.ins().bxor_imm_s(v, 1), NTy::Bool),
                 })
             }
@@ -1251,25 +1249,30 @@ impl FnGen<'_, '_, '_> {
         }
         let v = match op {
             BinOp::Add => {
-                let v = self.b.ins().iadd(a, b);
-                self.check_range(v);
+                let (v, of) = self.b.ins().sadd_overflow(a, b);
+                self.panic_if(of, P_OVERFLOW);
                 v
             }
             BinOp::Sub => {
-                let v = self.b.ins().isub(a, b);
-                self.check_range(v);
+                let (v, of) = self.b.ins().ssub_overflow(a, b);
+                self.panic_if(of, P_OVERFLOW);
                 v
             }
             BinOp::Mul => {
                 let (v, of) = self.b.ins().smul_overflow(a, b);
                 self.panic_if(of, P_OVERFLOW);
-                self.check_range(v);
                 v
             }
             BinOp::Rem => {
                 let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                 self.panic_if(zero, P_REM0);
-                self.b.ins().srem(a, b)
+                // `x % -1` is 0 (the machine instruction faults on i64::MIN % -1)
+                let minus1 = self.b.ins().icmp_imm_s(IntCC::Equal, b, -1);
+                let one = self.b.ins().iconst(I64, 1);
+                let d = self.b.ins().select(minus1, one, b);
+                let r = self.b.ins().srem(a, d);
+                let zero = self.b.ins().iconst(I64, 0);
+                self.b.ins().select(minus1, zero, r)
             }
             _ => return Err(self.err(e.span, "이 연산")),
         };
@@ -1295,6 +1298,11 @@ impl FnGen<'_, '_, '_> {
                 let (a, b) = (int(self, a)?, int(self, b)?);
                 let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                 self.panic_if(zero, P_DIV0);
+                // i64::MIN / -1 does not fit
+                let minus1 = self.b.ins().icmp_imm_s(IntCC::Equal, b, -1);
+                let min = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+                let both = self.b.ins().band(minus1, min);
+                self.panic_if(both, P_OVERFLOW);
                 Ok((self.b.ins().sdiv(a, b), NTy::Int))
             }
             ("some" | "ok", [x]) | ("err", [x]) => {

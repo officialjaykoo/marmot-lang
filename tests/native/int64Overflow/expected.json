@@ -1,0 +1,53 @@
+{
+  "entry": "main.mmx.ts",
+  "runs": [
+    {
+      "args": [
+        "add"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "sub"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "mul"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "neg"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "div"
+      ],
+      "stdout": "",
+      "stderr": "mmx: int overflow (beyond 64-bit signed range)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "none"
+      ],
+      "stdout": "2\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

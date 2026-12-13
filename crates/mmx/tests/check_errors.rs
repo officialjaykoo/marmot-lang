@@ -65,7 +65,6 @@ fn names_and_types() {
         ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MMX-E106"),
         ("function f(m: Map<string, int>): int { m.set(\"a\", 1); return 0; }", "MMX-E106"),
         ("function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }", "MMX-E106"),
-        ("function f(s: string): int { return s.length; }", "MMX-E107"),
         ("function f(s: string): string { return s.slice(1); }", "MMX-E107"),
         ("function f(s: string): Option<string> { return s[0]; }", "MMX-E107"),
         ("function f(m: Mode): boolean { return m === \"onn\"; }", "MMX-E201"),
@@ -271,4 +270,17 @@ export function main(cli: Cli, fs: Fs): Exit {
     assert!(checked.diags.is_empty());
     let report = mmx::effects_report(&checked.module);
     assert_eq!(report, "main(cli, fs): fs\npure(n): (순수)\nsave(db, rand): db, rand\n");
+}
+
+#[test]
+fn int64_literals_and_string_length() {
+    // int is a 64-bit signed integer (owner decision 2026-12-13)
+    assert_clean("function f(): int { return 9223372036854775807; }");
+    assert_clean("function f(): int { return -9223372036854775808; }");
+    assert_clean("function f(): int { return 9007199254740993 + 0x7fffffffffffffff - 0x7fffffffffffffff; }");
+    assert_code("function f(): int { return 9223372036854775808; }", "MMX-E213");
+    assert_code("function f(): int { return -9223372036854775809; }", "MMX-E213");
+    // .length is the UTF-16 length, as in TS; str.len counts code points
+    assert_clean("function f(s: string): int { return s.length + str.len(s); }");
+    assert_code("function f(s: string): Option<string> { return s[0]; }", "MMX-E107");
 }

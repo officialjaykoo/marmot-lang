@@ -1503,7 +1503,7 @@ impl<'s> Lower<'s> {
             a::Expression::BigIntLiteral(_) => {
                 self.err(
                     Diagnostic::new("MMX-E114", span, "BigInt 리터럴은 없습니다")
-                        .hint("정수는 int(±2^53−1), 큰 정확한 수는 decimal입니다.")
+                        .hint("정수는 int(64비트), 더 큰 정확한 수는 decimal입니다.")
                         .fix("dec.lit(\"123456789012345678901\")"),
                 );
                 ExprKind::Int(0)
@@ -1533,16 +1533,29 @@ impl<'s> Lower<'s> {
         if is_float {
             return Expr::new(ExprKind::Float(v), span);
         }
-        const MAX: f64 = 9_007_199_254_740_991.0;
-        if v.fract() != 0.0 || v.abs() > MAX {
-            self.err(
-                Diagnostic::new("MMX-E213", span, "int는 ±(2^53−1) 안의 정수입니다")
-                    .hint("더 큰 정확한 수는 decimal을 씁니다.")
-                    .fix("dec.lit(\"12345678901234567890\")"),
-            );
-            return Expr::new(ExprKind::Int(0), span);
+        // exact from the source text (an f64 loses digits past 2^53)
+        let text: String = raw.chars().filter(|c| *c != '_').collect();
+        let lower = text.to_ascii_lowercase();
+        let parsed = if let Some(h) = lower.strip_prefix("0x") {
+            i128::from_str_radix(h, 16).ok()
+        } else if let Some(o) = lower.strip_prefix("0o") {
+            i128::from_str_radix(o, 8).ok()
+        } else if let Some(b) = lower.strip_prefix("0b") {
+            i128::from_str_radix(b, 2).ok()
+        } else {
+            lower.parse::<i128>().ok()
+        };
+        match parsed.map(|n| if neg { -n } else { n }).and_then(|n| i64::try_from(n).ok()) {
+            Some(n) if v.fract() == 0.0 => Expr::new(ExprKind::Int(n), span),
+            _ => {
+                self.err(
+                    Diagnostic::new("MMX-E213", span, "int는 64비트 정수(−2^63 ~ 2^63−1)입니다")
+                        .hint("더 큰 정확한 수는 decimal을 씁니다.")
+                        .fix("dec.lit(\"123456789012345678901234567890\")"),
+                );
+                Expr::new(ExprKind::Int(0), span)
+            }
         }
-        Expr::new(ExprKind::Int(v as i64), span)
     }
 
     fn call(&mut self, c: &a::CallExpression, span: Span) -> Expr {

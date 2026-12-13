@@ -25,7 +25,8 @@ const T_DEC: i64 = 4;
 const REC_HEADER: usize = 3;
 /// Tag bit of an immortal value (string literals): `dup` and `drop` leave it alone.
 const IMMORTAL: i64 = 1 << 16;
-const INT_MAX: i64 = (1 << 53) - 1;
+/// `float` values that convert to `int` exactly: [-2^63, 2^63).
+const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
 static LIVE: AtomicI64 = AtomicI64::new(0);
 static REUSED: AtomicI64 = AtomicI64::new(0);
@@ -287,7 +288,7 @@ fn panic_msg(msg: &str) -> ! {
 #[no_mangle]
 pub extern "C" fn mmx_panic(code: i64) -> ! {
     panic_msg(match code {
-        1 => "int overflow (beyond ±(2^53-1))",
+        1 => "int overflow (beyond 64-bit signed range)",
         2 => "division by zero in intDiv",
         3 => "remainder by zero (%)",
         4 => "unreachable switch case",
@@ -581,6 +582,12 @@ pub extern "C" fn mmx_str_replace_all(a: V, from: V, to: V) -> V {
     new_str(out)
 }
 
+/// TS `s.length`: UTF-16 code units.
+#[no_mangle]
+pub extern "C" fn mmx_str_utf16_len(a: V) -> i64 {
+    s(a).encode_utf16().count() as i64
+}
+
 #[no_mangle]
 pub extern "C" fn mmx_str_len(a: V) -> i64 {
     s(a).chars().count() as i64
@@ -635,11 +642,9 @@ pub extern "C" fn mmx_to_int(a: V) -> V {
     if !is_digits(x.strip_prefix('-').unwrap_or(x)) {
         return none();
     }
-    let f: f64 = x.parse().unwrap_or(f64::NAN);
-    if f.fract() == 0.0 && f.abs() <= INT_MAX as f64 {
-        some(f as i64, false)
-    } else {
-        none()
+    match x.parse::<i64>() {
+        Ok(n) => some(n, false),
+        Err(_) => none(),
     }
 }
 
@@ -681,7 +686,7 @@ pub extern "C" fn mmx_str_from_float(x: i64) -> V {
 #[no_mangle]
 pub extern "C" fn mmx_float_to_int(x: i64) -> V {
     let f = f64::from_bits(x as u64);
-    if f.is_finite() && f.fract() == 0.0 && f.abs() <= INT_MAX as f64 {
+    if f.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(&f) {
         some(f as i64, false)
     } else {
         none()
@@ -1675,11 +1680,7 @@ fn decode_row(t: &str, data: &str, ds: &Descs) -> V {
 fn encode_row(row: V, ds: &Descs) -> (String, String) {
     let D::Rec(fs, _) = deref(&ds.main, ds) else { panic_msg("a table row must be a record") };
     let id = fs.iter().position(|(n, _)| n == "id").map(|i| s(field(row, i)).to_string()).unwrap_or_default();
-    let j = encode(row, &ds.main, ds);
-    let mut out = String::new();
-    stringify(j, &mut out);
-    mmx_drop(j);
-    (id, out)
+    (id, json_text(row, &ds.main, ds))
 }
 
 #[no_mangle]
@@ -1778,7 +1779,9 @@ fn decode_in(v: &serde_json::Value, t: &D, ds: &Descs, lenient: bool) -> Option<
         }
     };
     match deref(t, ds) {
-        D::Int => v.as_f64().filter(|x| x.fract() == 0.0 && x.abs() <= INT_MAX as f64).map(|x| x as i64),
+        D::Int => v.as_i64().or_else(|| {
+            v.as_f64().filter(|x| x.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(x)).map(|x| x as i64)
+        }),
         D::Float => v.as_f64().map(|x| x.to_bits() as i64),
         D::Bool => v.as_bool().map(i64::from),
         D::Str => v.as_str().map(|x| new_str(x.to_string())),
@@ -1924,12 +1927,66 @@ pub extern "C" fn mmx_entry_arg(name: V, name_len: i64, ptr: V, len: i64) -> V {
     }
 }
 
+/// JSON text of a value of type `t`, as `json.stringify(json.encode(v))` writes it except that
+/// an `int` keeps all its digits (a `Json` number is a `float`).
 fn json_text(v: V, t: &D, ds: &Descs) -> String {
-    let j = encode(v, t, ds);
     let mut out = String::new();
-    stringify(j, &mut out);
-    mmx_drop(j);
+    write_json(v, t, ds, &mut out);
     out
+}
+
+fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
+    // an object's (key, JSON text) pairs in JS property order: array-index keys first
+    let object = |pairs: Vec<(String, String)>, out: &mut String| {
+        let (mut idx, rest): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|p| array_index(&p.0).is_some());
+        idx.sort_by_key(|p| array_index(&p.0));
+        out.push('{');
+        for (n, (k, text)) in idx.into_iter().chain(rest).enumerate() {
+            if n > 0 {
+                out.push(',');
+            }
+            quote_json(&k, out);
+            out.push(':');
+            out.push_str(&text);
+        }
+        out.push('}');
+    };
+    match deref(t, ds) {
+        D::Int => out.push_str(&v.to_string()),
+        D::Float => {
+            let x = f64::from_bits(v as u64);
+            out.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });
+        }
+        D::Bool => out.push_str(if v != 0 { "true" } else { "false" }),
+        D::Str => quote_json(s(v), out),
+        D::Dec => quote_json(&dec_text(v), out),
+        D::Arr(e) => {
+            out.push('[');
+            for (i, x) in arr(v).v.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(*x, e, ds, out);
+            }
+            out.push(']');
+        }
+        D::Map(_, vt) => {
+            let o = map(v);
+            let pairs = (0..o.keys.len())
+                .map(|i| {
+                    let k = if o.skeys == 1 { s(o.keys[i]).to_string() } else { o.keys[i].to_string() };
+                    (k, json_text(o.vals[i], vt, ds))
+                })
+                .collect();
+            object(pairs, out);
+        }
+        D::Rec(fs, _) => {
+            let pairs = fs.iter().enumerate().map(|(i, (n, ft))| (n.clone(), json_text(field(v, i), ft, ds))).collect();
+            object(pairs, out);
+        }
+        D::Union(vs) => write_json(v, variant(vs, v, ds), ds, out),
+        D::Ref(_) => panic_msg("cannot convert to JSON"),
+    }
 }
 
 /// Prints a function entry's result as `{"ok":true,"value":...}`, or for a `Result` error
