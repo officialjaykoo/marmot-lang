@@ -603,6 +603,8 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 동작 기준: test262의 경계 사례를 옮긴 golden(`tests/native/builtin*`). 기대 출력은 같은 프로그램을 JS 엔진으로 돌린 결과와 같다. JS가 RangeError를 던지는 곳은 실행 중 멈춤(종료 코드 101).
 - 구현: 런타임에서 Rust 표준 라이브러리 위에 얇게(UTF-16 변환, `f64` 수학, 안정 정렬). JS와 다른 점은 서로게이트 반쪽(U+FFFD)과, 명세가 근삿값을 허용하는 함수(`sin`·`exp` 등)의 끝자리뿐이다.
 
+*다른 운영체제 (owner decision 2026-12-13)* — Windows(gnu)에 더해 Linux x86-64·ARM64, macOS Apple 실리콘·Intel에서 `mmx`가 그 컴퓨터용 실행 파일을 만든다. 바꾼 것은 Linux·macOS에서 Cranelift 목적 파일을 PIC로 내는 것뿐이다(형식·호출 규약·심볼 이름은 Cranelift가 대상에 맞춤, 링크 라이브러리는 `rustc --print native-static-libs`). GitHub Actions가 5개 대상에서 완료 판정 명령 전체를 돌린다(첫 실행에서 모두 통과). 표는 README "지원 대상". 크로스 컴파일과 MSVC 대상은 남음.
+
 *기본 불변 규칙 점검 (2026-12-13)* — 검증기가 불변 규칙을 실제로 막는지 시험으로 확인했다(`crates/mmx/tests/check_errors.rs`의 `immutability_is_enforced`, 런타임은 golden `tests/native/aliasing`).
 - 막힘: `const`·매개변수 다시 묶기(`=`·`+=`·`++`, E210), 반복 변수(E403), 필드·인덱스·`length`·문자열 칸 대입과 `delete`(E106), 바꾸는 메서드(E106), 모듈 전역 `let`(E106), 구조 분해 대입·식 안의 대입(E114), `Object.assign`(E108), `var`(E112), 능력 값을 다른 이름에 담기(E301).
 - 빈틈 하나를 찾아 막았다: 블록 본문 화살표 함수 안에서 바깥 `let`을 다시 묶는 것이 통과했다. 화살표 함수는 그 자리에 펼쳐 넣으므로 `map` 등에선 JS와 결과가 같았지만, `toSorted` 비교 함수는 비교 순서가 JS와 달라 바깥 변수(예: 비교 횟수)가 달라질 수 있다 — "다르게 실행 금지"(3.1 원칙 2) 위반. 이제 E210이고, 화살표 함수 안에서 선언한 `let`만 다시 묶을 수 있다.

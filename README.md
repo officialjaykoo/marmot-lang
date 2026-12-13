@@ -50,6 +50,23 @@ target/debug/mmx test tests/test-command
 
 네이티브 링크에는 C 링커(gcc·clang)가 필요하다(`MMX_LINKER`로 바꿀 수 있음).
 
+### 지원 대상
+
+`mmx`는 **자기가 도는 컴퓨터용** 실행 파일을 만든다(다른 운영체제용으로 만들기는 아직 없음). 아래 대상은 GitHub Actions(`.github/workflows/check.yml`)가 커밋마다 완료 판정 명령 전체를 돌려 확인한다.
+
+| 대상 | 운영체제·CPU | 목적 파일 | 링커 (기본) | CI 실행기 |
+|---|---|---|---|---|
+| `x86_64-pc-windows-gnu` | Windows x86-64 | COFF | Rust에 딸린 mingw gcc | `windows-latest` |
+| `x86_64-unknown-linux-gnu` | Linux x86-64 | ELF (PIC, PIE로 링크) | `cc` | `ubuntu-latest` |
+| `aarch64-unknown-linux-gnu` | Linux ARM64 | ELF (PIC) | `cc` | `ubuntu-24.04-arm` |
+| `aarch64-apple-darwin` | macOS Apple 실리콘 | Mach-O (PIC) | `cc`(clang, 링커가 ad-hoc 서명) | `macos-latest` |
+| `x86_64-apple-darwin` | macOS Intel | Mach-O (PIC) | `cc`(clang) | `macos-15-intel` |
+
+- 목적 파일 형식·호출 규약(Windows x64 / System V / Apple ARM64)·macOS 심볼 앞 `_`는 Cranelift가 이 컴퓨터의 대상에 맞춰 정한다. 런타임 함수는 모두 64비트 값만 주고받아 규약 차이가 드러나지 않는다.
+- 런타임과 링크할 시스템 라이브러리는 `cargo build` 때 `rustc --print native-static-libs`가 알려 주는 것을 그대로 쓴다(`crates/mmx-cli/build.rs`).
+- Windows MSVC 대상(`*-windows-msvc`)의 `mmx`는 아직 링크를 하지 못한다(gnu 대상을 쓴다).
+- 운영체제와 상관없이 같은 것: 출력 줄바꿈은 `\n`, `fs` 경로 구분자는 `/`(Windows에서는 `\`도 받음), 절대 경로·드라이브 문자·`..`는 `OUTSIDE_ROOT`, `fs.listFiles`는 코드 포인트 순, `clock.nowMs()`는 1970년부터의 밀리초. 실행 파일 이름에는 Windows에서만 `.exe`가 붙는다.
+
 ## 검증 (완료 판정 명령)
 
 ```bash

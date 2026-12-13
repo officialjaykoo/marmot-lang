@@ -17,7 +17,7 @@
 ## 남은 일 (순서)
 
 1. **`handle` 네이티브 재도입** (`tiny_http` 후보) + `http.match`. 지금은 E216. 예제 t7은 `docs/archive/t7_notes_api.mmx.ts`에 보관.
-2. 다른 운영체제 지원(Linux·macOS) — 소유자 결정 2026-12-13. `benchmarks/`는 같은 날 지웠다(태그 `legacy-ts`에 남음).
+2. 다른 운영체제: Linux(x86-64·ARM64)·macOS(Apple 실리콘·Intel)를 지원하고 CI(`.github/workflows/check.yml`)가 5개 대상에서 확인한다(README "지원 대상"). 남은 것: 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커가 필요), MSVC 대상. `benchmarks/`는 지웠다(태그 `legacy-ts`에 남음).
 3. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산. 넣을 때도 같은 이름이면 같은 동작, JS로 기대 출력 확인.
 4. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.
 5. 미룬 것: MSVC 대상 링크, 링커(lld)를 `mmx`와 함께 배포, `decimal`의 i128 넘는 값.
