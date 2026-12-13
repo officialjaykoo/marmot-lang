@@ -168,7 +168,8 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         let mut targets = Vec::new();
         for f in own.iter().filter(|f| f.name.starts_with("test")) {
             let id = g.instance(&prog.qualify(entry, &f.name), &[], entry, f.span)?;
-            targets.push(Target { name: f.name.clone(), id, args: Vec::new(), ret: None });
+            // `db: Db` is the only parameter a test may have (a capability: 0).
+            targets.push(Target { name: f.name.clone(), id, args: f.params.iter().map(|_| None).collect(), ret: None });
         }
         g.drain()?;
         return g.finish_dispatch(targets);

@@ -1,5 +1,5 @@
 //! `mmx test`: runs test functions natively, reports each failing check at its source line, and
-//! a runtime stop (int overflow) fails only its own test.
+//! a runtime stop (int overflow) fails only its own test; a `db: Db` test gets a fresh database.
 
 use std::path::Path;
 use std::process::Command;
@@ -15,10 +15,13 @@ fn mmx_test_reports_passes_failures_and_stops() {
     let stdout = String::from_utf8_lossy(&res.stdout);
     let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
     assert!(lines.contains(&"통과  testAdd"), "{stdout}");
+    // `db: Db` tests, each with its own in-memory database
+    assert!(lines.contains(&"통과  testInsertOnce"), "{stdout}");
+    assert!(lines.contains(&"통과  testInsertAgain"), "{stdout}");
     assert!(lines.contains(&"실패  testWrong"), "{stdout}");
     assert!(lines.contains(&"tests/test-command/math.test.mmx.ts:6:38  assertEqual: 기대 5, 실제 4"), "{stdout}");
     assert!(lines.contains(&"실패  testStop"), "{stdout}");
     assert!(lines.iter().any(|l| l.starts_with("실행 중 멈춤: mmx: int overflow")), "{stdout}");
-    assert!(lines.contains(&"결과: 통과 1 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
+    assert!(lines.contains(&"결과: 통과 3 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
     assert_eq!(res.status.code(), Some(1));
 }

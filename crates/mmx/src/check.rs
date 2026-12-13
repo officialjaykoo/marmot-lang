@@ -577,15 +577,17 @@ impl Checker {
     /// In `*.test.mmx.ts`, functions named `test...` are tests: `function testName(): Check[]`.
     fn check_test_fn(&mut self, f: &FnDef) {
         let ret_ok = matches!(&f.ret, Ty::Array(x) if matches!(&**x, Ty::Named(n) if n == "Check"));
-        if !f.params.is_empty() || !ret_ok {
+        // The only capability a test may take is `db: Db`: a fresh in-memory database per test.
+        let params_ok = f.params.iter().all(|p| matches!(p.ty, Ty::Cap(Cap::Db)));
+        if !params_ok || !ret_ok {
             self.err(
                 Diagnostic::new(
                     "MMX-E215",
                     f.span,
-                    format!("테스트 함수 `{}`는 매개변수가 없고 Check[]를 돌려줘야 합니다", f.name),
+                    format!("테스트 함수 `{}`는 매개변수가 없거나 `db: Db` 하나이고 Check[]를 돌려줘야 합니다", f.name),
                 )
                 .ts("테스트 함수가 expect(...)로 예외를 던집니다.")
-                .hint("검사는 assertEqual(실제, 기대)·assertTrue(조건)이 돌려주는 Check를 배열로 모아 돌려줍니다. test로 시작하지 않는 함수는 도우미입니다.")
+                .hint("검사는 assertEqual(실제, 기대)·assertTrue(조건)이 돌려주는 Check를 배열로 모아 돌려줍니다. DB가 필요하면 `db: Db`를 받습니다(테스트마다 새 메모리 DB). test로 시작하지 않는 함수는 도우미입니다.")
                 .fix(format!("function {}(): Check[] {{ return [assertEqual(add(1, 2), 3)]; }}", f.name)),
             );
         }

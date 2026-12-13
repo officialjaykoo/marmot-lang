@@ -82,7 +82,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 - 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다.
 - 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다.
-- 테스트: `*.test.mmx.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음). `mmx test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
+- 테스트: `*.test.mmx.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음, 또는 `db: Db` 하나 — 테스트마다 새 메모리 DB). `mmx test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
 
 ## 7. 보장하는 것 / 하지 않는 것
 

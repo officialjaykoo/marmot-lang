@@ -411,3 +411,16 @@ fn json_decode_needs_a_data_type() {
     );
     assert_code("function f(s: string): string { const r = json.decode(s); return r.kind; }", "MMX-E211");
 }
+
+#[test]
+fn test_functions_take_nothing_or_db() {
+    let codes = |src: &str| -> Vec<&'static str> {
+        mmx::check_source("t.test.mmx.ts", src).diags.iter().map(|d| d.code).collect()
+    };
+    assert_eq!(
+        codes("function testA(): Check[] { return []; }\nfunction testB(db: Db): Check[] { return []; }"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(codes("function testFiles(fs: Fs): Check[] { return []; }"), ["MMX-E215"]);
+    assert_eq!(codes("function testN(n: int): Check[] { return []; }"), ["MMX-E215"]);
+}
