@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-13)
+# 이어받기 문서 (2026-12-13, 메모리·FFI 묶음 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,16 +22,32 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`mmx lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
-## 다음 묶음: 메모리·FFI 안전 시험 (소유자 지시 2026-12-13 "메모리. Ffi 안전 테스트로 가자")
+## 끝난 묶음: 메모리·FFI 안전 시험 (2026-12-13, 커밋 `8c5a8d8`~`7a61c5f`)
 
-목표: 검증을 통과한 프로그램이 새지 않고(누수), 두 번 풀지 않고, 푼 값을 쓰지 않으며(메모리 망가짐 없음), C 경계가 marmot의 타입 약속을 깨지 못한다는 강한 증거. 찾은 버그는 모두 고치고 회귀 시험을 붙인다. Windows에서만, 단계마다 커밋·푸시.
+자세한 기록은 08 8장 *메모리·FFI 안전 시험*. 요약:
+- 검사 모드 `MMX_RC_CHECK=1`(푼 값은 메모리를 돌려주지 않고 독 표시 → 다시 쓰면 종료 코드 102), 요청·워커 메시지 단위 누수 검사(`MMX_LEAK_CHECK=1`). golden 전체를 두 모드로, 서버 시험·`mmx test`를 검사 모드로 돌린다.
+- `mmx-rt` 단위 시험 + Miri(`MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-permissive-provenance" cargo +nightly-x86_64-pc-windows-gnu miri test -p mmx-rt`).
+- ASan·페이지 힙은 건너뜀(이유는 08). 관리자 권한 컴퓨터에서 `gflags /p /enable … /full`로 golden 돌리기가 남음.
+- 무작위 프로그램 `crates/mmx-cli/tests/random_programs.rs`(시드 생성기, 네이티브 두 모드 + Bun 차등). 손으로 돌린 묶음: 시드 1000~1299 통과(생성기 확장 전), 확장 뒤 1~40 통과. 더 돌리기: `MMX_RANDOM_PROGRAMS=300 MMX_RANDOM_SEED=2000 cargo test -q --test random_programs`(Windows에서 프로그램당 몇 초 — 새 실행 파일 검사 때문).
+- FFI 경계 `tests/ffi/edges` + `crates/mmx-cli/tests/ffi.rs`(PATH의 gcc·ar).
+- 찾아 고친 버그 6개: (1) `equals(x, x)`에서 `&mut` 두 개(Miri), (2) 좁힌 유니온 펼치기가 네이티브에서 실패, (3) 문자열 리터럴 유니온에 문자열 메서드 없음, (4) `mmx run`이 `--link`를 못 받음, (5) 멈춘 요청마다 스레드가 쌓임(Windows는 `ExitThread`로 고침, Linux·macOS는 그대로 — 남은 일), (6) `[{…}, r]`이 `R[]`이 아니라 유니온 배열.
+- 남은 일: Linux·macOS에서 멈춘 스레드 정리(5), 페이지 힙, 생성기에 워커·HTTP 핸들러·decimal 넣기.
 
-이번 세션이 정해 둔 방식 (다음 세션이 그대로 시작):
-1. **두 번 풀기·푼 값 쓰기 잡기:** 런타임에 검사 모드(`MMX_RC_CHECK=1`)를 둔다 — 풀린 객체의 태그 자리를 독(poison) 값으로 바꾸고 `dup`·`drop`·필드 읽기에서 독 값을 만나면 즉시 멈춤. `MMX_LEAK_CHECK`(남은 값 수)와 함께 golden 전체·`tests/native/workers`·`tests/http/concurrent`(멈춘 요청 되돌리기 경로)를 이 모드로 돌린다.
-2. **Miri:** `mmx-rt`의 순수 Rust 부분(값 복사 `to_plain`/`from_plain`, Map·배열 `make_mut`, 레코드 `drop`)에 단위 시험을 만들고 `cargo +nightly miri test -p mmx-rt`로 돌린다(지금 `test = false` — 시험용 lib 대상 추가 필요). Cranelift 코드는 Miri 밖.
-3. **AddressSanitizer:** Windows gnu 대상(mingw)에는 ASan이 없다 — 대신 1의 검사 모드 + Windows 페이지 힙(`gflags /p /enable main.exe`, 깔려 있으면)을 쓴다. 안 되면 문서에 이유를 적고 건너뛴다.
-4. **무작위 프로그램:** `proptest`로 타입이 맞는 작은 marmot 프로그램(레코드·배열·Map·문자열·class·클로저·`let` 다시 묶기·분기)을 만들어 (a) 검증기 통과 → 네이티브 실행이 `MMX_LEAK_CHECK=1`·`MMX_RC_CHECK=1`에서 0으로 끝나는지, (b) 같은 프로그램을 TS로 Bun/Node에서 돌린 출력과 같은지(차등 시험; 로컬에만 있는 Node는 시험이 있으면 쓰고 없으면 건너뜀) 본다. 실패 사례는 줄여서 `tests/native/`에 golden으로 남긴다.
-5. **FFI 경계:** 시험용 C 라이브러리(테스트가 gcc로 빌드)로: 잘못된 UTF-8 글, NULL `char*`(문서상 `""`), `bool`에 0/1 아닌 값, NaN·무한대 `double`, `int64` 끝값을 돌려받기; 넘긴 글은 호출 뒤 풀리는지(C가 붙잡으면 안 됨 — 문서화), 받은 글은 복사되는지. 잘못된 UTF-8은 지금 어떻게 되는지 먼저 확인하고 U+FFFD로 바꾸거나 멈춤으로 정한다(08에 기록).
+## 다음 묶음: 줄어드는 재귀 (소유자 지시 2026-12-13, Dafny식)
+
+지시: 재귀 전면 금지를 풀되 "모든 프로그램은 끝난다"는 보장은 유지. 검증기는 어떤 인자가 엄격히 줄어듦을 보일 때만 재귀 호출을 받는다(구조: 유니온·트리의 자식, 더 짧은 배열·글, `> 0`으로 지킨 int의 `n - 1` 등), 되도록 자동 추론. 추론이 안 되면 가벼운 `decreases <식>` 표기(증명 아님, TS 문법 안에서 철자는 알아서). 상호 재귀는 계속 거부. 거부 메시지는 줄어든다고 보이지 못한 인자를 말한다. 08·README·AGENTS·marmot-rules·`mmx doc` 레퍼런스·시험(받는 경우·거부하는 경우). Windows에서만.
+
+정한 설계(다음 세션이 그대로 시작):
+1. **자기 재귀만**: 호출 그래프의 순환 중 길이 1(자기 호출)만 새 검사로 보내고, 길이 2 이상(상호 재귀)은 지금처럼 E401. 화살표 함수 안의 자기 호출(`node.kids.map((c) => size(c))`)도 자기 호출이다(지금도 `facts.calls`가 둘러싼 함수에 기록).
+2. **철자 `decreases(식);`**: 함수 본문 첫 문장에 두는 표준 함수 호출(값 0, 런타임에서 아무것도 안 함 — 네이티브는 건너뜀). 주석(JSDoc)보다 나은 이유: oxc가 보통 식으로 읽어 자리·타입 검사·LSP hover가 그대로 되고, `unwrapOr`처럼 import 없는 표준 함수와 같은 모양이다. 식은 `int`(매개변수·`.length`·정수 리터럴의 `+`·`-`·정수 곱). `mmx doc` 레퍼런스에 나오게 표준 함수 정의(`std.rs`)에 넣는다.
+3. **판단(재귀 호출마다)**: 어떤 매개변수 자리 i에서 아래 중 하나가 서면 받는다.
+   - 구조: 인자가 매개변수 `p`의 진짜 부분값 — `p.f…`(필드 하나 이상), 좁힌 `p`의 필드(`switch (t.kind) case "node": f(t.left)`), `Option` 필드의 `.value`, `p`(또는 그 부분값) 배열의 원소(`for (const c of p.kids)`, 화살표 함수 매개변수 `p.kids.map((c) => …)`), 그런 값을 담은 `const` 지역. 값은 불변이고 순환이 없으므로(5.2절) 부분값은 언제나 더 작다.
+   - 길이·정수(선형): 측정식 M(매개변수)을 고른다 — `decreases`가 있으면 그것, 없으면 후보를 자동으로: 각 int 매개변수 `n`, 각 배열·글 매개변수 `xs.length`, int 매개변수 쌍과 경계 `b - i`(`b`는 int 매개변수나 `xs.length`). 호출 인자를 넣은 M(인자)와 M(매개변수)를 원자(매개변수, `len(p)`)의 정수 계수 선형식으로 바꿔 차가 상수 ≤ -1이고, 경로 조건에서 M(매개변수) ≥ 0이 나오면 받는다. 인자 `p.slice(k)`(k ≥ 1 리터럴)는 `len(p) - k`(조건 `len(p) ≥ k` 필요), `intDiv(n, k)`(k ≥ 2)는 조건 `n ≥ 1`이면 n보다 작음.
+   - 경로 조건: 호출을 둘러싼 `if`의 조건(참 갈래)·부정(거짓 갈래), 앞선 형제 문장 `if (c) { …return }`(늘 빠져나가면 뒤에서 ¬c), 삼항·`&&`. 이해하는 것: 선형식끼리 `<`·`<=`·`>`·`>=`·`===`, `!`, `&&`, 부정 안의 `||`, `s === ""`/`!== ""`, `xs.length === 0`. 나머지는 무시(모르면 증명 못 함 → 거부, 안전한 쪽).
+4. **오류**: 새 코드 `MMX-E405`(종료 E4xx): "재귀 호출 `f(…)`에서 줄어드는 인자를 보이지 못했습니다" + 인자마다 이유(`n: n + 1은 n보다 작지 않음`, `xs: 같은 값`, `n: n - 1인데 n ≥ 1인 조건이 없음`) + 고치기(`if (n <= 0) return …;` 또는 `decreases(…)`). `decreases`가 있는데 안 맞으면 그 식을 말한다. `diag.rs` 표·`docs/marmot-rules.md` 8절(`rules_sync` 시험).
+5. **네이티브**: 자기 호출은 Cranelift에서 그대로 된다(선언 뒤 정의). 깊은 재귀는 스택 넘침으로 멈출 수 있다 — 문서화(보장 안 함 목록에 "스택 깊이"), 가능하면 런타임이 `mmx_main`을 큰 스택(예: 256MB 예약) 스레드에서 돌린다.
+6. **문서**: AGENTS 하드 제약 4의 "1단계에 넣지 않는 것: 재귀"를 소유자 결정으로 고침, 08(Q4 재귀 결정과 8장 기록), README, marmot-rules(3절 표의 "재귀" 줄, 7절 보장), `mmx doc` 재생성.
+7. **시험**: `crates/mmx/tests/check_errors.rs`(받는 것: 트리 크기·Option 자식·`xs.slice(1)`·`n - 1`·`i + 1 < n`·`intDiv`·`decreases`; 거부: 가드 없는 `n - 1`, `n + 1`, 같은 인자, 상호 재귀 E401, 틀린 `decreases`), golden `tests/native/recursion`(결과를 Bun과 비교, 누수 0, 검사 모드).
 
 ## todo-api를 만들며 드러난 불편·빠진 기능 (2026-12-13, 이번 작업의 핵심 결과)
 
