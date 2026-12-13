@@ -1232,9 +1232,17 @@ pub extern "C" fn mmx_dec_to_string(a: V) -> V {
 
 // ---------- arrays ----------
 
-fn arr<'a>(p: V) -> &'a mut ArrObj {
+/// Reads array `p` (several may be read at once, even the same one twice).
+fn arr<'a>(p: V) -> &'a ArrObj {
     live(p);
-    // SAFETY: p is a live array; callers only mutate arrays they own alone.
+    // SAFETY: p is a live array.
+    unsafe { &*(p as *const ArrObj) }
+}
+
+/// Updates array `p`, which the caller holds alone (made here, or from `make_mut`).
+fn arr_mut<'a>(p: V) -> &'a mut ArrObj {
+    live(p);
+    // SAFETY: p is a live array with a single holder, and no other view of it is alive.
     unsafe { &mut *(p as *mut ArrObj) }
 }
 
@@ -1267,7 +1275,7 @@ fn unique_arr(a: V) -> V {
 #[no_mangle]
 pub extern "C" fn mmx_arr_push(a: V, x: V) -> V {
     let a = unique_arr(a);
-    arr(a).v.push(x);
+    arr_mut(a).v.push(x);
     a
 }
 
@@ -1276,7 +1284,7 @@ pub extern "C" fn mmx_arr_push(a: V, x: V) -> V {
 pub extern "C" fn mmx_arr_extend(a: V, b: V) -> V {
     let a = unique_arr(a);
     let (heap, items) = (arr(b).heap == 1, arr(b).v.clone());
-    arr(a).v.extend(items.into_iter().map(|x| dup_if(heap, x)));
+    arr_mut(a).v.extend(items.into_iter().map(|x| dup_if(heap, x)));
     a
 }
 
@@ -1303,7 +1311,7 @@ pub extern "C" fn mmx_arr_set(a: V, i: i64, x: V) -> V {
         return none();
     }
     let a = unique_arr(a);
-    let old = std::mem::replace(&mut arr(a).v[i as usize], x);
+    let old = std::mem::replace(&mut arr_mut(a).v[i as usize], x);
     if heap {
         mmx_drop(old);
     }
@@ -1375,7 +1383,7 @@ pub extern "C" fn mmx_arr_with(a: V, i: i64, x: V) -> V {
 #[no_mangle]
 pub extern "C" fn mmx_arr_sorted_str(a: V) -> V {
     let c = mmx_arr_copy(a);
-    arr(c).v.sort_by(|x, y| s(*x).encode_utf16().cmp(s(*y).encode_utf16()));
+    arr_mut(c).v.sort_by(|x, y| s(*x).encode_utf16().cmp(s(*y).encode_utf16()));
     c
 }
 
@@ -1401,7 +1409,7 @@ pub extern "C" fn mmx_arr_spliced(a: V, start: i64, del: i64, items: V) -> V {
 /// Overwrites element `i` without touching reference counts (sorting moves values).
 #[no_mangle]
 pub extern "C" fn mmx_arr_put(a: V, i: i64, x: V) {
-    arr(a).v[i as usize] = x;
+    arr_mut(a).v[i as usize] = x;
 }
 
 #[no_mangle]
@@ -1430,9 +1438,17 @@ pub extern "C" fn mmx_range(a: i64, b: i64) -> V {
 
 // ---------- maps (insertion order) ----------
 
-fn map<'a>(p: V) -> &'a mut MapObj {
+/// Reads Map `p` (several may be read at once, even the same one twice).
+fn map<'a>(p: V) -> &'a MapObj {
     live(p);
-    // SAFETY: p is a live Map; callers only mutate maps they own alone.
+    // SAFETY: p is a live Map.
+    unsafe { &*(p as *const MapObj) }
+}
+
+/// Updates Map `p`, which the caller holds alone (made here, or from `make_mut`).
+fn map_mut<'a>(p: V) -> &'a mut MapObj {
+    live(p);
+    // SAFETY: p is a live Map with a single holder, and no other view of it is alive.
     unsafe { &mut *(p as *mut MapObj) }
 }
 
@@ -1466,7 +1482,7 @@ pub extern "C" fn mmx_map_set(m: V, k: V, v: V) -> V {
 }
 
 fn map_insert(m: V, k: V, v: V) {
-    let o = map(m);
+    let o = map_mut(m);
     match map_find(o, k) {
         Some(i) => {
             if o.skeys == 1 {
@@ -2047,7 +2063,7 @@ pub extern "C" fn mmx_cli(_argc: i64, _argv: i64) -> V {
                 }
             }
         } else {
-            arr(args).v.push(new_str(a.clone()));
+            arr_mut(args).v.push(new_str(a.clone()));
         }
         i += 1;
     }
@@ -3703,6 +3719,34 @@ mod tests {
             assert_eq!(text(field(back, 0)), "ok");
             mmx_drop(t);
             mmx_drop(back);
+        });
+    }
+
+    #[test]
+    fn a_value_equals_itself() {
+        // `equals(x, x)`: both sides are the same object (two views of it at once)
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            let v = nested();
+            assert_eq!(mmx_equals(v, v, ptr, len), 1);
+            let m = field(v, 0);
+            let (mp, ml) = desc("msas");
+            assert_eq!(mmx_equals(m, m, mp, ml), 1);
+            let xs = mmx_arr_push(mmx_arr_new(1), str_v("a"));
+            let (ap, al) = desc("as");
+            assert_eq!(mmx_equals(xs, xs, ap, al), 1);
+            // `[...xs, ...xs]` when `xs` is the only reference: extended with itself
+            mmx_dup(xs);
+            let ys = mmx_arr_extend(xs, xs);
+            assert_eq!(mmx_arr_len(ys), 2);
+            mmx_drop(xs);
+            let one = mmx_arr_push(mmx_arr_new(1), str_v("b"));
+            let two = mmx_arr_extend(one, one);
+            let j = mmx_arr_join(two, lit(","));
+            assert_eq!(text(j), "b,b");
+            for x in [v, ys, two, j] {
+                mmx_drop(x);
+            }
         });
     }
 

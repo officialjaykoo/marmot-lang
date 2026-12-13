@@ -628,6 +628,8 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 검사 모드 `MMX_RC_CHECK=1`: 마지막 참조를 놓을 때 값이 쥔 것(필드·원소·글)은 풀되 **메모리는 돌려주지 않고** 첫 낱말(태그)을 독 값으로 바꾼다. 레코드의 힙 필드는 늘 풀린 상태인 정적 값을 가리키게 한다. 그래서 다시 `dup`·`drop`하거나 런타임이 읽으면(글·배열·Map·소수·필드) 다른 값이 쓰는 메모리가 아니라 독 값을 읽고 `mmx: memory error: a value was used after it was freed (compiler or runtime bug)`, 종료 코드 102로 **프로그램 전체**가 멈춘다(요청·워커 안이어도). 컴파일된 코드가 직접 읽는 int 필드는 잡지 못한다(그 값을 다시 쓰는 곳에서 잡힌다). 메모리를 돌려주지 않으므로 시험용이다.
 - 요청·메시지 단위 누수 검사: 스레드마다 자기 힙이므로 스레드별 남은 값 수를 센다. `MMX_LEAK_CHECK=1`이면 HTTP 요청 하나·워커 메시지 하나가 끝날 때 만든 값을 모두 풀었는지 보고 아니면 `mmx: GET /x left N values alive`를 stderr에 쓴다(서버는 끝나지 않아 끝의 보고를 못 쓰므로).
 - 시험: golden 전체를 보통 모드와 검사 모드로 한 번씩 돌린다(`golden.rs`). HTTP 서버 시험(`todo_api.rs`·`concurrent.rs`, 멈춘 요청 포함)은 두 검사를 켜고 돌려 stderr에 누수·메모리 오류가 없음을 본다. 런타임 단위 시험(`mmx-rt`의 `tests`)이 배열·Map의 제자리 갱신과 복사, 레코드 해제, 워커 복사(`to_plain`/`from_plain`), `json.decode` 실패 경로가 값을 모두 푸는지, 그리고 검사 모드가 두 번 풀기·푼 뒤 `dup`·읽기·필드를 실제로 잡는지(자식 프로세스, 종료 코드 102) 본다.
+- Miri: 런타임 단위 시험을 Miri로도 돌린다 — `MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-permissive-provenance" cargo +nightly-x86_64-pc-windows-gnu miri test -p mmx-rt` (rustup에 nightly와 `miri` 구성 요소 필요; 검증 명령에는 넣지 않는다 — nightly가 필요해서). 값이 C 경계에서 정수(`i64`)라 정수→포인터 변환이 있어 엄격한 출처 검사 대신 허용 모드를 쓰고, 문자열 리터럴은 일부러 풀지 않으므로(불멸) Miri의 누수 검사는 끄고 누수는 스레드별 남은 값 수로 본다. 자식 프로세스를 쓰는 검사 모드 시험 5개는 Miri에서 건너뛴다. Cranelift가 만든 코드는 Miri 밖이다(그쪽은 검사 모드와 golden이 본다).
+- 찾은 버그 1 (Miri): `equals(x, x)`처럼 같은 Map·배열을 양쪽에 넘기면 런타임이 같은 객체에 `&mut` 두 개를 동시에 만들었다(Rust 정의되지 않은 동작). 읽는 접근자(`arr`·`map`)는 공유 참조를, 혼자 쥔 값을 고치는 곳만 `arr_mut`·`map_mut`을 쓰게 나눴다. 회귀 시험 `a_value_equals_itself`(배열을 자기 자신으로 늘이기 포함).
 
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
