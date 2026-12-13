@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod packages;
+
 const USAGE: &str = "사용법:
   mmx check <파일.mmx.ts> [--format text|json] [--effects]   검증만 (빠름)
   mmx ir <파일.mmx.ts>                                         MMX-IR JSON 덤프
@@ -11,6 +13,8 @@ const USAGE: &str = "사용법:
   mmx run <파일.mmx.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
   mmx test [파일·폴더...]                                       *.test.mmx.ts 의 test 함수 실행 (기본: 현재 폴더)
   mmx doc [--out 폴더]                                          API 레퍼런스 생성 (기본: docs/reference)
+  mmx add <git 주소>@<태그> [--as 이름]                         패키지 추가 (mmx.json·mmx.lock)
+  mmx fetch                                                     mmx.lock의 패키지를 받아 둠 (내용 해시 확인)
 ";
 
 fn main() -> ExitCode {
@@ -27,6 +31,8 @@ fn main() -> ExitCode {
         "run" => cmd_run(rest),
         "test" => cmd_test(rest),
         "doc" => cmd_doc(rest),
+        "add" => packages::cmd_add(rest),
+        "fetch" => packages::cmd_fetch(rest),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             0
@@ -75,17 +81,20 @@ fn display_path(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-fn read_file(path: &str) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
-}
-
 /// Loads and checks `path` with everything it imports.
 fn load(path: &str) -> Result<mmx::program::Program, u8> {
     if !path.ends_with(".mmx.ts") {
         eprintln!("소스 파일은 .mmx.ts 로 끝나야 합니다: {path}");
         return Err(2);
     }
-    mmx::check_program(&display_path(path), &read_file).map_err(|e| {
+    let packages = match packages::resolve(path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return Err(2);
+        }
+    };
+    mmx::check_program(&display_path(path), &|p: &str| packages::read(&packages, p)).map_err(|e| {
         eprintln!("파일을 읽을 수 없습니다: {path}: {e}");
         2
     })

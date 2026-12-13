@@ -228,10 +228,17 @@ impl<'s> Lower<'s> {
                 )
                 .fix("import { parseLine, Line } from \"./lines.mmx.ts\";")
         };
-        if !(from.starts_with("./") || from.starts_with("../")) || !from.ends_with(".mmx.ts") {
+        // `./a.mmx.ts`, `../b.mmx.ts`, or a package from mmx.json: `name/file.mmx.ts`
+        let package = from.split_once('/').is_some_and(|(name, rest)| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+                && !rest.is_empty()
+        });
+        if !(from.starts_with("./") || from.starts_with("../") || package) || !from.ends_with(".mmx.ts") {
             self.err(
                 shape(&format!("import 경로 `{from}`는 쓸 수 없습니다"))
-                    .ts("npm 패키지나 확장자 없는 경로를 import 합니다."),
+                    .ts("npm 패키지나 확장자 없는 경로를 import 합니다.")
+                    .hint("경로는 ./·../로 시작하거나, mmx.json의 패키지 이름으로 시작해(`이름/파일.mmx.ts`) .mmx.ts로 끝납니다."),
             );
             return None;
         }

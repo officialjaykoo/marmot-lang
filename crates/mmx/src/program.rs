@@ -80,6 +80,29 @@ fn dir_of(p: &str) -> &str {
     }
 }
 
+/// Files of a package (`import … from "name/file.mmx.ts"`) are read as `mmx:name/file.mmx.ts`;
+/// the reader maps that to the package's folder (from `mmx.json` and `mmx.lock`).
+pub const PACKAGE_PREFIX: &str = "mmx:";
+
+/// The package of a `mmx:name/…` path: `mmx:name/`.
+fn package_root(p: &str) -> Option<&str> {
+    let rest = p.strip_prefix(PACKAGE_PREFIX)?;
+    rest.find('/').map(|i| &p[..PACKAGE_PREFIX.len() + i + 1])
+}
+
+/// Where `from` (written in the file `path`) points: relative to `path`'s folder, or a package.
+fn import_target(path: &str, from: &str) -> Result<String, String> {
+    if from.starts_with("./") || from.starts_with("../") {
+        let target = join(dir_of(path), from);
+        match package_root(path) {
+            Some(root) if !target.starts_with(root) => Err(format!("{from}: 패키지 밖을 가리킵니다")),
+            _ => Ok(target),
+        }
+    } else {
+        Ok(format!("{PACKAGE_PREFIX}{}", normalize(from)))
+    }
+}
+
 fn join(dir: &str, rel: &str) -> String {
     if dir.is_empty() {
         normalize(rel)
@@ -118,7 +141,13 @@ impl Loader<'_> {
         let imports: Vec<(usize, String, Span)> =
             self.modules[idx].imports.iter().enumerate().map(|(k, i)| (k, i.from.clone(), i.span)).collect();
         for (k, from, span) in imports {
-            let target = join(dir_of(path), &from);
+            let target = match import_target(path, &from) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.diags[idx].push(Diagnostic::new("MMX-E118", span, format!("가져올 수 없습니다: {e}")));
+                    continue;
+                }
+            };
             if let Some(&t) = self.by_path.get(&target) {
                 if let Some(pos) = self.stack.iter().position(|&s| s == t) {
                     let mut cycle: Vec<String> = self.stack[pos..].iter().map(|&m| self.paths[m].clone()).collect();

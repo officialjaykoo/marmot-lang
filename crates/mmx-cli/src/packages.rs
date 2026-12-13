@@ -1,0 +1,334 @@
+//! Packages: git repositories pinned by `mmx.lock` (commit and content hash), listed in
+//! `mmx.json`, downloaded once into a cache folder (`MMX_CACHE`, else `~/.mmx/cache`). A file
+//! imports `name/file.mmx.ts`; the loader reads it as `mmx:name/file.mmx.ts`, which [`read`]
+//! maps to the package's folder after checking its content hash. Like Go modules (hash of the
+//! content) and Zig's `build.zig.zon`: no registry, the git address is the name's source.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+const MANIFEST: &str = "mmx.json";
+const LOCK: &str = "mmx.lock";
+
+/// A locked package: where it came from and exactly what was taken.
+#[derive(Clone, PartialEq)]
+struct Locked {
+    git: String,
+    tag: String,
+    commit: String,
+    hash: String,
+}
+
+/// The project folder: the nearest folder at or above `start` with `mmx.json`.
+fn project_dir(start: &Path) -> Option<PathBuf> {
+    let mut dir = std::fs::canonicalize(start).ok()?;
+    loop {
+        if dir.join(MANIFEST).is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+fn cache_dir() -> PathBuf {
+    if let Some(c) = std::env::var_os("MMX_CACHE") {
+        return PathBuf::from(c);
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default();
+    PathBuf::from(home).join(".mmx").join("cache")
+}
+
+/// Where a package with content hash `hash` lives in the cache.
+fn package_dir(hash: &str) -> PathBuf {
+    cache_dir().join(hash.trim_start_matches("sha256-").chars().take(32).collect::<String>())
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Pretty JSON with keys in code point order (the same bytes every time).
+fn write_json(path: &Path, v: &Value) -> Result<(), String> {
+    fn sorted(v: &Value) -> Value {
+        match v {
+            Value::Object(o) => {
+                let m: BTreeMap<&String, Value> = o.iter().map(|(k, x)| (k, sorted(x))).collect();
+                serde_json::to_value(m).unwrap_or(Value::Null)
+            }
+            Value::Array(xs) => Value::Array(xs.iter().map(sorted).collect()),
+            x => x.clone(),
+        }
+    }
+    let text = serde_json::to_string_pretty(&sorted(v)).map_err(|e| e.to_string())?;
+    std::fs::write(path, format!("{text}\n")).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn read_lock(dir: &Path) -> Result<BTreeMap<String, Locked>, String> {
+    let path = dir.join(LOCK);
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let v = read_json(&path)?;
+    let mut out = BTreeMap::new();
+    if let Some(o) = v.get("packages").and_then(Value::as_object) {
+        for (name, p) in o {
+            let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            out.insert(
+                name.clone(),
+                Locked { git: field("git"), tag: field("tag"), commit: field("commit"), hash: field("hash") },
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn write_lock(dir: &Path, lock: &BTreeMap<String, Locked>) -> Result<(), String> {
+    let packages: serde_json::Map<String, Value> = lock
+        .iter()
+        .map(|(n, l)| {
+            let v = serde_json::json!({ "commit": l.commit, "git": l.git, "hash": l.hash, "tag": l.tag });
+            (n.clone(), v)
+        })
+        .collect();
+    write_json(&dir.join(LOCK), &serde_json::json!({ "packages": packages }))
+}
+
+/// The packages `mmx.json` asks for: name → (git, tag).
+fn manifest_deps(manifest: &Value) -> BTreeMap<String, (String, String)> {
+    let mut out = BTreeMap::new();
+    if let Some(o) = manifest.get("dependencies").and_then(Value::as_object) {
+        for (name, d) in o {
+            let field = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            out.insert(name.clone(), (field("git"), field("tag")));
+        }
+    }
+    out
+}
+
+/// `sha256-<hex>` of every file under `dir` except `.git`: each as its `/` path, a NUL, its
+/// length, a NUL and its bytes, in path order.
+fn content_hash(dir: &Path) -> Result<String, String> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let p = e.path();
+            if e.file_name() == ".git" {
+                continue;
+            }
+            if p.is_dir() {
+                walk(base, &p, out)?;
+            } else {
+                let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                out.push((rel, p));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files).map_err(|e| format!("{}: {e}", dir.display()))?;
+    files.sort();
+    let mut h = Sha256::new();
+    for (rel, p) in files {
+        let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        h.update(rel.as_bytes());
+        h.update([0]);
+        h.update(bytes.len().to_string().as_bytes());
+        h.update([0]);
+        h.update(&bytes);
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("sha256-{hex}"))
+}
+
+fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
+    let mut c = Command::new("git");
+    if let Some(d) = dir {
+        c.arg("-C").arg(d);
+    }
+    let out = c.args(args).output().map_err(|e| format!("git을 실행할 수 없습니다: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Downloads `git` at `rev` (a tag or a commit) into the cache; (commit, hash, folder).
+fn download(git_url: &str, rev: &str) -> Result<(String, String, PathBuf), String> {
+    let cache = cache_dir();
+    std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    let tmp = cache.join(format!("tmp-{}", std::process::id()));
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
+    let tmp_s = tmp.to_string_lossy().to_string();
+    git(&["clone", "-q", git_url, &tmp_s], None)?;
+    git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", rev], Some(&tmp))?;
+    let commit = git(&["rev-parse", "HEAD"], Some(&tmp))?;
+    std::fs::remove_dir_all(tmp.join(".git")).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let hash = content_hash(&tmp)?;
+    let dest = package_dir(&hash);
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok((commit, hash, dest))
+}
+
+/// Adds `name` (git, tag) to the lock, then the packages its own `mmx.json` lists.
+fn add_locked(name: &str, git_url: &str, tag: &str, lock: &mut BTreeMap<String, Locked>) -> Result<(), String> {
+    if let Some(l) = lock.get(name) {
+        if l.git == git_url && l.tag == tag {
+            return Ok(());
+        }
+        if !(l.git == git_url) {
+            return Err(format!("패키지 이름 `{name}`이 이미 다른 저장소({})를 가리킵니다", l.git));
+        }
+    }
+    let (commit, hash, dir) = download(git_url, tag)?;
+    println!("{name} {tag} ({}) {hash}", &commit[..commit.len().min(12)]);
+    lock.insert(name.to_string(), Locked { git: git_url.into(), tag: tag.into(), commit, hash });
+    if dir.join(MANIFEST).is_file() {
+        for (dep, (g, t)) in manifest_deps(&read_json(&dir.join(MANIFEST))?) {
+            if let Some(l) = lock.get(&dep) {
+                if l.git != g || l.tag != t {
+                    return Err(format!("`{name}`은 `{dep}` {t}를 원하지만 이미 {}입니다", l.tag));
+                }
+                continue;
+            }
+            add_locked(&dep, &g, &t, lock)?;
+        }
+    }
+    Ok(())
+}
+
+/// `mmx add <git>@<tag> [--as name]`: records the package in `mmx.json` (made if missing) and
+/// pins it (and what it needs) in `mmx.lock`.
+pub fn cmd_add(args: &[String]) -> u8 {
+    let (mut spec, mut alias) = (None, None);
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--as" {
+            i += 1;
+            alias = args.get(i).cloned();
+        } else {
+            spec = Some(args[i].clone());
+        }
+        i += 1;
+    }
+    let Some((git_url, tag)) = spec.as_deref().and_then(|s| s.rsplit_once('@')) else {
+        eprintln!("사용법: mmx add <git 주소>@<태그> [--as 이름]");
+        return 2;
+    };
+    let name = alias.unwrap_or_else(|| {
+        let last = git_url.trim_end_matches('/').rsplit(['/', '\\', ':']).next().unwrap_or("");
+        last.trim_end_matches(".git").to_ascii_lowercase()
+    });
+    let ok_name = !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if !ok_name {
+        eprintln!("패키지 이름 `{name}`은 소문자·숫자·-·_만 씁니다 (--as 이름으로 정하세요)");
+        return 2;
+    }
+    let dir = std::env::current_dir().unwrap_or_default();
+    let manifest_path = dir.join(MANIFEST);
+    let mut manifest = if manifest_path.is_file() {
+        match read_json(&manifest_path) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{e}");
+                return 2;
+            }
+        }
+    } else {
+        let project = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        serde_json::json!({ "name": project, "dependencies": {} })
+    };
+    let result = read_lock(&dir).and_then(|mut lock| {
+        add_locked(&name, git_url, tag, &mut lock)?;
+        write_lock(&dir, &lock)
+    });
+    if let Err(e) = result {
+        eprintln!("{e}");
+        return 1;
+    }
+    if !manifest.get("dependencies").is_some_and(Value::is_object) {
+        manifest["dependencies"] = serde_json::json!({});
+    }
+    manifest["dependencies"][&name] = serde_json::json!({ "git": git_url, "tag": tag });
+    match write_json(&manifest_path, &manifest) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            2
+        }
+    }
+}
+
+/// `mmx fetch`: makes the cache hold every package in `mmx.lock`, checked by content hash.
+pub fn cmd_fetch(_args: &[String]) -> u8 {
+    let dir = std::env::current_dir().unwrap_or_default();
+    let lock = match read_lock(&dir) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    for (name, l) in &lock {
+        if content_hash(&package_dir(&l.hash)).ok().as_deref() == Some(l.hash.as_str()) {
+            continue;
+        }
+        match download(&l.git, &l.commit) {
+            Ok((_, hash, _)) if hash == l.hash => println!("{name} {} 받음", l.tag),
+            Ok((_, hash, _)) => {
+                eprintln!("`{name}`의 내용이 mmx.lock과 다릅니다 (기대 {}, 받은 {hash})", l.hash);
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                return 1;
+            }
+        }
+    }
+    0
+}
+
+/// Package folders for a program whose entry file is `entry`: name → folder, each checked
+/// against its hash in `mmx.lock`. Empty without `mmx.json`.
+pub fn resolve(entry: &str) -> Result<BTreeMap<String, PathBuf>, String> {
+    let start = Path::new(entry).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Some(dir) = project_dir(start) else { return Ok(BTreeMap::new()) };
+    let lock = read_lock(&dir)?;
+    let mut out = BTreeMap::new();
+    for (name, l) in lock {
+        let pdir = package_dir(&l.hash);
+        if !pdir.is_dir() {
+            return Err(format!("패키지 `{name}`가 아직 없습니다: mmx fetch를 실행하세요"));
+        }
+        let got = content_hash(&pdir)?;
+        if got != l.hash {
+            return Err(format!("패키지 `{name}`의 내용이 mmx.lock과 다릅니다 (mmx fetch로 다시 받으세요)"));
+        }
+        out.insert(name, pdir);
+    }
+    Ok(out)
+}
+
+/// Reads a source file; `mmx:name/rest` from the package `name`.
+pub fn read(packages: &BTreeMap<String, PathBuf>, path: &str) -> Result<String, String> {
+    match path.strip_prefix(mmx::program::PACKAGE_PREFIX) {
+        Some(rest) => {
+            let (name, file) = rest.split_once('/').unwrap_or((rest, ""));
+            let dir = packages.get(name).ok_or_else(|| format!("mmx.json·mmx.lock에 패키지 `{name}`가 없습니다"))?;
+            std::fs::read_to_string(dir.join(file)).map_err(|e| e.to_string())
+        }
+        None => std::fs::read_to_string(path).map_err(|e| e.to_string()),
+    }
+}
