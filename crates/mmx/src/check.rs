@@ -1894,6 +1894,9 @@ impl Checker {
                         let explicit = targs.clone();
                         let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                         self.std_extra(&name, args, &t, span);
+                        if name == "http.match" {
+                            return self.route_type(args, span);
+                        }
                         t
                     }
                     None => {
@@ -2339,6 +2342,35 @@ impl Checker {
                 format!("`{name}`은(는) {}인데 값은 {}입니다", ft.show(), value.ty.show()),
             ));
         }
+    }
+
+    /// `http.match(req, method, "/todos/:id")`: `Option<{ id: string }>`, one field per `:name`
+    /// of the pattern, which must be a string literal.
+    fn route_type(&mut self, args: &[Expr], span: Span) -> Ty {
+        let Some(ExprKind::Str(pattern)) = args.get(2).map(|a| &a.kind) else {
+            self.err(
+                Diagnostic::new("MMX-E201", span, "http.match의 패턴은 문자열 리터럴이어야 합니다")
+                    .hint("패턴의 `:이름` 조각들이 결과 레코드의 필드가 됩니다.")
+                    .fix("http.match(req, \"GET\", \"/todos/:id\")"),
+            );
+            return Ty::opt(Ty::Record(Vec::new()));
+        };
+        let mut names: Vec<String> = Vec::new();
+        for seg in pattern.split('/') {
+            if let Some(n) = seg.strip_prefix(':') {
+                if n.is_empty() || names.iter().any(|x| x == n) {
+                    self.err(Diagnostic::new(
+                        "MMX-E201",
+                        args[2].span,
+                        format!("http.match 패턴의 `:{n}`이 비었거나 두 번 나옵니다"),
+                    ));
+                    continue;
+                }
+                names.push(n.to_string());
+            }
+        }
+        names.sort();
+        Ty::opt(Ty::Record(names.into_iter().map(|n| (n, Ty::Str)).collect()))
     }
 
     /// A type `json.decode` can read: data only, with no type parameter left.

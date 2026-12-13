@@ -2912,8 +2912,9 @@ pub extern "C" fn mmx_serve(handler: i64) -> i64 {
     0
 }
 
-/// `http.match(req, method, pattern)`: the `:name` segments of `pattern` (percent-decoded) when
-/// the method and every other segment match, else `none`. Borrows its arguments.
+/// `http.match(req, method, pattern)`: the `:name` segments of `pattern` (percent-decoded) as a
+/// record `{ name: string, … }` when the method and every other segment match, else `none`.
+/// Borrows its arguments.
 #[no_mangle]
 pub extern "C" fn mmx_http_match(req: V, method: V, pattern: V) -> V {
     // HttpRequest = { body, headers, method, path, query } in field order.
@@ -2925,21 +2926,18 @@ pub extern "C" fn mmx_http_match(req: V, method: V, pattern: V) -> V {
     if got.len() != want.len() {
         return none();
     }
-    let params = mmx_map_new(1, 1);
+    let mut params: Vec<(&str, String)> = Vec::new();
     for (w, g) in want.iter().zip(&got) {
         if let Some(name) = w.strip_prefix(':') {
-            let decoded = percent_encoding::percent_decode_str(g).decode_utf8();
-            match decoded {
-                Ok(v) if !g.is_empty() => map_insert(params, new_str(name.to_string()), new_str(v.into_owned())),
-                _ => {
-                    mmx_drop(params);
-                    return none();
-                }
+            match percent_encoding::percent_decode_str(g).decode_utf8() {
+                Ok(v) if !g.is_empty() => params.push((name, v.into_owned())),
+                _ => return none(),
             }
         } else if w != g {
-            mmx_drop(params);
             return none();
         }
     }
-    some(params, true)
+    params.sort_by(|a, b| a.0.cmp(b.0));
+    let fields: Vec<(&str, V, bool)> = params.into_iter().map(|(n, v)| (n, new_str(v), true)).collect();
+    some(record(&fields), true)
 }

@@ -62,7 +62,7 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 - 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
 - decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.toString(d)`(소수 자리 유지).
 - JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>`(타입 `T`대로 읽고 검사: 리터럴 타입까지, 오류는 `$.items[2].title: expected a string, got a number`처럼 자리를 말함; 없는 `Option` 필드·`null`은 없음, 모르는 필드는 무시, `T`는 데이터 타입만).
-- HTTP: `http.match(req, "GET", "/todos/:id"): Option<Map<string, string>>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들, 퍼센트 디코딩), `http.json(status, v)`·`http.text(status, s)`·`http.empty(status)`: `HttpResponse`.
+- HTTP: `http.match(req, "GET", "/todos/:id"): Option<{ id: string }>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들의 레코드, 퍼센트 디코딩; 패턴은 문자열 리터럴이고 필드는 패턴에서 나옴), `http.json(status, v)`·`http.text(status, s)`·`http.empty(status)`: `HttpResponse`.
 - 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
 
 ## 5. 능력 (부작용은 이것으로만)

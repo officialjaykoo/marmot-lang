@@ -203,7 +203,8 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("http", "text") => sig(0, vec![Ty::Int, Ty::Str], Ty::named("HttpResponse")),
         ("http", "empty") => sig(0, vec![Ty::Int], Ty::named("HttpResponse")),
         ("http", "match") => {
-            sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::map(Ty::Str, Ty::Str)))
+            // the record type comes from the pattern literal (checker `route_type`)
+            sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::Record(Vec::new())))
         }
         // int → int or float → float (checked after inference)
         ("Math", "abs" | "sign") => sig(1, vec![v(0)], v(0)),

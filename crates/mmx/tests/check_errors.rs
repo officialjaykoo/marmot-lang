@@ -284,7 +284,7 @@ fn http_entry_and_match() {
     assert_clean(
         "export function handle(req: HttpRequest, db: Db): HttpResponse { \
          const m = http.match(req, \"GET\", \"/todos/:id\"); \
-         if (m.kind === \"some\") { return http.json(200, json.encode(unwrapOr(m.value.get(\"id\"), \"\"))); } \
+         if (m.kind === \"some\") { return http.json(200, json.encode(m.value.id)); } \
          if (req.headers.has(\"x-empty\")) { return http.empty(204); } \
          const r = http.text(404, `${req.query.size}`); \
          return { ...r, headers: map.set(r.headers, \"x-why\", \"none\") }; }",
@@ -439,4 +439,15 @@ fn narrowing_follows_field_paths() {
         "{pre}function f(x: W): int {{ let w = x; if (w.inner.s.kind === \"a\") {{ return w.inner.s.n; }} return 0; }}"
     );
     assert!(!codes(&bad).is_empty(), "let paths must not narrow");
+}
+
+#[test]
+fn route_parameters_are_record_fields() {
+    let f = |body: &str| format!("function f(req: HttpRequest): string {{ {body} }}");
+    assert_clean(&f(
+        "const m = http.match(req, \"GET\", \"/u/:user/posts/:post\"); if (m.kind === \"some\") { return m.value.user + m.value.post; } return \"\";",
+    ));
+    assert_code(&f("const m = http.match(req, \"GET\", \"/u/:user\"); if (m.kind === \"some\") { return m.value.post; } return \"\";"), "MMX-E205");
+    assert_code(&f("const p = \"/u/:user\"; const m = http.match(req, \"GET\", p); return \"\";"), "MMX-E201");
+    assert_code(&f("const m = http.match(req, \"GET\", \"/:a/:a\"); return \"\";"), "MMX-E201");
 }

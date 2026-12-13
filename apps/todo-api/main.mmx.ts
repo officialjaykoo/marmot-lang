@@ -84,11 +84,11 @@ export function handle(req: HttpRequest, db: Db, rand: Rand, clock: Clock): Http
   }
   const patch = http.match(req, "PATCH", "/todos/:id");
   if (patch.kind === "some") {
-    return markDone(db, unwrapOr(patch.value.get("id"), ""), req.body);
+    return markDone(db, patch.value.id, req.body);
   }
   const del = http.match(req, "DELETE", "/todos/:id");
   if (del.kind === "some") {
-    return remove(db, unwrapOr(del.value.get("id"), ""));
+    return remove(db, del.value.id);
   }
   return fail(404, "NOT_FOUND", `no route ${req.method} ${req.path}`);
 }

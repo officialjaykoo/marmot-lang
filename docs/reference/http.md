@@ -7,10 +7,10 @@ HTTP 서버 진입점 `handle`과 `http.*`. `mmx run f.mmx.ts --port 8080 --db �
 ## http.match
 
 ```ts
-http.match(req: HttpRequest, method: string, pattern: string): Option<Map<string, string>>
+http.match(req: HttpRequest, method: string, pattern: string): Option<{ 이름: string, … }>
 ```
 
-메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들(퍼센트 디코딩). 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.
+메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들을 필드로 하는 레코드(퍼센트 디코딩). 패턴은 문자열 리터럴이고 결과 타입은 패턴에서 나온다: `"/todos/:id"` → `Option<{ id: string }>`, 그래서 `m.value.id`. 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.
 
 - TS와 다른 점: Express식 라우터 대신 함수 하나.
 - 예: `http.match({ method: "GET", path: "/todos/7", query: map.empty<string, string>(), headers: map.empty<string, string>(), body: "" }, "GET", "/todos/:id")`
