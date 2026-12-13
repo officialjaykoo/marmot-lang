@@ -41,6 +41,7 @@
 
 ## 남은 일 (순서)
 
+0. **기능 확장 차례(소유자 결정 2026-12-13, 08 8장 *기능 확장*, AGENTS.md):** ~~C 함수 부르기~~(끝: `declare function` + `ffi: Ffi`, `mmx build --link`) → 패키지 관리(git 의존성 + 내용 해시 + `mmx.json`·`mmx.lock`, `mmx add <git-url>@<tag>`, 저장소 없음, 캐시 폴더에 받아 둠) → 상속 없는 `class`(필드는 읽기 전용, 고친 값은 새 인스턴스, 메서드는 받는 값을 첫 인자로 받는 보통 함수로 낮춤, `extends`·`abstract`·`protected`·재정의는 합성을 권하는 오류, `implements`는 구조 검사) → 메시지 주고받기(Web Worker 이름: `postMessage`, 구조적 복제 = 값 복사; 워커 = 자기 Rc 힙을 가진 OS 스레드; 시작은 능력이 필요) → VS Code 지원(`mmx lsp`: Rust `tower-lsp-server`로 검증기 감싸기 — 진단·hover 타입·정의로 가기·완성; 확장은 `vscode-languageclient` 작은 TS 클라이언트, VS Code 내장 TS 문법으로 색칠, `.mmx.ts` 등록, `vsce`로 .vsix만 만들고 마켓 게시는 안 함). `async`/`await`·디버거는 이 차례에 없다. 시험은 Windows에서만, 단계마다 커밋·푸시·짧은 보고.
 1. 불편 11(요청 동시 처리)은 소유자 결정이 필요하다: 하드 제약 4·Q10(1단계에 동시성 없음)에 걸리고, 일꾼 여럿이 DB를 함께 쓰면 `get` 뒤 `update`가 서로 덮어써도 검증기가 막지 못한다. 메모리 DB는 연결마다 따로다. 할 경우의 후보: 읽기만 하는 요청만 나누기, 또는 DB 쓰기를 한 일꾼으로 모으기(08 8장 기록).
 2. 이번 변경들(불편 1~15) 뒤 다른 OS CI 결과는 아직 보지 않았다(소유자 지시로 Windows에서만 시험). 링크 옵션(`-Wl,--gc-sections -s`, macOS `-Wl,-dead_strip`)이 다른 OS에서 처음 돈다.
 3. 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커), MSVC 대상.
