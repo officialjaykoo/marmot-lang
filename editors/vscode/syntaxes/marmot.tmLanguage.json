@@ -1,6 +1,6 @@
 {
   "name": "MarmotLang",
-  "scopeName": "source.mmx",
+  "scopeName": "source.marmot",
   "comment": "MarmotLang is a subset of TypeScript: color it with VS Code's own TypeScript grammar.",
   "patterns": [{ "include": "source.ts" }]
 }

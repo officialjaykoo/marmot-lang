@@ -1,6 +1,6 @@
 # Map
 
-> 이 파일은 `mmx doc`이 컴파일러의 표준 함수 정의(`crates/mmx/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
+> 이 파일은 `marmot doc`이 컴파일러의 표준 함수 정의(`crates/marmot/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.
 
 `Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`. 지역 변수에서는 `new Map<K, V>()`·`new Map(m)`(복사)과 문장 `m.set(k, v)`·`m.delete(k)`·`m.clear()`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`).
 

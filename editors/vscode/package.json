@@ -1,7 +1,7 @@
 {
   "name": "marmot-lang",
   "displayName": "MarmotLang",
-  "description": "MarmotLang (.mmx.ts): diagnostics, hover types, go to definition and completion from the mmx verifier",
+  "description": "MarmotLang (.marmot.ts): diagnostics, hover types, go to definition and completion from the marmot verifier",
   "version": "0.1.0",
   "publisher": "marmot-lang",
   "license": "MIT",
@@ -15,20 +15,23 @@
       {
         "id": "marmot",
         "aliases": ["MarmotLang", "marmot"],
-        "filenamePatterns": ["*.mmx.ts"],
+        "filenamePatterns": ["*.marmot.ts"],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
-      { "language": "marmot", "scopeName": "source.mmx", "path": "./syntaxes/marmot.tmLanguage.json" }
+      { "language": "marmot", "scopeName": "source.marmot", "path": "./syntaxes/marmot.tmLanguage.json" }
     ],
+    "configurationDefaults": {
+      "files.associations": { "*.marmot.ts": "marmot" }
+    },
     "configuration": {
       "title": "MarmotLang",
       "properties": {
         "marmot.serverPath": {
           "type": "string",
-          "default": "mmx",
-          "description": "The mmx command (on PATH, or a full path). The extension runs `mmx lsp`."
+          "default": "marmot",
+          "description": "The marmot command (on PATH, or a full path). The extension runs `marmot lsp`."
         }
       }
     }

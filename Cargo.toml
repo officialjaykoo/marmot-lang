@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mmx", "crates/mmx-cli", "crates/mmx-rt"]
+members = ["crates/marmot", "crates/marmot-cli", "crates/marmot-rt"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,7 +27,7 @@ lto = true
 codegen-units = 1
 
 # The native runtime is linked into user programs: keep it fast in debug builds too.
-[profile.dev.package.mmx-rt]
+[profile.dev.package.marmot-rt]
 opt-level = 2
 
 [profile.dev.package.serde_json]

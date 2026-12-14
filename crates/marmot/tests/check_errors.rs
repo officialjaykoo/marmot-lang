@@ -1,0 +1,726 @@
+//! Each verifier rule rejects a small program with its error code (and nothing else crashes).
+
+fn codes(src: &str) -> Vec<&'static str> {
+    marmot::check_source("t.marmot.ts", src).diags.iter().map(|d| d.code).collect()
+}
+
+fn assert_code(src: &str, code: &str) {
+    let got = codes(src);
+    assert!(got.contains(&code), "want {code}\n--- source ---\n{src}\n--- got --- {got:?}");
+}
+
+fn assert_clean(src: &str) {
+    let d = marmot::check_source("t.marmot.ts", src).diags;
+    assert!(
+        d.is_empty(),
+        "want no errors\n--- source ---\n{src}\n--- got --- {:?}",
+        d.iter().map(|d| (d.code, &d.message)).collect::<Vec<_>>()
+    );
+}
+
+const PRELUDE: &str = r#"
+type Point = { x: int; y: int };
+type Shape = { kind: "circle"; r: float } | { kind: "square"; side: float };
+type Mode = "on" | "off";
+"#;
+
+fn with_prelude(body: &str) -> String {
+    format!("{PRELUDE}\n{body}")
+}
+
+#[test]
+fn names_and_types() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { return missing; }", "MARMOT-E200"),
+        ("function f(): Nope { return 1; }", "MARMOT-E200"),
+        ("function f(): int { const x: int = \"a\"; return x; }", "MARMOT-E201"),
+        ("function f(): int { return 1 / 2; }", "MARMOT-E202"),
+        ("function f(a: int, b: float): float { return a + b; }", "MARMOT-E202"),
+        ("function f(a: decimal, b: decimal): decimal { return a + b; }", "MARMOT-E203"),
+        ("function f(a: decimal, b: decimal): boolean { return a < b; }", "MARMOT-E203"),
+        ("function f(n: int): string { return \"n=\" + n; }", "MARMOT-E204"),
+        ("function f(s: string): int { if (s) { return 1; } return 0; }", "MARMOT-E204"),
+        ("function f(a: string, b: string): boolean { return a < b; }", "MARMOT-E204"),
+        ("function f(d: decimal): string { return `${d}`; }", "MARMOT-E204"),
+        ("function f(p: Point): int { return p.z; }", "MARMOT-E205"),
+        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
+        ("function f(o: Option<int>): int { return o.value; }", "MARMOT-E206"),
+        ("function f(r: Result<int, string>): int { return r.value; }", "MARMOT-E206"),
+        ("function f(s: Shape): float { return s.r; }", "MARMOT-E206"),
+        ("function g(): Result<int, string> { return ok(1); } function f(): int { g(); return 1; }", "MARMOT-E207"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; } }", "MARMOT-E208"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; default: return 0; } }", "MARMOT-E208"),
+        ("function f(s: string): int { switch (s) { case \"a\": return 1; } return 0; }", "MARMOT-E208"),
+        ("function f(m: Mode): int { switch (m) { case \"on\": return 1; case \"of\": return 0; case \"off\": return 2; } }", "MARMOT-E208"),
+        ("function f(a: Point, b: Point): boolean { return a === b; }", "MARMOT-E209"),
+        ("function f(a: int[], b: int[]): boolean { return a === b; }", "MARMOT-E209"),
+        ("function f(): int { const x = 1; x = 2; return x; }", "MARMOT-E210"),
+        ("function f(n: int): int { n = 2; return n; }", "MARMOT-E210"),
+        ("function f(): int { const xs = []; return 0; }", "MARMOT-E211"),
+        ("function f(): int { const o = none(); return 0; }", "MARMOT-E211"),
+        ("function g(a: int): int { return a; } function f(): int { return g(1, 2); }", "MARMOT-E212"),
+        ("function f(): decimal { return dec.lit(\"1.2.3\"); }", "MARMOT-E213"),
+        ("function f(): int { const a = 1; const a = 2; return a; }", "MARMOT-E214"),
+        ("type Option = { x: int };", "MARMOT-E214"),
+        ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MARMOT-E106"),
+        ("function f(m: Map<string, int>): int { m.set(\"a\", 1); return 0; }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }", "MARMOT-E106"),
+        ("function f(s: string): string { return s[0]; }", "MARMOT-E107"),
+        ("function f(s: string): Option<string> { return s[0]; }", "MARMOT-E107"),
+        ("function f(m: Mode): boolean { return m === \"onn\"; }", "MARMOT-E201"),
+        ("function f(p: Point): Point { return { x: 1 }; }", "MARMOT-E201"),
+        ("function f(p: Point): Point { return { x: 1, y: 2, z: 3 }; }", "MARMOT-E201"),
+        ("function f(x: int): Option<int> { return x; }", "MARMOT-E201"),
+        ("function f(): int { const r = /a/; return 0; }", "MARMOT-E115"),
+        ("function f(): int { 1 + 2; return 0; }", "MARMOT-E114"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+}
+
+#[test]
+fn effects_and_termination() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(fs: Fs): int { const g = fs; return 0; }", "MARMOT-E301"),
+        ("type Deps = { fs: Fs };", "MARMOT-E302"),
+        ("function f(fs: Fs): Fs { return fs; }", "MARMOT-E301"),
+        ("function f(fs: Fs): int[] { const xs = [fs]; return []; }", "MARMOT-E301"),
+        ("function f(): int { for (let i = 0; i < 3; i++) { i = 5; } return 0; }", "MARMOT-E403"),
+        ("function f(): int { let n = 3; for (let i = 0; i < n; i++) { n = n + 1; } return 0; }", "MARMOT-E403"),
+        ("function f(x: int): int { if (x > 0) { return 1; } }", "MARMOT-E404"),
+        ("function f(xs: int[]): int[] { return xs.map((x) => { if (x > 0) { return x; } }); }", "MARMOT-E404"),
+        ("function f(fs: Fs): int { fs.writeText(\"a\", \"b\"); return 0; }", "MARMOT-E207"),
+        ("function f(n: Net): int { return 0; } function g(): int { const d = Date.now(); return 0; }", "MARMOT-E300"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+}
+
+#[test]
+fn narrowing_and_inference_are_accepted() {
+    assert_clean(&with_prelude(
+        r#"
+function area(s: Shape): float {
+  switch (s.kind) {
+    case "circle":
+      return 3.14 * s.r * s.r;
+    case "square":
+      return s.side * s.side;
+  }
+}
+function first(xs: int[]): int {
+  const head = xs[0];
+  if (head.kind === "none") {
+    return 0;
+  }
+  return head.value;
+}
+function either(o: Option<int>, p: Option<int>): int {
+  if (o.kind === "none" || p.kind === "none") return 0;
+  return o.value + p.value;
+}
+function ternary(o: Option<string>): string {
+  return o.kind === "some" && o.value !== "" ? o.value : "empty";
+}
+function counts(words: string[]): Map<string, int> {
+  let m: Map<string, int> = map.empty();
+  for (const w of words) {
+    m = map.set(m, w, unwrapOr(m.get(w), 0) + 1);
+  }
+  return m;
+}
+function sum(m: Map<string, int>): int {
+  let total = 0;
+  for (const [k, v] of m) {
+    total += v;
+  }
+  for (let i = 0; i < 3; i++) {
+    total = total + i;
+  }
+  for (const i of range(0, 2)) {
+    total++;
+  }
+  return total;
+}
+function parse(text: string): Result<int, "BAD"> {
+  const n = toInt(text);
+  if (n.kind === "none") return err("BAD");
+  return ok(n.value);
+}
+function chain(text: string): Result<int, "BAD"> {
+  const r = parse(text);
+  if (r.kind === "err") return r;
+  return ok(r.value * 2);
+}
+function sameMode(a: Mode, b: Mode): boolean {
+  return a === b && equals({ x: 1, y: 2 }, { x: 1, y: 2 });
+}
+"#,
+    ));
+}
+
+/// Common mistakes seeded into a correct program must each be caught.
+#[test]
+fn seeded_mistakes_in_a_correct_program_are_caught() {
+    let good = r#"
+type Item = { sku: string; qty: int; price: decimal };
+type Err = "EMPTY" | "BAD_QTY";
+export function total(items: Item[], coupon: Option<string>): Result<decimal, Err> {
+  if (items.length === 0) {
+    return err("EMPTY");
+  }
+  let sum = dec.fromInt(0);
+  for (const it of items) {
+    if (it.qty < 1) {
+      return err("BAD_QTY");
+    }
+    sum = dec.add(sum, dec.mul(dec.fromInt(it.qty), it.price));
+  }
+  if (coupon.kind === "some" && coupon.value === "HALF") {
+    return ok(dec.mul(sum, dec.lit("0.5")));
+  }
+  return ok(sum);
+}
+"#;
+    assert_clean(good);
+    let seeds: &[(&str, &str, &str)] = &[
+        ("return err(\"EMPTY\");", "return err(\"EMPTYY\");", "MARMOT-E201"),
+        ("coupon.kind === \"some\" && coupon.value === \"HALF\"", "coupon.value === \"HALF\"", "MARMOT-E206"),
+        ("dec.add(sum, dec.mul(dec.fromInt(it.qty), it.price))", "sum + it.qty * it.price", "MARMOT-E203"),
+        ("if (it.qty < 1) {", "if (it.qty) {", "MARMOT-E204"),
+        ("  return ok(sum);\n}", "}", "MARMOT-E404"),
+        ("Option<string>", "string | null", "MARMOT-E101"),
+        ("let sum = dec.fromInt(0);", "const sum = dec.fromInt(0);", "MARMOT-E210"),
+        ("for (const it of items) {", "for (const it in items) {", "MARMOT-E402"),
+        ("return err(\"BAD_QTY\");", "throw new Error(\"BAD_QTY\");", "MARMOT-E102"),
+        ("items.length === 0", "items.length == 0", "MARMOT-E104"),
+    ];
+    for (from, to, code) in seeds {
+        assert!(good.contains(from), "seed source not found: {from}");
+        assert_code(&good.replacen(from, to, 1), code);
+    }
+}
+
+#[test]
+fn recursion_and_entry_shapes() {
+    let cases: &[(&str, &str)] = &[
+        // self-recursion needs a shrinking argument (E405); mutual recursion stays out (E401)
+        ("function f(n: int): int { return f(n - 1); }", "MARMOT-E405"),
+        ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", "MARMOT-E401"),
+        ("function a(xs: int[]): int[] { return xs.map((x) => a([x]).length); }", "MARMOT-E405"),
+        ("export function main(fs: Fs): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MARMOT-E215"),
+        ("export function main(cli: Cli): int { return 0; }", "MARMOT-E215"),
+        (
+            "export function main(cli: Cli, x: int): Exit { return { code: x, stdout: \"\", stderr: \"\" }; }",
+            "MARMOT-E215",
+        ),
+        // HTTP server entry: first parameter HttpRequest, the rest capabilities, returns HttpResponse
+        ("export function handle(req: HttpRequest, n: int): HttpResponse { return { status: 200, body: json.encode(n) }; }", "MARMOT-E215"),
+        ("export function handle(req: HttpRequest): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MARMOT-E215"),
+    ];
+    for (body, code) in cases {
+        assert_code(&with_prelude(body), code);
+    }
+    let msg = marmot::check_source(
+        "t.marmot.ts",
+        "function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }",
+    )
+    .diags
+    .into_iter()
+    .find(|d| d.code == "MARMOT-E401")
+    .map(|d| d.message)
+    .unwrap_or_default();
+    assert!(msg.contains("a → b → a"), "cycle path missing: {msg}");
+    assert_clean(&with_prelude(
+        r#"
+export function main(cli: Cli, fs: Fs): Exit {
+  return { code: cli.args.length, stdout: "", stderr: "" };
+}
+function twice(n: int): int {
+  return n + n;
+}
+function four(n: int): int {
+  return twice(twice(n));
+}
+"#,
+    ));
+}
+
+/// Self-recursion is accepted when one argument shrinks on every self-call (found by the checker,
+/// or written as `decreases(…)`), and rejected (E405) with the argument named otherwise.
+#[test]
+fn decreasing_recursion() {
+    let tree = "type Tree = { kind: \"leaf\"; value: int } | { kind: \"node\"; left: Tree; right: Tree };\n\
+                type Dir = { name: string; subdirs: Dir[] };\n\
+                type List = { head: int; tail: Option<List> };\n";
+    let accepted = [
+        // a child of a union, narrowed by switch / if
+        "function sum(t: Tree): int { switch (t.kind) { case \"leaf\": return t.value; case \"node\": return sum(t.left) + sum(t.right); } }",
+        "function depth(t: Tree): int { if (t.kind === \"node\") { return 1 + depth(t.left); } return 0; }",
+        // elements of an array field: arrow function, for...of, reduce
+        "function count(d: Dir): int { return 1 + d.subdirs.map((s) => count(s)).reduce((a, b) => a + b, 0); }",
+        "function names(d: Dir): string[] { let out = [d.name]; for (const s of d.subdirs) { out = [...out, ...names(s)]; } return out; }",
+        "function count2(d: Dir): int { return d.subdirs.reduce((acc, s) => acc + count2(s), 1); }",
+        // an Option field's value, through a const
+        "function len(l: List): int { const t = l.tail; if (t.kind === \"some\") { return 1 + len(t.value); } return 1; }",
+        // shorter array / string after a length check
+        "function total(xs: int[]): int { if (xs.length === 0) { return 0; } return unwrapOr(xs.at(0), 0) + total(xs.slice(1)); }",
+        "function rev(s: string): string { return s === \"\" ? \"\" : `${rev(s.slice(1))}${s.charAt(0)}`; }",
+        "function initLen(xs: int[]): int { return xs.length > 0 ? 1 + initLen(xs.slice(0, -1)) : 0; }",
+        // int guarded >= 0 / > 0, then n - 1 / n - 2
+        "function fact(n: int): int { if (n <= 0) { return 1; } return n * fact(n - 1); }",
+        "function fib(n: int): int { return n < 2 ? n : fib(n - 1) + fib(n - 2); }",
+        "function even(n: int): boolean { return n <= 0 || !even(n - 1); }",
+        // counting up to a bound
+        "function upto(i: int, hi: int): int { if (i >= hi) { return 0; } return 1 + upto(i + 1, hi); }",
+        "function lenFrom(xs: int[], i: int): int { return i < xs.length ? 1 + lenFrom(xs, i + 1) : 0; }",
+        // halving, splitting a range, remainder
+        "function bits(n: int): int { return n >= 1 ? 1 + bits(intDiv(n, 2)) : 0; }",
+        "function find(xs: int[], t: int, lo: int, hi: int): int { if (lo >= hi) { return -1; } const mid = lo + intDiv(hi - lo, 2); const v = unwrapOr(xs.at(mid), 0); if (v === t) { return mid; } return v < t ? find(xs, t, mid + 1, hi) : find(xs, t, lo, mid); }",
+        "function gcd(a: int, b: int): int { if (b <= 0) { return a; } return gcd(b, a % b); }",
+        // a written measure the checker does not guess (two indexes move)
+        "function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); if (i >= xs.length || j >= ys.length) { return []; } return unwrapOr(xs.at(i), 0) < unwrapOr(ys.at(j), 0) ? merge(xs, ys, i + 1, j) : merge(xs, ys, i, j + 1); }",
+    ];
+    for src in accepted {
+        assert_clean(&with_prelude(&format!("{tree}{src}")));
+    }
+    // (source, words the message must contain: the call and the argument)
+    let rejected: &[(&str, &[&str])] = &[
+        ("function f(n: int): int { return n === 0 ? 0 : f(n - 1); }", &["f(n - 1)", "`n`", "n >= 0"]),
+        ("function f(n: int): int { if (n > 10) { return 0; } return f(n + 1); }", &["f(n + 1)", "`n`", "줄지 않습니다"]),
+        ("function f(n: int, s: string): int { return f(n, s); }", &["f(n, s)", "`n`", "`s`", "그대로"]),
+        ("function f(xs: int[]): int { return f(xs.slice(1)); }", &["f(xs.slice(1))", "`xs`", "xs.length >= 1"]),
+        ("function f(t: Tree): int { return t.kind === \"node\" ? f(t) : 0; }", &["f(t)", "`t`", "그대로"]),
+        ("function f(a: Tree, b: Tree): int { return a.kind === \"node\" ? f(b, a.left) : 0; }", &["f(b, a.left)", "`b`", "`a.left`"]),
+        ("function f(a: int, b: int): int { if (a <= 0 || b <= 0) { return 0; } return f(a - 1, b + 1) + f(a + 1, b - 1); }", &["서로 다른 인자"]),
+        ("function f(lo: int, hi: int): int { decreases(hi - lo); if (lo >= hi) { return 0; } return f(lo, hi + 1); }", &["f(lo, hi + 1)", "decreases(hi - lo)"]),
+        ("function f(n: int): int { decreases(n); return f(n - 1); }", &["f(n - 1)", "n >= 0"]),
+        ("function f(n: int): int { if (n <= 0) { return 0; } decreases(n); return f(n - 1); }", &["첫 문장"]),
+        ("function g(n: int): int { return decreases(n); }", &["첫 문장"]),
+        ("function f(xs: int[]): int { decreases(xs.at(0)); return 0; }", &["읽을 수 없습니다"]),
+        ("function ack(m: int, n: int): int { if (m <= 0) { return n + 1; } if (n <= 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }", &["서로 다른 인자"]),
+    ];
+    for (src, words) in rejected {
+        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
+        let msg = diags.iter().find(|d| d.code == "MARMOT-E405").map(|d| d.message.clone());
+        let Some(msg) = msg else { panic!("no MARMOT-E405 for {src}: {diags:?}") };
+        for w in *words {
+            assert!(msg.contains(w), "message for {src} lacks {w}: {msg}");
+        }
+    }
+}
+
+/// TS's changes in place are allowed on local values (Swift-style value semantics) where TS
+/// would give the same results: nothing else can hold the value (E217), and no loop depends on
+/// it while it changes (E403).
+#[test]
+fn local_changes_agree_with_ts() {
+    let base = "type P = { x: int; tags: string[] };\nfunction id(xs: int[]): int[] { return xs; }\n\
+                function sum(xs: int[]): int { return xs.reduce((a, b) => a + b, 0); }\n";
+    let accepted = [
+        "function f(): int[] { const xs: int[] = []; for (const i of range(0, 3)) { xs.push(i); } xs.unshift(9); xs.sort((a, b) => a - b); xs.reverse(); xs.splice(1, 1); return xs; }",
+        "function f(): P { const p: P = { x: 1, tags: [] }; p.x = 2; p.x += 3; p.x++; p.tags = [...p.tags, \"a\"]; return p; }",
+        "function f(): int[] { let xs = [1, 2]; xs[0] = 5; xs[xs.length] = 6; return xs; }",
+        "function f(): Option<int> { const xs = [1, 2]; const last = xs.pop(); xs.shift(); return last; }",
+        "function f(): int { const m = new Map<string, int>(); m.set(\"a\", 1); m.delete(\"a\"); m.clear(); return m.size; }",
+        "function f(a: int[]): int { const xs = [...a]; xs.push(1); return xs.length + a.length; }",
+        "function f(a: int[]): int { const xs = a.filter((x) => x > 0); xs.push(1); return xs.length; }",
+        "function f(p: P): int { const q = { ...p }; q.x = 0; return q.x + p.x; }",
+        "function f(): int { const xs = [1]; xs.push(2); const ys = xs; return ys.length; }",
+        "function f(): int { const xs: int[] = []; let t = 0; for (const i of range(0, 3)) { xs.push(i); t = t + sum(xs); } return t; }",
+        "function f(): string { const xs = [\"b\", \"a\"]; xs.sort(); return `${xs.join(\",\")}${xs.length}`; }",
+        // copies of the elements, or results that cannot hold the array, are not aliases
+        "function f(): int { const xs = [1, 2]; const ys = xs.filter((x) => x > 1); const zs = [...xs]; xs.push(3); return ys.length + zs.length; }",
+        "function f(): int { const m = new Map<string, int[]>(); const ks = map.keys(m); const t = equals(ks, []); m.set(\"a\", [1]); return t ? m.size : 0; }",
+        // a function whose every return is a new value gives a value nobody else holds
+        "function mk(n: int): int[] { const out: int[] = []; if (n > 0) { out.push(n); return out; } return [0]; }\nfunction f(): int { const xs = mk(2); xs.push(1); return xs.length; }",
+    ];
+    for src in accepted {
+        assert_clean(&with_prelude(&format!("{base}{src}")));
+    }
+    let rejected: &[(&str, &str, &str)] = &[
+        ("function f(xs: int[]): int { xs.push(1); return xs.length; }", "MARMOT-E106", "매개변수 `xs`"),
+        ("function f(): int { const xss = [[1]]; for (const xs of xss) { xs.push(2); } return 0; }", "MARMOT-E106", "반복 변수"),
+        ("function f(a: int[]): int { const xs = a; xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
+        ("function f(p: P): int { const ts = p.tags; ts.push(\"x\"); return ts.length; }", "MARMOT-E217", "`ts`를 바꾸는데"),
+        ("function f(): int { const xs = id([1]); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
+        ("function g(a: int[]): int[] { if (a.length > 0) { return a; } return []; }\nfunction f(a: int[]): int { const xs = g(a); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
+        ("function g(n: int): int[] { decreases(n); if (n <= 0) { return []; } return g(n - 1); }\nfunction f(): int { const xs = g(2); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
+        ("function f(): int { const xs = [1]; const ys = xs; xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const o = some(xs); xs.push(2); return o.kind === \"some\" ? o.value.length : 0; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const r: Result<int[], string> = ok(xs); xs.push(2); return 0; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const n: Option<int[]> = none(); const ys = unwrapOr(n, xs); xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const ys = [xs, [5]].filter((a) => a.length > 0); xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const ys = [...[xs]]; xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1]; const box = { items: xs }; xs.push(2); return box.items.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(): int { const xs = [1, 2]; for (const x of xs) { xs.push(x); } return xs.length; }", "MARMOT-E403", "for (… of xs)"),
+        ("function f(): int { const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { xs.pop(); } return 0; }", "MARMOT-E403", "반복 범위"),
+        ("function f(): int { const out: int[] = []; const ys = [1].map((x) => { out.push(x); return x; }); return ys.length; }", "MARMOT-E210", "바깥 변수 `out`"),
+        ("function f(): int { const xs = [3, 1]; const s = xs.sort(); return s.length; }", "MARMOT-E106", "sort"),
+        ("function f(p: P): int { const q = { p }; q.p.x = 2; return 0; }", "MARMOT-E106", "두 단계"),
+        ("class C { n: int = 0; }\nfunction f(): int { const c = new C(); c.n = 2; return c.n; }", "MARMOT-E106", "class"),
+        ("function f(): int { const xs = [1]; xs[0] += 1; return 0; }", "MARMOT-E106", "xs[i] +="),
+    ];
+    for (src, code, words) in rejected {
+        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{base}{src}"))).diags;
+        let d = diags.iter().find(|d| d.code == *code);
+        let Some(d) = d else { panic!("no {code} for {src}: {diags:?}") };
+        assert!(d.message.contains(words), "message for {src} lacks {words}: {}", d.message);
+    }
+}
+
+#[test]
+fn effects_report_lists_capabilities_per_function() {
+    let src = r#"
+function pure(n: int): int {
+  return n + 1;
+}
+function save(db: Db, rand: Rand): string {
+  return rand.uuid();
+}
+export function main(cli: Cli, fs: Fs): Exit {
+  return { code: pure(0), stdout: "", stderr: "" };
+}
+"#;
+    let checked = marmot::check_source("t.marmot.ts", src);
+    assert!(checked.diags.is_empty());
+    let report = marmot::effects_report(&checked.module);
+    assert_eq!(report, "main(cli, fs): fs\npure(n): (순수)\nsave(db, rand): db, rand\n");
+}
+
+#[test]
+fn int64_literals_and_string_length() {
+    // int is stored in 64 bits but holds only numbers TS holds exactly (doubles): a literal TS
+    // would round is an error that names the rounded value
+    assert_clean("function f(): int { return 9007199254740992 + 1152921504606846976 - 9007199254740991; }");
+    assert_clean("function f(): int { return -9223372036854775808; }");
+    assert_code("function f(): int { return 9223372036854775807; }", "MARMOT-E213");
+    assert_code("function f(): int { return 0x7fffffffffffffff; }", "MARMOT-E213");
+    assert_code("function f(): int { return 9223372036854775808; }", "MARMOT-E213");
+    assert_code("function f(): int { return -9223372036854775809; }", "MARMOT-E213");
+    let d = marmot::check_source("t.marmot.ts", "function f(): int { return 9007199254740993; }").diags;
+    assert!(d[0].message.contains("9007199254740992"), "{}", d[0].message);
+    // .length is the UTF-16 length, as in TS; str.len counts code points
+    assert_clean("function f(s: string): int { return s.length + str.len(s); }");
+    assert_code("function f(s: string): Option<string> { return s[0]; }", "MARMOT-E107");
+}
+
+#[test]
+fn http_entry_and_match() {
+    assert_clean(
+        "export function handle(req: HttpRequest, db: Db): HttpResponse { \
+         const m = http.match(req, \"GET\", \"/todos/:id\"); \
+         if (m.kind === \"some\") { return http.json(200, json.encode(m.value.id)); } \
+         if (req.headers.has(\"x-empty\")) { return http.empty(204); } \
+         const r = http.text(404, `${req.query.size}`); \
+         return { ...r, headers: map.set(r.headers, \"x-why\", \"none\") }; }",
+    );
+}
+
+#[test]
+fn ts_builtins_same_name() {
+    // supported: same name, same behavior as TS (positions are UTF-16)
+    assert_clean(
+        "function f(s: string, xs: int[], ws: string[]): string { \
+         const a = s.slice(1) + s.slice(-2, 9) + s.substring(1) + s.padStart(5) + s.padEnd(5, \"*\") + s.repeat(2); \
+         const b = s.indexOf(\"x\") + s.lastIndexOf(\"x\") + xs.indexOf(1) + xs.findIndex((x) => x > 1); \
+         const c = xs.toSpliced(1, 1, 7, 8).concat([1], xs).with(0, 2).toReversed().flatMap((x) => [x, x]); \
+         const d = Math.max(1, 2) + Math.abs(-3) + xs.reduce((acc, x) => acc + x, 0) + c.length; \
+         const e = Math.floor(Math.PI) + Math.pow(2.0, 0.5) + Math.hypot() + Number.EPSILON; \
+         return `${a}${b}${d}${e}${Number.isInteger(e)}${(1.5).toFixed(1)}${ws.toSorted().join()}`; }",
+    );
+}
+
+#[test]
+fn ts_builtins_forbidden_with_alternatives() {
+    let cases: &[(&str, &str)] = &[
+        // mutating methods: rejected, the error names the ES2023 copy (toSorted, toSpliced, with, ...)
+        ("function f(xs: int[]): int { return xs.pop(); }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { return xs.reverse(); }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { return xs.splice(0, 1); }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { return xs.fill(0); }", "MARMOT-E106"),
+        ("function f(xs: int[]): int { return xs.unshift(1); }", "MARMOT-E106"),
+        // no hidden comparator: toSorted() without one is for string[] only
+        ("function f(xs: int[]): int[] { return xs.toSorted(); }", "MARMOT-E212"),
+        // global I/O and parsers
+        ("function f(): float { return Math.random(); }", "MARMOT-E300"),
+        ("function f(): int { return Number.parseInt(\"1\"); }", "MARMOT-E108"),
+        ("function f(): float { return Math.PI(); }", "MARMOT-E205"),
+        ("function f(): float { return Math.TAU; }", "MARMOT-E205"),
+        ("function f(): float { return Math.nope(1.0); }", "MARMOT-E205"),
+        ("function f(): int { return Math.abs(\"x\"); }", "MARMOT-E201"),
+        ("function f(s: string): string { return s.substr(1, 2); }", "MARMOT-E205"),
+        ("function f(xs: int[]): int { return xs.flat().length; }", "MARMOT-E205"),
+        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
+        ("function f(xs: int[]): string { return xs.join(); }", "MARMOT-E204"),
+    ];
+    for (src, code) in cases {
+        assert_code(src, code);
+    }
+    // the error for a mutating method shows the copying alternative
+    let d =
+        marmot::check_source("t.marmot.ts", "function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }").diags;
+    let text = format!("{:?}", d.iter().map(|d| (&d.message, &d.hint, &d.fix)).collect::<Vec<_>>());
+    assert!(text.contains("toSorted"), "{text}");
+}
+
+#[test]
+fn immutability_is_enforced() {
+    // a value never changes where others can see it: parameters, loop variables, module values,
+    // fields of fields and strings stay as they are (local changes: `local_changes_agree_with_ts`)
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { const x = 1; x = 2; return x; }", "MARMOT-E210"),
+        ("function f(): int { const x = 1; x += 1; return x; }", "MARMOT-E210"),
+        ("function f(): int { const x = 1; x++; return x; }", "MARMOT-E210"),
+        ("function f(n: int): int { n = 2; return n; }", "MARMOT-E210"),
+        (
+            "function f(xs: int[]): int { let s = 0; for (const x of xs) { x = 1; s = s + x; } return s; }",
+            "MARMOT-E403",
+        ),
+        ("function f(): int { let s = 0; for (let i = 0; i < 3; i++) { i = 5; s = s + i; } return s; }", "MARMOT-E403"),
+        ("function f(p: Point): Point { p.x = 1; return p; }", "MARMOT-E106"),
+        ("function f(xs: int[][]): int[][] { xs[0][0] = 1; return xs; }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { xs.length = 0; return xs; }", "MARMOT-E106"),
+        ("function f(s: string): string { s[0] = \"a\"; return s; }", "MARMOT-E106"),
+        ("function f(p: Point): Point { delete p.x; return p; }", "MARMOT-E106"),
+        ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MARMOT-E106"),
+        ("function f(m: Map<string, int>): Map<string, int> { m.delete(\"a\"); return m; }", "MARMOT-E106"),
+        ("let counter = 0; function f(): int { return 0; }", "MARMOT-E106"),
+        ("function f(): int { let a = 1; let b = 2; [a, b] = [b, a]; return a; }", "MARMOT-E114"),
+        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => (n = x)); }", "MARMOT-E114"),
+        ("function f(p: Point): Point { Object.assign(p, { x: 2 }); return p; }", "MARMOT-E108"),
+        ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
+        // an arrow function returns a value; it cannot rebind a variable outside it
+        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => { n = n + x; return n; }); }", "MARMOT-E210"),
+        (
+            "function f(xs: int[]): int[] { let c = 0; return xs.toSorted((a, b) => { c += 1; return a - b; }); }",
+            "MARMOT-E210",
+        ),
+        // capabilities cannot be shared through other names
+        ("function f(fs: Fs): int { const g = fs; return 0; }", "MARMOT-E301"),
+        ("function f(fs: Fs): int { const xs = [fs]; return 0; }", "MARMOT-E301"),
+    ];
+    for (src, code) in cases {
+        assert_code(&with_prelude(src), code);
+    }
+    // rebinding a local `let` (also one declared inside the arrow function) is fine
+    assert_clean(
+        "function f(xs: int[]): int[] { let n = 0; for (const x of xs) { n = n + x; } \
+         return xs.map((x) => { let y = x; for (const z of xs) { y = y + z; } return y + n; }); }",
+    );
+}
+
+#[test]
+fn db_find_by_checks_field_and_value() {
+    let pre = "type T = { id: string; done: boolean; rank: int; tags: string[] };\n";
+    let f =
+        |body: &str| format!("{pre}function f(db: Db): int {{ const t: Table<T> = table(\"t\"); {body} return 0; }}");
+    assert_clean(&f("const a = db.findBy(t, \"done\", true); const b = db.findBy(t, \"rank\", 2);"));
+    assert_code(&f("const a = db.findBy(t, \"nope\", true);"), "MARMOT-E205");
+    assert_code(&f("const a = db.findBy(t, \"done\", 1);"), "MARMOT-E201");
+    assert_code(&f("const a = db.findBy(t, \"tags\", \"x\");"), "MARMOT-E201");
+    assert_code(&f("const k = \"done\"; const a = db.findBy(t, k, true);"), "MARMOT-E201");
+}
+
+#[test]
+fn json_decode_needs_a_data_type() {
+    let pre = "type T = { a: int; k: \"x\" | \"y\"; n: Option<string> };\n";
+    assert_clean(&format!(
+        "{pre}function f(s: string): string {{ const r = json.decode<T>(s); const q: Result<T[], string> = json.decode(s); return r.kind; }}"
+    ));
+    assert_code(
+        &format!("{pre}function f<X>(s: string): string {{ const r = json.decode<X>(s); return r.kind; }}"),
+        "MARMOT-E201",
+    );
+    assert_code(
+        &format!(
+            "{pre}function f(s: string, db: Db): string {{ const r = json.decode<{{ d: Db }}>(s); return r.kind; }}"
+        ),
+        "MARMOT-E201",
+    );
+    assert_code("function f(s: string): string { const r = json.decode(s); return r.kind; }", "MARMOT-E211");
+}
+
+#[test]
+fn test_functions_take_nothing_or_db() {
+    let codes = |src: &str| -> Vec<&'static str> {
+        marmot::check_source("t.test.marmot.ts", src).diags.iter().map(|d| d.code).collect()
+    };
+    assert_eq!(
+        codes("function testA(): Check[] { return []; }\nfunction testB(db: Db): Check[] { return []; }"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(codes("function testFiles(fs: Fs): Check[] { return []; }"), ["MARMOT-E215"]);
+    assert_eq!(codes("function testN(n: int): Check[] { return []; }"), ["MARMOT-E215"]);
+}
+
+#[test]
+fn narrowing_follows_field_paths() {
+    let pre = "type S = { kind: \"a\"; n: int } | { kind: \"b\"; s: string };\ntype W = { inner: { s: S } };\n";
+    assert_clean(&format!(
+        "{pre}function f(w: W): int {{ if (w.inner.s.kind === \"a\") {{ return w.inner.s.n; }} return w.inner.s.s.length; }}"
+    ));
+    assert_clean(&format!(
+        "{pre}function f(w: W): int {{ switch (w.inner.s.kind) {{ case \"a\": return w.inner.s.n; case \"b\": return 0; }} }}"
+    ));
+    // a `let` can be bound again, so its paths are not narrowed
+    let bad = format!(
+        "{pre}function f(x: W): int {{ let w = x; if (w.inner.s.kind === \"a\") {{ return w.inner.s.n; }} return 0; }}"
+    );
+    assert!(!codes(&bad).is_empty(), "let paths must not narrow");
+}
+
+#[test]
+fn route_parameters_are_record_fields() {
+    let f = |body: &str| format!("function f(req: HttpRequest): string {{ {body} }}");
+    assert_clean(&f(
+        "const m = http.match(req, \"GET\", \"/u/:user/posts/:post\"); if (m.kind === \"some\") { return m.value.user + m.value.post; } return \"\";",
+    ));
+    assert_code(&f("const m = http.match(req, \"GET\", \"/u/:user\"); if (m.kind === \"some\") { return m.value.post; } return \"\";"), "MARMOT-E205");
+    assert_code(&f("const p = \"/u/:user\"; const m = http.match(req, \"GET\", p); return \"\";"), "MARMOT-E201");
+    assert_code(&f("const m = http.match(req, \"GET\", \"/:a/:a\"); return \"\";"), "MARMOT-E201");
+}
+
+#[test]
+fn c_functions_need_ffi_and_c_types() {
+    assert_clean(
+        "declare function strlen(ffi: Ffi, s: string): int;\nfunction f(ffi: Ffi): int { return strlen(ffi, \"ab\"); }",
+    );
+    assert_code("declare function strlen(s: string): int;", "MARMOT-E303");
+    assert_code("declare function f(ffi: Ffi, xs: int[]): int;", "MARMOT-E303");
+    assert_code("declare function f(ffi: Ffi): Option<int>;", "MARMOT-E303");
+    assert_code("declare function f<T>(ffi: Ffi, x: int): int;", "MARMOT-E303");
+}
+
+#[test]
+fn classes_without_inheritance() {
+    let ok = r#"
+type Sized = { h: int; w: int };
+class Box implements Sized {
+  readonly w: int;
+  constructor(w: int, readonly h: int) { this.w = w; }
+  area(): int { return this.w * this.h; }
+  grow(): Box { return new Box(this.w + 1, this.h); }
+}
+function f(b: Sized): int { return b.w; }
+export function main(cli: Cli): Exit {
+  const b = new Box(2, 3).grow();
+  return { code: f(b) + b.area() - 12, stdout: "", stderr: "" };
+}
+"#;
+    assert_clean(ok);
+    let base = "class P { constructor(readonly x: int) {} get(): int { return this.x; } }\n";
+    let cases: &[(&str, &str)] = &[
+        ("class A extends P {}", "MARMOT-E119"),
+        ("abstract class A { x: int = 1; }", "MARMOT-E119"),
+        ("class A { static n: int = 1; }", "MARMOT-E119"),
+        ("class A { private x: int = 1; }", "MARMOT-E119"),
+        ("class A { get x(): int { return 1; } }", "MARMOT-E119"),
+        ("class A { x: int; }", "MARMOT-E119"),
+        ("class A { x: int; constructor(ok: boolean) { if (ok) { this.x = 1; } } }", "MARMOT-E119"),
+        ("class A { x: int; constructor() { this.x = 1; this.x = 2; } }", "MARMOT-E106"),
+        ("class A { constructor(readonly x: int) {} set(): int { this.x = 2; return 1; } }", "MARMOT-E106"),
+        ("class A { x: int; constructor() { f(this); this.x = 1; } }", "MARMOT-E119"),
+        ("class A { x: int; y: int; constructor() { this.y = this.x; this.x = 1; } }", "MARMOT-E119"),
+        ("class A { x: int; constructor() { this.x = 1; return; } }", "MARMOT-E119"),
+        ("class A { x: int = n; constructor(n: int) {} }", "MARMOT-E119"),
+        // values of a class come only from `new` (a plain record lacks the methods in TS)
+        ("function f(): P { return { x: 1 }; }", "MARMOT-E201"),
+        ("type Q = { x: int };\nfunction f(q: Q): P { return q; }", "MARMOT-E201"),
+        ("function f(): int { return unwrapOr(json.decode<P>(\"{}\"), new P(0)).x; }", "MARMOT-E201"),
+        ("type Q = { x: int };\nfunction f(): Q { return new Q(1); }", "MARMOT-E103"),
+        ("function f(p: P): int { return p.missing(); }", "MARMOT-E205"),
+        ("function f(): int { return new P(1).get(2); }", "MARMOT-E212"),
+        ("type W = { y: int };\nclass A implements W { x: int = 1; }", "MARMOT-E201"),
+        ("class A { n(): int { return this.n(); } }", "MARMOT-E405"),
+    ];
+    for (src, code) in cases {
+        assert_code(&format!("{base}{src}"), code);
+    }
+}
+
+#[test]
+fn workers_copy_plain_data_between_threads() {
+    let base = "function sq(n: int): int { return n * n; }\nfunction get(u: string, net: Net): int { return 1; }\n";
+    let ok = "export function main(cli: Cli, workers: Workers, net: Net): Exit {\n  const w = workers.start(sq);\n  workers.postMessage(w, 2);\n  const g = workers.start(get, net);\n  workers.postMessage(g, \"x\");\n  const r = workers.receive(w);\n  const s = workers.receive(g);\n  return { code: r.kind === \"ok\" && s.kind === \"ok\" ? 0 : 1, stdout: \"\", stderr: \"\" };\n}\n";
+    assert_clean(&format!("{base}{ok}"));
+    let cases: &[(&str, &str)] = &[
+        // the handler is a top-level function name, not an arrow function or a variable
+        ("function f(workers: Workers): int { const w = workers.start((n: int) => n); return 0; }", "MARMOT-E113"),
+        ("function f(workers: Workers): int { const sq = 1; const w = workers.start(sq); return 0; }", "MARMOT-E113"),
+        // its capabilities are passed to start
+        ("function f(workers: Workers): int { const w = workers.start(get); return 0; }", "MARMOT-E113"),
+        // messages are typed
+        ("function f(workers: Workers): int { const w = workers.start(sq); workers.postMessage(w, \"a\"); return 0; }", "MARMOT-E201"),
+        // only plain data crosses threads (no capabilities, workers, classes)
+        ("function g(fs: Fs): int { return 1; }\nfunction f(workers: Workers): int { const w = workers.start(g); return 0; }", "MARMOT-E201"),
+        ("class P { constructor(readonly x: int) {} }\nfunction h(p: P): int { return p.x; }\nfunction f(workers: Workers): int { const w = workers.start(h); return 0; }", "MARMOT-E201"),
+        // starting a worker needs the capability
+        ("function f(): int { const w = workers.start(sq); return 0; }", "MARMOT-E200"),
+        // a worker cannot be forged from a record
+        ("function f(workers: Workers): int { workers.postMessage({ id: 0 }, 1); return 0; }", "MARMOT-E201"),
+        // the answer is a Result to look at
+        ("function f(workers: Workers): int { const w = workers.start(sq); workers.receive(w); return 0; }", "MARMOT-E207"),
+        // a worker calling its own starter is recursion
+        ("function loop(n: int, workers: Workers): int { const w = workers.start(loop, workers); return n; }", "MARMOT-E401"),
+    ];
+    for (src, code) in cases {
+        assert_code(&format!("{base}{src}"), code);
+    }
+}
+
+#[test]
+fn exact_edits_keep_the_ts_meaning() {
+    // (source, text after one round of edits)
+    let cases = [
+        ("function f(a: int): boolean { return a != 1; }", "function f(a: int): boolean { return a !== 1; }"),
+        (
+            "function f(a: int, b: int): float { return (a + 1) / b; }",
+            "function f(a: int, b: int): float { return toFloat(a + 1) / toFloat(b); }",
+        ),
+        (
+            "function f(a: int, x: float): float { return x * a; }",
+            "function f(a: int, x: float): float { return x * toFloat(a); }",
+        ),
+        ("function f(a: int): string { return String(a); }", "function f(a: int): string { return `${a}`; }"),
+        ("function f(): int { return 9007199254740993; }", "function f(): int { return 9007199254740992; }"),
+        (
+            "function f(a: int[]): int { const xs = a; xs.push(1); return xs.length; }",
+            "function f(a: int[]): int { const xs = [...a]; xs.push(1); return xs.length; }",
+        ),
+        (
+            "function f(m: Map<string, int>): int { const n = m; n.clear(); return n.size; }",
+            "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
+        ),
+        (
+            "function f(a: string, b: string): boolean { return a >= b; }",
+            "function f(a: string, b: string): boolean { return str.compare(a, b) >= 0; }",
+        ),
+        (
+            "function f(xs: int[]): int { let t = 0; xs.forEach((x) => t += x); return t; }",
+            "function f(xs: int[]): int { let t = 0; for (const x of xs) { t += x; } return t; }",
+        ),
+    ];
+    for (src, want) in cases {
+        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        let (got, n) = marmot::diag::apply_edits(src, &diags);
+        assert!(n > 0, "no edit for {src}: {diags:?}");
+        assert_eq!(got, want);
+        assert_clean(&got);
+    }
+    // no edit where the operands are not written out or the meaning would change
+    let none = [
+        "function f(a: int): int { let t = 6; t /= a; return t; }",
+        "function f(xs: int[]): int { let t = 0; xs.forEach((x) => { if (x > 1) { return; } t += x; }); return t; }",
+        "function f(xs: int[]): int { let t = 0; xs.forEach((x, i) => t += i); return t; }",
+    ];
+    for src in none {
+        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        assert!(!diags.is_empty(), "{src}");
+        assert!(diags.iter().all(|d| d.edit.is_none()), "edit for {src}: {diags:?}");
+    }
+}

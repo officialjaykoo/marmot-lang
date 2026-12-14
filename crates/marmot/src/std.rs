@@ -1,0 +1,412 @@
+//! Standard library surface: std types, global functions, namespace functions, methods.
+//! Must match `docs/marmot-rules.md` section 4–6 and the native runtime `crates/marmot-rt`.
+
+use crate::ir::{Cap, Ty};
+
+/// A (possibly generic) signature. `Ty::Var(i)` for `i < vars` are its type parameters.
+#[derive(Clone, Debug)]
+pub struct Sig {
+    pub vars: u32,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    /// Arguments that must be given; the rest of `params` are optional (TS `x?`).
+    pub min: usize,
+    /// The last parameter repeats (TS `...xs`).
+    pub rest: bool,
+}
+
+impl Sig {
+    /// The parameters for a call with `n` arguments, or `None` when `n` does not fit.
+    pub fn for_args(&self, n: usize) -> Option<Vec<Ty>> {
+        let k = self.params.len();
+        if n < self.min || (n > k && !self.rest) {
+            return None;
+        }
+        let mut ps: Vec<Ty> = self.params.iter().take(n).cloned().collect();
+        while ps.len() < n {
+            ps.push(self.params[k - 1].clone());
+        }
+        Some(ps)
+    }
+}
+
+fn sig(vars: u32, params: Vec<Ty>, ret: Ty) -> Option<Sig> {
+    let min = params.len();
+    Some(Sig { vars, params, ret, min, rest: false })
+}
+
+/// `sig` whose first `min` parameters are required.
+fn opt(min: usize, s: Option<Sig>) -> Option<Sig> {
+    s.map(|s| Sig { min, ..s })
+}
+
+/// `sig` whose last parameter repeats.
+fn rest(s: Option<Sig>) -> Option<Sig> {
+    s.map(|s| Sig { rest: true, ..s })
+}
+
+fn v(i: u32) -> Ty {
+    Ty::Var(i)
+}
+
+pub const NAMESPACES: &[&str] = &["Math", "Number", "dec", "http", "json", "list", "map", "str"];
+
+/// TS constants read as `Ns.NAME` (not called).
+pub fn ns_const(ns: &str, name: &str) -> Option<Ty> {
+    match (ns, name) {
+        ("Math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "SQRT1_2") => Some(Ty::Float),
+        ("Number", "MAX_SAFE_INTEGER" | "MIN_SAFE_INTEGER") => Some(Ty::Int),
+        ("Number", "EPSILON" | "MAX_VALUE" | "MIN_VALUE" | "POSITIVE_INFINITY" | "NEGATIVE_INFINITY" | "NaN") => {
+            Some(Ty::Float)
+        }
+        _ => None,
+    }
+}
+
+/// The value of a `Ns.NAME` constant (`float` bits or `int`).
+pub fn ns_const_value(ns: &str, name: &str) -> Option<i64> {
+    use std::f64::consts as c;
+    let f = |x: f64| Some(x.to_bits() as i64);
+    match (ns, name) {
+        ("Math", "PI") => f(c::PI),
+        ("Math", "E") => f(c::E),
+        ("Math", "LN2") => f(c::LN_2),
+        ("Math", "LN10") => f(c::LN_10),
+        ("Math", "LOG2E") => f(c::LOG2_E),
+        ("Math", "LOG10E") => f(c::LOG10_E),
+        ("Math", "SQRT2") => f(c::SQRT_2),
+        ("Math", "SQRT1_2") => f(c::FRAC_1_SQRT_2),
+        ("Number", "MAX_SAFE_INTEGER") => Some((1 << 53) - 1),
+        ("Number", "MIN_SAFE_INTEGER") => Some(-((1 << 53) - 1)),
+        ("Number", "EPSILON") => f(f64::EPSILON),
+        ("Number", "MAX_VALUE") => f(f64::MAX),
+        ("Number", "MIN_VALUE") => f(f64::from_bits(1)),
+        ("Number", "POSITIVE_INFINITY") => f(f64::INFINITY),
+        ("Number", "NEGATIVE_INFINITY") => f(f64::NEG_INFINITY),
+        ("Number", "NaN") => f(f64::NAN),
+        _ => None,
+    }
+}
+
+/// `Math.f(x: float): float` functions (same name, same meaning as ECMAScript).
+pub const MATH_F1: &[&str] = &[
+    "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1", "floor",
+    "fround", "log", "log10", "log1p", "log2", "round", "sin", "sinh", "sqrt", "tan", "tanh", "trunc",
+];
+
+pub const STD_TYPE_NAMES: &[&str] = &[
+    "Check",
+    "Cli",
+    "DbError",
+    "Exit",
+    "FsError",
+    "HttpRequest",
+    "HttpResponse",
+    "Json",
+    "NetError",
+    "NetResponse",
+    "Option",
+    "Result",
+    "Table",
+    "Worker",
+];
+
+/// Definitions of std type aliases (expanded by the checker like user aliases).
+pub fn std_type(name: &str) -> Option<Ty> {
+    let rec = |fs: Vec<(&str, Ty)>| Ty::record(fs.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
+    Some(match name {
+        "Json" => Ty::union(vec![
+            rec(vec![("kind", Ty::lit("null"))]),
+            rec(vec![("kind", Ty::lit("bool")), ("value", Ty::Bool)]),
+            rec(vec![("kind", Ty::lit("number")), ("value", Ty::Float)]),
+            rec(vec![("kind", Ty::lit("string")), ("value", Ty::Str)]),
+            rec(vec![("kind", Ty::lit("array")), ("items", Ty::arr(Ty::named("Json")))]),
+            rec(vec![("kind", Ty::lit("object")), ("fields", Ty::map(Ty::Str, Ty::named("Json")))]),
+        ]),
+        "FsError" => {
+            Ty::union(vec![Ty::lit("NOT_FOUND"), Ty::lit("NOT_A_DIR"), Ty::lit("OUTSIDE_ROOT"), Ty::lit("IO_ERROR")])
+        }
+        "DbError" => Ty::union(vec![Ty::lit("DUPLICATE_ID"), Ty::lit("NOT_FOUND")]),
+        "NetError" => Ty::union(vec![Ty::lit("INVALID_URL"), Ty::lit("NETWORK_ERROR"), Ty::lit("TIMEOUT")]),
+        "NetResponse" => rec(vec![("status", Ty::Int), ("body", Ty::Str)]),
+        "Cli" => rec(vec![("args", Ty::arr(Ty::Str)), ("flags", Ty::map(Ty::Str, Ty::Str))]),
+        "Check" => rec(vec![("ok", Ty::Bool), ("message", Ty::Str), ("at", Ty::Str)]),
+        "Exit" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
+        "HttpRequest" => {
+            let strs = || Ty::map(Ty::Str, Ty::Str);
+            rec(vec![("method", Ty::Str), ("path", Ty::Str), ("query", strs()), ("headers", strs()), ("body", Ty::Str)])
+        }
+        "HttpResponse" => rec(vec![("status", Ty::Int), ("headers", Ty::map(Ty::Str, Ty::Str)), ("body", Ty::Str)]),
+        _ => return None,
+    })
+}
+
+/// Global functions callable by plain name.
+pub fn global_fn(name: &str) -> Option<Sig> {
+    match name {
+        "some" => sig(1, vec![v(0)], Ty::opt(v(0))),
+        "none" => sig(1, vec![], Ty::opt(v(0))),
+        "ok" => sig(2, vec![v(0)], Ty::res(v(0), v(1))),
+        "err" => sig(2, vec![v(1)], Ty::res(v(0), v(1))),
+        "unwrapOr" => sig(1, vec![Ty::opt(v(0)), v(0)], v(0)),
+        "equals" => sig(1, vec![v(0), v(0)], Ty::Bool),
+        "range" => sig(0, vec![Ty::Int, Ty::Int], Ty::arr(Ty::Int)),
+        "toInt" => sig(0, vec![Ty::Str], Ty::opt(Ty::Int)),
+        "toFloat" => sig(0, vec![Ty::Int], Ty::Float),
+        "floatToInt" => sig(0, vec![Ty::Float], Ty::opt(Ty::Int)),
+        "intDiv" => sig(0, vec![Ty::Int, Ty::Int], Ty::Int),
+        "table" => sig(1, vec![Ty::Str], Ty::Table(Box::new(v(0)))),
+        "assertEqual" => sig(1, vec![v(0), v(0)], Ty::named("Check")),
+        "assertTrue" => sig(0, vec![Ty::Bool], Ty::named("Check")),
+        "decreases" => sig(0, vec![Ty::Int], Ty::Int),
+        _ => None,
+    }
+}
+
+/// `ns.name(...)` functions.
+pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
+    let dec2 = || sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Decimal);
+    match (ns, name) {
+        ("str", "len") => sig(0, vec![Ty::Str], Ty::Int),
+        ("str", "chars") => sig(0, vec![Ty::Str], Ty::arr(Ty::Str)),
+        ("str", "compare") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
+        ("str", "stripPrefix") | ("str", "stripSuffix") => sig(0, vec![Ty::Str, Ty::Str], Ty::opt(Ty::Str)),
+        ("str", "slice") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
+        ("str", "toFloat") => sig(0, vec![Ty::Str], Ty::opt(Ty::Float)),
+        ("str", "fromInt") => sig(0, vec![Ty::Int], Ty::Str),
+        ("str", "fromFloat") => sig(0, vec![Ty::Float], Ty::Str),
+        ("list", "map") => sig(2, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], v(1))], Ty::arr(v(1))),
+        ("list", "filter") => sig(1, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], Ty::Bool)], Ty::arr(v(0))),
+        ("list", "fold") => sig(2, vec![Ty::arr(v(0)), v(1), Ty::fun(vec![v(1), v(0)], v(1))], v(1)),
+        ("list", "get") => sig(1, vec![Ty::arr(v(0)), Ty::Int], Ty::opt(v(0))),
+        ("list", "set") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::opt(Ty::arr(v(0)))),
+        ("dec", "parse") => sig(0, vec![Ty::Str], Ty::opt(Ty::Decimal)),
+        ("dec", "lit") => sig(0, vec![Ty::Str], Ty::Decimal),
+        ("dec", "fromInt") => sig(0, vec![Ty::Int], Ty::Decimal),
+        ("dec", "add") | ("dec", "sub") | ("dec", "mul") => dec2(),
+        ("dec", "cmp") => sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Int),
+        ("dec", "round") => sig(0, vec![Ty::Decimal, Ty::Int], Ty::Decimal),
+        ("dec", "toString") => sig(0, vec![Ty::Decimal], Ty::Str),
+        ("map", "empty") => sig(2, vec![], Ty::map(v(0), v(1))),
+        // made by the checker for a change in place on a local (`xs[i] = x`, `xs.pop()`,
+        // `m.delete(k)`, `new Map(m)`); `#` cannot start a name in source
+        ("#arr", "assign") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::arr(v(0))),
+        ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
+        ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
+        ("#map", "copy") => sig(2, vec![Ty::map(v(0), v(1))], Ty::map(v(0), v(1))),
+        ("map", "set") => sig(2, vec![Ty::map(v(0), v(1)), v(0), v(1)], Ty::map(v(0), v(1))),
+        ("map", "keys") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(0))),
+        ("map", "values") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(1))),
+        ("map", "get") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::opt(v(1))),
+        ("map", "filter") => {
+            sig(2, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], Ty::Bool)], Ty::map(v(0), v(1)))
+        }
+        ("map", "map") => sig(3, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], v(2))], Ty::map(v(0), v(2))),
+        ("map", "fold") => sig(3, vec![Ty::map(v(0), v(1)), v(2), Ty::fun(vec![v(2), v(0), v(1)], v(2))], v(2)),
+        ("json", "parse") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
+        ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
+        ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
+        ("json", "decode") => sig(1, vec![Ty::Str], Ty::res(v(0), Ty::Str)),
+        ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
+        ("http", "json") => sig(0, vec![Ty::Int, Ty::named("Json")], Ty::named("HttpResponse")),
+        ("http", "text") => sig(0, vec![Ty::Int, Ty::Str], Ty::named("HttpResponse")),
+        ("http", "empty") => sig(0, vec![Ty::Int], Ty::named("HttpResponse")),
+        ("http", "match") => {
+            // the record type comes from the pattern literal (checker `route_type`)
+            sig(0, vec![Ty::named("HttpRequest"), Ty::Str, Ty::Str], Ty::opt(Ty::Record(Vec::new())))
+        }
+        // int → int or float → float (checked after inference)
+        ("Math", "abs" | "sign") => sig(1, vec![v(0)], v(0)),
+        ("Math", "min" | "max") => rest(sig(1, vec![v(0)], v(0))),
+        ("Math", f) if MATH_F1.contains(&f) => sig(0, vec![Ty::Float], Ty::Float),
+        ("Math", "pow" | "atan2") => sig(0, vec![Ty::Float, Ty::Float], Ty::Float),
+        ("Math", "hypot") => opt(0, rest(sig(0, vec![Ty::Float], Ty::Float))),
+        ("Number", "isInteger" | "isSafeInteger" | "isFinite" | "isNaN") => sig(0, vec![Ty::Float], Ty::Bool),
+        _ => None,
+    }
+}
+
+/// Methods on a (resolved) receiver type. `None` = unknown method.
+pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
+    match recv {
+        // positions and lengths are UTF-16 code units, as in TS
+        Ty::Str | Ty::StrLit(_) => match name {
+            "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" | "toString" => sig(0, vec![], Ty::Str),
+            "startsWith" | "endsWith" | "includes" => sig(0, vec![Ty::Str], Ty::Bool),
+            "split" => sig(0, vec![Ty::union(vec![Ty::Str, Ty::Regex])], Ty::arr(Ty::Str)),
+            "replaceAll" | "replace" => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+            "at" => sig(0, vec![Ty::Int], Ty::opt(Ty::Str)),
+            "charAt" => sig(0, vec![Ty::Int], Ty::Str),
+            "codePointAt" => sig(0, vec![Ty::Int], Ty::opt(Ty::Int)),
+            "indexOf" | "lastIndexOf" => sig(0, vec![Ty::Str], Ty::Int),
+            "slice" | "substring" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::Str)),
+            "padStart" | "padEnd" => opt(1, sig(0, vec![Ty::Int, Ty::Str], Ty::Str)),
+            "repeat" => sig(0, vec![Ty::Int], Ty::Str),
+            "concat" => opt(0, rest(sig(0, vec![Ty::Str], Ty::Str))),
+            _ => None,
+        },
+        Ty::Int => match name {
+            "toString" => sig(0, vec![], Ty::Str),
+            _ => None,
+        },
+        Ty::Float => match name {
+            "toString" => sig(0, vec![], Ty::Str),
+            "toFixed" => sig(0, vec![Ty::Int], Ty::Str),
+            _ => None,
+        },
+        Ty::Regex => match name {
+            "test" => sig(0, vec![Ty::Str], Ty::Bool),
+            _ => None,
+        },
+        Ty::Array(t) => {
+            let t = (**t).clone();
+            let pred = || Ty::fun(vec![t.clone(), Ty::Int], Ty::Bool);
+            match name {
+                "map" => sig(1, vec![Ty::fun(vec![t.clone(), Ty::Int], v(0))], Ty::arr(v(0))),
+                "filter" => sig(0, vec![pred()], Ty::arr(t.clone())),
+                "some" | "every" => sig(0, vec![pred()], Ty::Bool),
+                "includes" => sig(0, vec![t.clone()], Ty::Bool),
+                "indexOf" | "lastIndexOf" => sig(0, vec![t.clone()], Ty::Int),
+                "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
+                "slice" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
+                "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Int)], Ty::arr(t.clone()))),
+                "at" => sig(0, vec![Ty::Int], Ty::opt(t.clone())),
+                "find" | "findLast" => sig(0, vec![pred()], Ty::opt(t.clone())),
+                "findIndex" | "findLastIndex" => sig(0, vec![pred()], Ty::Int),
+                "reduce" | "reduceRight" => sig(1, vec![Ty::fun(vec![v(0), t.clone(), Ty::Int], v(0)), v(0)], v(0)),
+                "concat" => opt(0, rest(sig(0, vec![Ty::arr(t.clone())], Ty::arr(t.clone())))),
+                "flat" => match &t {
+                    Ty::Array(inner) => sig(0, vec![], Ty::Array(inner.clone())),
+                    _ => None,
+                },
+                "flatMap" => sig(1, vec![Ty::fun(vec![t.clone(), Ty::Int], Ty::arr(v(0)))], Ty::arr(v(0))),
+                "toReversed" => sig(0, vec![], Ty::arr(t.clone())),
+                "toSpliced" => opt(1, rest(sig(0, vec![Ty::Int, Ty::Int, t.clone()], Ty::arr(t.clone())))),
+                "with" => sig(0, vec![Ty::Int, t.clone()], Ty::arr(t.clone())),
+                _ => None,
+            }
+        }
+        Ty::Map(k, val) => match name {
+            "get" => sig(0, vec![(**k).clone()], Ty::opt((**val).clone())),
+            "has" => sig(0, vec![(**k).clone()], Ty::Bool),
+            _ => None,
+        },
+        Ty::Cap(c) => cap_method(*c, name),
+        _ => None,
+    }
+}
+
+fn cap_method(c: Cap, name: &str) -> Option<Sig> {
+    let fs_err = || Ty::named("FsError");
+    let db_err = || Ty::named("DbError");
+    let table = || Ty::Table(Box::new(v(0)));
+    let worker = || Ty::Worker(Box::new(v(0)), Box::new(v(1)));
+    match (c, name) {
+        (Cap::Fs, "readText") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
+        (Cap::Fs, "writeText") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
+        (Cap::Fs, "listFiles") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
+        (Cap::Db, "get") => sig(1, vec![table(), Ty::Str], Ty::opt(v(0))),
+        (Cap::Db, "all") => sig(1, vec![table()], Ty::arr(v(0))),
+        (Cap::Db, "insert") | (Cap::Db, "update") => sig(1, vec![table(), v(0)], Ty::res(v(0), db_err())),
+        (Cap::Db, "delete") => sig(1, vec![table(), Ty::Str], Ty::res(v(0), db_err())),
+        // the field name and the value's type are checked against the row type (`check_find_by`)
+        (Cap::Db, "findBy") => sig(2, vec![table(), Ty::Str, v(1)], Ty::arr(v(0))),
+        (Cap::Rand, "uuid") => sig(0, vec![], Ty::Str),
+        (Cap::Rand, "uuidV7") => sig(0, vec![Ty::Cap(Cap::Clock)], Ty::Str),
+        (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
+        // a line on stderr; the result (0) is there only because every call has a value
+        (Cap::Log, "info" | "warn" | "error") => sig(0, vec![Ty::Str], Ty::Int),
+        (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
+        // `start(f, …capabilities)`: the checker checks the call itself (`worker_start`);
+        // this signature only documents it
+        (Cap::Workers, "start") => sig(2, vec![Ty::fun(vec![v(0)], v(1))], worker()),
+        (Cap::Workers, "postMessage") => sig(2, vec![worker(), v(0)], Ty::Int),
+        (Cap::Workers, "receive") => sig(2, vec![worker()], Ty::res(v(1), Ty::Str)),
+        _ => None,
+    }
+}
+
+/// Advice for well-known TS methods that do not exist here: (code, hint, fix).
+pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match recv {
+        Ty::Str | Ty::StrLit(_) => match name {
+            "substr" => Some((
+                "MARMOT-E205",
+                "substr는 낡은 메서드라 없습니다. 같은 뜻은 slice(시작, 끝)·substring(시작, 끝)입니다.",
+                "s.slice(1, 4)",
+            )),
+            "charCodeAt" => Some((
+                "MARMOT-E205",
+                "charCodeAt은 범위 밖에서 NaN을 돌려줘 없습니다. codePointAt(i)는 Option<int>입니다.",
+                "const c = s.codePointAt(0);",
+            )),
+            "match" | "matchAll" | "search" => Some((
+                "MARMOT-E205",
+                "정규식은 re.test(s)와 s.split(re)만 씁니다. 글 바꾸기는 replace(a, b)·replaceAll(a, b)(문자열 패턴)입니다.",
+                "/^\\d+$/.test(s)",
+            )),
+            "localeCompare" | "normalize" | "toLocaleLowerCase" | "toLocaleUpperCase" => Some((
+                "MARMOT-E205",
+                "로케일에 따라 달라지는 메서드는 없습니다. 비교는 str.compare(a, b)(코드 포인트 순서)입니다.",
+                "str.compare(a, b) < 0",
+            )),
+            _ => None,
+        },
+        Ty::Array(_) => match name {
+            "push" | "unshift" | "splice" | "sort" | "reverse" => Some((
+                "MARMOT-E106",
+                "지역 변수의 배열은 문장으로 바꿉니다(`xs.push(x);`, `xs.sort();` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 배열·길이를 돌려줌) 필드·원소(`p.items.push(x)`)를 바꾸는 것은 없습니다: 새 배열을 주는 toSorted·toReversed·toSpliced·[...xs, x]를 쓰거나 필드를 통째로 바꿉니다.",
+                "const sorted = xs.toSorted();  또는  p.items = [...p.items, x];",
+            )),
+            "pop" | "shift" => Some((
+                "MARMOT-E106",
+                "pop·shift는 지역 배열에 문장(`xs.pop();`)이나 `const x = xs.pop();`(값은 Option)으로만 씁니다.",
+                "const last = xs.pop();",
+            )),
+            "fill" | "copyWithin" => Some((
+                "MARMOT-E106",
+                "fill·copyWithin은 없습니다. 새 배열을 만듭니다.",
+                "xs = xs.map(() => 0);",
+            )),
+            "forEach" => Some(("MARMOT-E205", "반복은 for...of로 씁니다.", "for (const x of items) { ... }")),
+            "keys" | "entries" | "values" => Some((
+                "MARMOT-E205",
+                "반복자는 없습니다. 값은 for (const x of xs), 위치는 for (let i = 0; i < xs.length; i++)입니다.",
+                "for (let i = 0; i < xs.length; i++) { ... }",
+            )),
+            "flat" => Some(("MARMOT-E205", "flat()은 배열의 배열(T[][])에만 씁니다(깊이 1).", "rows.flat()")),
+            _ => None,
+        },
+        Ty::Map(..) => match name {
+            "set" | "delete" | "clear" => Some((
+                "MARMOT-E106",
+                "지역 변수의 Map은 문장으로 바꿉니다(`m.set(k, v);` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 Map·boolean을 돌려줌) 필드의 Map을 바꾸는 것은 없습니다: map.set(m, k, v)이 새 Map을 돌려줍니다.",
+                "counts.set(word, n + 1);",
+            )),
+            "keys" | "values" | "entries" | "forEach" => Some((
+                "MARMOT-E205",
+                "Map은 for (const [k, v] of m)으로 돌거나 map.keys(m)·map.values(m)으로 배열을 얻습니다.",
+                "for (const [k, v] of m) { ... }",
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Advice for TS `Math`·`Number` members that do not exist here.
+pub fn missing_ns_advice(ns: &str, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match (ns, name) {
+        ("Math", "random") => Some((
+            "MARMOT-E300",
+            "난수는 rand: Rand 능력으로만 얻습니다 (전역 I/O 없음).",
+            "function pick(rand: Rand): string { return rand.uuid(); }",
+        )),
+        ("Number", "parseInt" | "parseFloat") => Some((
+            "MARMOT-E108",
+            "parseInt·parseFloat는 실패하면 NaN을 돌려줘 없습니다. toInt(s)·str.toFloat(s)는 Option을 돌려줍니다.",
+            "const n = toInt(text);",
+        )),
+        _ => None,
+    }
+}

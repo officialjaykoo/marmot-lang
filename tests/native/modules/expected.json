@@ -1,5 +1,5 @@
 {
-  "entry": "app/main.mmx.ts",
+  "entry": "app/main.marmot.ts",
   "runs": [
     {
       "args": [

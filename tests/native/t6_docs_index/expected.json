@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t6_docs_index.mmx.ts",
+  "entry": "../../../examples/t6_docs_index.marmot.ts",
   "runs": [
     {
       "args": [

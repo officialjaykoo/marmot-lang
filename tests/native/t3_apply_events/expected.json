@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t3_apply_events.mmx.ts",
+  "entry": "../../../examples/t3_apply_events.marmot.ts",
   "runs": [
     {
       "args": [

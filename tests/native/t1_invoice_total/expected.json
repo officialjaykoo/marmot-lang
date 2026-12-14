@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t1_invoice_total.mmx.ts",
+  "entry": "../../../examples/t1_invoice_total.marmot.ts",
   "runs": [
     {
       "args": [

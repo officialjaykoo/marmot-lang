@@ -1,5 +1,5 @@
 {
-  "entry": "main.mmx.ts",
+  "entry": "main.marmot.ts",
   "runs": [
     {
       "args": [],
@@ -12,7 +12,7 @@
         "split"
       ],
       "stdout": "",
-      "stderr": "mmx: s.split(\"\") would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "stderr": "marmot: s.split(\"\") would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
       "code": 101
     },
     {
@@ -20,7 +20,7 @@
         "regex"
       ],
       "stdout": "",
-      "stderr": "mmx: s.split(/…/) would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "stderr": "marmot: s.split(/…/) would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
       "code": 101
     }
   ]

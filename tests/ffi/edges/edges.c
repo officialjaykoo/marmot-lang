@@ -1,4 +1,4 @@
-/* A C library with awkward answers, for tests/ffi/edges (built by crates/mmx-cli/tests/ffi.rs). */
+/* A C library with awkward answers, for tests/ffi/edges (built by crates/marmot-cli/tests/ffi.rs). */
 #include <math.h>
 #include <stdint.h>
 #include <string.h>

@@ -4,10 +4,10 @@ TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **�
 
 ## 1. 파일·명령
 
-- 소스는 `.mmx.ts` 파일. 다른 파일은 `import { a, B } from "./x.mmx.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.mmx.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
-- 패키지: `mmx add <git 주소>@<태그> [--as 이름]`이 `mmx.json`(`dependencies`: 이름 → `{ git, tag }`)과 `mmx.lock`(커밋과 내용 해시 `sha256-…`)에 적고 캐시(`MMX_CACHE`, 기본 `~/.mmx/cache`)에 받는다. 가져오기는 `import { f } from "이름/폴더/파일.mmx.ts";`(이름은 소문자·숫자·`-`·`_`). 빌드할 때마다 캐시 내용을 잠금 해시와 맞춰 보고 다르면 멈춘다(`mmx fetch`가 다시 받음). 패키지 안의 `./`·`../`는 그 패키지 밖으로 못 나간다. 패키지의 `mmx.json`에 있는 의존성도 함께 잠근다. 저장소(registry)는 없다.
-- `mmx doc` API 레퍼런스(`docs/reference/`)를 표준 함수 정의에서 만든다. `mmx lsp` 언어 서버(표준 입출력; VS Code 확장 `editors/vscode`가 띄움): 검증기 오류·hover 타입·정의로 가기·완성.
-- `mmx check f.mmx.ts [--format json] [--effects]` 검증만 · `mmx fix f.mmx.ts…` 오류의 "고치기 (mmx fix)"(정확히 바꿀 글)를 그 파일에 적용하고 다시 검사(바뀐 곳 수를 알림; import한 파일은 고치지 않음): `==`→`===`, `var`→`let`(모듈 맨 위는 `const`), `T | null`→`Option<T>`, `a / b`(int)→`toFloat(a) / toFloat(b)`, int와 float 섞기→int 쪽을 `toFloat(…)`, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …`(본문에 `return`이 없고 인덱스를 받지 않을 때), `q.p.x = v`→`q.p = { ...q.p, x: v }`, 다른 곳과 같은 값을 바꾸는 변수의 처음 값→복사(`[...a]`·`{ ...p }`·`new Map(m)`), TS가 반올림하는 정수 리터럴→TS가 읽는 값, 문자열 `a < b`→`str.compare(a, b) < 0`. 바꾸기는 TS에서의 뜻을 바꾸지 않는 것만 내놓는다 · `mmx ir f.mmx.ts` MMX-IR 덤프 · `mmx build f.mmx.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `mmx` 옆에) · `mmx test [파일·폴더]` 테스트 · `mmx run f.mmx.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `mmx run f.mmx.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
+- 소스는 `.marmot.ts` 파일. 다른 파일은 `import { a, B } from "./x.marmot.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.marmot.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
+- 패키지: `marmot add <git 주소>@<태그> [--as 이름]`이 `marmot.json`(`dependencies`: 이름 → `{ git, tag }`)과 `marmot.lock`(커밋과 내용 해시 `sha256-…`)에 적고 캐시(`MARMOT_CACHE`, 기본 `~/.marmot/cache`)에 받는다. 가져오기는 `import { f } from "이름/폴더/파일.marmot.ts";`(이름은 소문자·숫자·`-`·`_`). 빌드할 때마다 캐시 내용을 잠금 해시와 맞춰 보고 다르면 멈춘다(`marmot fetch`가 다시 받음). 패키지 안의 `./`·`../`는 그 패키지 밖으로 못 나간다. 패키지의 `marmot.json`에 있는 의존성도 함께 잠근다. 저장소(registry)는 없다.
+- `marmot doc` API 레퍼런스(`docs/reference/`)를 표준 함수 정의에서 만든다. `marmot lsp` 언어 서버(표준 입출력; VS Code 확장 `editors/vscode`가 띄움): 검증기 오류·hover 타입·정의로 가기·완성.
+- `marmot check f.marmot.ts [--format json] [--effects]` 검증만 · `marmot fix f.marmot.ts…` 오류의 "고치기 (marmot fix)"(정확히 바꿀 글)를 그 파일에 적용하고 다시 검사(바뀐 곳 수를 알림; import한 파일은 고치지 않음): `==`→`===`, `var`→`let`(모듈 맨 위는 `const`), `T | null`→`Option<T>`, `a / b`(int)→`toFloat(a) / toFloat(b)`, int와 float 섞기→int 쪽을 `toFloat(…)`, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …`(본문에 `return`이 없고 인덱스를 받지 않을 때), `q.p.x = v`→`q.p = { ...q.p, x: v }`, 다른 곳과 같은 값을 바꾸는 변수의 처음 값→복사(`[...a]`·`{ ...p }`·`new Map(m)`), TS가 반올림하는 정수 리터럴→TS가 읽는 값, 문자열 `a < b`→`str.compare(a, b) < 0`. 바꾸기는 TS에서의 뜻을 바꾸지 않는 것만 내놓는다 · `marmot ir f.marmot.ts` Marmot IR 덤프 · `marmot build f.marmot.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `marmot` 옆에) · `marmot test [파일·폴더]` 테스트 · `marmot run f.marmot.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `marmot run f.marmot.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
 - 모듈 맨 위에는 `type`, `function`, `const`만 둔다. 함수는 매개변수·반환 타입을 꼭 적는다.
 
 ## 2. 타입
@@ -49,7 +49,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 | `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)`. 고르는 법: 자르고 찾을 때는 `.length`, 사람이 보는 글자 수 제한("1~200자")은 `str.len` |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
 | `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
-| `a < b` (문자열) | `str.compare(a, b) < 0` (TS의 `<`·`toSorted()`와 같은 UTF-16 순서; `mmx fix`가 바꿈) |
+| `a < b` (문자열) | `str.compare(a, b) < 0` (TS의 `<`·`toSorted()`와 같은 UTF-16 순서; `marmot fix`가 바꿈) |
 | `int / int`, `int + float` | `intDiv(a, b)`, `toFloat(n)` |
 | `decimal + decimal` | `dec.add(a, b)` 등 |
 | `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, 템플릿·`x.toString()`, `Map<K, boolean>`, `map.keys(m)` (전체 표: `docs/builtins.md`) |
@@ -66,7 +66,7 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 - **값 바꾸기 (Swift식 값 의미):** 지역 변수(`const`도)는 문장으로 바꿀 수 있다: 배열 `xs.push(…)`·`unshift(…)`·`pop()`·`shift()`·`splice(…)`·`sort(cmp)`·`reverse()`, `xs[i] = v`(`i`가 길이와 같으면 끝에 붙임, 범위 밖은 실행 중 멈춤 — TS는 구멍을 만듦), 레코드 `p.f = v`·`p.f += v`·`p.f++`(한 단계만; `q.p.x = …`는 E106, `q = { ...q, p: { ...q.p, x: … } }`), Map `new Map<K, V>()`·`new Map(m)`(복사)·`m.set(k, v)`·`m.delete(k)`·`m.clear()`. `const x = xs.pop();`·`xs.shift()`는 `Option<T>`. 바꾸는 메서드는 문장으로만 쓴다(값으로 쓰면 E106: `toSorted` 등). 바뀌는 것은 그 변수 하나다: 값을 하나만 붙잡고 있으면 제자리에서, 아니면 복사해서 고친다(Perceus). TS에서는 같은 값을 붙잡은 다른 이름도 함께 바뀌므로, 검사기는 그런 일이 없을 때만 받는다(E217): 바꾸는 변수의 처음 값은 새 값이어야 하고(리터럴, `[...a]`·`{ ...o }`, `map`·`filter`·`slice`·`concat`·`toSorted` 등 새 배열을 주는 메서드, 표준 함수, 언제나 새 값을 돌려주는 함수 — 모든 `return`이 이런 값이거나 그런 값만 담는 지역 변수), 다른 곳(변수·레코드·배열·함수 인자·반환 화살표 함수, 그 값을 담을 수 있는 타입의 값을 돌려주는 `some`·`ok`·`unwrapOr` 등 표준 함수와 사용자 함수의 결과, `[xs].filter(…)`처럼 리터럴 안에 넣은 뒤의 메서드 결과)에 담은 뒤에는 바꿀 수 없고(반복문 안에서 담기와 바꾸기가 함께 있어도 E217), `for (… of xs)` 안이나 반복 범위가 읽는 값을 본문에서 바꾸면 E403, 화살표 함수 안에서 바깥 변수를 바꾸면 E210.
 - `Result`를 돌려주는 호출의 결과를 버리면 오류다.
 - 함수의 모든 경로가 `return` 해야 한다.
-- **재귀:** 함수는 자기 자신을 부를 수 있다. 단, 모든 자기 호출에서 같은 측정값이 줄어들어야 한다(E405). 검사기가 스스로 찾는 것: (1) 매개변수의 일부 — 필드, `switch`·`if`로 좁힌 유니온의 필드, `Option`의 `.value`, `for...of`나 배열 메서드(`map`·`filter`·`reduce` …)의 화살표 함수가 받는 원소(값은 바뀌지 않고 순환이 없으니 일부는 언제나 더 작다); (2) 정수 측정값 — `int` 매개변수 `n`, `xs.length`, `hi - i`처럼 한계에서 뺀 값: 호출하는 자리에서 0 이상이고(앞의 조건 `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`로 보임) 호출 뒤 1 이상 작아야 한다. 인자로 `n - 1`, `i + 1`, `xs.slice(1)`·`slice(0, -1)`·`substring(1)`(길이를 확인한 뒤), `intDiv(n, 2)`(`n >= 1`일 때), `a % b`(`b >= 1`일 때), `const mid = lo + intDiv(hi - lo, 2)`를 이해한다. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적는다(Dafny의 `decreases`; 식은 `int` 매개변수·`.length`·정수의 `+`, `-`, 상수배; 증명은 적지 않는다): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases`는 실행 때 아무것도 하지 않는다. 오류는 줄지 않는 인자를 이름으로 알려 준다. 서로 부르는 재귀(`a → b → a`)와 자기를 워커로 시작하기는 없다(E401). 깊은 재귀는 큰 스택(256 MiB)에서 돈다; 그보다 깊으면 Windows에서 `mmx: stack overflow (recursion too deep)`, 종료 코드 101.
+- **재귀:** 함수는 자기 자신을 부를 수 있다. 단, 모든 자기 호출에서 같은 측정값이 줄어들어야 한다(E405). 검사기가 스스로 찾는 것: (1) 매개변수의 일부 — 필드, `switch`·`if`로 좁힌 유니온의 필드, `Option`의 `.value`, `for...of`나 배열 메서드(`map`·`filter`·`reduce` …)의 화살표 함수가 받는 원소(값은 바뀌지 않고 순환이 없으니 일부는 언제나 더 작다); (2) 정수 측정값 — `int` 매개변수 `n`, `xs.length`, `hi - i`처럼 한계에서 뺀 값: 호출하는 자리에서 0 이상이고(앞의 조건 `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`로 보임) 호출 뒤 1 이상 작아야 한다. 인자로 `n - 1`, `i + 1`, `xs.slice(1)`·`slice(0, -1)`·`substring(1)`(길이를 확인한 뒤), `intDiv(n, 2)`(`n >= 1`일 때), `a % b`(`b >= 1`일 때), `const mid = lo + intDiv(hi - lo, 2)`를 이해한다. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적는다(Dafny의 `decreases`; 식은 `int` 매개변수·`.length`·정수의 `+`, `-`, 상수배; 증명은 적지 않는다): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases`는 실행 때 아무것도 하지 않는다. 오류는 줄지 않는 인자를 이름으로 알려 준다. 서로 부르는 재귀(`a → b → a`)와 자기를 워커로 시작하기는 없다(E401). 깊은 재귀는 큰 스택(256 MiB)에서 돈다; 그보다 깊으면 Windows에서 `marmot: stack overflow (recursion too deep)`, 종료 코드 101.
 
 ## 4. 표준 함수 (인자 순서 그대로)
 
@@ -93,18 +93,18 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 - `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`, `db.delete(t, id): Result<T, DbError>`(지운 행), `db.findBy(t, "필드", 값): T[]`(필드 이름은 리터럴, int·float·boolean·string 필드, 값 타입이 맞아야 함; id 순). `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
 - `rand: Rand`: `rand.uuid(): string`(v4)·`rand.uuidV7(clock): string`(시각 순으로 정렬되는 v7) · `clock: Clock`: `clock.nowMs(): int` · `log: Log`: `log.info(s)`·`log.warn(s)`·`log.error(s)`(stderr에 `info: s` 한 줄; 문장으로 씀, 값 0).
 - `net: Net`: `net.get(url): Result<NetResponse, NetError>`(HTTP GET 하나, 리다이렉트 따라감, 10초 제한). `NetResponse = { status: int; body: string }`(404 등도 `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만).
-- `ffi: Ffi`: C 함수 부르기. `declare function strlen(ffi: Ffi, s: string): int;`(맨 위, 본문 없음)는 C 기호 `strlen`이다. 첫 매개변수는 `ffi: Ffi`(C 호출은 부작용; C에는 넘기지 않음), 나머지와 반환은 `int`(int64_t)·`float`(double)·`boolean`(bool)·`string`(UTF-8 `const char*`: 넘길 때 복사해 호출이 끝나면 풀므로 C가 붙잡아 두면 안 됨, 글 안의 NUL에서 잘림; 받을 때 복사하고 C 쪽 메모리는 C가 관리, NULL은 `""`, UTF-8이 아닌 바이트는 U+FFFD)만(E303). `boolean` 결과는 0이 아니면 `true`. 부를 때 `strlen(ffi, s)`. C 라이브러리는 `mmx build --link 이름 [--link-dir 폴더]`(`mmx run`은 파일 앞에). C 쪽의 잘못(메모리 오류 등)과 C 타입이 다른 선언은 검증기가 막지 못한다: `int`는 64비트라 C의 `int`·Windows `long`(32비트)을 돌려주는 함수를 그대로 선언하면 -5가 4294967291로 읽힌다 — `int64_t`로 바꿔 주는 C 함수를 거친다. 가변 인자 함수(`printf`)는 선언할 수 없다.
+- `ffi: Ffi`: C 함수 부르기. `declare function strlen(ffi: Ffi, s: string): int;`(맨 위, 본문 없음)는 C 기호 `strlen`이다. 첫 매개변수는 `ffi: Ffi`(C 호출은 부작용; C에는 넘기지 않음), 나머지와 반환은 `int`(int64_t)·`float`(double)·`boolean`(bool)·`string`(UTF-8 `const char*`: 넘길 때 복사해 호출이 끝나면 풀므로 C가 붙잡아 두면 안 됨, 글 안의 NUL에서 잘림; 받을 때 복사하고 C 쪽 메모리는 C가 관리, NULL은 `""`, UTF-8이 아닌 바이트는 U+FFFD)만(E303). `boolean` 결과는 0이 아니면 `true`. 부를 때 `strlen(ffi, s)`. C 라이브러리는 `marmot build --link 이름 [--link-dir 폴더]`(`marmot run`은 파일 앞에). C 쪽의 잘못(메모리 오류 등)과 C 타입이 다른 선언은 검증기가 막지 못한다: `int`는 64비트라 C의 `int`·Windows `long`(32비트)을 돌려주는 함수를 그대로 선언하면 -5가 4294967291로 읽힌다 — `int64_t`로 바꿔 주는 C 함수를 거친다. 가변 인자 함수(`printf`)는 선언할 수 없다.
 - `workers: Workers`: 공유 없는 메시지 주고받기(웹 Worker의 `postMessage`처럼 값은 복사). `workers.start(f, …능력): Worker<In, Out>` — `f`는 맨 위 함수 `f(msg: In, …능력): Out`(제네릭 아님)의 이름이고, `f`가 쓰는 능력은 start에 함께 넘긴다. 워커는 자기 스레드·자기 힙에서 메시지마다 `f`를 한 번 부른다. `workers.postMessage(w, msg)`는 `msg`를 복사해 보내고 바로 돌아온다(값 0). `workers.receive(w): Result<Out, string>`은 아직 받지 않은 가장 오래된 메시지의 답을 기다린다(한 워커의 답은 보낸 순서). 기다릴 메시지가 없으면 바로 `err`(그래서 영원히 기다리지 않음), `f`가 멈추면(넘침·0으로 나누기 …) 그 워커만 멈추고 그 뒤 답은 `err("worker crashed: …")`. `In`·`Out`은 데이터 타입만(능력·워커·class·표는 안 됨 — 웹의 구조적 복제에서 class 인스턴스가 메서드를 잃는 것과 같은 이유). `Worker` 값은 `start`로만 생긴다. 워커끼리 메모리를 함께 쓰지 않는다. `db`는 바깥 자원이라 모두가 같은 DB를 쓰며 호출 하나하나는 잠금으로 차례대로다. 프로그램이 끝나면 남은 메시지를 마저 처리하고 끝난다.
 
 ## 6. 진입점
 
-- 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온). `main`이 없는 파일에서 `mmx run f.mmx.ts name '{"인자": 값}'`: 인자는 이름으로 받은 JSON 객체(`decimal`은 문자열이나 수, `Option`은 `null`이나 값), 결과는 한 줄 `{"ok":true,"value":…}` 또는 `{"ok":false,"code":"E"}`(종료 코드 1).
+- 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온). `main`이 없는 파일에서 `marmot run f.marmot.ts name '{"인자": 값}'`: 인자는 이름으로 받은 JSON 객체(`decimal`은 문자열이나 수, `Option`은 `null`이나 값), 결과는 한 줄 `{"ok":true,"value":…}` 또는 `{"ok":false,"code":"E"}`(종료 코드 1).
 - CLI: `export function main(cli: Cli, fs: Fs): Exit` (능력은 필요한 것만; `db: Db`는 `--db` 파일, 없으면 메모리) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
-- HTTP 서버: `export function handle(req: HttpRequest, db: Db): HttpResponse` (능력은 필요한 것만) — `HttpRequest = { method: string; path: string; query: Map<string, string>; headers: Map<string, string>; body: string }`(헤더 이름은 소문자), `HttpResponse = { status: int; headers: Map<string, string>; body: string }`(웹 표준 `Response`의 이름; 그대로 보냄). 응답은 `http.json(status, v: Json)`·`http.text(status, s)`·`http.empty(status)`로 만들고, 헤더는 `{ ...res, headers: map.set(res.headers, "location", url) }`. 상태가 100~599 밖이거나 헤더 이름·값이 잘못되면(줄바꿈 등) 보내지 않고 500. `mmx run f.mmx.ts --port 8080 --db 파일`(`--port 0`은 빈 포트, `--host` 기본 127.0.0.1), 첫 줄에 `listening on http://…`. 요청 여럿을 함께 처리한다(`--threads n`, 기본은 CPU 수를 2~16으로 자름; 스레드마다 자기 힙, 프로그램 쪽은 그대로 순차 코드). 한 요청의 `db` 일은 트랜잭션 하나다: 처음 `db`를 부를 때 DB 잠금을 잡고 요청이 끝날 때 확정하므로 `get` 뒤 `update`가 다른 요청에 덮어써지지 않는다(DB를 쓰는 요청끼리는 차례대로, 안 쓰는 요청만 함께 돈다). 한 요청이 멈추면(오버플로·0으로 나누기 등) 그 요청만 500이고 그 요청의 DB 변경은 되돌리며 이유는 stderr에 남고, 서버는 계속 받는다. 워커의 메시지 하나도 같은 단위다. `workers.receive`로 기다릴 때는 그때까지를 확정하고 잠금을 놓는다(워커가 DB를 쓸 수 있게).
+- HTTP 서버: `export function handle(req: HttpRequest, db: Db): HttpResponse` (능력은 필요한 것만) — `HttpRequest = { method: string; path: string; query: Map<string, string>; headers: Map<string, string>; body: string }`(헤더 이름은 소문자), `HttpResponse = { status: int; headers: Map<string, string>; body: string }`(웹 표준 `Response`의 이름; 그대로 보냄). 응답은 `http.json(status, v: Json)`·`http.text(status, s)`·`http.empty(status)`로 만들고, 헤더는 `{ ...res, headers: map.set(res.headers, "location", url) }`. 상태가 100~599 밖이거나 헤더 이름·값이 잘못되면(줄바꿈 등) 보내지 않고 500. `marmot run f.marmot.ts --port 8080 --db 파일`(`--port 0`은 빈 포트, `--host` 기본 127.0.0.1), 첫 줄에 `listening on http://…`. 요청 여럿을 함께 처리한다(`--threads n`, 기본은 CPU 수를 2~16으로 자름; 스레드마다 자기 힙, 프로그램 쪽은 그대로 순차 코드). 한 요청의 `db` 일은 트랜잭션 하나다: 처음 `db`를 부를 때 DB 잠금을 잡고 요청이 끝날 때 확정하므로 `get` 뒤 `update`가 다른 요청에 덮어써지지 않는다(DB를 쓰는 요청끼리는 차례대로, 안 쓰는 요청만 함께 돈다). 한 요청이 멈추면(오버플로·0으로 나누기 등) 그 요청만 500이고 그 요청의 DB 변경은 되돌리며 이유는 stderr에 남고, 서버는 계속 받는다. 워커의 메시지 하나도 같은 단위다. `workers.receive`로 기다릴 때는 그때까지를 확정하고 잠금을 놓는다(워커가 DB를 쓸 수 있게).
 
 - 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다.
-- 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `mmx: <이유>`를 쓰고 종료 코드 101로 끝난다.
-- 테스트: `*.test.mmx.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음, 또는 `db: Db` 하나 — 테스트마다 새 메모리 DB). `mmx test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
+- 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `marmot: <이유>`를 쓰고 종료 코드 101로 끝난다.
+- 테스트: `*.test.marmot.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음, 또는 `db: Db` 하나 — 테스트마다 새 메모리 DB). `marmot test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
 
 ## 7. 보장하는 것 / 하지 않는 것
 
@@ -116,51 +116,51 @@ class Counter implements Sized {          // implements: 필드가 그 레코드
 
 | 코드 | 뜻 |
 |---|---|
-| MMX-E100 | `any`·`unknown`·`never`·`object` 타입 없음 |
-| MMX-E101 | `null`·`undefined`·`?.`·`??`·선택 속성·선택 매개변수 없음 |
-| MMX-E102 | `throw`·`try` 없음 |
-| MMX-E103 | `interface` 없음, class 밖의 `this`·`new` 없음 (`new`는 이 프로그램의 class에만) |
-| MMX-E104 | `==`·`!=` 없음 |
-| MMX-E105 | `number` 타입 없음 |
-| MMX-E106 | 값을 고칠 수 없음 (매개변수·반복 변수·모듈 값·`class` 값 바꾸기, 두 단계 필드 대입, 바꾸는 메서드를 값으로 쓰기, `xs[i] += …`, `fill`, 모듈 전역 `let`) |
-| MMX-E107 | 문자열 `s[i]` 없음 (`s.at(i)`·`s.charAt(i)`) |
-| MMX-E108 | TS 전역 함수(`parseInt`, `JSON`, `String`, `Object` ...) 없음, `Math`·`Number`는 이름공간으로만 |
-| MMX-E109 | `async`·`await`·`Promise`·generator 없음 |
-| MMX-E110 | 지원하지 않는 타입 문법(`enum`, `as`, `!`, 튜플, `&`, 조건부·매핑 타입 ...) |
-| MMX-E111 | `import`·`export default`·`export { }` 없음 |
-| MMX-E112 | `var` 없음 |
-| MMX-E113 | 함수 값 제한(화살표 함수는 호출 인자로만, 함수 안 함수·기본값·나머지 매개변수 없음) |
-| MMX-E114 | 그 밖의 지원하지 않는 문법(구조 분해, 비트 연산, `typeof`, `in`, 쉼표 ...) |
-| MMX-E115 | 정규식 제한(플래그 없음, `test`·`split`에만) |
-| MMX-E116 | 타입 매개변수 제약·기본값, 제네릭 화살표 함수 없음 |
-| MMX-E117 | 순환 import |
-| MMX-E118 | 가져올 파일·이름이 없거나 export되지 않음 |
-| MMX-E119 | class 제한: `extends`·`abstract`·`static`·`private`/`protected`·`#필드`·`get`/`set`·`override`·class 식 없음, 필드는 모두 정하고 생성자 맨 위 단계에서 한 번씩(`this`를 값으로 쓰기·`return` 없음), 필드 초깃값은 생성자 매개변수를 못 봄 |
-| MMX-E199 | TS 문법 오류 |
-| MMX-E200 | 없는 이름 |
-| MMX-E201 | 타입이 맞지 않음 |
-| MMX-E202 | `int`·`float` 섞기, `int / int` |
-| MMX-E203 | `decimal`에 연산자 사용 |
-| MMX-E204 | 암묵적 형변환(문자열 + 다른 값, 조건이 `boolean`이 아님, 문자열 `<`) |
-| MMX-E205 | 없는 필드·메서드·표준 함수 |
-| MMX-E206 | `Option`·`Result`를 열지 않고 `.value`·`.error` 사용 |
-| MMX-E207 | `Result`를 버림 |
-| MMX-E208 | `switch` 갈래 문제(빠짐, 흘러 내려감, 겹침, `default` 규칙) |
-| MMX-E209 | 레코드·배열·Map에 `===` 사용 |
-| MMX-E210 | 다시 묶을 수 없는 이름(`const`·매개변수, 화살표 함수 밖의 변수) |
-| MMX-E211 | 타입을 알 수 없음(타입을 적으세요) |
-| MMX-E212 | 인자 개수 |
-| MMX-E213 | 잘못된 리터럴 (TS가 반올림하는 큰 `int` 포함) |
-| MMX-E214 | 같은 이름 두 번, 예약된 이름 |
-| MMX-E215 | 진입 함수(`main`·`handle`·테스트 함수) 모양 |
-| MMX-E217 | 바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜): 처음 값이 새 값이 아니거나, 다른 곳에 담은 뒤에 바꿈 |
-| MMX-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
-| MMX-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
-| MMX-E302 | 능력 타입은 함수 매개변수에만 |
-| MMX-E303 | C 함수 선언(`declare function`): 첫 매개변수 `ffi: Ffi`, 값은 int·float·boolean·string만 |
-| MMX-E400 | `while`·`do` 없음 |
-| MMX-E401 | 상호 재귀(서로 부르는 재귀) 없음 |
-| MMX-E402 | `for` 형태 제한 |
-| MMX-E403 | 반복 변수·반복 범위·`for...of`가 도는 값을 본문에서 바꿈 |
-| MMX-E404 | 모든 경로가 `return` 하지 않음 |
-| MMX-E405 | 재귀 호출에서 줄어드는 인자를 보이지 못함, `decreases(…)`가 첫 문장이 아니거나 읽을 수 없음 |
+| MARMOT-E100 | `any`·`unknown`·`never`·`object` 타입 없음 |
+| MARMOT-E101 | `null`·`undefined`·`?.`·`??`·선택 속성·선택 매개변수 없음 |
+| MARMOT-E102 | `throw`·`try` 없음 |
+| MARMOT-E103 | `interface` 없음, class 밖의 `this`·`new` 없음 (`new`는 이 프로그램의 class에만) |
+| MARMOT-E104 | `==`·`!=` 없음 |
+| MARMOT-E105 | `number` 타입 없음 |
+| MARMOT-E106 | 값을 고칠 수 없음 (매개변수·반복 변수·모듈 값·`class` 값 바꾸기, 두 단계 필드 대입, 바꾸는 메서드를 값으로 쓰기, `xs[i] += …`, `fill`, 모듈 전역 `let`) |
+| MARMOT-E107 | 문자열 `s[i]` 없음 (`s.at(i)`·`s.charAt(i)`) |
+| MARMOT-E108 | TS 전역 함수(`parseInt`, `JSON`, `String`, `Object` ...) 없음, `Math`·`Number`는 이름공간으로만 |
+| MARMOT-E109 | `async`·`await`·`Promise`·generator 없음 |
+| MARMOT-E110 | 지원하지 않는 타입 문법(`enum`, `as`, `!`, 튜플, `&`, 조건부·매핑 타입 ...) |
+| MARMOT-E111 | `import`·`export default`·`export { }` 없음 |
+| MARMOT-E112 | `var` 없음 |
+| MARMOT-E113 | 함수 값 제한(화살표 함수는 호출 인자로만, 함수 안 함수·기본값·나머지 매개변수 없음) |
+| MARMOT-E114 | 그 밖의 지원하지 않는 문법(구조 분해, 비트 연산, `typeof`, `in`, 쉼표 ...) |
+| MARMOT-E115 | 정규식 제한(플래그 없음, `test`·`split`에만) |
+| MARMOT-E116 | 타입 매개변수 제약·기본값, 제네릭 화살표 함수 없음 |
+| MARMOT-E117 | 순환 import |
+| MARMOT-E118 | 가져올 파일·이름이 없거나 export되지 않음 |
+| MARMOT-E119 | class 제한: `extends`·`abstract`·`static`·`private`/`protected`·`#필드`·`get`/`set`·`override`·class 식 없음, 필드는 모두 정하고 생성자 맨 위 단계에서 한 번씩(`this`를 값으로 쓰기·`return` 없음), 필드 초깃값은 생성자 매개변수를 못 봄 |
+| MARMOT-E199 | TS 문법 오류 |
+| MARMOT-E200 | 없는 이름 |
+| MARMOT-E201 | 타입이 맞지 않음 |
+| MARMOT-E202 | `int`·`float` 섞기, `int / int` |
+| MARMOT-E203 | `decimal`에 연산자 사용 |
+| MARMOT-E204 | 암묵적 형변환(문자열 + 다른 값, 조건이 `boolean`이 아님, 문자열 `<`) |
+| MARMOT-E205 | 없는 필드·메서드·표준 함수 |
+| MARMOT-E206 | `Option`·`Result`를 열지 않고 `.value`·`.error` 사용 |
+| MARMOT-E207 | `Result`를 버림 |
+| MARMOT-E208 | `switch` 갈래 문제(빠짐, 흘러 내려감, 겹침, `default` 규칙) |
+| MARMOT-E209 | 레코드·배열·Map에 `===` 사용 |
+| MARMOT-E210 | 다시 묶을 수 없는 이름(`const`·매개변수, 화살표 함수 밖의 변수) |
+| MARMOT-E211 | 타입을 알 수 없음(타입을 적으세요) |
+| MARMOT-E212 | 인자 개수 |
+| MARMOT-E213 | 잘못된 리터럴 (TS가 반올림하는 큰 `int` 포함) |
+| MARMOT-E214 | 같은 이름 두 번, 예약된 이름 |
+| MARMOT-E215 | 진입 함수(`main`·`handle`·테스트 함수) 모양 |
+| MARMOT-E217 | 바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜): 처음 값이 새 값이 아니거나, 다른 곳에 담은 뒤에 바꿈 |
+| MARMOT-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
+| MARMOT-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
+| MARMOT-E302 | 능력 타입은 함수 매개변수에만 |
+| MARMOT-E303 | C 함수 선언(`declare function`): 첫 매개변수 `ffi: Ffi`, 값은 int·float·boolean·string만 |
+| MARMOT-E400 | `while`·`do` 없음 |
+| MARMOT-E401 | 상호 재귀(서로 부르는 재귀) 없음 |
+| MARMOT-E402 | `for` 형태 제한 |
+| MARMOT-E403 | 반복 변수·반복 범위·`for...of`가 도는 값을 본문에서 바꿈 |
+| MARMOT-E404 | 모든 경로가 `return` 하지 않음 |
+| MARMOT-E405 | 재귀 호출에서 줄어드는 인자를 보이지 못함, `decreases(…)`가 첫 문장이 아니거나 읽을 수 없음 |

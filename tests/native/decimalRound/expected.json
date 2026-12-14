@@ -1,5 +1,5 @@
 {
-  "entry": "main.mmx.ts",
+  "entry": "main.marmot.ts",
   "runs": [
     {
       "args": [],
@@ -12,7 +12,7 @@
         "grow"
       ],
       "stdout": "",
-      "stderr": "mmx: decimal out of range (38 digits; each dec.mul adds the factors' decimal places: round with dec.round(d, places))\n",
+      "stderr": "marmot: decimal out of range (38 digits; each dec.mul adds the factors' decimal places: round with dec.round(d, places))\n",
       "code": 101
     },
     {
@@ -20,7 +20,7 @@
         "places"
       ],
       "stdout": "",
-      "stderr": "mmx: dec.round: places must be 0 to 38 (got 39)\n",
+      "stderr": "marmot: dec.round: places must be 0 to 38 (got 39)\n",
       "code": 101
     }
   ]

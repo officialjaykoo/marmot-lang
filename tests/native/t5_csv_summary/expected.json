@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t5_csv_summary.mmx.ts",
+  "entry": "../../../examples/t5_csv_summary.marmot.ts",
   "runs": [
     {
       "args": [

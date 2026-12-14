@@ -10,11 +10,11 @@ Thumbs.db
 .env.*
 !.env.example
 # Temporary generated verification workspaces
-.mmx-tmp/
+.marmot-tmp/
 benchmarks/results/*.tmp.json
 
 # Rust build output
 target/
 
-# mmx build output (default folder)
-.mmx-out/
+# marmot build output (default folder)
+.marmot-out/

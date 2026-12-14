@@ -1,5 +1,5 @@
 {
-  "entry": "main.mmx.ts",
+  "entry": "main.marmot.ts",
   "runs": [
     {
       "args": [],
@@ -12,7 +12,7 @@
         "round"
       ],
       "stdout": "",
-      "stderr": "mmx: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
+      "stderr": "marmot: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
       "code": 101
     }
   ]

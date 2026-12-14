@@ -1,5 +1,5 @@
 {
-  "entry": "gen.mmx.ts",
+  "entry": "gen.marmot.ts",
   "runs": [
     {
       "args": [],

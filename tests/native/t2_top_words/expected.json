@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t2_top_words.mmx.ts",
+  "entry": "../../../examples/t2_top_words.marmot.ts",
   "runs": [
     {
       "args": [

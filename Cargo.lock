@@ -747,23 +747,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
-name = "memchr"
-version = "2.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
-
-[[package]]
-name = "miniz_oxide"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
-dependencies = [
- "adler2",
- "simd-adler32",
-]
-
-[[package]]
-name = "mmx"
+name = "marmot"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
@@ -779,19 +763,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "mmx-cli"
+name = "marmot-cli"
 version = "0.1.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
- "mmx",
+ "marmot",
  "percent-encoding",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "mmx-rt"
+name = "marmot-rt"
 version = "0.1.0"
 dependencies = [
  "form_urlencoded",
@@ -803,6 +787,22 @@ dependencies = [
  "tiny_http",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "memchr"
+version = "2.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
 ]
 
 [[package]]

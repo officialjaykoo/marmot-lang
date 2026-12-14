@@ -1,5 +1,5 @@
 {
-  "entry": "../../../examples/t4_check_config.mmx.ts",
+  "entry": "../../../examples/t4_check_config.marmot.ts",
   "runs": [
     {
       "args": [

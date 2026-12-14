@@ -1,6 +1,6 @@
 # MarmotLang for VS Code
 
-Editor support for MarmotLang (`.mmx.ts`), from the `mmx` verifier itself (`mmx lsp`):
+Editor support for MarmotLang (`.marmot.ts`), from the `marmot` verifier itself (`marmot lsp`):
 
 - errors as you type, with the TS habit, how it works here, and the fix
 - the type under the cursor (hover), function and method signatures
@@ -11,7 +11,7 @@ Coloring uses VS Code's own TypeScript grammar (MarmotLang is a TypeScript subse
 
 ## Install (local, not on the Marketplace)
 
-1. Build `mmx` (`cargo build --release` in the repository) and put it on `PATH`, or set
-   `marmot.serverPath` to the full path of `mmx`.
+1. Build `marmot` (`cargo build --release` in the repository) and put it on `PATH`, or set
+   `marmot.serverPath` to the full path of `marmot`.
 2. `npm install && npm run package` in `editors/vscode` makes `marmot-lang.vsix`.
 3. `code --install-extension marmot-lang.vsix`.
