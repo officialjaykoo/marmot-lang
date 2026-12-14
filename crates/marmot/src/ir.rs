@@ -54,7 +54,11 @@ pub enum Ty {
     App(String, Vec<Ty>),
     /// A type parameter of the enclosing generic function or alias: `T` in `function f<T>`.
     Param(String),
+    /// TS `T | undefined` (a missing value from `m.get(k)`, `xs.find(…)`, `a?: T`, `?.`).
     Option(Box<Ty>),
+    /// TS `T | null`: the same value as an `Option` (`null` is `none`), kept apart so that
+    /// `=== null` and `=== undefined` give what TS gives.
+    Null(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
     Cap(Cap),
@@ -74,6 +78,23 @@ impl Ty {
     pub fn record(mut fields: Vec<(String, Ty)>) -> Ty {
         fields.sort_by(|a, b| a.0.cmp(&b.0));
         Ty::Record(fields)
+    }
+    /// A tuple `[A, B]`: a record with fields `0`, `1` ….
+    pub fn tuple(items: Vec<Ty>) -> Ty {
+        Ty::record(items.into_iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect())
+    }
+    /// The element types of a tuple record, in order.
+    pub fn tuple_items(&self) -> Option<Vec<&Ty>> {
+        let Ty::Record(fs) = self else { return None };
+        let mut out: Vec<Option<&Ty>> = vec![None; fs.len()];
+        for (n, t) in fs {
+            let i: usize = n.parse().ok().filter(|_| !n.starts_with('0') || n == "0")?;
+            *out.get_mut(i)? = Some(t);
+        }
+        if fs.is_empty() {
+            return None;
+        }
+        out.into_iter().collect()
     }
     pub fn lit(s: &str) -> Ty {
         Ty::StrLit(s.to_string())
@@ -140,6 +161,10 @@ impl Ty {
                 if fs.is_empty() {
                     return "{}".into();
                 }
+                if let Some(items) = self.tuple_items() {
+                    let inner: Vec<String> = items.iter().map(|t| t.show()).collect();
+                    return format!("[{}]", inner.join(", "));
+                }
                 let inner: Vec<String> = fs.iter().map(|(n, t)| format!("{n}: {}", t.show())).collect();
                 format!("{{ {} }}", inner.join("; "))
             }
@@ -149,6 +174,10 @@ impl Ty {
                 format!("{}<{}>", local_name(n), args.iter().map(|a| a.show()).collect::<Vec<_>>().join(", "))
             }
             Ty::Option(t) => format!("Option<{}>", t.show()),
+            Ty::Null(t) => match **t {
+                Ty::Union(_) | Ty::Fn(..) => format!("({}) | null", t.show()),
+                _ => format!("{} | null", t.show()),
+            },
             Ty::Result(t, e) => format!("Result<{}, {}>", t.show(), e.show()),
             Ty::Fn(ps, r) => {
                 let ps: Vec<String> = ps.iter().enumerate().map(|(i, p)| format!("a{i}: {}", p.show())).collect();
@@ -206,6 +235,11 @@ pub struct TypeDef {
     /// `new Name(…)` (the constructor function `Name.new`); methods are functions `Name.m`
     /// taking `this` first. `implements` lists the types the class must fit.
     pub class: Option<ClassInfo>,
+    /// From `interface A extends B, C`: their fields are A's too (the checker merges them).
+    pub extends: Vec<(Ty, Span)>,
+    /// From `enum E { A = "a", B = "b" }` / `enum E { A, B }`: each member's value (a string
+    /// or int literal). `E.A` is that value, of type `E`.
+    pub members: Vec<(String, Expr)>,
     pub span: Span,
 }
 

@@ -1896,6 +1896,12 @@ impl FnGen<'_, '_, '_> {
             "http.json" => Some("marmot_http_json"),
             "http.text" => Some("marmot_http_text"),
             "http.empty" => Some("marmot_http_empty"),
+            "#num.toInteger" => Some("marmot_num_to_integer"),
+            "#num.index" => Some("marmot_num_index"),
+            "#num.ceil" => Some("marmot_num_ceil"),
+            "#num.toFloats" => Some("marmot_arr_to_floats"),
+            "#num.truthy" => Some("marmot_num_truthy"),
+            "#arr.toStrings" => Some("marmot_arr_to_strings"),
             _ => None,
         };
         if let Some(f) = f {
@@ -1974,6 +1980,111 @@ impl FnGen<'_, '_, '_> {
             }
             ("list.fold", [xs, init, lam]) => self.list_fold(e, xs, init, lam),
             ("map.map" | "map.filter" | "map.fold", _) => self.map_hof(e, name, args),
+            ("#bit.and" | "#bit.or" | "#bit.xor" | "#bit.shl" | "#bit.shr" | "#bit.ushr" | "#bit.not", _) => {
+                let op = ["and", "or", "xor", "shl", "shr", "ushr", "not"]
+                    .iter()
+                    .position(|o| name.strip_prefix("#bit.") == Some(*o));
+                let opv = self.b.ins().iconst(I64, op.unwrap_or(6) as i64);
+                let a = self.expr(&args[0])?.0;
+                let b = match args.get(1) {
+                    Some(x) => self.expr(x)?.0,
+                    None => self.b.ins().iconst(I64, 0),
+                };
+                Ok((self.rt("marmot_bit", &[opv, a, b]), t))
+            }
+            ("#rec.project", [x]) => {
+                let NTy::Rec(layout) = self.res(&t) else {
+                    return Err(self.err(e.span, "this record"));
+                };
+                let (p, xt, owned) = self.borrow(x)?;
+                let mut vals = Vec::new();
+                for (n, ft) in layout.iter() {
+                    let v = self.read_field(p, &xt, n, e.span)?;
+                    if ft.heap() {
+                        self.dup(v);
+                    }
+                    vals.push(v);
+                }
+                let r = self.alloc_rec(&layout, &vals);
+                self.release(p, owned);
+                Ok((r, t))
+            }
+            ("#nil.null" | "#nil.undefined", []) => Ok((self.variant("none", None), t)),
+            ("#nil.is" | "#nil.isNull" | "#nil.isUndefined", [x]) => {
+                let (p, _, owned) = self.borrow(x)?;
+                let v = self.is_value_variant(p);
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("#nil.value", [x]) => {
+                let (p, _, owned) = self.borrow(x)?;
+                let v = self.load(p, HEADER + 1);
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("#nil.or", [a, lam]) => {
+                // `a ?? b`: the value in a, else b (evaluated only then)
+                let (p, at, owned) = self.borrow(a)?;
+                let keep = self.res(&at) == self.res(&t);
+                let is_some = self.is_value_variant(p);
+                let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.append_block_param(mb, I64);
+                self.b.ins().brif(is_some, sb, &[], nb, &[]);
+                self.b.switch_to_block(sb);
+                self.b.seal_block(sb);
+                let v = if keep { p } else { self.load(p, HEADER + 1) };
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.b.ins().jump(mb, &[v.into()]);
+                self.b.switch_to_block(nb);
+                self.b.seal_block(nb);
+                self.cond_depth += 1;
+                let d = self.lambda(lam, &[])?;
+                self.cond_depth -= 1;
+                self.b.ins().jump(mb, &[d.into()]);
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                let v = self.b.block_params(mb)[0];
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("#nil.chain", [a, lam]) => {
+                // `a?.rest`: rest on the value in a, else undefined
+                let (p, _, owned) = self.borrow(a)?;
+                let ExprKind::Lambda { params, ret: Some(ret), .. } = &lam.kind else {
+                    return Err(self.err(e.span, "this `?.`"));
+                };
+                let pt = params[0].ty.as_ref().and_then(|x| self.ty(x));
+                let (Some(pt), Some(body)) = (pt, self.ty(ret)) else {
+                    return Err(self.err(e.span, "this `?.`"));
+                };
+                let flat = self.res(&body) == self.res(&t);
+                let is_some = self.is_value_variant(p);
+                let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.append_block_param(mb, I64);
+                self.b.ins().brif(is_some, sb, &[], nb, &[]);
+                self.b.switch_to_block(sb);
+                self.b.seal_block(sb);
+                let v = self.load(p, HEADER + 1);
+                self.cond_depth += 1;
+                let r = self.lambda(lam, &[(v, pt)])?;
+                self.cond_depth -= 1;
+                let r = if flat { r } else { self.variant("some", Some((r, body))) };
+                self.b.ins().jump(mb, &[r.into()]);
+                self.b.switch_to_block(nb);
+                self.b.seal_block(nb);
+                let none = self.variant("none", None);
+                self.b.ins().jump(mb, &[none.into()]);
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                let v = self.b.block_params(mb)[0];
+                self.release(p, owned);
+                Ok((v, t))
+            }
             _ => Err(self.err(e.span, &format!("the standard function `{name}`"))),
         }
     }

@@ -156,7 +156,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Arr), "includes", "value", "Whether it contains the value (arrays of primitive values only).", "No start position argument.", "[1, 2].includes(2)"),
     e(M(Arr), "indexOf", "value", "The first position, or -1 (arrays of primitive values only).", "No start position argument.", "[1, 2, 1].indexOf(1)"),
     e(M(Arr), "lastIndexOf", "value", "The last position, or -1 (arrays of primitive values only).", "No start position argument.", "[1, 2, 1].lastIndexOf(1)"),
-    e(M(Arr), "join", "separator", "The values joined into text (default `,`). Only for `string[]`.", "Turn a number array into text with `map` first.", "[\"a\", \"b\"].join(\"-\")"),
+    e(M(Arr), "join", "separator", "The values joined into text (default `,`). Numbers and booleans are written as in a template.", "The same (arrays of records are refused: TS writes `[object Object]`).", "[\"a\", \"b\"].join(\"-\")"),
     e(M(Arr), "slice", "start, end", "A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end.", "", "[1, 2, 3].slice(1)"),
     e(M(Arr), "concat", "arrays", "A new array with the arrays joined.", "Array arguments only.", "[1].concat([2], [3, 4])"),
     e(M(ArrArr), "flat", "", "A new array flattened by one level (only for `T[][]`).", "No depth argument.", "[[1], [2, 3]].flat()"),
@@ -265,7 +265,7 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
     match name {
         "Option" => (
             "{ kind: \"some\"; value: T } | { kind: \"none\" }",
-            "A value that may be missing. Inside `if (o.kind === \"some\")` read `o.value`.",
+            "A value that may be missing: TS's `T | undefined` (what `Map.get`, `find`, `xs[i]` and `a?: T` give). Check it with `o !== undefined` (then `o` is the value), or `o ?? fallback`, `o?.field`; `o.kind === \"some\"` and `o.value` work too.",
         ),
         "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "A result that may fail. Discarding it is an error."),
         "Table" => ("Table<T>", "A database table (`table<T>(name)`). `T` needs `id: string`."),

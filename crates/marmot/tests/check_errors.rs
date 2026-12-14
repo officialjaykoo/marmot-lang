@@ -34,13 +34,13 @@ fn names_and_types() {
         ("function f(): int { return missing; }", "MARMOT-E200"),
         ("function f(): Nope { return 1; }", "MARMOT-E200"),
         ("function f(): int { const x: int = \"a\"; return x; }", "MARMOT-E201"),
-        ("function f(): int { return 1 / 2; }", "MARMOT-E202"),
-        ("function f(a: int, b: float): float { return a + b; }", "MARMOT-E202"),
+        ("function f(): int { return 1 / 2; }", "MARMOT-E201"),
+        ("function f(a: int): int { return a * 1.5; }", "MARMOT-E201"),
         ("function f(a: decimal, b: decimal): decimal { return a + b; }", "MARMOT-E203"),
         ("function f(a: decimal, b: decimal): boolean { return a < b; }", "MARMOT-E203"),
-        ("function f(n: int): string { return \"n=\" + n; }", "MARMOT-E204"),
-        ("function f(s: string): int { if (s) { return 1; } return 0; }", "MARMOT-E204"),
-        ("function f(a: string, b: string): boolean { return a < b; }", "MARMOT-E204"),
+        ("function f(xs: int[]): string { return \"n=\" + xs; }", "MARMOT-E204"),
+        ("function f(p: Point): int { if (p) { return 1; } return 0; }", "MARMOT-E204"),
+        ("function f(a: string | undefined): boolean { return a || false; }", "MARMOT-E204"),
         ("function f(d: decimal): string { return `${d}`; }", "MARMOT-E204"),
         ("function f(p: Point): int { return p.z; }", "MARMOT-E205"),
         ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
@@ -70,7 +70,7 @@ fn names_and_types() {
         ("function f(m: Mode): boolean { return m === \"onn\"; }", "MARMOT-E201"),
         ("function f(p: Point): Point { return { x: 1 }; }", "MARMOT-E201"),
         ("function f(p: Point): Point { return { x: 1, y: 2, z: 3 }; }", "MARMOT-E201"),
-        ("function f(x: int): Option<int> { return x; }", "MARMOT-E201"),
+        ("function f(x: int): Option<int> { return \"a\"; }", "MARMOT-E201"),
         ("function f(): int { const r = /a/; return 0; }", "MARMOT-E115"),
         ("function f(): int { 1 + 2; return 0; }", "MARMOT-E114"),
     ];
@@ -189,9 +189,9 @@ export function total(items: Item[], coupon: Option<string>): Result<decimal, Er
         ("return err(\"EMPTY\");", "return err(\"EMPTYY\");", "MARMOT-E201"),
         ("coupon.kind === \"some\" && coupon.value === \"HALF\"", "coupon.value === \"HALF\"", "MARMOT-E206"),
         ("dec.add(sum, dec.mul(dec.fromInt(it.qty), it.price))", "sum + it.qty * it.price", "MARMOT-E203"),
-        ("if (it.qty < 1) {", "if (it.qty) {", "MARMOT-E204"),
+        ("if (it.qty < 1) {", "if (it) {", "MARMOT-E204"),
         ("  return ok(sum);\n}", "}", "MARMOT-E404"),
-        ("Option<string>", "string | null", "MARMOT-E101"),
+        ("Option<string>", "string | null | undefined", "MARMOT-E101"),
         ("let sum = dec.fromInt(0);", "const sum = dec.fromInt(0);", "MARMOT-E210"),
         ("for (const it of items) {", "for (const it in items) {", "MARMOT-E402"),
         ("return err(\"BAD_QTY\");", "throw new Error(\"BAD_QTY\");", "MARMOT-E102"),
@@ -550,7 +550,7 @@ fn ts_builtins_forbidden_with_alternatives() {
         ("function f(s: string): string { return s.substr(1, 2); }", "MARMOT-E205"),
         ("function f(xs: int[]): int { return xs.flat().length; }", "MARMOT-E205"),
         ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
-        ("function f(xs: int[]): string { return xs.join(); }", "MARMOT-E204"),
+        ("function f(xs: int[][]): string { return xs.join(); }", "MARMOT-E204"),
     ];
     for (src, code) in cases {
         assert_code(src, code);
@@ -584,7 +584,7 @@ fn immutability_is_enforced() {
         ("function f(xs: int[]): int[] { xs.push(1); return xs; }", "MARMOT-E106"),
         ("function f(m: Map<string, int>): Map<string, int> { m.delete(\"a\"); return m; }", "MARMOT-E106"),
         ("let counter = 0; function f(): int { return 0; }", "MARMOT-E106"),
-        ("function f(): int { let a = 1; let b = 2; [a, b] = [b, a]; return a; }", "MARMOT-E114"),
+        ("function f(): int { let a = 1; [a] = [2, 3]; return a; }", "MARMOT-E114"),
         ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => (n = x)); }", "MARMOT-E114"),
         ("function f(p: Point): Point { Object.assign(p, { x: 2 }); return p; }", "MARMOT-E108"),
         ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
@@ -772,15 +772,11 @@ fn exact_edits_keep_the_ts_meaning() {
     // (source, text after one round of edits)
     let cases = [
         ("function f(a: int): boolean { return a != 1; }", "function f(a: int): boolean { return a !== 1; }"),
-        (
-            "function f(a: int, b: int): float { return (a + 1) / b; }",
-            "function f(a: int, b: int): float { return toFloat(a + 1) / toFloat(b); }",
-        ),
-        (
-            "function f(a: int, x: float): float { return x * a; }",
-            "function f(a: int, x: float): float { return x * toFloat(a); }",
-        ),
         ("function f(a: int): string { return String(a); }", "function f(a: int): string { return `${a}`; }"),
+        (
+            "async function f(xs: int[]): Promise<int> { return await xs.length; }",
+            "function f(xs: int[]): int { return xs.length; }",
+        ),
         ("function f(): int { return 9007199254740993; }", "function f(): int { return 9007199254740992; }"),
         (
             "function f(a: int[]): int { const xs = a; xs.push(1); return xs.length; }",
@@ -789,10 +785,6 @@ fn exact_edits_keep_the_ts_meaning() {
         (
             "function f(m: Map<string, int>): int { const n = m; n.clear(); return n.size; }",
             "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
-        ),
-        (
-            "function f(a: string, b: string): boolean { return a >= b; }",
-            "function f(a: string, b: string): boolean { return str.compare(a, b) >= 0; }",
         ),
         (
             "function f(xs: int[]): int { let t = 0; xs.forEach((x) => t += x); return t; }",

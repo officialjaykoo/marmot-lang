@@ -194,6 +194,14 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
         ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
         ("#map", "copy") => sig(2, vec![Ty::map(v(0), v(1))], Ty::map(v(0), v(1))),
+        // number conversions the checker puts where TS has one number type (`check::coerce`)
+        ("#num", "toInteger" | "index" | "ceil") => sig(0, vec![Ty::Float], Ty::Int),
+        ("#num", "toFloats") => sig(0, vec![Ty::arr(Ty::Int)], Ty::arr(Ty::Float)),
+        ("#num", "truthy") => sig(0, vec![Ty::Float], Ty::Bool),
+        // `a & b`, `a << b` …: ECMAScript ToInt32 of both (ToUint32 for `>>>`)
+        ("#bit", "and" | "or" | "xor" | "shl" | "shr" | "ushr") => sig(0, vec![Ty::Float, Ty::Float], Ty::Int),
+        ("#bit", "not") => sig(0, vec![Ty::Float], Ty::Int),
+        ("#arr", "toStrings") => sig(0, vec![Ty::arr(Ty::Unknown), Ty::Int], Ty::arr(Ty::Str)),
         ("map", "set") => sig(2, vec![Ty::map(v(0), v(1)), v(0), v(1)], Ty::map(v(0), v(1))),
         ("map", "keys") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(0))),
         ("map", "values") => sig(2, vec![Ty::map(v(0), v(1))], Ty::arr(v(1))),

@@ -341,7 +341,7 @@ impl Rewriter<'_> {
                 }
                 args.iter_mut().for_each(|a| self.ty(a));
             }
-            Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => self.ty(x),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.ty(x),
             Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) => {
                 self.ty(a);
                 self.ty(b);
@@ -362,6 +362,9 @@ impl Rewriter<'_> {
                 Item::Type(t) => {
                     self.ty(&mut t.ty);
                     for (i, _) in t.class.iter_mut().flat_map(|c| c.implements.iter_mut()) {
+                        self.ty(i);
+                    }
+                    for (i, _) in t.extends.iter_mut() {
                         self.ty(i);
                     }
                 }
@@ -399,6 +402,16 @@ impl Rewriter<'_> {
                 }
                 StmtKind::Switch { on, cases, default } => {
                     self.expr(on);
+                    // `case Dir.Up:` names the enum type program-wide
+                    for c in cases.iter_mut() {
+                        for (l, _) in c.labels.iter_mut() {
+                            let named = l.strip_prefix(crate::syntax::ENUM_LABEL).and_then(|x| x.split_once('.'));
+                            if let Some(q) = named.and_then(|(ty, _)| self.types.get(ty)) {
+                                let m = named.map(|(_, m)| m).unwrap_or_default();
+                                *l = format!("{}{q}.{m}", crate::syntax::ENUM_LABEL);
+                            }
+                        }
+                    }
                     cases.iter_mut().for_each(|c| self.block(&mut c.body));
                     if let Some(d) = default {
                         self.block(d);
@@ -454,6 +467,13 @@ impl Rewriter<'_> {
                 args.iter_mut().for_each(|a| self.expr(a));
             }
             ExprKind::Template { exprs, .. } => exprs.iter_mut().for_each(|x| self.expr(x)),
+            // `Dir.Up`: a member of the enum type `Dir`
+            ExprKind::Field(x, m) if matches!(&x.kind, ExprKind::Var(n) if self.types.contains_key(n.as_str())) => {
+                let ExprKind::Var(n) = &x.kind else { return };
+                let q = self.types[n.as_str()].clone();
+                let arg = Expr::new(ExprKind::Str(m.clone()), x.span);
+                e.kind = ExprKind::StdCall { name: "#enum".into(), args: vec![arg], targs: vec![Ty::Named(q)] };
+            }
             ExprKind::Field(x, _) | ExprKind::Unary(_, x) => self.expr(x),
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
                 self.expr(a);

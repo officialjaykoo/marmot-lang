@@ -6,6 +6,7 @@ use oxc_ast::ast::{self as a, Statement};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
+use std::collections::BTreeSet;
 
 use crate::diag::{Diagnostic, Edit, Span};
 use crate::ir::*;
@@ -42,16 +43,11 @@ pub const FORBIDDEN_GLOBALS: &[&str] = &[
     "require",
     "setInterval",
     "setTimeout",
-    "undefined",
     "window",
 ];
 
 pub fn global_diag(name: &str, span: Span) -> Diagnostic {
     match name {
-        "undefined" => Diagnostic::new("MARMOT-E101", span, "`undefined` does not exist in marmot")
-            .ts("undefined marks a missing value.")
-            .hint("A value that may be missing is an Option<T>.")
-            .fix("none()  or  some(value)"),
         "console" | "process" | "fetch" | "Bun" | "require" | "globalThis" | "window" | "setTimeout"
         | "setInterval" | "clearTimeout" | "Date" => Diagnostic::new(
             "MARMOT-E300",
@@ -81,7 +77,7 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
                 .hint("To make text use a template `${x}`; map keys are map.keys(m); a list of integers is range(a, b).")
                 .fix("const text = `${count}`;")
         }
-        "Promise" => Diagnostic::new("MARMOT-E109", span, "`Promise` does not exist in marmot")
+        "Promise" => Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no Promise")
             .ts("Asynchronous work uses Promise and async/await.")
             .hint("I/O is written synchronously: capability methods return their value directly.")
             .fix("const text = fs.readText(path);"),
@@ -100,7 +96,19 @@ pub struct Lowered {
 pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
-    let mut l = Lower { src, diags: Vec::new(), tparams: Vec::new(), this: This::Outside, param_props: false };
+    let mut l = Lower {
+        src,
+        diags: Vec::new(),
+        tparams: Vec::new(),
+        this: This::Outside,
+        param_props: false,
+        chain_n: 0,
+        defaults: Vec::new(),
+        loop_prefix: Vec::new(),
+        outer_fn: None,
+        nested: Vec::new(),
+        hoisted: Vec::new(),
+    };
     if ret.fatal_error || !ret.diagnostics.is_empty() {
         for d in ret.diagnostics.iter() {
             let span = d.labels.first().map(|lab| sp(lab.span())).unwrap_or_default();
@@ -150,6 +158,185 @@ struct Lower<'s> {
     this: This,
     /// Constructor parameters may be properties (`constructor(readonly x: int)`).
     param_props: bool,
+    /// Numbers the values `?.` names (`#q0`, `#q1` …).
+    chain_n: usize,
+    /// `const x = #x ?? v;` for each parameter with a default value (taken by the function).
+    defaults: Vec<Stmt>,
+    /// Statements that start a `for...of` body (the destructuring of its variable).
+    loop_prefix: Vec<Stmt>,
+    /// The top-level function being lowered (functions declared inside it are hoisted).
+    outer_fn: Option<String>,
+    /// Functions declared inside `outer_fn`: (local name, hoisted name `outer$local`).
+    nested: Vec<(String, String)>,
+    /// Hoisted functions, put after the item being lowered.
+    hoisted: Vec<FnDef>,
+}
+
+/// Starts a switch label that names an enum member (`case Dir.Up:` is `\u{2}Dir.Up`).
+pub const ENUM_LABEL: char = '\u{2}';
+
+/// The operator of `x op= v`.
+#[derive(Clone, Copy)]
+enum CompOp {
+    Bin(BinOp),
+    /// `x **= v`, `x |= v` …: a standard call.
+    Std(&'static str),
+    /// `x ??= v`
+    Nullish,
+}
+
+/// One step of a `?.` chain.
+enum ChainOp {
+    Field(String),
+    Index(Expr),
+    Method(String, Vec<Expr>, Vec<Ty>),
+}
+
+fn apply_chain_op(base: Expr, op: ChainOp, span: Span) -> Expr {
+    let span = Span::new(base.span.start, span.end);
+    let kind = match op {
+        ChainOp::Field(f) => ExprKind::Field(Box::new(base), f),
+        ChainOp::Index(i) => ExprKind::Index(Box::new(base), Box::new(i)),
+        ChainOp::Method(name, args, targs) => ExprKind::Method { recv: Box::new(base), name, args, targs },
+    };
+    Expr::new(kind, span)
+}
+
+/// A `#nil.*` call: `null`, `undefined`, `??` and `?.` (the checker types them).
+fn nil(span: Span, name: &str, args: Vec<Expr>) -> Expr {
+    Expr::new(ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }, span)
+}
+
+/// The type of a literal default value (`x = 10` is a number).
+fn default_ty(e: &a::Expression) -> Option<Ty> {
+    match e {
+        a::Expression::NumericLiteral(_) => Some(Ty::Float),
+        a::Expression::StringLiteral(_) | a::Expression::TemplateLiteral(_) => Some(Ty::Str),
+        a::Expression::BooleanLiteral(_) => Some(Ty::Bool),
+        a::Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => default_ty(&u.argument),
+        _ => None,
+    }
+}
+
+fn async_diag(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no async functions")
+        .ts("Waits for I/O with async/await.")
+        .hint("I/O is written synchronously: capability methods return their value directly.")
+        .fix(format!("function {name}(...) {{ ... }}"))
+}
+
+/// Every expression in `b`, outer before inner, lambda bodies included.
+fn walk_exprs(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    fn expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+        f(e);
+        if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
+            walk_exprs(b, f);
+            return;
+        }
+        crate::check::for_each_child(e, &mut |c| expr(c, f));
+    }
+    for s in b.iter_mut() {
+        match &mut s.kind {
+            StmtKind::Let { value, .. }
+            | StmtKind::Assign { value, .. }
+            | StmtKind::Return(value)
+            | StmtKind::Expr(value) => expr(value, f),
+            StmtKind::If { cond, then, els } => {
+                expr(cond, f);
+                walk_exprs(then, f);
+                if let Some(e) = els {
+                    walk_exprs(e, f);
+                }
+            }
+            StmtKind::Switch { on, cases, default } => {
+                expr(on, f);
+                for c in cases.iter_mut() {
+                    walk_exprs(&mut c.body, f);
+                }
+                if let Some(d) = default {
+                    walk_exprs(d, f);
+                }
+            }
+            StmtKind::ForOf { iter, body, .. } => {
+                expr(iter, f);
+                walk_exprs(body, f);
+            }
+            StmtKind::ForRange { start, end, body, .. } => {
+                expr(start, f);
+                expr(end, f);
+                walk_exprs(body, f);
+            }
+            StmtKind::While { cond, body, .. } => {
+                expr(cond, f);
+                walk_exprs(body, f);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
+/// Names declared in `b` (variables, loop variables), at any depth.
+fn block_locals(b: &Block, out: &mut BTreeSet<String>) {
+    for s in b {
+        match &s.kind {
+            StmtKind::Let { name, .. } => {
+                out.insert(name.clone());
+            }
+            StmtKind::If { then, els, .. } => {
+                block_locals(then, out);
+                if let Some(e) = els {
+                    block_locals(e, out);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for c in cases {
+                    block_locals(&c.body, out);
+                }
+                if let Some(d) = default {
+                    block_locals(d, out);
+                }
+            }
+            StmtKind::ForOf { pat, body, .. } => {
+                match pat {
+                    ForPat::One(n) => {
+                        out.insert(n.clone());
+                    }
+                    ForPat::Pair(a, b) => {
+                        out.insert(a.clone());
+                        out.insert(b.clone());
+                    }
+                }
+                block_locals(body, out);
+            }
+            StmtKind::ForRange { var, body, .. } => {
+                out.insert(var.clone());
+                block_locals(body, out);
+            }
+            StmtKind::While { body, .. } => block_locals(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// `as const`
+fn is_as_const(t: &a::TSType) -> bool {
+    matches!(t, a::TSType::TSTypeReference(r) if matches!(&r.type_name, a::TSTypeName::IdentifierReference(id) if id.name == "const"))
+}
+
+fn is_nil_literal(e: &a::Expression) -> bool {
+    match e {
+        a::Expression::NullLiteral(_) => true,
+        a::Expression::Identifier(id) => id.name == "undefined",
+        a::Expression::ParenthesizedExpression(p) => is_nil_literal(&p.expression),
+        _ => false,
+    }
+}
+
+fn non_null(span: Span) -> Diagnostic {
+    Diagnostic::new("MARMOT-E110", span, "marmot is TS syntax but has no non-null assertion `x!`")
+        .ts("x! tells the type checker a value is present without checking.")
+        .hint("Check it: `if (x !== undefined)` narrows x, `x ?? fallback` gives a value either way.")
+        .fix("x ?? fallback")
 }
 
 #[derive(Clone, PartialEq)]
@@ -197,6 +384,11 @@ impl<'s> Lower<'s> {
     // ---------- top level ----------
 
     fn top(&mut self, stmt: &Statement, items: &mut Vec<Item>) {
+        self.top_item(stmt, items);
+        items.extend(std::mem::take(&mut self.hoisted).into_iter().map(Item::Fn));
+    }
+
+    fn top_item(&mut self, stmt: &Statement, items: &mut Vec<Item>) {
         match stmt {
             Statement::ExportDeclaration(e) => self.decl(&e.declaration, true, items),
             Statement::ExportDefaultDeclaration(d) => self.err(
@@ -272,11 +464,25 @@ impl<'s> Lower<'s> {
                 && !rest.is_empty()
         });
         if !(from.starts_with("./") || from.starts_with("../") || package) || !from.ends_with(".marmot.ts") {
-            self.err(
-                shape(&format!("import path `{from}` is not supported"))
-                    .ts("Imports npm packages or paths without an extension.")
-                    .hint("A path starts with ./ or ../, or with a package name from marmot.json (`name/file.marmot.ts`), and ends in .marmot.ts."),
-            );
+            let npm = !from.starts_with('.') && !from.ends_with(".marmot.ts");
+            let src_span = sp(d.source.span);
+            let d = if npm {
+                Diagnostic::new("MARMOT-E111", span, format!("marmot is TS syntax but has no npm packages (`{from}`)"))
+                    .ts("Imports a package from node_modules.")
+                    .hint("Packages are git repositories of .marmot.ts files: add one with `marmot add <git-url>@<tag>` and import `name/file.marmot.ts`. Much of what npm gives is in the standard library (docs/marmot-rules.md section 4).")
+                    .fix("marmot add https://github.com/owner/repo@v1.0.0  then  import { f } from \"repo/lib.marmot.ts\";")
+            } else {
+                let mut d = shape(&format!("import path `{from}` is not supported"))
+                    .ts("Imports paths without an extension.")
+                    .hint("A path starts with ./ or ../, or with a package name from marmot.json (`name/file.marmot.ts`), and ends in .marmot.ts.");
+                // `./lines` / `./lines.ts` → `./lines.marmot.ts`
+                if from.starts_with('.') && !from.ends_with(".marmot.ts") {
+                    let base = from.strip_suffix(".ts").or_else(|| from.strip_suffix(".js")).unwrap_or(&from);
+                    d = d.edit(Edit::new(src_span).t(format!("\"{base}.marmot.ts\"")));
+                }
+                d
+            };
+            self.err(d);
             return None;
         }
         let Some(specs) = &d.specifiers else {
@@ -332,6 +538,14 @@ impl<'s> Lower<'s> {
                 for decl in &v.declarations {
                     let Some((name, nspan)) = self.binding_name(&decl.id) else { continue };
                     self.check_binding_name(&name, nspan);
+                    // `const f = (x: T): R => …`: a function
+                    if let Some(a::Expression::ArrowFunctionExpression(f)) = &decl.init {
+                        let saved = self.outer_fn.replace(name.clone());
+                        let def = self.arrow_fn(name, f, exported, sp(decl.span));
+                        self.outer_fn = saved;
+                        items.push(Item::Fn(self.finish_nested(def)));
+                        continue;
+                    }
                     let ty = decl.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
                     let Some(init) = &decl.init else {
                         self.err(
@@ -359,21 +573,60 @@ impl<'s> Lower<'s> {
                 let outer = std::mem::replace(&mut self.tparams, params.clone());
                 let ty = self.ty(&t.type_annotation);
                 self.tparams = outer;
-                items.push(Item::Type(TypeDef { name, params, exported, ty, class: None, span: sp(t.span) }));
+                items.push(Item::Type(TypeDef {
+                    name,
+                    params,
+                    exported,
+                    ty,
+                    class: None,
+                    extends: Vec::new(),
+                    members: Vec::new(),
+                    span: sp(t.span),
+                }));
             }
             a::Declaration::ClassDeclaration(c) => self.class(c, exported, items),
-            a::Declaration::TSInterfaceDeclaration(i) => self.err(
-                Diagnostic::new("MARMOT-E103", sp(i.span), "`interface` does not exist in marmot")
-                    .ts("An interface describes an object shape and extends widens it.")
-                    .hint("Write record shapes as type aliases.")
-                    .fix(format!("type {} = {{ ... }};", i.id.name.as_str())),
-            ),
-            a::Declaration::TSEnumDeclaration(e) => self.err(
-                Diagnostic::new("MARMOT-E110", sp(e.span), "`enum` does not exist in marmot")
-                    .ts("enum makes a set of named constants.")
-                    .hint("Use a union of string literals; switch then reports missing cases.")
-                    .fix(format!("type {} = \"A\" | \"B\";", e.id.name.as_str())),
-            ),
+            // `interface A extends B { ... }`: the record type of its members plus B's fields
+            a::Declaration::TSInterfaceDeclaration(i) => {
+                let params = self.type_params(i.type_parameters.as_deref());
+                if i.declare {
+                    self.err(Diagnostic::new("MARMOT-E110", sp(i.span), "`declare` is not supported here"));
+                }
+                let name = i.id.name.as_str().to_string();
+                self.check_binding_name(&name, sp(i.id.span));
+                let outer = std::mem::replace(&mut self.tparams, params.clone());
+                let ty = self.members(&i.body.body);
+                let mut extends = Vec::new();
+                for h in &i.extends {
+                    let hspan = sp(h.span);
+                    let args: Vec<Ty> = match &h.type_arguments {
+                        Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                        None => Vec::new(),
+                    };
+                    match &h.type_name {
+                        a::TSTypeName::IdentifierReference(id) => {
+                            let t = self.named_ty(id.name.as_str(), args, hspan);
+                            extends.push((t, hspan));
+                        }
+                        _ => self.err(unsupported(hspan, "extending this")),
+                    }
+                }
+                self.tparams = outer;
+                items.push(Item::Type(TypeDef {
+                    name,
+                    params,
+                    exported,
+                    ty,
+                    class: None,
+                    extends,
+                    members: Vec::new(),
+                    span: sp(i.span),
+                }));
+            }
+            a::Declaration::TSEnumDeclaration(e) => {
+                if let Some(t) = self.enum_decl(e, exported) {
+                    items.push(Item::Type(t));
+                }
+            }
             a::Declaration::TSExternalModuleDeclaration(m) => self.err(
                 Diagnostic::new("MARMOT-E110", sp(m.span), "`module` declarations do not exist")
                     .fix("Move the declarations to top level."),
@@ -403,7 +656,7 @@ impl<'s> Lower<'s> {
         let name = id.name.as_str().to_string();
         self.check_binding_name(&name, sp(id.span));
         if c.heritage.is_some() {
-            self.err(class_diag(span, "`extends` (inheritance) does not exist"));
+            self.err(class_diag(span, "marmot is TS syntax but has no class inheritance (`extends`)"));
         }
         if c.r#abstract {
             self.err(class_diag(span, "abstract classes do not exist"));
@@ -528,6 +781,7 @@ impl<'s> Lower<'s> {
         if let Some(f) = ctor {
             self.param_props = true;
             ctor_params = self.params(&f.params, true);
+            self.no_defaults();
             self.param_props = false;
             for (p, lp) in f.params.items.iter().zip(ctor_params.iter()) {
                 if p.accessibility.is_some() || p.readonly {
@@ -579,6 +833,8 @@ impl<'s> Lower<'s> {
             exported,
             ty: Ty::record(fields.iter().map(|(n, t, _, _)| (n.clone(), t.clone())).collect()),
             class: Some(ClassInfo { implements }),
+            extends: Vec::new(),
+            members: Vec::new(),
             span,
         }));
 
@@ -704,6 +960,7 @@ impl<'s> Lower<'s> {
             }
             let outer_m = std::mem::replace(&mut self.tparams, all.clone());
             let params = self.params(&f.params, true);
+            let defaults = std::mem::take(&mut self.defaults);
             let ret = match &f.return_type {
                 Some(t) => self.ty(&t.type_annotation),
                 None => {
@@ -716,7 +973,8 @@ impl<'s> Lower<'s> {
                 }
             };
             let saved = std::mem::replace(&mut self.this, This::Method);
-            let body = f.body.as_ref().map(|b| self.block(&b.statements)).unwrap_or_default();
+            let mut body = defaults;
+            body.extend(f.body.as_ref().map(|b| self.block(&b.statements)).unwrap_or_default());
             self.this = saved;
             self.tparams = outer_m;
             let mut ps = vec![Param { name: "this".into(), ty: self_ty.clone(), span: mspan }];
@@ -798,13 +1056,19 @@ impl<'s> Lower<'s> {
         };
         let name = id.name.as_str().to_string();
         self.check_binding_name(&name, sp(id.span));
-        if f.r#async || f.generator {
+        if f.generator {
             self.err(
-                Diagnostic::new("MARMOT-E109", span, "async functions and generators do not exist")
-                    .ts("Waits for I/O with async/await.")
-                    .hint("I/O is written synchronously: capability methods return their value directly.")
-                    .fix(format!("function {name}(...) {{ ... }}")),
+                Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no generators")
+                    .ts("function* yields values one by one.")
+                    .hint("Build and return an array.")
+                    .fix(format!("function {name}(...): T[] {{ ... }}")),
             );
+        } else if f.r#async {
+            let mut d = async_diag(span, &name);
+            if self.src.get(span.start as usize..span.start as usize + 6) == Some("async ") {
+                d = d.edit(Edit::new(Span::new(span.start, span.start + 6)));
+            }
+            self.err(d);
         }
         let tparams = self.type_params(f.type_parameters.as_deref());
         let outer = std::mem::replace(&mut self.tparams, tparams.clone());
@@ -812,6 +1076,11 @@ impl<'s> Lower<'s> {
             self.err(Diagnostic::new("MARMOT-E103", sp(t.span), "`this` parameters do not exist"));
         }
         let params = self.params(&f.params, true);
+        let defaults = std::mem::take(&mut self.defaults);
+        let saved_outer = match &self.outer_fn {
+            Some(_) => None,
+            None => Some(self.outer_fn.replace(name.clone())),
+        };
         let ret = match &f.return_type {
             Some(t) => self.ty(&t.type_annotation),
             None => {
@@ -825,7 +1094,11 @@ impl<'s> Lower<'s> {
             }
         };
         let body = match &f.body {
-            Some(b) => self.block(&b.statements),
+            Some(b) => {
+                let mut body = defaults;
+                body.extend(self.block(&b.statements));
+                body
+            }
             // `declare function`: a C function (checked as such by the checker)
             None if f.declare => Vec::new(),
             None => {
@@ -838,7 +1111,7 @@ impl<'s> Lower<'s> {
             }
         };
         self.tparams = outer;
-        Some(FnDef {
+        let def = FnDef {
             name,
             tparams,
             exported,
@@ -850,7 +1123,125 @@ impl<'s> Lower<'s> {
             body,
             external: f.declare,
             span,
-        })
+        };
+        match saved_outer {
+            Some(saved) => {
+                self.outer_fn = saved;
+                Some(self.finish_nested(def))
+            }
+            None => Some(def),
+        }
+    }
+
+    /// `const name = (x: T): R => body` as a function.
+    fn arrow_fn(&mut self, name: String, f: &a::ArrowFunctionExpression, exported: bool, span: Span) -> FnDef {
+        if f.r#async {
+            self.err(async_diag(sp(f.span), &name));
+        }
+        let tparams = self.type_params(f.type_parameters.as_deref());
+        let outer = std::mem::replace(&mut self.tparams, tparams.clone());
+        let params = self.params(&f.params, true);
+        let defaults = std::mem::take(&mut self.defaults);
+        let ret = match &f.return_type {
+            Some(t) => self.ty(&t.type_annotation),
+            None => {
+                let at = Span::new(f.params.span.end, f.params.span.end);
+                self.err(
+                    Diagnostic::new("MARMOT-E211", span, format!("function `{name}` has no return type"))
+                        .ts("A missing return type is inferred.")
+                        .hint("Write the return type after the parameters, as for every function.")
+                        .edit(Edit::new(at).t(": ReturnType")),
+                );
+                Ty::Unknown
+            }
+        };
+        let mut body = defaults;
+        match &f.body {
+            a::ArrowFunctionBody::FunctionBody(b) => body.extend(self.block(&b.statements)),
+            other => {
+                if let Some(x) = other.as_expression() {
+                    let x = self.expr(x);
+                    let xspan = x.span;
+                    body.push(Stmt { kind: StmtKind::Return(x), span: xspan });
+                }
+            }
+        }
+        self.tparams = outer;
+        FnDef {
+            name,
+            tparams,
+            exported,
+            params: params
+                .into_iter()
+                .map(|p| Param { name: p.name, ty: p.ty.unwrap_or(Ty::Unknown), span: p.span })
+                .collect(),
+            ret,
+            body,
+            external: false,
+            span,
+        }
+    }
+
+    /// A function declared inside the function being lowered: hoisted to module level as
+    /// `outer$name` (calls renamed). It may not use the outer function's variables.
+    fn hoist(&mut self, def: FnDef) {
+        let Some(outer) = self.outer_fn.clone() else { return };
+        let local = def.name.clone();
+        let name = format!("{outer}${local}");
+        self.nested.push((local, name.clone()));
+        self.hoisted.push(FnDef { name, exported: false, ..def });
+    }
+
+    /// After lowering top-level function `def`: rename calls of the functions hoisted from it,
+    /// and refuse those that use its variables (a closure).
+    fn finish_nested(&mut self, mut def: FnDef) -> FnDef {
+        let nested = std::mem::take(&mut self.nested);
+        if nested.is_empty() {
+            return def;
+        }
+        let rename = |b: &mut Block| {
+            walk_exprs(b, &mut |e| {
+                if let ExprKind::Call { name, .. } = &mut e.kind {
+                    if let Some((_, h)) = nested.iter().find(|(l, _)| l == name) {
+                        *name = h.clone();
+                    }
+                }
+            })
+        };
+        rename(&mut def.body);
+        let mut outer_names: BTreeSet<String> = def.params.iter().map(|p| p.name.clone()).collect();
+        block_locals(&def.body, &mut outer_names);
+        for h in self.hoisted.iter_mut() {
+            if !nested.iter().any(|(_, n)| *n == h.name) {
+                continue;
+            }
+            rename(&mut h.body);
+            let mut own: BTreeSet<String> = h.params.iter().map(|p| p.name.clone()).collect();
+            block_locals(&h.body, &mut own);
+            let mut used = BTreeSet::new();
+            walk_exprs(&mut h.body, &mut |e| {
+                if let ExprKind::Var(n) = &e.kind {
+                    used.insert(n.clone());
+                }
+            });
+            let captured: Vec<&String> =
+                used.iter().filter(|n| outer_names.contains(*n) && !own.contains(*n)).collect();
+            if let Some(first) = captured.first() {
+                let local = h.name.rsplit('$').next().unwrap_or(&h.name).to_string();
+                let list: Vec<String> = captured.iter().map(|n| format!("`{n}`")).collect();
+                self.diags.push(
+                    Diagnostic::new(
+                        "MARMOT-E113",
+                        h.span,
+                        format!("marmot is TS syntax but has no closures: `{local}` uses {} of `{}`", list.join(", "), def.name),
+                    )
+                    .ts("A function inside a function sees the outer function's variables.")
+                    .hint("A function inside a function may use only its own parameters and module-level names. Pass the value in.")
+                    .fix(format!("function {local}({first}: T, ...) {{ ... }}  and call {local}({first}, ...)")),
+                );
+            }
+        }
+        def
     }
 
     /// `require_types`: function declarations need annotations; lambdas may infer them.
@@ -865,21 +1256,6 @@ impl<'s> Lower<'s> {
         }
         for p in &ps.items {
             let span = sp(p.span);
-            if p.optional {
-                self.err(
-                    Diagnostic::new("MARMOT-E101", span, "optional parameters (x?: T) do not exist")
-                        .ts("An argument that is not passed is undefined.")
-                        .hint("Take a value that may be missing as an Option<T>.")
-                        .fix("x: Option<string>"),
-                );
-            }
-            if p.initializer.is_some() {
-                self.err(
-                    Diagnostic::new("MARMOT-E113", span, "default parameter values are not supported")
-                        .hint("Pass the value at the call, or take an Option<T>.")
-                        .fix("x: Option<int>  →  const n = unwrapOr(x, 10);"),
-                );
-            }
             let prop = p.accessibility.is_some() || p.readonly;
             if !p.decorators.is_empty() || p.r#override || (prop && !self.param_props) {
                 self.err(Diagnostic::new(
@@ -892,17 +1268,24 @@ impl<'s> Lower<'s> {
             }
             let (name, nspan) = match &p.pattern {
                 a::BindingPattern::BindingIdentifier(id) => (id.name.as_str().to_string(), sp(id.span)),
+                // `f({ a, b }: P)`: a parameter `#dN`, unpacked at the top of the body
                 other => {
-                    self.err(
-                        Diagnostic::new("MARMOT-E113", sp(other.span()), "destructuring parameters are not supported")
-                            .fix("function f(input: Input) { const a = input.a; ... }"),
-                    );
-                    continue;
+                    let tmp = format!("#d{}", self.chain_n);
+                    self.chain_n += 1;
+                    let at = sp(other.span());
+                    let mut prefix = Vec::new();
+                    self.destructure(other, Expr::new(ExprKind::Var(tmp.clone()), at), false, None, at, &mut prefix);
+                    self.defaults.extend(prefix);
+                    (tmp, at)
                 }
             };
             self.check_binding_name(&name, nspan);
             let ty = match &p.type_annotation {
                 Some(t) => Some(self.ty(&t.type_annotation)),
+                // `x = 10`: the default's type
+                None if p.initializer.as_ref().is_some_and(|i| default_ty(i).is_some()) => {
+                    p.initializer.as_ref().and_then(|i| default_ty(i))
+                }
                 None => {
                     if require_types {
                         self.err(
@@ -913,6 +1296,29 @@ impl<'s> Lower<'s> {
                     }
                     None
                 }
+            };
+            // `x?: T` may be left out (undefined); `x: T = v` too, and the body starts with
+            // `const x = #x ?? v;`
+            let ty = match (&p.initializer, ty) {
+                (Some(init), Some(t)) => {
+                    let inner = name.clone();
+                    let name = format!("#{inner}");
+                    let v = self.expr(init);
+                    let vspan = v.span;
+                    let lam = Expr::new(
+                        ExprKind::Lambda { params: Vec::new(), ret: None, body: LambdaBody::Expr(Box::new(v)) },
+                        vspan,
+                    );
+                    let value = nil(span, "#nil.or", vec![Expr::new(ExprKind::Var(name.clone()), nspan), lam]);
+                    self.defaults.push(Stmt {
+                        kind: StmtKind::Let { name: inner, rebindable: false, ty: Some(t.clone()), value },
+                        span,
+                    });
+                    out.push(LambdaParam { name, ty: Some(Ty::opt(t)), span: nspan });
+                    continue;
+                }
+                (None, Some(t)) if p.optional && !matches!(t, Ty::Option(_)) => Some(Ty::opt(t)),
+                (_, t) => t,
             };
             out.push(LambdaParam { name, ty, span: nspan });
         }
@@ -926,15 +1332,8 @@ impl<'s> Lower<'s> {
         match t {
             a::TSType::TSBooleanKeyword(_) => Ty::Bool,
             a::TSType::TSStringKeyword(_) => Ty::Str,
-            a::TSType::TSNumberKeyword(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E105", span, "the `number` type does not exist")
-                        .ts("Integers, floats and money are all number.")
-                        .hint("Integers are int, floats are float, money and exact decimals are decimal.")
-                        .fix("count: int"),
-                );
-                Ty::Unknown
-            }
+            // a TS number is a double: marmot's `float` (an `int` is a number that is an integer)
+            a::TSType::TSNumberKeyword(_) => Ty::Float,
             a::TSType::TSAnyKeyword(_)
             | a::TSType::TSUnknownKeyword(_)
             | a::TSType::TSNeverKeyword(_)
@@ -949,10 +1348,10 @@ impl<'s> Lower<'s> {
             }
             a::TSType::TSNullKeyword(_) | a::TSType::TSUndefinedKeyword(_) | a::TSType::TSVoidKeyword(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E101", span, format!("the `{}` type does not exist", self.text(span)))
-                        .ts("T | null or void mark a missing value.")
-                        .hint("A value that may be missing is an Option<T>; work that may fail is a Result<T, E>. Every function returns a value.")
-                        .fix("Option<string>"),
+                    Diagnostic::new("MARMOT-E101", span, format!("the `{}` type alone does not exist", self.text(span)))
+                        .ts("void or a bare null/undefined type.")
+                        .hint("Write `T | null` or `T | undefined` for a value that may be missing. Every function returns a value.")
+                        .fix("string | undefined"),
                 );
                 Ty::Unknown
             }
@@ -968,26 +1367,30 @@ impl<'s> Lower<'s> {
             }
             a::TSType::TSParenthesizedType(p) => self.ty(&p.type_annotation),
             a::TSType::TSUnionType(u) => {
-                let is_none =
-                    |t: &a::TSType| matches!(t, a::TSType::TSNullKeyword(_) | a::TSType::TSUndefinedKeyword(_));
-                let rest: Vec<&a::TSType> = u.types.iter().filter(|t| !is_none(t)).collect();
-                if rest.len() < u.types.len() && !rest.is_empty() {
-                    // `T | null` is `Option<T>`: one error with the exact type to write
-                    let mut e = Edit::new(span).t("Option<");
-                    for (i, t) in rest.iter().enumerate() {
-                        if i > 0 {
-                            e = e.t(" | ");
-                        }
-                        e = e.s(sp(t.span()));
-                    }
-                    self.err(
-                        Diagnostic::new("MARMOT-E101", span, format!("the `{}` type does not exist", self.text(span)))
-                            .ts("T | null or T | undefined mark a missing value.")
-                            .hint("A value that may be missing is an Option<T>: none() or some(value); to read it check o.kind or use unwrapOr(o, fallback).")
-                            .edit(e.t(">")),
-                    );
+                let is_null = |t: &a::TSType| matches!(t, a::TSType::TSNullKeyword(_));
+                let is_undef = |t: &a::TSType| matches!(t, a::TSType::TSUndefinedKeyword(_));
+                let (nulls, undefs) = (u.types.iter().any(is_null), u.types.iter().any(is_undef));
+                let rest: Vec<&a::TSType> = u.types.iter().filter(|t| !is_null(t) && !is_undef(t)).collect();
+                if (nulls || undefs) && !rest.is_empty() {
                     let items: Vec<Ty> = rest.iter().map(|t| self.ty(t)).collect();
-                    return Ty::opt(Ty::union(items));
+                    let inner = Ty::union(items);
+                    if nulls && undefs {
+                        // one way to be missing: `T | undefined` (what Map.get and a?: T give)
+                        let mut e = Edit::new(span);
+                        for (i, t) in rest.iter().enumerate() {
+                            if i > 0 {
+                                e = e.t(" | ");
+                            }
+                            e = e.s(sp(t.span()));
+                        }
+                        self.err(
+                            Diagnostic::new("MARMOT-E101", span, "a type cannot be both `| null` and `| undefined`")
+                                .ts("null and undefined are two different missing values.")
+                                .hint("Pick one. `T | undefined` is what Map.get, find and optional properties give.")
+                                .edit(e.t(" | undefined")),
+                        );
+                    }
+                    return if nulls && !undefs { Ty::Null(Box::new(inner)) } else { Ty::opt(inner) };
                 }
                 let items: Vec<Ty> = u.types.iter().map(|t| self.ty(t)).collect();
                 Ty::union(items)
@@ -1013,56 +1416,7 @@ impl<'s> Lower<'s> {
                     Ty::Unknown
                 }
             },
-            a::TSType::TSTypeLiteral(lit) => {
-                let mut fields: Vec<(String, Ty)> = Vec::new();
-                for m in &lit.members {
-                    match m {
-                        a::TSSignature::TSPropertySignature(p) => {
-                            let fspan = sp(p.span);
-                            if p.optional {
-                                self.err(
-                                    Diagnostic::new("MARMOT-E101", fspan, "optional properties (a?: T) do not exist")
-                                        .ts("A missing property is undefined.")
-                                        .hint("Give a property that may be missing the type Option<T> and always fill it.")
-                                        .fix("note: Option<string>"),
-                                );
-                            }
-                            let Some(name) = self.prop_key(&p.key) else { continue };
-                            let ty = match &p.type_annotation {
-                                Some(t) => self.ty(&t.type_annotation),
-                                None => {
-                                    self.err(Diagnostic::new(
-                                        "MARMOT-E211",
-                                        fspan,
-                                        format!("property `{name}` has no type"),
-                                    ));
-                                    Ty::Unknown
-                                }
-                            };
-                            if fields.iter().any(|(n, _)| *n == name) {
-                                self.err(Diagnostic::new(
-                                    "MARMOT-E214",
-                                    fspan,
-                                    format!("property `{name}` is declared twice"),
-                                ));
-                                continue;
-                            }
-                            fields.push((name, ty));
-                        }
-                        other => self.err(
-                            Diagnostic::new(
-                                "MARMOT-E110",
-                                sp(other.span()),
-                                "record types contain only `name: type` properties",
-                            )
-                            .ts("Methods and index signatures ([k: string]: T).")
-                            .hint("A collection with open-ended keys is a Map<string, T>.")
-                            .fix("Map<string, int>"),
-                        ),
-                    }
-                }
-                Ty::record(fields)
-            }
+            a::TSType::TSTypeLiteral(lit) => self.members(&lit.members),
             a::TSType::TSTypeReference(r) => {
                 let name = match &r.type_name {
                     a::TSTypeName::IdentifierReference(id) => id.name.as_str().to_string(),
@@ -1086,13 +1440,23 @@ impl<'s> Lower<'s> {
                 );
                 Ty::Unknown
             }
-            a::TSType::TSTupleType(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E110", span, "tuple types do not exist")
-                        .hint("Use a record with named fields.")
-                        .fix("{ word: string; count: int }"),
-                );
-                Ty::Unknown
+            // `[A, B]`: a record with fields `0`, `1` (TS arrays of fixed length)
+            a::TSType::TSTupleType(tt) => {
+                let mut items = Vec::new();
+                for el in &tt.element_types {
+                    match el.as_ts_type() {
+                        Some(t) => items.push(self.ty(t)),
+                        None => {
+                            self.err(unsupported(sp(el.span()), "optional, rest and named tuple elements"));
+                            items.push(Ty::Unknown);
+                        }
+                    }
+                }
+                if items.is_empty() {
+                    self.err(unsupported(span, "the empty tuple type"));
+                    return Ty::Unknown;
+                }
+                Ty::tuple(items)
             }
             a::TSType::TSIntersectionType(_) => {
                 self.err(
@@ -1114,6 +1478,44 @@ impl<'s> Lower<'s> {
         }
     }
 
+    /// The record type of `{ a: T; b?: U }` members (a type literal or an interface body).
+    fn members(&mut self, members: &[a::TSSignature]) -> Ty {
+        let mut fields: Vec<(String, Ty)> = Vec::new();
+        for m in members {
+            match m {
+                a::TSSignature::TSPropertySignature(p) => {
+                    let fspan = sp(p.span);
+                    let Some(name) = self.prop_key(&p.key) else { continue };
+                    let ty = match &p.type_annotation {
+                        Some(t) => self.ty(&t.type_annotation),
+                        None => {
+                            self.err(Diagnostic::new("MARMOT-E211", fspan, format!("property `{name}` has no type")));
+                            Ty::Unknown
+                        }
+                    };
+                    if fields.iter().any(|(n, _)| *n == name) {
+                        self.err(Diagnostic::new("MARMOT-E214", fspan, format!("property `{name}` is declared twice")));
+                        continue;
+                    }
+                    // `a?: T`: may be left out of a literal (undefined)
+                    let ty = if p.optional && !matches!(ty, Ty::Option(_)) { Ty::opt(ty) } else { ty };
+                    fields.push((name, ty));
+                }
+                other => self.err(
+                    Diagnostic::new(
+                        "MARMOT-E110",
+                        sp(other.span()),
+                        "record types contain only `name: type` properties",
+                    )
+                    .ts("Methods and index signatures ([k: string]: T).")
+                    .hint("A collection with open-ended keys is a Map<string, T>.")
+                    .fix("Map<string, int>"),
+                ),
+            }
+        }
+        Ty::record(fields)
+    }
+
     fn named_ty(&mut self, name: &str, args: Vec<Ty>, span: Span) -> Ty {
         if self.tparams.iter().any(|p| p == name) {
             if !args.is_empty() {
@@ -1127,6 +1529,18 @@ impl<'s> Lower<'s> {
         }
         let want = |n: usize| n;
         let arity = match name {
+            // `Promise<T>` (an async result) is T: I/O is synchronous
+            "Promise" if args.len() == 1 => {
+                let mut d = Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no Promise")
+                    .ts("An async function returns a Promise<T> that is awaited later.")
+                    .hint("I/O is synchronous: the function returns T itself.");
+                let text = self.text(span).to_string();
+                if let Some(inner) = text.strip_prefix("Promise<").and_then(|x| x.strip_suffix('>')) {
+                    d = d.edit(Edit::new(span).t(inner.trim()));
+                }
+                self.err(d);
+                return args.into_iter().next().unwrap_or(Ty::Unknown);
+            }
             "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
             "Result" | "Map" | "ReadonlyMap" | "Worker" => want(2),
             "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Set" | "Promise" => {
@@ -1239,8 +1653,10 @@ impl<'s> Lower<'s> {
                     self.err(Diagnostic::new("MARMOT-E109", span, "`for await` does not exist"));
                 }
                 let pat = self.for_of_pat(&f.left);
+                let prefix = std::mem::take(&mut self.loop_prefix);
                 let iter = self.expr(&f.right);
-                let body = self.body(&f.body);
+                let mut body = prefix;
+                body.extend(self.body(&f.body));
                 if let Some(pat) = pat {
                     push(out, StmtKind::ForOf { pat, iter, body });
                 }
@@ -1304,9 +1720,14 @@ impl<'s> Lower<'s> {
             Statement::LabeledStatement(_) => self.err(unsupported(span, "a label (label:)")),
             Statement::WithStatement(_) => self.err(unsupported(span, "with")),
             Statement::DebuggerStatement(_) => self.err(unsupported(span, "debugger")),
+            Statement::FunctionDeclaration(f) if self.outer_fn.is_some() && self.this == This::Outside => {
+                if let Some(def) = self.function(f, false) {
+                    self.hoist(def);
+                }
+            }
             Statement::FunctionDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E113", span, "functions cannot be declared inside functions")
-                    .hint("Functions go at module top level.")
+                Diagnostic::new("MARMOT-E113", span, "functions cannot be declared here")
+                    .hint("Functions go at module top level or directly inside a top-level function.")
                     .fix("Move this function to module top level."),
             ),
             Statement::ClassDeclaration(_) => self.err(
@@ -1314,7 +1735,7 @@ impl<'s> Lower<'s> {
                     .fix("Move this class to module top level."),
             ),
             Statement::TSInterfaceDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E103", span, "`interface` does not exist in marmot")
+                Diagnostic::new("MARMOT-E114", span, "interfaces go only at module top level")
                     .fix("Write a type alias at module top level."),
             ),
             Statement::TSTypeAliasDeclaration(_) => self.err(
@@ -1344,6 +1765,32 @@ impl<'s> Lower<'s> {
             }
         };
         for d in &v.declarations {
+            // `const f = (x: T): R => …` inside a function: a hoisted function
+            if let (
+                Some(a::Expression::ArrowFunctionExpression(f)),
+                a::BindingPattern::BindingIdentifier(id),
+                false,
+                true,
+            ) = (&d.init, &d.id, rebindable, self.outer_fn.is_some() && self.this == This::Outside)
+            {
+                let name = id.name.as_str().to_string();
+                self.check_binding_name(&name, sp(id.span));
+                let def = self.arrow_fn(name, f, false, sp(d.span));
+                self.hoist(def);
+                continue;
+            }
+            // `const { a, b } = e;` / `const [x, y] = e;`
+            if !matches!(d.id, a::BindingPattern::BindingIdentifier(_)) {
+                let ty = d.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
+                match &d.init {
+                    Some(init) => {
+                        let value = self.expr(init);
+                        self.destructure(&d.id, value, rebindable, ty, sp(d.span), out);
+                    }
+                    None => self.err(Diagnostic::new("MARMOT-E101", sp(d.span), "destructuring without a value")),
+                }
+                continue;
+            }
             let Some((name, nspan)) = self.binding_name(&d.id) else { continue };
             self.check_binding_name(&name, nspan);
             let ty = d.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
@@ -1363,6 +1810,44 @@ impl<'s> Lower<'s> {
 
     fn expr_stmt(&mut self, e: &a::Expression, span: Span, out: &mut Block) {
         match e {
+            // `[a, b] = [b, a]`: every value is read first, then assigned
+            a::Expression::AssignmentExpression(asg)
+                if asg.operator == AssignmentOperator::Assign
+                    && matches!(&asg.left, a::AssignmentTarget::ArrayAssignmentTarget(t)
+                        if t.rest.is_none()
+                            && matches!(&asg.right, a::Expression::ArrayExpression(r) if r.elements.len() == t.elements.len())) =>
+            {
+                let (a::AssignmentTarget::ArrayAssignmentTarget(t), a::Expression::ArrayExpression(r)) =
+                    (&asg.left, &asg.right)
+                else {
+                    return;
+                };
+                let mut temps = Vec::new();
+                for el in &r.elements {
+                    let Some(x) = el.as_expression() else {
+                        self.err(unsupported(sp(el.span()), "this element"));
+                        return;
+                    };
+                    let tmp = format!("#d{}", self.chain_n);
+                    self.chain_n += 1;
+                    let value = self.expr(x);
+                    out.push(Stmt {
+                        kind: StmtKind::Let { name: tmp.clone(), rebindable: false, ty: None, value },
+                        span,
+                    });
+                    temps.push(tmp);
+                }
+                for (el, tmp) in t.elements.iter().zip(temps) {
+                    let Some(target) = el.as_assignment_target() else {
+                        self.err(unsupported(sp(el.span()), "this assignment target"));
+                        continue;
+                    };
+                    let Some(target) = self.assign_target(target) else { continue };
+                    if let Some(st) = self.assign_to(target, None, Expr::new(ExprKind::Var(tmp), span), span) {
+                        out.push(st);
+                    }
+                }
+            }
             a::Expression::AssignmentExpression(asg) => {
                 let Some(target) = self.assign_target(&asg.left) else {
                     // `q.p.x = v`: one level up, `q.p = { ...q.p, x: v }` (repeat for deeper paths)
@@ -1391,21 +1876,21 @@ impl<'s> Lower<'s> {
                 let rhs = self.expr(&asg.right);
                 let op = match asg.operator {
                     AssignmentOperator::Assign => None,
-                    AssignmentOperator::Addition => Some(BinOp::Add),
-                    AssignmentOperator::Subtraction => Some(BinOp::Sub),
-                    AssignmentOperator::Multiplication => Some(BinOp::Mul),
-                    AssignmentOperator::Remainder => Some(BinOp::Rem),
-                    AssignmentOperator::Division => Some(BinOp::Div),
-                    AssignmentOperator::LogicalAnd => Some(BinOp::And),
-                    AssignmentOperator::LogicalOr => Some(BinOp::Or),
-                    AssignmentOperator::LogicalNullish => {
-                        self.err(Diagnostic::new("MARMOT-E101", span, "`??=` does not exist").fix("Use an Option."));
-                        return;
-                    }
-                    _ => {
-                        self.err(unsupported(span, "this assignment operator"));
-                        return;
-                    }
+                    AssignmentOperator::Addition => Some(CompOp::Bin(BinOp::Add)),
+                    AssignmentOperator::Subtraction => Some(CompOp::Bin(BinOp::Sub)),
+                    AssignmentOperator::Multiplication => Some(CompOp::Bin(BinOp::Mul)),
+                    AssignmentOperator::Remainder => Some(CompOp::Bin(BinOp::Rem)),
+                    AssignmentOperator::Division => Some(CompOp::Bin(BinOp::Div)),
+                    AssignmentOperator::LogicalAnd => Some(CompOp::Bin(BinOp::And)),
+                    AssignmentOperator::LogicalOr => Some(CompOp::Bin(BinOp::Or)),
+                    AssignmentOperator::LogicalNullish => Some(CompOp::Nullish),
+                    AssignmentOperator::Exponential => Some(CompOp::Std("Math.pow")),
+                    AssignmentOperator::BitwiseAnd => Some(CompOp::Std("#bit.and")),
+                    AssignmentOperator::BitwiseOR => Some(CompOp::Std("#bit.or")),
+                    AssignmentOperator::BitwiseXOR => Some(CompOp::Std("#bit.xor")),
+                    AssignmentOperator::ShiftLeft => Some(CompOp::Std("#bit.shl")),
+                    AssignmentOperator::ShiftRight => Some(CompOp::Std("#bit.shr")),
+                    AssignmentOperator::ShiftRightZeroFill => Some(CompOp::Std("#bit.ushr")),
                 };
                 if let Some(st) = self.assign_to(target, op, rhs, span) {
                     out.push(st);
@@ -1414,7 +1899,8 @@ impl<'s> Lower<'s> {
             a::Expression::UpdateExpression(u) => {
                 let Some(target) = self.simple_target(&u.argument) else { return };
                 let op = if u.operator == UpdateOperator::Increment { BinOp::Add } else { BinOp::Sub };
-                if let Some(st) = self.assign_to(target, Some(op), Expr::new(ExprKind::Int(1), span), span) {
+                if let Some(st) = self.assign_to(target, Some(CompOp::Bin(op)), Expr::new(ExprKind::Int(1), span), span)
+                {
                     out.push(st);
                 }
             }
@@ -1435,15 +1921,25 @@ impl<'s> Lower<'s> {
     /// `name = v` / `name op= v`, or a change in place of a local: `p.f = v` becomes
     /// `p = { ...p, f: v }` and `xs[i] = v` becomes `xs = #arr.assign(xs, i, v)`, marked as
     /// mutations (the checker allows them on locals only; `mutation.rs` keeps them TS-equal).
-    fn assign_to(&mut self, target: Target, op: Option<BinOp>, rhs: Expr, span: Span) -> Option<Stmt> {
+    fn assign_to(&mut self, target: Target, op: Option<CompOp>, rhs: Expr, span: Span) -> Option<Stmt> {
         let var = |n: &str, at: Span| Expr::new(ExprKind::Var(n.to_string()), at);
-        let with_op = |old: Expr, rhs: Expr| match op {
-            None => rhs,
-            Some(op) => {
-                // the old value is not written out (`x += v`): its span covers the statement, so
-                // the checker does not offer edits built from the operands' source
-                let old = Expr { span, ..old };
-                Expr::new(ExprKind::Binary(op, Box::new(old), Box::new(rhs)), span)
+        let with_op = |old: Expr, rhs: Expr| {
+            // the old value is not written out (`x += v`): its span covers the statement, so
+            // the checker does not offer edits built from the operands' source
+            let old = Expr { span, ..old };
+            match op {
+                None => rhs,
+                Some(CompOp::Bin(op)) => Expr::new(ExprKind::Binary(op, Box::new(old), Box::new(rhs)), span),
+                Some(CompOp::Std(f)) => nil(span, f, vec![old, rhs]),
+                // `x ??= v` is `x = x ?? v`
+                Some(CompOp::Nullish) => {
+                    let rspan = rhs.span;
+                    let lam = Expr::new(
+                        ExprKind::Lambda { params: Vec::new(), ret: None, body: LambdaBody::Expr(Box::new(rhs)) },
+                        rspan,
+                    );
+                    nil(span, "#nil.or", vec![old, lam])
+                }
             }
         };
         let (name, value, mutation) = match target {
@@ -1582,6 +2078,78 @@ impl<'s> Lower<'s> {
         }
     }
 
+    /// `pat = value` as `const` statements: `const #d0 = value; const a = #d0.a; …` (array
+    /// patterns read `#d0[i]`; `{ a = 1 }` reads `#d0.a ?? 1`).
+    fn destructure(
+        &mut self,
+        pat: &a::BindingPattern,
+        value: Expr,
+        rebindable: bool,
+        ty: Option<Ty>,
+        span: Span,
+        out: &mut Block,
+    ) {
+        let let_ = |name: String, ty: Option<Ty>, value: Expr, rebindable: bool| Stmt {
+            kind: StmtKind::Let { name, rebindable, ty, value },
+            span,
+        };
+        match pat {
+            a::BindingPattern::BindingIdentifier(id) => {
+                let name = id.name.as_str().to_string();
+                self.check_binding_name(&name, sp(id.span));
+                out.push(let_(name, ty, value, rebindable));
+            }
+            a::BindingPattern::AssignmentPattern(ap) => {
+                let d = self.expr(&ap.right);
+                let dspan = d.span;
+                let lam = Expr::new(
+                    ExprKind::Lambda { params: Vec::new(), ret: None, body: LambdaBody::Expr(Box::new(d)) },
+                    dspan,
+                );
+                let v = nil(value.span, "#nil.or", vec![value, lam]);
+                self.destructure(&ap.left, v, rebindable, ty, span, out);
+            }
+            a::BindingPattern::ObjectPattern(op) => {
+                if let Some(r) = &op.rest {
+                    self.err(unsupported(sp(r.span), "a rest element in destructuring"));
+                }
+                let tmp = format!("#d{}", self.chain_n);
+                self.chain_n += 1;
+                let vspan = value.span;
+                out.push(let_(tmp.clone(), ty, value, false));
+                for p in &op.properties {
+                    let Some(key) = self.prop_key(&p.key) else { continue };
+                    let field = Expr::new(
+                        ExprKind::Field(Box::new(Expr::new(ExprKind::Var(tmp.clone()), vspan)), key),
+                        sp(p.span),
+                    );
+                    self.destructure(&p.value, field, rebindable, None, span, out);
+                }
+            }
+            a::BindingPattern::ArrayPattern(ap) => {
+                if let Some(r) = &ap.rest {
+                    self.err(unsupported(sp(r.span), "a rest element in destructuring"));
+                }
+                let tmp = format!("#d{}", self.chain_n);
+                self.chain_n += 1;
+                let vspan = value.span;
+                out.push(let_(tmp.clone(), ty, value, false));
+                for (i, el) in ap.elements.iter().enumerate() {
+                    let Some(p) = el.as_binding_pattern() else { continue };
+                    let at = sp(p.span());
+                    let item = Expr::new(
+                        ExprKind::Index(
+                            Box::new(Expr::new(ExprKind::Var(tmp.clone()), vspan)),
+                            Box::new(Expr::new(ExprKind::Int(i as i64), at)),
+                        ),
+                        at,
+                    );
+                    self.destructure(p, item, rebindable, None, span, out);
+                }
+            }
+        }
+    }
+
     fn for_of_pat(&mut self, left: &a::ForStatementLeft) -> Option<ForPat> {
         let a::ForStatementLeft::VariableDeclaration(v) = left else {
             self.err(unsupported(sp(left.span()), "a for...of variable without a declaration"));
@@ -1615,15 +2183,14 @@ impl<'s> Lower<'s> {
                 Some(ForPat::Pair(names[0].clone(), names[1].clone()))
             }
             other => {
-                self.err(
-                    Diagnostic::new(
-                        "MARMOT-E114",
-                        sp(other.span()),
-                        "destructuring in for...of takes exactly two names, [key, value]",
-                    )
-                    .fix("for (const [word, count] of counts) { ... }"),
-                );
-                None
+                // `for (const { a, b } of xs)`: one value, unpacked at the top of the body
+                let tmp = format!("#d{}", self.chain_n);
+                self.chain_n += 1;
+                let at = sp(other.span());
+                let mut prefix = Vec::new();
+                self.destructure(other, Expr::new(ExprKind::Var(tmp.clone()), at), false, None, at, &mut prefix);
+                self.loop_prefix = prefix;
+                Some(ForPat::One(tmp))
             }
         }
     }
@@ -1699,6 +2266,11 @@ impl<'s> Lower<'s> {
                     Some(v) => pending.push((v.to_string(), sp(s.span))),
                     None => self.err(Diagnostic::new("MARMOT-E213", sp(s.span), "string with an unpaired surrogate")),
                 },
+                // `case Dir.Up:`: an enum member (the checker puts in its string)
+                Some(a::Expression::StaticMemberExpression(m)) if matches!(m.object, a::Expression::Identifier(_)) => {
+                    let obj = self.text(sp(m.object.span())).to_string();
+                    pending.push((format!("{ENUM_LABEL}{obj}.{}", m.property.name), sp(m.span)));
+                }
                 Some(other) => self.err(
                     Diagnostic::new("MARMOT-E208", sp(other.span()), "a case takes only a string literal")
                         .ts("A case takes any expression.")
@@ -1807,21 +2379,20 @@ impl<'s> Lower<'s> {
             }
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();
+                if name == "undefined" {
+                    return nil(span, "#nil.undefined", Vec::new());
+                }
+                if name == "NaN" || name == "Infinity" {
+                    let v = if name == "NaN" { f64::NAN } else { f64::INFINITY };
+                    return Expr::new(ExprKind::Float(v), span);
+                }
                 // `Math.floor(x)`, `Number.isInteger(x)`, `Math.PI`: namespaces (the checker reads them)
                 if FORBIDDEN_GLOBALS.contains(&name) && name != "Math" && name != "Number" {
                     self.err(global_diag(name, span));
                 }
                 ExprKind::Var(name.to_string())
             }
-            a::Expression::NullLiteral(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E101", span, "`null` does not exist in marmot")
-                        .ts("null marks a missing value.")
-                        .hint("A value that may be missing is an Option<T>: none() when missing, some(value) when present.")
-                        .fix("return none();"),
-                );
-                ExprKind::Var("null".into())
-            }
+            a::Expression::NullLiteral(_) => return nil(span, "#nil.null", Vec::new()),
             a::Expression::ThisExpression(_) if self.this == This::Method => ExprKind::Var("this".into()),
             a::Expression::ThisExpression(_) if self.this != This::Outside => {
                 self.err(
@@ -1957,16 +2528,10 @@ impl<'s> Lower<'s> {
                 ExprKind::Var(format!("this.{f}"))
             }
             a::Expression::StaticMemberExpression(m) => {
-                if m.optional {
-                    self.optional_chain(span);
-                }
                 let obj = self.expr(&m.object);
                 ExprKind::Field(Box::new(obj), m.property.name.as_str().to_string())
             }
             a::Expression::ComputedMemberExpression(m) => {
-                if m.optional {
-                    self.optional_chain(span);
-                }
                 let obj = self.expr(&m.object);
                 let idx = self.expr(&m.expression);
                 ExprKind::Index(Box::new(obj), Box::new(idx))
@@ -1976,10 +2541,7 @@ impl<'s> Lower<'s> {
                 ExprKind::Var("this".into())
             }
             a::Expression::CallExpression(c) => return self.call(c, span),
-            a::Expression::ChainExpression(_) => {
-                self.optional_chain(span);
-                ExprKind::Var("undefined".into())
-            }
+            a::Expression::ChainExpression(c) => return self.chain(&c.expression, span),
             a::Expression::BinaryExpression(b) => {
                 let op = match b.operator {
                     BinaryOperator::Addition => BinOp::Add,
@@ -1993,6 +2555,16 @@ impl<'s> Lower<'s> {
                     BinaryOperator::GreaterEqualThan => BinOp::Ge,
                     BinaryOperator::StrictEquality => BinOp::Eq,
                     BinaryOperator::StrictInequality => BinOp::Ne,
+                    // `x == null` / `x != undefined`: TS's one loose comparison that has a plain meaning
+                    BinaryOperator::Equality | BinaryOperator::Inequality
+                        if [&b.left, &b.right].iter().any(|x| is_nil_literal(x)) =>
+                    {
+                        let (l, r) = if is_nil_literal(&b.right) { (&b.left, &b.right) } else { (&b.right, &b.left) };
+                        let l = self.expr(l);
+                        let r = nil(sp(r.span()), "#nil.any", Vec::new());
+                        let op = if b.operator == BinaryOperator::Equality { BinOp::Eq } else { BinOp::Ne };
+                        return Expr::new(ExprKind::Binary(op, Box::new(l), Box::new(r)), span);
+                    }
                     BinaryOperator::Equality | BinaryOperator::Inequality => {
                         let strict = if b.operator == BinaryOperator::Equality { "===" } else { "!==" };
                         let mut d = Diagnostic::new(
@@ -2025,9 +2597,25 @@ impl<'s> Lower<'s> {
                         );
                         BinOp::Eq
                     }
-                    other => {
-                        self.err(unsupported(span, &format!("the `{}` operator", other.as_str())));
-                        BinOp::Add
+                    BinaryOperator::Exponential
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseOR
+                    | BinaryOperator::BitwiseXOR
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight
+                    | BinaryOperator::ShiftRightZeroFill => {
+                        let f = match b.operator {
+                            BinaryOperator::Exponential => "Math.pow",
+                            BinaryOperator::BitwiseAnd => "#bit.and",
+                            BinaryOperator::BitwiseOR => "#bit.or",
+                            BinaryOperator::BitwiseXOR => "#bit.xor",
+                            BinaryOperator::ShiftLeft => "#bit.shl",
+                            BinaryOperator::ShiftRight => "#bit.shr",
+                            _ => "#bit.ushr",
+                        };
+                        let l = self.expr(&b.left);
+                        let r = self.expr(&b.right);
+                        return nil(span, f, vec![l, r]);
                     }
                 };
                 let l = self.expr(&b.left);
@@ -2039,13 +2627,14 @@ impl<'s> Lower<'s> {
                     LogicalOperator::And => BinOp::And,
                     LogicalOperator::Or => BinOp::Or,
                     LogicalOperator::Coalesce => {
-                        self.err(
-                            Diagnostic::new("MARMOT-E101", span, "`??` does not exist in marmot")
-                                .ts("Uses the right side when the left is null or undefined.")
-                                .hint("Open an Option<T> with unwrapOr(o, fallback).")
-                                .fix("unwrapOr(counts.get(word), 0)"),
+                        // `a ?? b`: b is evaluated only when a is missing
+                        let l = self.expr(&lg.left);
+                        let r = self.expr(&lg.right);
+                        let lam = Expr::new(
+                            ExprKind::Lambda { params: Vec::new(), ret: None, body: LambdaBody::Expr(Box::new(r)) },
+                            sp(lg.right.span()),
                         );
-                        BinOp::Or
+                        return nil(span, "#nil.or", vec![l, lam]);
                     }
                 };
                 let l = self.expr(&lg.left);
@@ -2087,10 +2676,7 @@ impl<'s> Lower<'s> {
                     self.err(d);
                     ExprKind::Bool(true)
                 }
-                UnaryOperator::BitwiseNot => {
-                    self.err(unsupported(span, "the `~` operator"));
-                    ExprKind::Int(0)
-                }
+                UnaryOperator::BitwiseNot => return nil(span, "#bit.not", vec![self.expr(&u.argument)]),
             },
             a::Expression::UpdateExpression(_) => {
                 self.err(
@@ -2131,32 +2717,56 @@ impl<'s> Lower<'s> {
                 );
                 ExprKind::Int(0)
             }
-            a::Expression::AwaitExpression(_) | a::Expression::YieldExpression(_) => {
+            // `await x` is x: I/O is synchronous (one edit removes `await `)
+            a::Expression::AwaitExpression(w) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E109", span, "`await` and `yield` do not exist")
-                        .hint("I/O is written synchronously.")
-                        .fix("const text = fs.readText(path);"),
+                    Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no await")
+                        .ts("await waits for a Promise.")
+                        .hint("I/O is synchronous: capability methods return their value directly.")
+                        .edit(Edit::new(Span::new(span.start, w.argument.span().start))),
+                );
+                return self.expr(&w.argument);
+            }
+            a::Expression::YieldExpression(_) => {
+                self.err(
+                    Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no generators (`yield`)")
+                        .hint("Build and return an array.")
+                        .fix("const out: T[] = []; ... out.push(x); ... return out;"),
                 );
                 ExprKind::Int(0)
             }
-            a::Expression::TSAsExpression(_)
-            | a::Expression::TSSatisfiesExpression(_)
-            | a::Expression::TSTypeAssertion(_)
-            | a::Expression::TSNonNullExpression(_)
-            | a::Expression::TSInstantiationExpression(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E110", span, "type assertions (as, !, satisfies, <T>x) do not exist")
-                        .ts("as talks the type checker into a type.")
-                        .hint("Types cannot be changed. Write the type on the variable, or open an Option or Json by its kind.")
-                        .fix("const n: int = 0;"),
+            // `x as T` only widens (checked); `as const` changes nothing at run time
+            a::Expression::TSAsExpression(x) => {
+                let inner = self.expr(&x.expression);
+                if is_as_const(&x.type_annotation) {
+                    return inner;
+                }
+                let t = self.ty(&x.type_annotation);
+                return Expr::new(ExprKind::StdCall { name: "#as".into(), args: vec![inner], targs: vec![t] }, span);
+            }
+            a::Expression::TSTypeAssertion(x) => {
+                let inner = self.expr(&x.expression);
+                if is_as_const(&x.type_annotation) {
+                    return inner;
+                }
+                let t = self.ty(&x.type_annotation);
+                return Expr::new(ExprKind::StdCall { name: "#as".into(), args: vec![inner], targs: vec![t] }, span);
+            }
+            a::Expression::TSSatisfiesExpression(x) => {
+                let inner = self.expr(&x.expression);
+                let t = self.ty(&x.type_annotation);
+                return Expr::new(
+                    ExprKind::StdCall { name: "#satisfies".into(), args: vec![inner], targs: vec![t] },
+                    span,
                 );
-                return match e {
-                    a::Expression::TSAsExpression(x) => self.expr(&x.expression),
-                    a::Expression::TSSatisfiesExpression(x) => self.expr(&x.expression),
-                    a::Expression::TSNonNullExpression(x) => self.expr(&x.expression),
-                    a::Expression::TSTypeAssertion(x) => self.expr(&x.expression),
-                    _ => Expr::new(ExprKind::Int(0), span),
-                };
+            }
+            a::Expression::TSNonNullExpression(x) => {
+                self.err(non_null(span));
+                return self.expr(&x.expression);
+            }
+            a::Expression::TSInstantiationExpression(_) => {
+                self.err(unsupported(span, "an instantiation expression f<T>"));
+                ExprKind::Int(0)
             }
             a::Expression::SequenceExpression(_) => {
                 self.err(unsupported(span, "the comma operator"));
@@ -2182,13 +2792,203 @@ impl<'s> Lower<'s> {
         Expr::new(kind, span)
     }
 
-    fn optional_chain(&mut self, span: Span) {
+    /// `enum E { A = "a" }` (a string enum: E is the union of its strings) or `enum E { A, B = 5 }`
+    /// (integers counting up from 0: E is int). Mixed and computed members are refused.
+    fn enum_decl(&mut self, e: &a::TSEnumDeclaration, exported: bool) -> Option<TypeDef> {
+        let span = sp(e.span);
+        if e.declare {
+            self.err(Diagnostic::new("MARMOT-E110", span, "`declare enum` is not supported"));
+            return None;
+        }
+        let name = e.id.name.as_str().to_string();
+        self.check_binding_name(&name, sp(e.id.span));
+        let mut members: Vec<(String, Expr)> = Vec::new();
+        let (mut strs, mut next) = (0, 0i64);
+        for m in &e.body.members {
+            let mspan = sp(m.span);
+            let mname = match &m.id {
+                a::TSEnumMemberName::Identifier(id) => id.name.as_str().to_string(),
+                a::TSEnumMemberName::String(s) => s.value.as_str().unwrap_or_default().to_string(),
+                _ => {
+                    self.err(unsupported(mspan, "a computed enum member name"));
+                    continue;
+                }
+            };
+            let value = match &m.initializer {
+                Some(a::Expression::StringLiteral(s)) => {
+                    strs += 1;
+                    ExprKind::Str(s.value.as_str().unwrap_or_default().to_string())
+                }
+                Some(a::Expression::NumericLiteral(n)) if n.value.fract() == 0.0 && n.value.abs() < 9.0e15 => {
+                    next = n.value as i64 + 1;
+                    ExprKind::Int(n.value as i64)
+                }
+                None if strs == 0 => {
+                    next += 1;
+                    ExprKind::Int(next - 1)
+                }
+                _ => {
+                    self.err(
+                        Diagnostic::new("MARMOT-E110", mspan, "an enum member is a string literal or an integer")
+                            .ts("Members may be computed (A = 1 << 2) or follow a string member.")
+                            .hint("Write each member's value as a literal: all strings, or all integers.")
+                            .fix("enum Dir { Up = \"UP\", Down = \"DOWN\" }"),
+                    );
+                    continue;
+                }
+            };
+            members.push((mname, Expr::new(value, mspan)));
+        }
+        if strs != 0 && strs != members.len() {
+            self.err(
+                Diagnostic::new("MARMOT-E110", span, "an enum is all strings or all integers")
+                    .fix("enum Dir { Up = \"UP\", Down = \"DOWN\" }"),
+            );
+            return None;
+        }
+        let ty = if strs > 0 {
+            Ty::union(
+                members
+                    .iter()
+                    .filter_map(|(_, v)| match &v.kind {
+                        ExprKind::Str(s) => Some(Ty::lit(s)),
+                        _ => None,
+                    })
+                    .collect(),
+            )
+        } else {
+            Ty::Int
+        };
+        Some(TypeDef { name, params: Vec::new(), exported, ty, class: None, extends: Vec::new(), members, span })
+    }
+
+    /// Default values only on functions and methods.
+    fn no_defaults(&mut self) {
+        for d in std::mem::take(&mut self.defaults) {
+            self.err(
+                Diagnostic::new(
+                    "MARMOT-E113",
+                    d.span,
+                    "default values are supported only on function and method parameters",
+                )
+                .hint("Take a value that may be undefined and use ??.")
+                .fix("(x?: int) => (x ?? 10)"),
+            );
+        }
+    }
+
+    fn optional_call(&mut self, span: Span) {
         self.err(
-            Diagnostic::new("MARMOT-E101", span, "`?.` does not exist in marmot")
-                .ts("Gives undefined when the value is null or undefined.")
-                .hint("Values are always present. A value that may be missing is an Option<T>; open it by its kind.")
-                .fix("if (found.kind === \"some\") { use(found.value); }"),
+            Diagnostic::new("MARMOT-E113", span, "marmot is TS syntax but has no optional calls `f?.()`")
+                .ts("Calls a function value only when it is present.")
+                .hint("Function values do not exist; `?.` works on values and method calls (`x?.trim()`).")
+                .fix("x?.trim()"),
         );
+    }
+
+    /// `a?.b.c(d)?.[i]`: the chain is cut at each `?.`; what follows runs on the present value
+    /// (`#nil.chain(a, (#q0) => #q0.b.c(d) ...)`), and a missing value gives `undefined`.
+    fn chain(&mut self, e: &a::ChainElement, span: Span) -> Expr {
+        let mut ops = Vec::new();
+        let base = match e {
+            a::ChainElement::CallExpression(c) => self.chain_call(c, &mut ops),
+            a::ChainElement::TSNonNullExpression(x) => {
+                self.err(non_null(sp(x.span)));
+                self.expr(&x.expression)
+            }
+            other => match other.as_member_expression() {
+                Some(m) => self.chain_member(m, &mut ops),
+                None => {
+                    self.err(unsupported(span, "this `?.` chain"));
+                    Expr::new(ExprKind::Int(0), span)
+                }
+            },
+        };
+        self.build_chain(base, ops)
+    }
+
+    fn chain_expr(&mut self, e: &a::Expression, ops: &mut Vec<(bool, ChainOp, Span)>) -> Expr {
+        match e {
+            a::Expression::CallExpression(c) => self.chain_call(c, ops),
+            a::Expression::ParenthesizedExpression(_) => self.expr(e),
+            other => match other.as_member_expression() {
+                Some(m) => self.chain_member(m, ops),
+                None => self.expr(e),
+            },
+        }
+    }
+
+    fn chain_member(&mut self, m: &a::MemberExpression, ops: &mut Vec<(bool, ChainOp, Span)>) -> Expr {
+        let span = sp(m.span());
+        match m {
+            a::MemberExpression::StaticMemberExpression(x) => {
+                let base = self.chain_expr(&x.object, ops);
+                ops.push((x.optional, ChainOp::Field(x.property.name.as_str().to_string()), span));
+                base
+            }
+            a::MemberExpression::ComputedMemberExpression(x) => {
+                let base = self.chain_expr(&x.object, ops);
+                let i = self.expr(&x.expression);
+                ops.push((x.optional, ChainOp::Index(i), span));
+                base
+            }
+            a::MemberExpression::PrivateFieldExpression(_) => {
+                self.err(Diagnostic::new("MARMOT-E103", span, "#private fields do not exist"));
+                Expr::new(ExprKind::Int(0), span)
+            }
+        }
+    }
+
+    fn chain_call(&mut self, c: &a::CallExpression, ops: &mut Vec<(bool, ChainOp, Span)>) -> Expr {
+        let span = sp(c.span);
+        match &c.callee {
+            a::Expression::StaticMemberExpression(m) => {
+                if c.optional {
+                    self.optional_call(span);
+                }
+                let base = self.chain_expr(&m.object, ops);
+                let targs: Vec<Ty> = match &c.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                let args = self.args(&c.arguments);
+                ops.push((m.optional, ChainOp::Method(m.property.name.as_str().to_string(), args, targs), span));
+                base
+            }
+            _ => self.call(c, span),
+        }
+    }
+
+    fn build_chain(&mut self, base: Expr, mut ops: Vec<(bool, ChainOp, Span)>) -> Expr {
+        let k = ops.iter().position(|(opt, _, _)| *opt);
+        let rest = match k {
+            Some(k) => ops.split_off(k),
+            None => Vec::new(),
+        };
+        let mut cur = base;
+        for (_, op, span) in ops {
+            cur = apply_chain_op(cur, op, span);
+        }
+        if rest.is_empty() {
+            return cur;
+        }
+        let q = format!("#q{}", self.chain_n);
+        self.chain_n += 1;
+        let end = rest.last().map(|r| r.2).unwrap_or(cur.span);
+        let mut rest = rest;
+        rest[0].0 = false;
+        let qspan = cur.span;
+        let body = self.build_chain(Expr::new(ExprKind::Var(q.clone()), qspan), rest);
+        let span = Span::new(cur.span.start, end.end);
+        let lam = Expr::new(
+            ExprKind::Lambda {
+                params: vec![LambdaParam { name: q, ty: None, span: qspan }],
+                ret: None,
+                body: LambdaBody::Expr(Box::new(body)),
+            },
+            span,
+        );
+        nil(span, "#nil.chain", vec![cur, lam])
     }
 
     fn number(&mut self, value: f64, raw: &str, span: Span, neg: bool) -> Expr {
@@ -2247,7 +3047,7 @@ impl<'s> Lower<'s> {
 
     fn call(&mut self, c: &a::CallExpression, span: Span) -> Expr {
         if c.optional {
-            self.optional_chain(span);
+            self.optional_call(span);
         }
         let targs: Vec<Ty> = match &c.type_arguments {
             Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
@@ -2270,9 +3070,6 @@ impl<'s> Lower<'s> {
                 ExprKind::Call { name: name.to_string(), args, targs }
             }
             a::Expression::StaticMemberExpression(m) => {
-                if m.optional {
-                    self.optional_chain(span);
-                }
                 let recv = self.expr(&m.object);
                 ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args, targs }
             }
@@ -2317,14 +3114,27 @@ impl<'s> Lower<'s> {
             self.generics(span);
         }
         let params = self.params(&f.params, false);
+        // `({ a, b }) => …`: unpacked at the top of the body
+        let prefix = std::mem::take(&mut self.defaults);
         let ret = f.return_type.as_ref().map(|t| self.ty(&t.type_annotation));
-        let body = match &f.body {
+        let mut body = match &f.body {
             a::ArrowFunctionBody::FunctionBody(b) => LambdaBody::Block(self.block(&b.statements)),
             other => match other.as_expression() {
                 Some(x) => LambdaBody::Expr(Box::new(self.expr(x))),
                 None => LambdaBody::Block(Vec::new()),
             },
         };
+        if !prefix.is_empty() {
+            let mut block = prefix;
+            match body {
+                LambdaBody::Block(b) => block.extend(b),
+                LambdaBody::Expr(x) => {
+                    let xspan = x.span;
+                    block.push(Stmt { kind: StmtKind::Return(*x), span: xspan });
+                }
+            }
+            body = LambdaBody::Block(block);
+        }
         Expr::new(ExprKind::Lambda { params, ret, body }, span)
     }
 }
@@ -2376,6 +3186,18 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
   for (let i = 0; i < 3; i++) { total += i; }
   switch (s) { case "A": return ok(total); case "B": { return err("EMPTY"); } }
 }
+interface Named { name: string; nick?: string }
+interface Pet extends Named { legs: number }
+enum Dir { Up = "UP", Down = "DOWN" }
+enum Level { Low, High = 10 }
+type Pair = [string, number];
+const twice = (x: number): number => x * 2;
+export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
+  const [a, b] = pair;
+  function inner(x: number): number { return x | 0; }
+  const s = p?.nick ?? (p === null ? "none" : `${a}${b ** 2}${~inner(n)}${name}`);
+  return s as string;
+}
 "#;
         assert_eq!(codes(src), Vec::<&str>::new());
     }
@@ -2384,22 +3206,24 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
     fn rejects_forbidden_syntax_with_codes() {
         let cases: &[(&str, &str)] = &[
             ("function f(x: any): int { return 1; }", "MARMOT-E100"),
-            ("function f(): int { const x = null; return 1; }", "MARMOT-E101"),
-            ("function f(x: Option<int>): int { return x?.value; }", "MARMOT-E101"),
+            ("function f(x: string | null | undefined): int { return 1; }", "MARMOT-E101"),
+            ("function f(x: void): int { return 1; }", "MARMOT-E101"),
             ("function f(): int { throw 1; }", "MARMOT-E102"),
             ("class A extends B {}", "MARMOT-E119"),
-            ("interface A { x: int }", "MARMOT-E103"),
+            ("function f(): int { interface A { x: int } return 1; }", "MARMOT-E114"),
             ("function f(a: int): boolean { return a == 1; }", "MARMOT-E104"),
-            ("function f(a: number): int { return 1; }", "MARMOT-E105"),
             ("function f(a: int[]): int { a.push(1); return 1; }", ""),
             ("type P = { x: int }; type Q = { p: P }; function f(q: Q): int { q.p.x = 1; return 1; }", "MARMOT-E106"),
             ("function f(): int { return parseInt(\"1\"); }", "MARMOT-E108"),
             ("async function f(): int { return 1; }", "MARMOT-E109"),
-            ("enum E { A }", "MARMOT-E110"),
-            ("function f(a: int): int { return a as int; }", "MARMOT-E110"),
+            ("function f(): Promise<int> { return 1; }", "MARMOT-E109"),
+            ("function f(): int { return 1; } async function g(): Promise<int> { return await f(); }", "MARMOT-E109"),
+            ("enum E { A = \"a\", B }", "MARMOT-E110"),
+            ("function f(a: int | undefined): int { return a!; }", "MARMOT-E110"),
             ("import { x } from \"y\";", "MARMOT-E111"),
             ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
-            ("const g = (x: int) => x;", "MARMOT-E113"),
+            ("const g = (x: int) => x;", "MARMOT-E211"),
+            ("function f(): int { const g = function () { return 1; }; return 1; }", "MARMOT-E113"),
             ("function f(): boolean { return /a/g.test(\"a\"); }", "MARMOT-E115"),
             ("function f<T extends string>(x: T): T { return x; }", "MARMOT-E116"),
             ("function f(: int {", "MARMOT-E199"),

@@ -1279,6 +1279,79 @@ pub extern "C" fn marmot_float_to_int(x: i64) -> V {
     }
 }
 
+/// ECMAScript ToIntegerOrInfinity of a number for an integer position of a built-in method
+/// (`s.slice(1.7)`): NaN is 0, fractions go toward 0, the infinities saturate.
+#[no_mangle]
+pub extern "C" fn marmot_num_to_integer(x: i64) -> i64 {
+    let f = f64::from_bits(x as u64);
+    if f.is_nan() {
+        0
+    } else {
+        f.trunc() as i64
+    }
+}
+
+/// A number used as an array index (`xs[i]`): the index when it is an integer from 0 up
+/// (`-0` is `0`), else -1 (no element: TS reads a property that is not there, `undefined`).
+#[no_mangle]
+pub extern "C" fn marmot_num_index(x: i64) -> i64 {
+    let f = f64::from_bits(x as u64);
+    if f.fract() == 0.0 && (0.0..INT_LIMIT).contains(&f) {
+        f as i64
+    } else {
+        -1
+    }
+}
+
+/// The integer bound of `for (let i = a; i < x; i++)` with a number `x`: the loop runs while
+/// `i < ceil(x)`; NaN runs no round, +Infinity runs until `i` leaves the exact integers.
+#[no_mangle]
+pub extern "C" fn marmot_num_ceil(x: i64) -> i64 {
+    let f = f64::from_bits(x as u64);
+    if f.is_nan() {
+        i64::MIN
+    } else {
+        f.ceil() as i64
+    }
+}
+
+/// ECMAScript ToInt32 of a number (bits of an f64).
+fn to_int32(x: i64) -> i32 {
+    let f = f64::from_bits(x as u64);
+    if !f.is_finite() {
+        return 0;
+    }
+    // the integer part modulo 2^32 (|f| < 2^63 fits i64 exactly; larger ones are multiples of 2^32)
+    let t = f.trunc();
+    if t.abs() >= 9.2e18 {
+        return 0;
+    }
+    (t as i64) as i32
+}
+
+/// `a & b`, `a | b`, `a ^ b`, `a << b`, `a >> b`, `a >>> b` (op 0..5) and `~a` (op 6) on numbers.
+#[no_mangle]
+pub extern "C" fn marmot_bit(op: i64, a: i64, b: i64) -> i64 {
+    let (x, y) = (to_int32(a), to_int32(b));
+    let s = (y as u32) & 31;
+    match op {
+        0 => i64::from(x & y),
+        1 => i64::from(x | y),
+        2 => i64::from(x ^ y),
+        3 => i64::from(x.wrapping_shl(s)),
+        4 => i64::from(x >> s),
+        5 => i64::from((x as u32) >> s),
+        _ => i64::from(!x),
+    }
+}
+
+/// JS truthiness of a number: not 0 and not NaN.
+#[no_mangle]
+pub extern "C" fn marmot_num_truthy(x: i64) -> i64 {
+    let f = f64::from_bits(x as u64);
+    i64::from(f != 0.0 && !f.is_nan())
+}
+
 /// JS `%` on numbers.
 #[no_mangle]
 pub extern "C" fn marmot_fmod(a: i64, b: i64) -> i64 {
@@ -1556,6 +1629,30 @@ pub extern "C" fn marmot_arr_slice(a: V, start: i64, end: i64) -> V {
 }
 
 /// A copy to sort in place (the compiler's merge sort), elements dup'd.
+/// `int[]` as `number[]` (borrows `a`): the same numbers as doubles.
+#[no_mangle]
+pub extern "C" fn marmot_arr_to_floats(a: V) -> V {
+    let v = arr(a).v.iter().map(|x| (*x as f64).to_bits() as V).collect();
+    new_arr(0, v)
+}
+
+/// Each element as TS's ToString writes it (kind 0 int, 1 number, 2 boolean): `xs.join(",")`.
+#[no_mangle]
+pub extern "C" fn marmot_arr_to_strings(a: V, kind: i64) -> V {
+    let v = arr(a)
+        .v
+        .iter()
+        .map(|x| {
+            new_str(match kind {
+                0 => int_text(*x),
+                1 => js_num(f64::from_bits(*x as u64)),
+                _ => (if *x != 0 { "true" } else { "false" }).to_string(),
+            })
+        })
+        .collect();
+    new_arr(1, v)
+}
+
 #[no_mangle]
 pub extern "C" fn marmot_arr_copy(a: V) -> V {
     let o = arr(a);

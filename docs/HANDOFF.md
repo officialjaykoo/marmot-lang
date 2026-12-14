@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 0: 이름 바꾸기와 영어 진단 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 2a: TS 문법·타입 열기 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -99,6 +99,16 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 13. (고침) **id 만들기:** `rand.uuid()`뿐이라 정렬용으로 `clock` 능력과 `createdMs` 필드를 따로 둬야 했다.
 14. (고침) **실행 파일 크기:** Windows 기준 디버그 빌드 `marmot`로 69MB, 릴리스 16MB, 디버그 정보를 떼면 7.1MB. `marmot build`가 떼는 선택(`-s`)이 있으면 좋다.
 15. (문서로 정리) (언어 밖) Windows Git Bash의 `curl -d '한글'`은 UTF-8이 아니게 보내 400이 난다 — 서버는 맞게 거부한 것. 파일로 보내면(`--data-binary @body.json`) 된다.
+
+## 끝난 묶음 2a: TS 문법·타입 열기 (2026-12-15, 사용자 지시)
+
+원칙: marmot이 받는 TS 문법은 Node와 같은 결과, 다르게 돌 것은 고치기가 달린 오류. 기록은 08 8장 *TS 문법·타입 열기*, 표는 `docs/ts-syntax.md`(영어), 규칙은 `docs/marmot-rules.md`.
+- `number` = JS 수(`float`). 정수 리터럴·길이는 `int`이고 섞이면 실수로, `/`는 늘 실수.
+- `null`·`undefined`는 타입을 둘로(`T | null`, `T | undefined` = `Option<T>`), 런타임 표현은 `Option`과 같음. `?.`·`??`·`??=`·있음 검사 뒤 좁히기.
+- 참거짓 조건, 문자열+수, 문자열 비교, 비트 연산·`**`, `interface`(+`extends`), 구조적 타입(레코드 복사), `enum`, 튜플, `as`(넓히기)·`as const`·`satisfies`, 구조 분해, 선택·기본값 매개변수, 맨 위 화살표 함수, 안쪽 함수(붙잡기 없음).
+- 거부 + 고치기: `async`/`await`/`Promise`(지움), npm `import`(`marmot add`), 상대 경로 확장자, `T | null | undefined`, `null`↔`undefined` 바꾸기, `xs[i].f` → `xs[i]?.f`.
+- Node 대조 도구: `tests/diff/*.marmot.ts` + `crates/marmot-cli/tests/node_diff.rs`(Node 22.6+ `--experimental-transform-types`; 누수·검사 모드도). 2b·2c는 여기에 파일만 더하면 된다.
+- 다음: **2b** 클로저·함수 식·예외(`throw`/`try`, `extends Error`), **2c** 남은 내장 함수·서로 부르는 재귀. 2a에서 남긴 것: 숫자 `switch`, 반복문 몸통에서 값을 넣은 `let`의 좁히기, 배열의 구조적 타입, `enum` 거꾸로 찾기, `xs[i]`를 `T`로 보기. 다른 OS CI는 보지 않음(Windows에서만 시험).
 
 ## 남은 일 (순서)
 

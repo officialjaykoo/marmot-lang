@@ -318,7 +318,7 @@ impl Walk<'_> {
         }
         let c = |t: &Ty| self.contains(t, &i, depth + 1);
         match &o {
-            Ty::Array(t) | Ty::Option(t) => c(t),
+            Ty::Array(t) | Ty::Option(t) | Ty::Null(t) => c(t),
             Ty::Result(a, b) | Ty::Map(a, b) => c(a) || c(b),
             Ty::Record(fs) => fs.iter().any(|(_, t)| c(t)),
             Ty::Union(ts) => ts.iter().any(c),

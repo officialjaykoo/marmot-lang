@@ -31,5 +31,5 @@ export function report(a: int, x: float, name: string | null, q: Q, ys: int[], m
   if (b == 2 || a != 9007199254740993) {
     return String((a + 1) * x);
   }
-  return `${avg(t, c.p.x)} ${zs.length} ${unwrapOr(name, "-")} ${deep({ q }).q.p.x}`;
+  return `${avg(t, c.p.x)} ${zs.length} ${name ?? "-"} ${deep({ q }).q.p.x}`;
 }

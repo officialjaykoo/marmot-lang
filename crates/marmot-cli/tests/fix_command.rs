@@ -29,7 +29,7 @@ fn marmot_fix_applies_every_edit_and_checks_again() {
 
     let (code, out) = marmot(&["fix", &path]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("applied 15 edits, no errors"), "{out}");
+    assert!(out.contains("applied 12 edits, no errors"), "{out}");
     assert_eq!(read(&file), read(&root.join("tests/fix/after.marmot.ts")));
     // the copy (`const zs = ys;`) and the field rewrites change what TS would do: said so
     assert!(out.contains("habits.marmot.ts:29: it copies"), "{out}");

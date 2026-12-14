@@ -1,21 +1,24 @@
 # MarmotLang rules on one page
 
-marmot is a subset of TypeScript syntax. Write it like TS; only the rules below differ. **A rule that is not here is not in the checker either.** Design reference: `docs/spec/08-redesign.md` (Korean).
+marmot is a subset of TypeScript syntax. Write it like TS; only the rules below differ. **A rule that is not here is not in the checker either.** Any TS syntax marmot accepts gives the same result as TS/Node; what would behave differently is a compile error with a fix. The table of accepted TS syntax and its meaning is `docs/ts-syntax.md`. Design reference: `docs/spec/08-redesign.md` (Korean).
 
 ## 1. Files and commands
 
 - Sources are `.marmot.ts` files. Import from another file with `import { a, B } from "./x.marmot.ts";`: paths start with `./` or `../` and end in `.marmot.ts`; renaming (`as`), default and `* as` imports do not exist. Only exported top-level `type`, `function` and `const` can be imported, and imports flow in one direction (no cycles). Standard functions and types are visible without import.
 - Packages: `marmot add <git url>@<tag> [--as name]` records the package in `marmot.json` (`dependencies`: name → `{ git, tag }`) and `marmot.lock` (commit and content hash `sha256-…`) and downloads it to the cache (`MARMOT_CACHE`, default `~/.marmot/cache`). Import with `import { f } from "name/dir/file.marmot.ts";` (names use lowercase letters, digits, `-` and `_`). Every build checks the cache content against the lock hash and stops if it differs (`marmot fetch` downloads again). `./` and `../` inside a package cannot leave the package. Dependencies in a package's own `marmot.json` are locked too. There is no registry.
 - `marmot doc` generates the API reference (`docs/reference/`) from the standard function definitions. `marmot lsp` is the language server (standard input/output; started by the VS Code extension `editors/vscode`): checker errors, hover types, go to definition, completion.
-- `marmot check f.marmot.ts [--format json] [--effects]` checks only · `marmot fix f.marmot.ts…` applies the errors' "fix (marmot fix)" edits (exact replacement text) to the file and checks again (reports how many edits; imported files are not changed): `==`→`===`, `var`→`let` (`const` at module top level), `T | null`→`Option<T>`, `a / b` (int)→`toFloat(a) / toFloat(b)`, int mixed with float→`toFloat(…)` on the int side, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …` (when the body has no `return` and takes no index), `q.p.x = v`→`q.p = { ...q.p, x: v }`, the initial value of a variable that changes a shared value→a copy (`[...a]`, `{ ...p }`, `new Map(m)`), an integer literal TS would round→the value TS reads, string `a < b`→`str.compare(a, b) < 0`. Edits never change what the program means in TS, except the ones marked "this fix changes what the program does in TS" (they pick marmot's meaning; `marmot fix` names them) · `marmot ir f.marmot.ts` Marmot IR dump · `marmot build f.marmot.ts [--out dir]` executable (Cranelift; needs a C linker — the runtime library sits next to `marmot`) · `marmot test [files or dirs]` tests · `marmot run f.marmot.ts [args] [--name value]` builds, then runs: `main` gets the arguments and flags; without `main`, `marmot run f.marmot.ts function '{"arg": value}'` calls one exported function.
+- `marmot check f.marmot.ts [--format json] [--effects]` checks only · `marmot fix f.marmot.ts…` applies the errors' "fix (marmot fix)" edits (exact replacement text) to the file and checks again (reports how many edits; imported files are not changed): `==`→`===`, `var`→`let` (`const` at module top level), `async `/`await ` removed and `Promise<T>`→`T`, an import path `./x`→`./x.marmot.ts`, `x.f` on a value that may be missing→`x?.f`, `T | null | undefined`→`T | undefined`, `null`↔`undefined` where the type holds the other, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …` (when the body has no `return` and takes no index), `q.p.x = v`→`q.p = { ...q.p, x: v }`, the initial value of a variable that changes a shared value→a copy (`[...a]`, `{ ...p }`, `new Map(m)`), an integer literal TS would round→the value TS reads. Edits never change what the program means in TS, except the ones marked "this fix changes what the program does in TS" (they pick marmot's meaning; `marmot fix` names them) · `marmot ir f.marmot.ts` Marmot IR dump · `marmot build f.marmot.ts [--out dir]` executable (Cranelift; needs a C linker — the runtime library sits next to `marmot`) · `marmot test [files or dirs]` tests · `marmot run f.marmot.ts [args] [--name value]` builds, then runs: `main` gets the arguments and flags; without `main`, `marmot run f.marmot.ts function '{"arg": value}'` calls one exported function.
 - Diagnostics: every error has a stable code (`MARMOT-E…`, section 8), a source span, the message, and where possible "in TS" (what a TS author expects), "in marmot" (how it works here) and a fix. `--format json` prints `{ "ok", "diagnostics": [{ "code", "severity", "file", "line", "column", "end_line", "end_column", "message", "ts_habit"?, "hint"?, "fix"?, "edit"? }] }`; lines and columns are 1-based, columns count code points. `edit` is a machine-applicable replacement (`line`, `column`, `end_line`, `end_column`, `text`, `applicability`: `"machine-applicable"` or `"changes-ts-behavior"` with a `note`) — what `marmot fix` applies.
 - At module top level only `type`, `function`, `class` and `const`. Functions always declare parameter and return types.
 
 ## 2. Types
 
-`int` (integer, stored in 64 bits but only values a TS number (double) holds exactly — every integer up to 2^53, above that only doubles such as `2 ** 60`; a result TS would round stops the program, and above 2^53 it prints as TS does (`1152921504606847000`)) · `float` · `decimal` (exact decimal) · `boolean` · `string` · string literal `"A"` · `T[]` · `Map<K, V>` (K is string or int) · record `{ a: T; b: U }` · union `A | B` · `Option<T>` · `Result<T, E>` · `Json` · capabilities `Fs`, `Db`, `Net`, `Rand`, `Clock`, `Log`, `Ffi`, `Workers` · `Table<T>` · `Worker<In, Out>`.
+`number` (TS's number, a double; the same as `float`) · `int` (an integer: integer literals, `.length`, indexes, `intDiv`, `Math.floor` …; stored in 64 bits but only values a TS number holds exactly — every integer up to 2^53, above that only doubles such as `2 ** 60`; a result TS would round stops the program, and above 2^53 it prints as TS does (`1152921504606847000`)) · `decimal` (exact decimal) · `boolean` · `string` · string literal `"A"` · `T[]` · tuple `[A, B]` · `Map<K, V>` (K is string or int) · record `{ a: T; b?: U }` and `interface` · union `A | B` · `T | undefined` (= `Option<T>`) · `T | null` · `enum` · `Result<T, E>` · `Json` · capabilities `Fs`, `Db`, `Net`, `Rand`, `Clock`, `Log`, `Ffi`, `Workers` · `Table<T>` · `Worker<In, Out>`.
 
-- `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
+- **Numbers as in TS:** an `int` is a TS number that is an integer; where they meet (`n / 2`, `n * 1.5`, `[1, 2.5]`, `c ? 1 : 0.5`, an `int` passed for a `number`) the `int` is the same double, and the result is a `number`. `1 / 2` is `0.5`. A `let` that later holds a fraction is a `number` from the start (`let s = 0; s += x;` with `x: number`). A `number` where an integer is needed is converted as TS does: method positions (`s.slice(1.7)` is `slice(1)`), `xs[1.5]` (undefined), `for (let i = 0; i < 2.5; i++)`; a `number` stored where an `int` is declared is an error (E201: declare `number`, or round with `Math.trunc`).
+- **Missing values:** `T | undefined` (written `Option<T>` too: what `m.get(k)`, `xs.find(…)`, `xs[i]`, `xs.at(i)`, `a?: T` give) and `T | null` are different types, as in TS (`null` is not `undefined`); a type holds one of them, not both (E101). A present value goes where one may be missing without `some(…)`. After `x !== undefined`, `x !== null`, `x != null`, `if (x)`, an early `return`, or `x = value` on a `let`, `x` is the value (paths too: `p.a !== undefined && p.a.length > 0`). `a ?? b`, `a?.b`, `a?.m()`, `a?.[i]`, `x ??= v` work as in TS (`b` is evaluated only when needed). An optional property `a?: T` may be left out of a record literal; an optional parameter `x?: T` or one with a default `x: T = v` may be left out of a call. `null` or `undefined` needs a declared type (`let best: Item | null = null;`). Reading a field of a value that may be missing is E206 (fix: `?.`). `o.kind === "some"` and `o.value` still work.
+- `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
+- **`interface`** is a record type; `interface B extends A` adds A's fields. A record with more fields may be passed where fewer are expected (TS structural typing; the value is copied, which is the same since values are never shared). **`enum`**: all members strings (`enum Dir { Up = "UP" }`: `Dir` is the union `"UP" | …`, `switch` takes `case Dir.Up:`) or all integers (`enum Level { Low, High = 10 }`: `Level` is `int`); `E.A` is the member's value; computed members and reverse mapping (`Level[0]`) do not exist. **Tuples** `[A, B]`: `t[0]` (a literal index) is an `A`; an array literal is a tuple where one is expected. **`x as T`** only widens (a value already of that type, `as const` changes nothing); narrowing `as` and `x!` are E110. `satisfies T` checks.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
 - String literals and their unions (`type Mode = "on" | "off"`) are `string`: string methods and `.length` work on them.
 - Discriminated unions are split by a string literal field such as `kind`. Inside `if (x.kind === "some")` and `switch (x.kind)`, `x` is narrowed to that case. Field paths narrow too: `if (r.value.kind === "string") r.value.value`, `w.box.mode === "on"` (when the root is a `const`, a parameter or a loop variable; values do not change, so this is the same as TS path narrowing).
@@ -41,26 +44,26 @@ class Counter implements Sized {          // implements: the fields must equal t
 
 | In TS | In marmot |
 |---|---|
-| `any`, `unknown`, `number` | exact types: `int`, `float`, `decimal` |
-| `null`, `undefined`, `?.`, `??`, `a?: T` | `Option<T>`, `unwrapOr(o, fallback)` |
+| `any`, `unknown` | exact types; unchecked JSON is `Json` |
+| `T \| null \| undefined` | `T \| undefined` or `T \| null` (one kind of missing value) |
 | `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`; the caller checks `r.kind` |
-| `interface`, `extends` (inheritance), `enum`, `new` for records | `type` records and literal unions plus functions. `class` without inheritance (section 2.1) |
-| `==`, `!=` | `===`, `!==` (primitive values only). Records, arrays and Maps: `equals(a, b)` |
+| class `extends` (inheritance), `new` for records | `interface`/`type` records and unions plus functions. `class` without inheritance (section 2.1) |
+| `==`, `!=` | `===`, `!==` (primitive values only; `x == null` / `x != null` work). Records, arrays and Maps: `equals(a, b)` |
 | changes (`arr.push(x)`, `o.f = x`, `m.set(k, v)` …) also change other variables holding the same value | Write them as in TS on local variables (*changing values* below). Only that variable changes, and the checker accepts it only where the result equals TS. Parameters, loop variables, module values and `class` values cannot be changed (copy: `const ys = [...xs];`). `fill` and `copyWithin` do not exist |
 | `s[i]` | `s.at(i)` (Option), `s.charAt(i)`. Positions and lengths are UTF-16 units as in TS (`s.length`, `s.slice(a, b)`). To count code points use the different names `str.len(s)`, `str.chars(s)`, `str.slice(s, a, b)`. Which to pick: `.length` to cut and search, `str.len` for limits on characters people see ("1 to 200 characters") |
-| `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
-| `"a" + 1`, `if (str)`, `+s` | template `` `a${n}` ``, conditions are `boolean` only, `toInt(s)` |
-| `a < b` (strings) | `str.compare(a, b) < 0` (the same UTF-16 order as TS `<` and `toSorted()`; `marmot fix` rewrites it) |
-| `int / int`, `int + float` | `intDiv(a, b)`, `toFloat(n)` |
+| `arr[i]` → `T` (undefined past the end) | `arr[i]` → `T \| undefined` (`arr[i] ?? fallback`, `arr[i]?.f`); a tuple's `t[0]` is the element |
+| `a \|\| b`, `a && b` giving one of the operands | as conditions anything TS allows (`if (name && n)`: `""`, `0`, `NaN`, `null`, `undefined` are false); as values both sides `boolean` (`a ?? b`, a ternary) |
+| `if (record)`, `"a" + record`, `+s` | refused (always true / `[object Object]`); `toInt(s)` |
 | `decimal + decimal` | `dec.add(a, b)` and the like |
 | `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, a template or `x.toString()`, `Map<K, boolean>`, `map.keys(m)` (full table: `docs/builtins.md`, Korean) |
 | `console`, `process`, `fetch`, `Date.now`, `Math.random` | capability parameters (section 5) |
-| `async`/`await`, `Promise` | none. I/O is written synchronously |
+| `async`/`await`, `Promise` | none. I/O is written synchronously (`marmot fix` removes `async`, `await` and `Promise<…>`) |
+| npm packages | git packages (`marmot add`, section 1) |
 | `for...in` | `for (const x of array, Map or range(a, b))`, `for (let i = a; i < b; i++)`, `while` |
 | mutual recursion | self-recursion where one argument gets smaller every time (below) |
-| arrow functions in variables, functions inside functions | arrow functions only as arguments of standard functions; functions at top level |
+| closures (a function using an outer function's variables), function expressions, arrow functions stored in `let` or passed around | `const f = (x: T): R => …` and `function` at top level or inside a top-level function, using only their parameters and module-level names (E113 names what is captured); arrow functions as arguments of standard functions |
 | `case` falling through, `default` on a closed union | every `case` ends with `return` or `break`; no `default` on a closed union; `default` required on an open `string` |
-| `T extends U`, default type arguments, generic arrow functions, `as`, `!`, tuples, `&` | none (plain generics only) |
+| `T extends U`, default type arguments, `&`, narrowing `as`, `x!` | none (plain generics only; `as` only widens) |
 | regular expression `/x/g` | regular expressions without flags, only in `re.test(s)` and `s.split(re)` |
 
 - A local `let` can be rebound (`x = x + 1`, `x += 1`, `x++`). `const`, parameters and loop variables cannot. Inside an arrow function only a `let` declared in it can be rebound (outer variables: E210; collect with `reduce` or `for...of`).
@@ -120,19 +123,18 @@ A function can do a side effect only if it receives the capability value as a pa
 | Code | Meaning |
 |---|---|
 | MARMOT-E100 | no `any`, `unknown`, `never` or `object` type |
-| MARMOT-E101 | no `null`, `undefined`, `?.`, `??`, optional properties or optional parameters |
+| MARMOT-E101 | a type with both `null` and `undefined`, or `null`/`undefined`/`void` alone |
 | MARMOT-E102 | no `throw` or `try` |
-| MARMOT-E103 | no `interface`; no `this` or `new` outside classes (`new` only for the classes of this program) |
+| MARMOT-E103 | no `this` or `new` outside classes (`new` only for the classes of this program) |
 | MARMOT-E104 | no `==` or `!=` |
-| MARMOT-E105 | no `number` type |
 | MARMOT-E106 | value cannot be changed here (changing parameters, loop variables, module values or `class` values, assigning a field two levels down, using a changing method as a value, `xs[i] += …`, `fill`, module-level `let`) |
 | MARMOT-E107 | no string indexing `s[i]` (`s.at(i)`, `s.charAt(i)`) |
 | MARMOT-E108 | no TS global functions (`parseInt`, `JSON`, `String`, `Object` ...); `Math` and `Number` only as namespaces |
 | MARMOT-E109 | no `async`, `await`, `Promise` or generators |
-| MARMOT-E110 | unsupported type syntax (`enum`, `as`, `!`, tuples, `&`, conditional and mapped types ...) |
+| MARMOT-E110 | unsupported type syntax or assertion (narrowing `as`, `x!`, computed or mixed `enum` members, `&`, conditional and mapped types ...) |
 | MARMOT-E111 | restricted `import` and `export` forms (no `export default`, `export { }` ...) |
 | MARMOT-E112 | no `var` |
-| MARMOT-E113 | restricted function values (arrow functions only as call arguments; no functions inside functions, default or rest parameters) |
+| MARMOT-E113 | restricted function values (no closures, function expressions, rest parameters or optional calls `f?.()`) |
 | MARMOT-E114 | other unsupported syntax (destructuring, bit operators, `typeof`, `in`, the comma operator ...) |
 | MARMOT-E115 | restricted regular expressions (no flags; only in `test` and `split`) |
 | MARMOT-E116 | no type parameter constraints or defaults, no generic arrow functions |
@@ -142,11 +144,10 @@ A function can do a side effect only if it receives the capability value as a pa
 | MARMOT-E199 | TS syntax error |
 | MARMOT-E200 | unknown name |
 | MARMOT-E201 | type mismatch |
-| MARMOT-E202 | `int` and `float` mixed, `int / int` |
 | MARMOT-E203 | operator on `decimal` |
-| MARMOT-E204 | implicit conversion (string + another value, a condition that is not `boolean`, string `<`) |
+| MARMOT-E204 | implicit conversion TS would make differently (string + a record or array, a record as a condition, `\|\|`/`&&` as a non-boolean value) |
 | MARMOT-E205 | unknown field, method or standard function |
-| MARMOT-E206 | `.value` or `.error` of an `Option` or `Result` used without checking `kind` |
+| MARMOT-E206 | a field of a value that may be missing (`T \| undefined`, `T \| null`, `.value`/`.error` of an `Option` or `Result`) read without checking it |
 | MARMOT-E207 | `Result` discarded |
 | MARMOT-E208 | `switch` case problem (missing, falling through, duplicate, `default` rules) |
 | MARMOT-E209 | `===` on records, arrays or Maps |

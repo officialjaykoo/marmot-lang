@@ -131,6 +131,7 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
         Ty::Union(vs) => Ty::Union(vs.iter().map(f).collect()),
         Ty::App(n, args) => Ty::App(n.clone(), args.iter().map(f).collect()),
         Ty::Option(x) => Ty::Option(Box::new(f(x))),
+        Ty::Null(x) => Ty::Null(Box::new(f(x))),
         Ty::Result(a, b) => Ty::Result(Box::new(f(a)), Box::new(f(b))),
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(f).collect(), Box::new(f(r))),
         Ty::Table(x) => Ty::Table(Box::new(f(x))),
@@ -361,7 +362,7 @@ impl<'p> Gen<'p> {
                     NTy::Union(Rc::new(out))
                 }
             }
-            Ty::Option(x) => {
+            Ty::Option(x) | Ty::Null(x) => {
                 let x = self.nty_in(x, stack)?;
                 NTy::Union(Rc::new(vec![rec(vec![("kind", NTy::Str), ("value", x)]), rec(vec![("kind", NTy::Str)])]))
             }
@@ -492,7 +493,7 @@ impl<'p> Gen<'p> {
                 }
                 LitDesc::Union(out)
             }
-            Ty::Option(x) => {
+            Ty::Option(x) | Ty::Null(x) => {
                 let x = self.lit_desc(x, refs, stack)?.render();
                 LitDesc::Union(vec![
                     tagged(vec![("kind", lit("some")), ("value", x)]),

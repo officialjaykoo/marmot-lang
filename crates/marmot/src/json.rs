@@ -79,6 +79,7 @@ impl Json {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Json::Int(i) => out.push_str(&i.to_string()),
+            Json::Float(f) if !f.is_finite() => out.push_str(&quote(&format!("{f}"))),
             Json::Float(f) => out.push_str(&format!("{f:?}")),
             Json::Str(s) => out.push_str(&quote(s)),
             Json::Arr(items) => {

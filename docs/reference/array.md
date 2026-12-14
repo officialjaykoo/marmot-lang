@@ -169,9 +169,9 @@ The last position, or -1 (arrays of primitive values only).
 xs.join(separator?: string): string
 ```
 
-The values joined into text (default `,`). Only for `string[]`.
+The values joined into text (default `,`). Numbers and booleans are written as in a template.
 
-- Differs from TS: Turn a number array into text with `map` first.
+- Differs from TS: The same (arrays of records are refused: TS writes `[object Object]`).
 - Example: `["a", "b"].join("-")`
 
 ## xs.slice

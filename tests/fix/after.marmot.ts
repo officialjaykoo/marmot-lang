@@ -6,7 +6,7 @@ type Q = { p: P; n: int };
 type R = { q: Q };
 
 function avg(total: int, count: int): float {
-  return toFloat(total) / toFloat(count);
+  return total / count;
 }
 
 function deep(r: R): R {
@@ -15,7 +15,7 @@ function deep(r: R): R {
   return s;
 }
 
-export function report(a: int, x: float, name: Option<string>, q: Q, ys: int[], m: Map<string, int>): string {
+export function report(a: int, x: float, name: string | null, q: Q, ys: int[], m: Map<string, int>): string {
   let b = a;
   let t = 0;
   for (const y of ys) {
@@ -29,7 +29,7 @@ export function report(a: int, x: float, name: Option<string>, q: Q, ys: int[], 
   const zs = [...ys];
   zs.push(b);
   if (b === 2 || a !== 9007199254740992) {
-    return `${(toFloat(a + 1)) * x}`;
+    return `${(a + 1) * x}`;
   }
-  return `${avg(t, c.p.x)} ${zs.length} ${unwrapOr(name, "-")} ${deep({ q }).q.p.x}`;
+  return `${avg(t, c.p.x)} ${zs.length} ${name ?? "-"} ${deep({ q }).q.p.x}`;
 }

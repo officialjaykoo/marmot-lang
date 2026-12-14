@@ -22,6 +22,12 @@ pub enum VarKind {
 struct VarInfo {
     ty: Ty,
     kind: VarKind,
+    /// The `let`/`const` statement of a local declared without a type: an `int` in it may
+    /// become a `number` (float) when a float is stored later (`let s = 0; s += 0.5;`).
+    origin: Option<Span>,
+    /// Paths below this name known not to be `null`/`undefined` (`[]` is the name itself):
+    /// reading one reads the value inside (`if (x !== null) x.a`).
+    some: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +68,8 @@ pub struct Checker {
     classes: HashSet<String>,
     /// Type parameters of generic aliases.
     type_params: HashMap<String, Vec<String>>,
+    /// Members of each enum type (by qualified name).
+    enums: HashMap<String, Vec<(String, Expr)>>,
     /// Substitution found by the last `apply_sig` (type arguments of that call).
     last_subst: Vec<Option<Ty>>,
     fns: HashMap<String, FnSig>,
@@ -75,9 +83,65 @@ pub struct Checker {
     allowed_cap: Option<Span>,
     in_const_init: bool,
     pub facts: Facts,
+    /// `let`/`const` statements (by span) whose `int`s must become `number`s, found while
+    /// checking a function (it is then checked again with those types written on them).
+    widen_requests: Vec<(Span, Ty)>,
+    /// Set by `unify` when an `int` type argument became `number` (float).
+    widened: std::cell::Cell<bool>,
+    /// Inside a call of a TS built-in method: a `number` passed for an integer position is
+    /// converted as ECMAScript's ToIntegerOrInfinity does (`s.slice(1.7)` is `s.slice(1)`).
+    to_integer: bool,
+    /// The next `infer` reads a value that may be missing as it is (no `#nil.value`).
+    raw: bool,
+    /// Record literal fields `record_lit` filled with `undefined` (literal span, name, value):
+    /// put into the literal by `infer`.
+    filled: Vec<(Span, String, Expr)>,
+}
+
+/// What a trial check may change, to put it back (`Checker::snapshot`).
+struct Snap {
+    diags: usize,
+    notes: usize,
+    calls: BTreeMap<String, Vec<(String, Span)>>,
+    switches: HashSet<Span>,
+    starts: HashSet<Span>,
+    widen: usize,
 }
 
 const MAX_DEPTH: u32 = 64;
+
+/// Separates the root and the fields of a path known not to be null/undefined in `Narrows`.
+const SOME_MARK: char = '\u{1}';
+
+/// The `Narrows` entry saying `root.path…` is not null/undefined.
+fn some_mark(root: &str, path: &[String]) -> String {
+    let mut out = format!("{root}{SOME_MARK}");
+    out.push_str(&path.join(&SOME_MARK.to_string()));
+    out
+}
+
+/// `null` / `undefined` / `#nil.any` (the right side of `== null`).
+fn nil_lit(e: &Expr) -> Option<&'static str> {
+    match &e.kind {
+        ExprKind::StdCall { name, args, .. } if args.is_empty() => match name.as_str() {
+            "#nil.null" => Some("#nil.null"),
+            "#nil.undefined" => Some("#nil.undefined"),
+            "#nil.any" => Some("#nil.any"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The value type of the `some` variant `{ kind: "some", value: T }`.
+fn some_value(t: &Ty) -> Option<Ty> {
+    match t {
+        Ty::Record(fs) if fs.len() == 2 && fs[0].0 == "kind" && fs[0].1 == Ty::lit("some") && fs[1].0 == "value" => {
+            Some(fs[1].1.clone())
+        }
+        _ => None,
+    }
+}
 
 /// Variables narrowed to a more precise type.
 type Narrows = Vec<(String, Ty)>;
@@ -113,6 +177,7 @@ pub fn subst_params(t: &Ty, names: &[String], args: &[Ty]) -> Ty {
         Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| subst_params(x, names, args)).collect()),
         Ty::Array(x) => Ty::arr(subst_params(x, names, args)),
         Ty::Option(x) => Ty::opt(subst_params(x, names, args)),
+        Ty::Null(x) => Ty::Null(Box::new(subst_params(x, names, args))),
         Ty::Table(x) => Ty::Table(Box::new(subst_params(x, names, args))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(subst_params(a, names, args)), Box::new(subst_params(b, names, args))),
         Ty::Map(a, b) => Ty::map(subst_params(a, names, args), subst_params(b, names, args)),
@@ -135,6 +200,11 @@ fn ref_path(e: &Expr) -> Option<(String, Vec<String>)> {
             path.push(f.clone());
             Some((n, path))
         }
+        ExprKind::StdCall { name, args, .. } if name == "#nil.value" && args.len() == 1 => {
+            let (n, mut path) = ref_path(&args[0])?;
+            path.push("value".into());
+            Some((n, path))
+        }
         _ => None,
     }
 }
@@ -143,7 +213,7 @@ pub fn contains_param(t: &Ty) -> bool {
     match t {
         Ty::Param(_) => true,
         Ty::App(_, xs) | Ty::Union(xs) => xs.iter().any(contains_param),
-        Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_param(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_param(x),
         Ty::Worker(a, b) => contains_param(a) || contains_param(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_param(a) || contains_param(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_param(t)),
@@ -152,11 +222,22 @@ pub fn contains_param(t: &Ty) -> bool {
     }
 }
 
+fn contains_int(t: &Ty) -> bool {
+    match t {
+        Ty::Int => true,
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) => contains_int(x),
+        Ty::Map(_, v) => contains_int(v),
+        Ty::Record(fs) => fs.iter().any(|(_, t)| contains_int(t)),
+        Ty::Named(_) | Ty::App(..) => true,
+        _ => false,
+    }
+}
+
 fn contains_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_var),
-        Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_var(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_var(x),
         Ty::Worker(a, b) => contains_var(a) || contains_var(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_var(a) || contains_var(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_var(t)),
@@ -170,7 +251,7 @@ pub fn contains_cap(t: &Ty) -> bool {
     match t {
         Ty::Cap(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_cap),
-        Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => contains_cap(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_cap(x),
         Ty::Worker(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_cap(t)),
@@ -180,12 +261,24 @@ pub fn contains_cap(t: &Ty) -> bool {
     }
 }
 
+/// Replaces `e` by `f(e)` of type `ty` (same span).
+fn wrap(e: &mut Expr, ty: Ty, f: impl FnOnce(Expr) -> ExprKind) {
+    let span = e.span;
+    let inner = std::mem::replace(e, Expr::new(ExprKind::Bool(false), span));
+    *e = Expr { kind: f(inner), span, ty };
+}
+
+fn std_call(name: &str, args: Vec<Expr>) -> ExprKind {
+    ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }
+}
+
 fn subst(t: &Ty, s: &[Option<Ty>]) -> Ty {
     match t {
         Ty::Var(i) => s.get(*i as usize).cloned().flatten().unwrap_or(Ty::Var(*i)),
         Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| subst(x, s)).collect()),
         Ty::Array(x) => Ty::arr(subst(x, s)),
         Ty::Option(x) => Ty::opt(subst(x, s)),
+        Ty::Null(x) => Ty::Null(Box::new(subst(x, s))),
         Ty::Table(x) => Ty::Table(Box::new(subst(x, s))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(subst(a, s)), Box::new(subst(b, s))),
         Ty::Map(a, b) => Ty::map(subst(a, s), subst(b, s)),
@@ -211,6 +304,7 @@ impl Checker {
             classes: HashSet::new(),
             type_params: HashMap::new(),
             last_subst: Vec::new(),
+            enums: HashMap::new(),
             fns: HashMap::new(),
             scopes: Vec::new(),
             ret_stack: Vec::new(),
@@ -220,7 +314,131 @@ impl Checker {
             allowed_cap: None,
             in_const_init: false,
             facts: Facts::default(),
+            widen_requests: Vec::new(),
+            widened: std::cell::Cell::new(false),
+            to_integer: false,
+            raw: false,
+            filled: Vec::new(),
         }
+    }
+
+    fn snapshot(&self) -> Snap {
+        Snap {
+            diags: self.diags.len(),
+            notes: self.loop_notes.len(),
+            calls: self.facts.calls.clone(),
+            switches: self.facts.complete_switches.clone(),
+            starts: self.worker_starts.clone(),
+            widen: self.widen_requests.len(),
+        }
+    }
+
+    fn restore(&mut self, s: Snap) {
+        self.diags.truncate(s.diags);
+        self.loop_notes.truncate(s.notes);
+        self.facts.calls = s.calls;
+        self.facts.complete_switches = s.switches;
+        self.worker_starts = s.starts;
+        self.widen_requests.truncate(s.widen);
+    }
+
+    /// The type `e` would have, without keeping anything the check changed or reported.
+    fn trial_type(&mut self, e: &Expr) -> Ty {
+        let snap = self.snapshot();
+        let mut copy = e.clone();
+        let t = self.infer(&mut copy, None);
+        self.restore(snap);
+        t
+    }
+
+    /// `declared` with its `int`s that `got` has as `number`s made `number` (`None` when no
+    /// `int` changes or the shapes differ otherwise).
+    fn widen_num(&self, declared: &Ty, got: &Ty) -> Option<Ty> {
+        fn go(c: &Checker, d: &Ty, g: &Ty, depth: u32) -> Option<(Ty, bool)> {
+            if depth > MAX_DEPTH {
+                return None;
+            }
+            let (rd, rg) = (c.resolve(d), c.resolve(g));
+            match (&rd, &rg) {
+                (Ty::Int, Ty::Float) => Some((Ty::Float, true)),
+                (Ty::Array(a), Ty::Array(b)) => go(c, a, b, depth + 1).map(|(t, ch)| (Ty::arr(t), ch)),
+                (Ty::Option(a), Ty::Option(b)) => go(c, a, b, depth + 1).map(|(t, ch)| (Ty::opt(t), ch)),
+                (Ty::Map(k, a), Ty::Map(_, b)) => go(c, a, b, depth + 1).map(|(t, ch)| (Ty::map((**k).clone(), t), ch)),
+                (Ty::Record(fd), Ty::Record(fg)) if fd.len() == fg.len() => {
+                    let mut out = Vec::new();
+                    let mut changed = false;
+                    for ((n1, t1), (n2, t2)) in fd.iter().zip(fg.iter()) {
+                        if n1 != n2 {
+                            return None;
+                        }
+                        let (t, ch) = go(c, t1, t2, depth + 1)?;
+                        changed |= ch;
+                        out.push((n1.clone(), t));
+                    }
+                    Some((if changed { Ty::Record(out) } else { d.clone() }, changed))
+                }
+                _ if c.sub(g, d) => Some((d.clone(), false)),
+                _ => None,
+            }
+        }
+        match go(self, declared, got, 0) {
+            Some((t, true)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Rewrites `e` (of type `t`) into the same value of type `want` where TS sees one value:
+    /// an `int` where a `number` is expected (every `int` is an exact double), an `int[]` where
+    /// a `number[]` is. `false` when there is no such conversion.
+    fn coerce(&mut self, e: &mut Expr, t: &Ty, want: &Ty) -> bool {
+        let (rt, rw) = (self.resolve(t), self.resolve(want));
+        match (&rt, &rw) {
+            (Ty::Int, Ty::Float) if matches!(e.kind, ExprKind::Int(_)) => {
+                e.ty = Ty::Float;
+                true
+            }
+            (Ty::Int, Ty::Float) => {
+                wrap(e, Ty::Float, |x| ExprKind::Call { name: "toFloat".into(), args: vec![x], targs: Vec::new() });
+                true
+            }
+            (Ty::Array(a), Ty::Array(b)) if self.resolve(a) == Ty::Int && self.resolve(b) == Ty::Float => {
+                wrap(e, Ty::arr(Ty::Float), |x| std_call("#num.toFloats", vec![x]));
+                true
+            }
+            // a record with more fields where fewer are expected (TS's structural typing): a copy
+            // with those fields (values are never shared, so a copy is the same value)
+            (Ty::Record(src), Ty::Record(dst))
+                if dst.len() < src.len()
+                    && !matches!(want, Ty::Named(c) | Ty::App(c, _) if self.classes.contains(c))
+                    && dst.iter().all(|(n, t)| src.iter().any(|(m, u)| m == n && self.sub(u, t) && self.sub(t, u))) =>
+            {
+                wrap(e, want.clone(), |x| std_call("#rec.project", vec![x]));
+                true
+            }
+            // a present value where one may be missing (`const x: T | null = v`)
+            (_, Ty::Null(x) | Ty::Option(x)) if !matches!(rt, Ty::Null(_) | Ty::Option(_) | Ty::Unknown) => {
+                let x = (**x).clone();
+                if !self.sub(&rt, &x) && !self.coerce(e, &rt, &x) {
+                    return false;
+                }
+                wrap(e, want.clone(), |v| ExprKind::Call { name: "some".into(), args: vec![v], targs: Vec::new() });
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Checks `e` where TS converts a number to an integer: an `int`, or a `number` turned
+    /// into one by `conv` (`#num.toInteger`: ToIntegerOrInfinity; `#num.index`: an array
+    /// index, -1 when not an integer; `#num.ceil`: the bound of `i < x`).
+    fn expect_integer(&mut self, e: &mut Expr, conv: &str) -> Ty {
+        let t = self.infer(e, Some(&Ty::Int));
+        if self.resolve(&t) == Ty::Float {
+            wrap(e, Ty::Int, |x| std_call(conv, vec![x]));
+            return Ty::Int;
+        }
+        self.mismatch(e, &t, &Ty::Int);
+        t
     }
 
     /// `file#P.m` where `P` is a class and `m` is not the constructor.
@@ -261,7 +479,7 @@ impl Checker {
     /// Resolves aliases and turns Option/Result into their union of records.
     pub fn expand(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
-            Ty::Option(x) => Ty::Union(vec![
+            Ty::Option(x) | Ty::Null(x) => Ty::Union(vec![
                 Ty::record(vec![("kind".into(), Ty::lit("some")), ("value".into(), (*x).clone())]),
                 Ty::record(vec![("kind".into(), Ty::lit("none"))]),
             ]),
@@ -283,7 +501,9 @@ impl Checker {
         }
         match self.resolve(t) {
             Ty::Union(items) => items.iter().flat_map(|i| self.variants_kept(i)).collect(),
-            Ty::Option(_) | Ty::Result(..) => self.variants(t).into_iter().map(|v| (v.clone(), v)).collect(),
+            Ty::Option(_) | Ty::Null(_) | Ty::Result(..) => {
+                self.variants(t).into_iter().map(|v| (v.clone(), v)).collect()
+            }
             other => vec![(other.clone(), other)],
         }
     }
@@ -332,19 +552,21 @@ impl Checker {
         if matches!(b, Ty::Named(_) | Ty::App(..)) {
             return self.sub_d(a, &self.resolve(b), d);
         }
-        if a_class && !matches!(b, Ty::Union(_) | Ty::Option(_) | Ty::Result(..)) {
+        if a_class && !matches!(b, Ty::Union(_) | Ty::Option(_) | Ty::Null(_) | Ty::Result(..)) {
             return self.sub_d(&self.resolve(a), b, d);
         }
         if let Ty::Union(items) = a {
             return items.iter().all(|i| self.sub_d(i, b, d));
         }
         match (a, b) {
-            (Ty::Option(x), Ty::Option(y)) => return self.sub_d(x, y, d),
+            (Ty::Option(x), Ty::Option(y)) | (Ty::Null(x), Ty::Null(y)) => return self.sub_d(x, y, d),
+            // `null` is not `undefined` (TS keeps them apart too)
+            (Ty::Option(_), Ty::Null(_)) | (Ty::Null(_), Ty::Option(_)) => return false,
             (Ty::Result(x1, e1), Ty::Result(x2, e2)) => return self.sub_d(x1, x2, d) && self.sub_d(e1, e2, d),
             _ => {}
         }
-        if matches!(b, Ty::Union(_) | Ty::Option(_) | Ty::Result(..)) {
-            if matches!(a, Ty::Option(_) | Ty::Result(..)) {
+        if matches!(b, Ty::Union(_) | Ty::Option(_) | Ty::Null(_) | Ty::Result(..)) {
+            if matches!(a, Ty::Option(_) | Ty::Null(_) | Ty::Result(..)) {
                 return self.sub_d(&self.expand(a), b, d);
             }
             let bv = match self.expand(b) {
@@ -353,7 +575,7 @@ impl Checker {
             };
             return bv.iter().any(|v| self.sub_d(a, v, d));
         }
-        if matches!(a, Ty::Option(_) | Ty::Result(..)) {
+        if matches!(a, Ty::Option(_) | Ty::Null(_) | Ty::Result(..)) {
             return self.sub_d(&self.expand(a), b, d);
         }
         match (a, b) {
@@ -429,7 +651,7 @@ impl Checker {
                     .hint("Capabilities are received only as function parameters, so the signature alone shows the side effects.")
                     .fix(format!("function save({}: {}, ...): ...", c.name().to_lowercase(), c.name())),
             ),
-            Ty::Array(x) | Ty::Option(x) | Ty::Table(x) => self.validate_ty(x, span, false),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.validate_ty(x, span, false),
             Ty::Worker(a, b) => {
                 self.validate_ty(a, span, false);
                 self.validate_ty(b, span, false);
@@ -491,16 +713,36 @@ impl Checker {
             return;
         }
         if let Some(s) = self.scopes.last_mut() {
-            s.insert(name.to_string(), VarInfo { ty, kind });
+            s.insert(name.to_string(), VarInfo { ty, kind, origin: None, some: Vec::new() });
         }
     }
-    /// Shadows `name` with a narrowed type in a new frame (caller pops).
+    /// Shadows `name` with a narrowed type in a new frame (caller pops). An entry
+    /// `root\u{1}a\u{1}b` (`some_mark`) marks the path `root.a.b` as not null/undefined.
     fn narrow_frame(&mut self, narrows: &[(String, Ty)]) {
         self.push();
         for (n, t) in narrows {
-            let kind = self.lookup(n).map(|v| v.kind).unwrap_or(VarKind::Const);
+            if n.contains(SOME_MARK) {
+                continue;
+            }
+            let (kind, origin, some) = match self.lookup(n) {
+                Some(v) => (v.kind, v.origin, v.some.clone()),
+                None => (VarKind::Const, None, Vec::new()),
+            };
             if let Some(s) = self.scopes.last_mut() {
-                s.insert(n.clone(), VarInfo { ty: t.clone(), kind });
+                s.insert(n.clone(), VarInfo { ty: t.clone(), kind, origin, some });
+            }
+        }
+        for (n, _) in narrows {
+            let Some((root, path)) = n.split_once(SOME_MARK) else { continue };
+            let path: Vec<String> =
+                if path.is_empty() { Vec::new() } else { path.split(SOME_MARK).map(String::from).collect() };
+            let info = self.scopes.last().and_then(|s| s.get(root)).cloned().or_else(|| self.lookup(root).cloned());
+            let Some(mut info) = info else { continue };
+            if !info.some.contains(&path) {
+                info.some.push(path);
+            }
+            if let Some(s) = self.scopes.last_mut() {
+                s.insert(root.to_string(), info);
             }
         }
     }
@@ -527,6 +769,9 @@ impl Checker {
                         continue;
                     }
                     self.type_params.insert(q(m, &t.name), t.params.clone());
+                    if !t.members.is_empty() {
+                        self.enums.insert(q(m, &t.name), t.members.clone());
+                    }
                     if t.class.is_some() {
                         self.classes.insert(q(m, &t.name));
                     }
@@ -536,6 +781,65 @@ impl Checker {
                             t.span,
                             format!("type `{}` is declared twice", t.name),
                         ));
+                    }
+                }
+            }
+        }
+        // `interface A extends B`: A's own fields plus B's (repeated, so bases that extend
+        // are merged first)
+        type Ext = (String, usize, Ty, Vec<(Ty, Span)>);
+        let ext: Vec<Ext> = p
+            .modules
+            .iter()
+            .enumerate()
+            .flat_map(|(m, module)| module.items.iter().map(move |it| (m, it)))
+            .filter_map(|(m, it)| match it {
+                Item::Type(t) if !t.extends.is_empty() => Some((q(m, &t.name), m, t.ty.clone(), t.extends.clone())),
+                _ => None,
+            })
+            .collect();
+        for round in 0..=ext.len() {
+            for (name, m, own, bases) in &ext {
+                let mut fields: Vec<(String, Ty)> = Vec::new();
+                for (b, span) in bases {
+                    match self.resolve(b) {
+                        Ty::Record(fs) => {
+                            for (n, t) in fs {
+                                fields.retain(|(o, _)| *o != n);
+                                fields.push((n, t));
+                            }
+                        }
+                        other if round == ext.len() => {
+                            self.cur = *m;
+                            self.err(
+                                Diagnostic::new(
+                                    "MARMOT-E201",
+                                    *span,
+                                    format!("an interface extends only record types (got {})", other.show()),
+                                )
+                                .fix("interface B { ... }  interface A extends B { ... }"),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                if let Ty::Record(fs) = own {
+                    for (n, t) in fs {
+                        fields.retain(|(o, _)| o != n);
+                        fields.push((n.clone(), t.clone()));
+                    }
+                }
+                self.types.insert(name.clone(), Ty::record(fields));
+            }
+        }
+        // the merged record is the type (code generation reads it from the declaration)
+        for (m, module) in p.modules.iter_mut().enumerate() {
+            for it in module.items.iter_mut() {
+                if let Item::Type(t) = it {
+                    if !t.extends.is_empty() {
+                        if let Some(merged) = self.types.get(&q(m, &t.name)) {
+                            t.ty = merged.clone();
+                        }
                     }
                 }
             }
@@ -642,7 +946,8 @@ impl Checker {
                     self.in_const_init = false;
                     c.ty = Some(ty.clone());
                     self.declare(&c.name.clone(), ty.clone(), VarKind::Global, c.span);
-                    globals[m].insert(c.name.clone(), VarInfo { ty, kind: VarKind::Global });
+                    globals[m]
+                        .insert(c.name.clone(), VarInfo { ty, kind: VarKind::Global, origin: None, some: Vec::new() });
                 }
             }
             // 4. function bodies
@@ -818,9 +1123,30 @@ impl Checker {
         // a class constructor builds the record of its fields
         let is_ctor = self.current_fn.strip_suffix(".new").is_some_and(|c| self.classes.contains(c));
         let ret = if is_ctor { self.resolve(&ret) } else { ret };
-        self.ret_stack.push(Some(ret));
-        let exits = self.check_block(&mut f.body);
-        self.ret_stack.pop();
+        // checked again while a local declared as an `int` turns out to be a `number`
+        let original = f.body.clone();
+        let mut widened: Vec<(Span, Ty)> = Vec::new();
+        let mut exits;
+        let mut round = 0;
+        loop {
+            let snap = self.snapshot();
+            let before = self.widen_requests.len();
+            self.ret_stack.push(Some(ret.clone()));
+            exits = self.check_block(&mut f.body);
+            self.ret_stack.pop();
+            let new: Vec<(Span, Ty)> = self.widen_requests.drain(before..).collect();
+            round += 1;
+            if new.is_empty() || round > 8 {
+                break;
+            }
+            for (at, t) in new {
+                widened.retain(|(s, _)| *s != at);
+                widened.push((at, t));
+            }
+            self.restore(snap);
+            f.body = original.clone();
+            annotate_lets(&mut f.body, &widened);
+        }
         self.pop();
         if !exits && f.ret != Ty::Unknown {
             let end = Span::new(f.span.end.saturating_sub(1), f.span.end);
@@ -876,6 +1202,7 @@ impl Checker {
             }
             i += 1;
             exits |= stmt_exits;
+            let after = self.unassigned(after, &b[i..]);
             if !after.is_empty() {
                 self.narrow_frame(&after);
                 frames += 1;
@@ -985,9 +1312,15 @@ impl Checker {
                 if final_ty == Ty::Regex {
                     self.err(regex_pos(value.span));
                 }
+                let written = ty.is_some();
                 *ty = Some(final_ty.clone());
                 let kind = if *rebindable { VarKind::Let } else { VarKind::Const };
                 self.declare(&name, final_ty, kind, span);
+                if !written {
+                    if let Some(v) = self.scopes.last_mut().and_then(|sc| sc.get_mut(&name)) {
+                        v.origin = Some(span);
+                    }
+                }
                 (false, vec![])
             }
             StmtKind::Assign { name, value, mutation: true } => {
@@ -1039,6 +1372,7 @@ impl Checker {
                             .fix(copy),
                     ),
                 }
+                self.note_widening(&v, &declared, value);
                 self.expect(value, &declared);
                 (false, vec![])
             }
@@ -1087,8 +1421,13 @@ impl Checker {
                                 .fix(format!("let {name} = ...;")),
                             ),
                         }
-                        let declared = self.declared_ty(&name).unwrap_or(v.ty);
+                        let declared = self.declared_ty(&name).unwrap_or(v.ty.clone());
+                        self.note_widening(&v, &declared, value);
                         self.expect(value, &declared);
+                        // `x = v` with v present: x is present until it is assigned again (TS)
+                        if v.kind == VarKind::Let {
+                            return (false, self.assigned_present(&name, &declared, value));
+                        }
                     }
                 }
                 (false, vec![])
@@ -1096,12 +1435,14 @@ impl Checker {
             StmtKind::If { cond, then, els } => {
                 self.expect_cond(cond);
                 let (t_n, e_n) = self.cond_narrow(cond);
-                self.narrow_frame(&t_n);
+                let t_in = self.unassigned(t_n.clone(), then);
+                self.narrow_frame(&t_in);
                 let then_exits = self.check_block(then);
                 self.pop();
                 let else_exits = match els {
                     Some(e) => {
-                        self.narrow_frame(&e_n);
+                        let e_in = self.unassigned(e_n.clone(), e);
+                        self.narrow_frame(&e_in);
                         let x = self.check_block(e);
                         self.pop();
                         x
@@ -1162,7 +1503,8 @@ impl Checker {
             }
             StmtKind::ForRange { var, start, end, body } => {
                 self.expect(start, &Ty::Int);
-                self.expect(end, &Ty::Int);
+                // `i < x` with a number x: the integers below ceil(x)
+                self.expect_integer(end, "#num.ceil");
                 let assigned = assigned_names(body);
                 let mut used = BTreeSet::new();
                 free_vars(end, &mut used);
@@ -1193,6 +1535,7 @@ impl Checker {
                 } else {
                     self.expect_cond(cond);
                     let (t_n, _) = self.cond_narrow(cond);
+                    let t_n = self.unassigned(t_n, body);
                     self.narrow_frame(&t_n);
                     self.check_block(body);
                     self.pop();
@@ -1251,6 +1594,19 @@ impl Checker {
         }
     }
 
+    /// A local declared without a type whose `int`s receive `number`s (`let s = 0; s += 0.5;`):
+    /// in TS it was a number all along, so the function is checked again with `number` there.
+    fn note_widening(&mut self, v: &VarInfo, declared: &Ty, value: &Expr) {
+        let Some(origin) = v.origin else { return };
+        if !contains_int(&self.expand(declared)) && !contains_int(declared) {
+            return;
+        }
+        let got = self.trial_type(value);
+        if let Some(w) = self.widen_num(declared, &got) {
+            self.widen_requests.push((origin, w));
+        }
+    }
+
     fn declared_ty(&self, name: &str) -> Option<Ty> {
         // the outermost (declared) entry, not a narrowed shadow
         self.scopes.iter().rev().filter_map(|s| s.get(name)).next_back().map(|v| v.ty.clone())
@@ -1269,6 +1625,31 @@ impl Checker {
     }
 
     fn check_switch(&mut self, span: Span, on: &mut Expr, cases: &mut [Case], default: &mut Option<Block>) -> bool {
+        // `case Dir.Up:` is the member's string
+        for c in cases.iter_mut() {
+            for (l, lspan) in c.labels.iter_mut() {
+                let Some((ty, m)) = l.strip_prefix(crate::syntax::ENUM_LABEL).and_then(|x| x.rsplit_once('.')) else {
+                    continue;
+                };
+                let found =
+                    self.enums.get(ty).and_then(|ms| ms.iter().find(|(n, _)| n == m)).map(|(_, v)| v.kind.clone());
+                match found {
+                    Some(ExprKind::Str(v)) => *l = v,
+                    _ => {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E208",
+                                *lspan,
+                                "a case takes a string literal or a member of a string enum",
+                            )
+                            .hint("switch splits strings; for numbers write if / else if.")
+                            .fix("if (n === Level.High) { ... }"),
+                        );
+                        *l = String::new();
+                    }
+                }
+            }
+        }
         let t = self.infer(on, None);
         let rt = self.expand(&t);
         let lits: Option<Vec<String>> = match &rt {
@@ -1380,6 +1761,63 @@ impl Checker {
         narrowed.map(|t| vec![(name.to_string(), t)]).unwrap_or_default()
     }
 
+    /// (when present, when missing) for the path `root.path…` of a value that may be missing:
+    /// present, its type is the `some` variant and the path is marked so reading it gives the
+    /// value (`present_value`). A `let` is narrowed too; `unassigned` drops it where the region
+    /// assigns it.
+    fn narrow_nil(&self, root: &str, path: &[String]) -> (Narrows, Narrows) {
+        let Some(v) = self.lookup(root) else { return (vec![], vec![]) };
+        if !matches!(v.kind, VarKind::Const | VarKind::Param | VarKind::Global | VarKind::Loop | VarKind::Let) {
+            return (vec![], vec![]);
+        }
+        let labels = vec!["some".to_string()];
+        let yes = self.replace_at(&v.ty, path, &|t| self.narrow_ty(t, Some("kind"), &labels, true));
+        let no = self.replace_at(&v.ty, path, &|t| self.narrow_ty(t, Some("kind"), &labels, false));
+        let mut yes: Narrows = yes.map(|t| vec![(root.to_string(), t)]).unwrap_or_default();
+        if !yes.is_empty() {
+            yes.push((some_mark(root, path), Ty::Unknown));
+        }
+        (yes, no.map(|t| vec![(root.to_string(), t)]).unwrap_or_default())
+    }
+
+    /// After `x = value` into a `let x: T | null`: when the value is present, `x` is narrowed
+    /// to it (the checker wrapped it as `some(v)`).
+    fn assigned_present(&self, name: &str, declared: &Ty, value: &Expr) -> Narrows {
+        let present = matches!(&value.kind, ExprKind::Call { name, .. } if name == "some");
+        if !present || self.nullable(declared).is_none() {
+            return vec![];
+        }
+        let labels = vec!["some".to_string()];
+        match self.narrow_ty(declared, Some("kind"), &labels, true) {
+            Some(t) => vec![(name.to_string(), t), (some_mark(name, &[]), Ty::Unknown)],
+            None => vec![],
+        }
+    }
+
+    /// `narrows` without the `let` variables that `region` assigns (TS narrows them only up to
+    /// the assignment).
+    fn unassigned(&self, narrows: Narrows, region: &[Stmt]) -> Narrows {
+        let lets: Vec<&String> = narrows
+            .iter()
+            .map(|(n, _)| n)
+            .filter(|n| {
+                let root = n.split(SOME_MARK).next().unwrap_or(n);
+                self.lookup(root).is_some_and(|v| v.kind == VarKind::Let)
+            })
+            .collect();
+        if lets.is_empty() {
+            return narrows;
+        }
+        let assigned = assigned_names(&region.to_vec());
+        narrows
+            .into_iter()
+            .filter(|(n, _)| {
+                let root = n.split(SOME_MARK).next().unwrap_or(n);
+                !(self.lookup(root).is_some_and(|v| v.kind == VarKind::Let) && assigned.contains(root))
+            })
+            .collect()
+    }
+
     /// `t` with the type at `path` replaced by `f` of it (`None` when it cannot be or `f` changes
     /// nothing). Every step must be a single record.
     fn replace_at(&self, t: &Ty, path: &[String], f: &dyn Fn(&Ty) -> Option<Ty>) -> Option<Ty> {
@@ -1432,7 +1870,7 @@ impl Checker {
     }
 
     /// (narrowings when true, narrowings when false)
-    fn cond_narrow(&self, c: &Expr) -> (Narrows, Narrows) {
+    fn cond_narrow(&mut self, c: &Expr) -> (Narrows, Narrows) {
         match &c.kind {
             ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), l, r) => {
                 let (subject, lit) = match (is_data_lit(r), is_data_lit(l)) {
@@ -1454,15 +1892,28 @@ impl Checker {
                 let (a, b) = self.cond_narrow(x);
                 (b, a)
             }
+            ExprKind::StdCall { name, args, .. }
+                if matches!(name.as_str(), "#nil.is" | "#nil.isNull" | "#nil.isUndefined") && args.len() == 1 =>
+            {
+                match ref_path(&args[0]) {
+                    Some((root, path)) => self.narrow_nil(&root, &path),
+                    None => (vec![], vec![]),
+                }
+            }
+            // b is read where a holds (`a !== null && a.b !== undefined`)
             ExprKind::Binary(BinOp::And, a, b) => {
                 let (mut ta, _) = self.cond_narrow(a);
+                self.narrow_frame(&ta);
                 let (tb, _) = self.cond_narrow(b);
+                self.pop();
                 ta.extend(tb);
                 (ta, vec![])
             }
             ExprKind::Binary(BinOp::Or, a, b) => {
                 let (_, mut fa) = self.cond_narrow(a);
+                self.narrow_frame(&fa);
                 let (_, fb) = self.cond_narrow(b);
+                self.pop();
                 fa.extend(fb);
                 (vec![], fa)
             }
@@ -1470,47 +1921,353 @@ impl Checker {
         }
     }
 
+    /// A condition: `boolean`, or a value tested as TS does (`if (name)`, `while (n)`,
+    /// `!items`): rewritten to the comparison TS makes (`truthy`).
     fn expect_cond(&mut self, c: &mut Expr) {
+        match &mut c.kind {
+            ExprKind::Unary(UnOp::Not, x) => {
+                self.expect_cond(x);
+                c.ty = Ty::Bool;
+                return;
+            }
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
+                let op = *op;
+                self.expect_cond(l);
+                let (tn, fn_) = self.cond_narrow(l);
+                self.narrow_frame(if op == BinOp::And { &tn } else { &fn_ });
+                self.expect_cond(r);
+                self.pop();
+                c.ty = Ty::Bool;
+                return;
+            }
+            _ => {}
+        }
         let t = self.infer(c, Some(&Ty::Bool));
-        if !self.sub(&t, &Ty::Bool) {
-            self.err(
-                Diagnostic::new("MARMOT-E204", c.span, format!("a condition must be boolean (got {})", t.show()))
-                    .ts("Uses the truthiness of a value, as in if (text) or if (count).")
-                    .hint("Conditions are boolean only. Write the comparison.")
-                    .fix("if (text !== \"\")  /  if (count > 0)  /  if (found.kind === \"some\")"),
-            );
+        if self.sub(&t, &Ty::Bool) {
+            return;
+        }
+        match self.truthy(c, &t) {
+            Some(mut k) => {
+                if k.ty != Ty::Bool {
+                    self.expect_cond(&mut k);
+                }
+                *c = k;
+            }
+            None => self.err(
+                Diagnostic::new("MARMOT-E204", c.span, format!("{} cannot be a condition", t.show()))
+                    .ts("Uses the truthiness of a value.")
+                    .hint("Write the comparison.")
+                    .fix("if (text !== \"\")  /  if (count > 0)  /  if (found !== undefined)"),
+            ),
+        }
+    }
+
+    /// The comparison TS's truthiness makes for a checked `c` of type `t` (`ToBoolean`):
+    /// `0`, `NaN`, `""`, null and undefined are false; a record, array or Map is always true
+    /// (refused: a test that cannot fail is a mistake).
+    fn truthy(&mut self, c: &Expr, t: &Ty) -> Option<Expr> {
+        let span = c.span;
+        let mk = |k: ExprKind| Expr::new(k, span);
+        // already checked: typed here, not checked again
+        let typed = |k: ExprKind, ty: Ty| Expr { kind: k, span, ty };
+        let ne = |lit: ExprKind, ty: Ty| {
+            typed(ExprKind::Binary(BinOp::Ne, Box::new(c.clone()), Box::new(typed(lit, ty))), Ty::Bool)
+        };
+        match self.resolve(t) {
+            Ty::Int => Some(ne(ExprKind::Int(0), Ty::Int)),
+            Ty::Float => Some(typed(std_call("#num.truthy", vec![c.clone()]), Ty::Bool)),
+            Ty::Str | Ty::StrLit(_) => Some(ne(ExprKind::Str(String::new()), Ty::Str)),
+            Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_))) => {
+                Some(ne(ExprKind::Str(String::new()), Ty::Str))
+            }
+            Ty::Null(x) | Ty::Option(x) => {
+                // present, and (for a number, string or boolean) truthy itself
+                let raw = match &c.kind {
+                    ExprKind::StdCall { name, args, .. } if name == "#nil.value" => args[0].clone(),
+                    _ => c.clone(),
+                };
+                let inner = self.resolve(&x);
+                if matches!(inner, Ty::Null(_) | Ty::Option(_)) {
+                    return None;
+                }
+                let is = mk(std_call("#nil.is", vec![raw.clone()]));
+                if !matches!(inner, Ty::Int | Ty::Float | Ty::Str | Ty::StrLit(_) | Ty::Bool | Ty::Union(_)) {
+                    return Some(is);
+                }
+                if matches!(&inner, Ty::Union(items) if !items.iter().all(|i| matches!(i, Ty::StrLit(_)))) {
+                    return Some(is);
+                }
+                // the value is read again after the check: only a variable or field path
+                ref_path(&raw)?;
+                Some(mk(ExprKind::Binary(BinOp::And, Box::new(is), Box::new(raw))))
+            }
+            _ => None,
         }
     }
 
     // ---------- expressions ----------
 
-    /// Checks `e` against `want`; reports a mismatch.
+    /// Checks `e` against `want`; converts it where TS has the same value (`coerce`), else
+    /// reports a mismatch.
     pub fn expect(&mut self, e: &mut Expr, want: &Ty) -> Ty {
         let t = self.infer(e, Some(want));
-        if !self.sub(&t, want) {
+        if !self.sub(&t, want) && self.coerce(e, &t, want) {
+            return want.clone();
+        }
+        self.mismatch(e, &t, want);
+        t
+    }
+
+    fn mismatch(&mut self, e: &Expr, t: &Ty, want: &Ty) {
+        if !self.sub(t, want) {
             let mut d = Diagnostic::new(
                 "MARMOT-E201",
                 e.span,
                 format!("type mismatch: expected {}, got {}", want.show(), t.show()),
             );
-            if matches!(self.resolve(want), Ty::Option(_)) && !matches!(self.resolve(&t), Ty::Option(_)) {
+            if matches!(self.resolve(want), Ty::Option(_)) && !matches!(self.resolve(t), Ty::Option(_)) {
                 d = d.hint("Where an Option<T> is expected, put some(value) or none().").fix("some(value)");
-            } else if matches!(self.resolve(want), Ty::Result(..)) && !matches!(self.resolve(&t), Ty::Result(..)) {
+            } else if matches!(self.resolve(want), Ty::Result(..)) && !matches!(self.resolve(t), Ty::Result(..)) {
                 d = d.hint("Where a Result<T, E> is expected, put ok(value) or err(error).").fix("return ok(value);");
-            } else if want == &Ty::Float && t == Ty::Int {
-                d = d.code_hint("MARMOT-E202", "Convert an int to float with toFloat(n).", "toFloat(n)");
-            } else if want == &Ty::Decimal && t == Ty::Int {
+            } else if self.resolve(want) == Ty::Int && self.resolve(t) == Ty::Float {
+                d = d.hint("An int holds only integers; a number (float) may have a fraction. Declare the place as number, or round explicitly.").fix("Math.trunc(x)  or  x: number");
+            } else if want == &Ty::Decimal && *t == Ty::Int {
                 d = d.code_hint("MARMOT-E203", "Convert an int to decimal with dec.fromInt(n).", "dec.fromInt(n)");
             }
             self.err(d);
         }
-        t
     }
 
     pub fn infer(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
+        let raw = std::mem::take(&mut self.raw);
         let t = self.infer_inner(e, want);
         e.ty = t.clone();
+        if !raw && matches!(e.kind, ExprKind::Var(_) | ExprKind::Field(..)) {
+            if let Some(vt) = self.present_value(e, &t) {
+                wrap(e, vt.clone(), |x| std_call("#nil.value", vec![x]));
+                return vt;
+            }
+        }
         t
+    }
+
+    /// The value inside `e` when `e` was checked not to be null/undefined (`x !== null`): its
+    /// type is then the `some` variant and the path is marked (`narrow_nil`).
+    fn present_value(&self, e: &Expr, t: &Ty) -> Option<Ty> {
+        let (root, path) = ref_path(e)?;
+        if !self.lookup(&root)?.some.contains(&path) {
+            return None;
+        }
+        some_value(&self.resolve(t))
+    }
+
+    /// `a?.b` where b may be null (`T | null | undefined`) as `T | null` (`a?.b ?? null`), for
+    /// `??` and `== null`, which treat both as missing.
+    fn flatten_nil(&self, e: &mut Expr, t: &Ty) -> Ty {
+        let Ty::Option(x) = self.resolve(t) else { return t.clone() };
+        if !matches!(self.resolve(&x), Ty::Null(_)) {
+            return t.clone();
+        }
+        let span = e.span;
+        let null = Expr { kind: std_call("#nil.null", Vec::new()), span, ty: (*x).clone() };
+        let lam = Expr {
+            kind: ExprKind::Lambda {
+                params: Vec::new(),
+                ret: Some((*x).clone()),
+                body: LambdaBody::Expr(Box::new(null)),
+            },
+            span,
+            ty: Ty::fun(Vec::new(), (*x).clone()),
+        };
+        wrap(e, (*x).clone(), |a| std_call("#nil.or", vec![a, lam]));
+        *x
+    }
+
+    /// (null?, inner type) of a type that may be missing: `T | null` or `T | undefined`.
+    fn nullable(&self, t: &Ty) -> Option<(bool, Ty)> {
+        match self.resolve(t) {
+            Ty::Null(x) => Some((true, *x)),
+            Ty::Option(x) => Some((false, *x)),
+            _ => None,
+        }
+    }
+
+    /// `null`, `undefined`, `x === null`, `a ?? b`, `a?.b` (lowered to `#nil.*`).
+    fn nil_call(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
+        let span = e.span;
+        let ExprKind::StdCall { name, args, .. } = &mut e.kind else { return Ty::Unknown };
+        let name = name.clone();
+        match (name.as_str(), &mut args[..]) {
+            ("#nil.null" | "#nil.undefined", []) => {
+                let null = name == "#nil.null";
+                let word = if null { "null" } else { "undefined" };
+                let other = if null { "undefined" } else { "null" };
+                match want.map(|w| self.resolve(w)) {
+                    Some(Ty::Null(x)) if null => Ty::Null(x),
+                    Some(Ty::Option(x)) if !null => Ty::Option(x),
+                    Some(Ty::Unknown) => Ty::Unknown,
+                    Some(w @ (Ty::Null(_) | Ty::Option(_))) => {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("type mismatch: expected {}, got {word}", w.show()),
+                            )
+                            .ts("null and undefined are different values; TS keeps them apart too.")
+                            .hint(format!("This place holds {other} when the value is missing."))
+                            .edit(Edit::new(span).t(other)),
+                        );
+                        Ty::Unknown
+                    }
+                    Some(w) => {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("type mismatch: expected {}, got {word}", w.show()),
+                            )
+                            .hint(format!("Only a type written with `| {word}` holds {word}."))
+                            .fix(format!("let x: {} | {word} = {word};", w.show())),
+                        );
+                        Ty::Unknown
+                    }
+                    None => {
+                        self.err(
+                            Diagnostic::new("MARMOT-E211", span, format!("`{word}` here has no type"))
+                                .ts(format!("let x = {word}; gives x the type any (or {word})."))
+                                .hint("Write the type of the variable.")
+                                .fix(format!("let best: string | {word} = {word};")),
+                        );
+                        Ty::Unknown
+                    }
+                }
+            }
+            ("#nil.is" | "#nil.isNull" | "#nil.isUndefined", [x]) => {
+                self.raw = true;
+                let t = self.infer(x, None);
+                let t = if name == "#nil.is" { self.flatten_nil(x, &t) } else { t };
+                let r = self.resolve(&t);
+                let word = if name == "#nil.isNull" { "null" } else { "undefined" };
+                let ok = match (&r, name.as_str()) {
+                    (Ty::Null(_), "#nil.isNull" | "#nil.is") | (Ty::Option(_), "#nil.isUndefined" | "#nil.is") => true,
+                    (Ty::Unknown, _) => true,
+                    // already checked: the narrowed `some`/`none` variant
+                    (Ty::Record(fs), _) => {
+                        fs.first().is_some_and(|(k, _)| k == "kind")
+                            && matches!(fs.first().map(|f| &f.1), Some(Ty::StrLit(l)) if l == "some" || l == "none")
+                            && x.ty != Ty::Unknown
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    let d = match &r {
+                        Ty::Null(_) | Ty::Option(_) => {
+                            let other = if word == "null" { "undefined" } else { "null" };
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("{} is never {word}: its type is {}", "this value", t.show()),
+                            )
+                            .ts(format!("Comparing with {word} is always false here; TS does not catch it."))
+                            .hint(format!("A missing value of this type is {other}. Compare with {other}, or use `== null` for both."))
+                            .fix(format!("x !== {other}"))
+                        }
+                        _ => Diagnostic::new(
+                            "MARMOT-E201",
+                            span,
+                            format!("this value is never null or undefined: its type is {}", t.show()),
+                        )
+                        .hint("Only a type written with `| null` or `| undefined` may be missing. Remove the check.")
+                        .fix("if (x !== undefined) { ... }  where  x: T | undefined"),
+                    };
+                    self.err(d);
+                }
+                Ty::Bool
+            }
+            ("#nil.any", []) => {
+                self.err(
+                    Diagnostic::new("MARMOT-E104", span, "`== null` compares only a value with null or undefined")
+                        .fix("x == null"),
+                );
+                Ty::Unknown
+            }
+            ("#nil.value", [x]) => {
+                self.raw = true;
+                let t = self.infer(x, None);
+                match self.resolve(&t) {
+                    Ty::Null(v) | Ty::Option(v) => *v,
+                    r => some_value(&r).unwrap_or(Ty::Unknown),
+                }
+            }
+            ("#nil.or", [a, b]) => {
+                let t = self.infer(a, None);
+                let t = self.flatten_nil(a, &t);
+                let Some((_, inner)) = self.nullable(&t) else {
+                    if t != Ty::Unknown {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                a.span,
+                                format!("the left side of `??` is never null or undefined: its type is {}", t.show()),
+                            )
+                            .ts("?? would always give the left side.")
+                            .hint("Remove `?? ...`, or give the value a type written with `| undefined`.")
+                            .edit(Edit::new(Span::new(a.span.end, span.end))),
+                        );
+                    }
+                    self.lambda(b, &[], &Ty::Unknown);
+                    return t;
+                };
+                // the right side: of the same type (`a ?? 0`), or again missing (`a ?? b ?? 0`)
+                let bt = match &b.kind {
+                    ExprKind::Lambda { body: LambdaBody::Expr(x), .. } if nil_lit(x).is_some() => t.clone(),
+                    ExprKind::Lambda { body: LambdaBody::Expr(x), .. } => {
+                        let x = (**x).clone();
+                        self.trial_type(&x)
+                    }
+                    _ => Ty::Unknown,
+                };
+                let rt = if self.nullable(&bt).is_some() { t.clone() } else { inner };
+                self.lambda(b, &[], &rt);
+                rt
+            }
+            ("#nil.chain", [a, lam]) => {
+                let t = self.infer(a, None);
+                let Some((_, inner)) = self.nullable(&t) else {
+                    if t != Ty::Unknown {
+                        let q = a.span;
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("`?.` on a value that is never null or undefined: its type is {}", t.show()),
+                            )
+                            .ts("?. would always go on.")
+                            .hint("Write `.` instead of `?.`.")
+                            .edit(Edit::new(Span::new(q.end, q.end + 2)).t(".")),
+                        );
+                    }
+                    return Ty::Unknown;
+                };
+                let ft = self.lambda(lam, &[inner], &Ty::Var(u32::MAX));
+                let Ty::Fn(_, body) = ft else { return Ty::Unknown };
+                match self.resolve(&body) {
+                    // `a?.b` where b may be undefined: one undefined either way
+                    Ty::Option(x) => Ty::Option(x),
+                    // `a?.b` where b may be null: undefined, null or a value
+                    Ty::Null(x) => Ty::opt(Ty::Null(x)),
+                    Ty::Unknown => Ty::Unknown,
+                    other => Ty::opt(other),
+                }
+            }
+            _ => {
+                for a in args.iter_mut() {
+                    self.infer(a, None);
+                }
+                self.err(Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `{name}`")));
+                Ty::Unknown
+            }
+        }
     }
 
     fn infer_inner(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
@@ -1596,9 +2353,22 @@ impl Checker {
             ExprKind::Index(recv, idx) => {
                 let rt = self.infer(recv, None);
                 let r = self.resolve(&rt);
+                // `pair[0]` on a tuple: its field `0`
+                if let (Some(items), ExprKind::Int(i)) = (r.tuple_items(), &idx.kind) {
+                    let i = *i;
+                    if i < 0 || i as usize >= items.len() {
+                        self.err(Diagnostic::new("MARMOT-E205", idx.span, format!("{} has no element {i}", r.show())));
+                        return Ty::Unknown;
+                    }
+                    let t = items[i as usize].clone();
+                    let recv = std::mem::replace(&mut **recv, Expr::new(ExprKind::Int(0), span));
+                    e.kind = ExprKind::Field(Box::new(recv), i.to_string());
+                    return t;
+                }
                 match r {
                     Ty::Array(t) => {
-                        self.expect(idx, &Ty::Int);
+                        // `xs[1.5]` is undefined in TS (not an index)
+                        self.expect_integer(idx, "#num.index");
                         Ty::opt(*t)
                     }
                     Ty::Str | Ty::StrLit(_) => {
@@ -1630,7 +2400,34 @@ impl Checker {
                     }
                 }
             }
-            ExprKind::Record(fields) => self.record_lit(fields, want, span),
+            ExprKind::Record(fields) => {
+                let t = self.record_lit(fields, want, span);
+                let filled = std::mem::take(&mut self.filled);
+                for (at, n, x) in filled {
+                    if at == span {
+                        fields.push(RecField::Field(n, x));
+                    } else {
+                        self.filled.push((at, n, x));
+                    }
+                }
+                t
+            }
+            // `[a, b]` where a tuple is expected: its record
+            ExprKind::Array(items)
+                if want_r.as_ref().and_then(|w| w.tuple_items()).is_some_and(|t| t.len() == items.len())
+                    && items.iter().all(|i| matches!(i, ArrElem::Item(_))) =>
+            {
+                let fields = std::mem::take(items)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, x)| match x {
+                        ArrElem::Item(x) => Some(RecField::Field(i.to_string(), x)),
+                        ArrElem::Spread(_) => None,
+                    })
+                    .collect();
+                e.kind = ExprKind::Record(fields);
+                self.infer_inner(e, want)
+            }
             ExprKind::Array(items) => {
                 let elem_want = match &want_r {
                     Some(Ty::Array(t)) => Some((**t).clone()),
@@ -1684,9 +2481,45 @@ impl Checker {
                             self.err(cannot_infer(span));
                             return Ty::Unknown;
                         }
+                        if self.num_join(&elems) {
+                            // `[1, 2.5]` is a number[] (TS): the ints become doubles
+                            for it in items.iter_mut() {
+                                match it {
+                                    ArrElem::Item(x) => {
+                                        let t = x.ty.clone();
+                                        self.coerce(x, &t, &Ty::Float);
+                                    }
+                                    ArrElem::Spread(x) => {
+                                        let t = x.ty.clone();
+                                        self.coerce(x, &t, &Ty::arr(Ty::Float));
+                                    }
+                                }
+                            }
+                            return Ty::arr(Ty::Float);
+                        }
                         Ty::arr(widen(&self.join(elems)))
                     }
                 }
+            }
+            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), l, r) if nil_lit(l).or(nil_lit(r)).is_some() => {
+                // `x === null` / `x !== undefined` / `x == null`: is x present
+                let op = *op;
+                let (x, lit) = if nil_lit(r).is_some() { (l, nil_lit(r)) } else { (r, nil_lit(l)) };
+                let test = match lit {
+                    Some("#nil.null") => "#nil.isNull",
+                    Some("#nil.undefined") => "#nil.isUndefined",
+                    _ => "#nil.is",
+                };
+                let x = std::mem::replace(&mut **x, Expr::new(ExprKind::Bool(false), span));
+                let mut is = Expr::new(std_call(test, vec![x]), span);
+                is.ty = Ty::Bool;
+                // `x === null` is "not present"
+                e.kind = if op == BinOp::Eq { ExprKind::Unary(UnOp::Not, Box::new(is)) } else { is.kind };
+                if let ExprKind::Unary(_, inner) = &mut e.kind {
+                    self.infer(inner, None);
+                    return Ty::Bool;
+                }
+                self.infer_inner(e, want)
             }
             ExprKind::Binary(op, l, r) => {
                 let op = *op;
@@ -1735,6 +2568,11 @@ impl Checker {
                 self.pop();
                 match want {
                     Some(w) => w.clone(),
+                    None if self.num_join(&[ta.clone(), tb.clone()]) => {
+                        self.coerce(a, &ta, &Ty::Float);
+                        self.coerce(b, &tb, &Ty::Float);
+                        Ty::Float
+                    }
                     None => {
                         if self.sub(&ta, &tb) {
                             tb
@@ -1754,8 +2592,65 @@ impl Checker {
                 );
                 Ty::Unknown
             }
+            ExprKind::StdCall { name, .. } if name.starts_with("#nil.") => self.nil_call(e, want),
+            // `Dir.Up` (the rewriter made it `#enum("Up")` of type `Dir`)
+            ExprKind::StdCall { name, args, targs } if name == "#enum" => {
+                let (Some(Ty::Named(q)), Some(ExprKind::Str(m))) = (targs.first(), args.first().map(|a| &a.kind))
+                else {
+                    return Ty::Unknown;
+                };
+                let (q, m) = (q.clone(), m.clone());
+                let shown = q.rsplit(QUAL).next().unwrap_or(&q).to_string();
+                match self.enums.get(&q).map(|ms| ms.iter().find(|(n, _)| *n == m).map(|(_, v)| v.kind.clone())) {
+                    Some(Some(v)) => {
+                        e.kind = v;
+                        Ty::Named(q)
+                    }
+                    Some(None) => {
+                        self.err(Diagnostic::new("MARMOT-E205", span, format!("enum {shown} has no member `{m}`")));
+                        Ty::Unknown
+                    }
+                    None => {
+                        self.err(
+                            Diagnostic::new("MARMOT-E201", span, format!("`{shown}` is a type, not a value"))
+                                .hint("Only enum types have members to read (E.A)."),
+                        );
+                        Ty::Unknown
+                    }
+                }
+            }
+            ExprKind::StdCall { name, args, targs } if (name == "#as" || name == "#satisfies") && args.len() == 1 => {
+                let to = targs.first().cloned().unwrap_or(Ty::Unknown);
+                self.validate_ty(&to, span, false);
+                let widen_only = name == "#as";
+                let mut x = args.remove(0);
+                let t = self.infer(&mut x, Some(&to));
+                if !self.sub(&t, &to) && !(widen_only && self.coerce(&mut x, &t, &to)) {
+                    let word = if widen_only { "as" } else { "satisfies" };
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E110",
+                            span,
+                            format!("marmot is TS syntax but `{word}` cannot turn {} into {}", t.show(), to.show()),
+                        )
+                        .ts("as tells the checker to trust a type it cannot see.")
+                        .hint("as only widens (a value already of that type). To narrow, check the value: compare its kind, or test it against undefined.")
+                        .fix("if (shape.kind === \"circle\") { ... }"),
+                    );
+                }
+                let out = if widen_only { to } else { t };
+                *e = x;
+                out
+            }
             ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::StdCall { .. } => self.call(e, want),
         }
+    }
+
+    /// `int`s and `number`s together (at least one `number`): TS sees one number type, so
+    /// the `int`s become doubles.
+    fn num_join(&self, ts: &[Ty]) -> bool {
+        let rs: Vec<Ty> = ts.iter().map(|t| self.resolve(t)).collect();
+        rs.iter().all(|t| matches!(t, Ty::Int | Ty::Float)) && rs.contains(&Ty::Float)
     }
 
     /// The type of values of types `ts` together (array elements): a type that fits in
@@ -1806,7 +2701,7 @@ impl Checker {
         if !missing && !out.is_empty() {
             return Ty::union(out);
         }
-        let is_opt_res = matches!(r, Ty::Option(_) | Ty::Result(..))
+        let is_opt_res = matches!(r, Ty::Option(_) | Ty::Null(_) | Ty::Result(..))
             || (vars.len() > 1
                 && vars.iter().all(|v| matches!(v, Ty::Record(fs) if fs.iter().any(|(n, _)| n == "kind"))));
         if is_opt_res && !out.is_empty() {
@@ -1837,6 +2732,25 @@ impl Checker {
                     .fix(format!("if ({name}.kind === {first_kind}) {{ ... {name}.{f} ... }}")),
             );
             return Ty::union(out);
+        }
+        if let Some((null, inner)) = self.nullable(rt) {
+            let word = if null { "null" } else { "undefined" };
+            let ts = if matches!(recv.kind, ExprKind::Index(..)) {
+                "xs[i] is T in TS even past the end (then it is undefined at run time)."
+            } else {
+                "Reading a field of a value that may be missing."
+            };
+            self.err(
+                Diagnostic::new(
+                    "MARMOT-E206",
+                    span,
+                    format!("`.{f}` read from a value that may be {word} ({} | {word})", inner.show()),
+                )
+                .ts(ts)
+                .hint(format!("Check it first (`if (x !== {word})`), or read with ?. (undefined when missing) and give a fallback with ??."))
+                .edit(Edit::new(Span::new(recv.span.end, recv.span.end)).t("?")),
+            );
+            return Ty::Unknown;
         }
         self.err(
             Diagnostic::new("MARMOT-E205", span, format!("{} has no field `{f}`", rt.show()))
@@ -1926,6 +2840,17 @@ impl Checker {
                 }
             }
         }
+        // a missing property that may be undefined (`a?: T`) is undefined, as in TS
+        if let Some(fs) = &target {
+            for (n, t) in fs {
+                if !out.iter().any(|(o, _)| o == n) && matches!(self.resolve(t), Ty::Option(_)) {
+                    out.push((n.clone(), t.clone()));
+                    let mut none = Expr::new(std_call("#nil.undefined", Vec::new()), span);
+                    none.ty = t.clone();
+                    self.filled.push((span, n.clone(), none));
+                }
+            }
+        }
         let got = Ty::record(out);
         if let (Some(fs), Ty::Record(gs)) = (&target, &got) {
             let missing: Vec<&String> =
@@ -1956,23 +2881,72 @@ impl Checker {
 
     fn binary(&mut self, op: BinOp, l: &mut Expr, r: &mut Expr, span: Span) -> Ty {
         if matches!(op, BinOp::And | BinOp::Or) {
-            self.expect_cond(l);
+            // as a value (`const ok = a && b`) TS gives one of the operands: both boolean here
+            let word = if op == BinOp::And { "&&" } else { "||" };
+            let lt = self.infer(l, Some(&Ty::Bool));
             let (tn, fn_) = self.cond_narrow(l);
             self.narrow_frame(if op == BinOp::And { &tn } else { &fn_ });
-            self.expect_cond(r);
+            let rt = self.infer(r, Some(&Ty::Bool));
             self.pop();
+            for (x, t) in [(&*l, &lt), (&*r, &rt)] {
+                if !self.sub(t, &Ty::Bool) && *t != Ty::Unknown {
+                    let fix = if op == BinOp::Or {
+                        "a ?? fallback  /  a !== \"\" ? a : fallback"
+                    } else {
+                        "a !== undefined ? b : undefined"
+                    };
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E204",
+                            x.span,
+                            format!("marmot is TS syntax but `{word}` gives only a boolean here (got {})", t.show()),
+                        )
+                        .ts(format!("As a value, {word} gives one of its operands, not true or false."))
+                        .hint(format!("Outside conditions both sides of {word} are boolean. To pick a value, use ?? or a ternary."))
+                        .fix(fix),
+                    );
+                }
+            }
             return Ty::Bool;
         }
         let lt = self.infer(l, None);
-        let want_r = if lt == Ty::Float { Some(Ty::Float) } else { None };
+        let want_r = if self.resolve(&lt) == Ty::Float { Some(Ty::Float) } else { None };
         let rt = self.infer(r, want_r.as_ref());
-        let (a, b) = (self.resolve(&lt), self.resolve(&rt));
-        if a == Ty::Int && b == Ty::Float {
-            // allow an int literal on the left of a float operation
-            if let ExprKind::Int(_) = l.kind {
-                l.ty = Ty::Float;
-                return self.binary_typed(op, &Ty::Float, &Ty::Float, span, &lt, &rt, None);
+        let (mut a, mut b) = (self.resolve(&lt), self.resolve(&rt));
+        let (mut lt, mut rt) = (lt, rt);
+        // TS has one number type (a double): an `int` beside a `number`, and both sides of
+        // `/`, are computed as doubles (every `int` is an exact double, so nothing changes)
+        let num = |t: &Ty| matches!(t, Ty::Int | Ty::Float);
+        let arith = !matches!(op, BinOp::And | BinOp::Or);
+        if arith && num(&a) && num(&b) && (a != b || (op == BinOp::Div && a == Ty::Int)) {
+            for (x, xt) in [(&mut *l, &mut lt), (&mut *r, &mut rt)] {
+                if self.resolve(xt) == Ty::Int {
+                    self.coerce(x, &Ty::Int, &Ty::Float);
+                    *xt = Ty::Float;
+                }
             }
+            (a, b) = (Ty::Float, Ty::Float);
+        }
+        let strish = |t: &Ty| {
+            matches!(t, Ty::Str | Ty::StrLit(_))
+                || matches!(t, Ty::Union(i) if i.iter().all(|x| matches!(x, Ty::Str | Ty::StrLit(_))))
+        };
+        // `"n = " + n`: TS turns the number or boolean into text, as a template does
+        if op == BinOp::Add && (strish(&a) != strish(&b)) {
+            let other = if strish(&a) { &b } else { &a };
+            if matches!(other, Ty::Int | Ty::Float | Ty::Bool) {
+                let x = if strish(&a) { &mut *r } else { &mut *l };
+                wrap(x, Ty::Str, |v| ExprKind::Template { quasis: vec![String::new(), String::new()], exprs: vec![v] });
+                return Ty::Str;
+            }
+        }
+        // `a < b` on strings: TS compares UTF-16 code units, as `str.compare` does
+        if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && strish(&a) && strish(&b) {
+            let span_l = l.span;
+            let left = std::mem::replace(&mut *l, Expr::new(ExprKind::Int(0), span_l));
+            let right = std::mem::replace(&mut *r, Expr { kind: ExprKind::Int(0), span: span_l, ty: Ty::Int });
+            *l = Expr { kind: std_call("str.compare", vec![left, right]), span: span_l, ty: Ty::Int };
+            return Ty::Bool;
         }
         // the operands' own source, when both are written out (not made by lowering `x++`)
         let sides = (l.span.end <= r.span.start
@@ -2032,32 +3006,7 @@ impl Checker {
                     );
                     return Ty::Str;
                 }
-                if num(a) && num(b) {
-                    if a != b {
-                        let mut d = Diagnostic::new("MARMOT-E202", span, "cannot mix int and float in arithmetic")
-                            .ts("One number type holds both integers and floats.")
-                            .hint("Convert one side: toFloat(n) turns an int into a float, floatToInt(x) turns a float into an Option<int>.")
-                            .fix("toFloat(count) * ratio");
-                        if let Some((ls, rs)) = sides {
-                            // TS computes in doubles: the int side becomes a float, same result
-                            let int_side = if *a == Ty::Int { ls } else { rs };
-                            d = d.edit(Edit::new(int_side).t("toFloat(").s(int_side).t(")"));
-                        }
-                        self.err(d);
-                        return Ty::Float;
-                    }
-                    if op == BinOp::Div && *a == Ty::Int {
-                        let mut d = Diagnostic::new("MARMOT-E202", span, "`int / int` is not allowed")
-                            .ts("7 / 2 is 3.5.")
-                            .hint("Integer division is intDiv(a, b) (rounds toward 0); for float division convert with toFloat first.")
-                            .fix("intDiv(total, count)  or  toFloat(total) / toFloat(count)");
-                        if let Some((ls, rs)) = sides {
-                            // what TS computes (a double); intDiv would be a different number
-                            d = d.edit(Edit::new(span).t("toFloat(").s(ls).t(") / toFloat(").s(rs).t(")"));
-                        }
-                        self.err(d);
-                        return Ty::Int;
-                    }
+                if num(a) && num(b) && a == b {
                     return a.clone();
                 }
                 self.err(Diagnostic::new(
@@ -2082,10 +3031,6 @@ impl Checker {
                         );
                     }
                     self.err(d);
-                } else if num(a) && num(b) && a != b {
-                    self.err(
-                        Diagnostic::new("MARMOT-E202", span, "cannot compare int and float").fix("toFloat(n) < x"),
-                    );
                 } else if !(num(a) && num(b)) {
                     self.err(Diagnostic::new(
                         "MARMOT-E201",
@@ -2135,7 +3080,7 @@ impl Checker {
                         }
                     }
                 } else if !(a == b || (num(a) && num(b) && a == b)) {
-                    let msg = if num(a) && num(b) { "MARMOT-E202" } else { "MARMOT-E201" };
+                    let msg = "MARMOT-E201";
                     self.err(
                         Diagnostic::new(msg, span, format!("cannot compare {} and {}", lt.show(), rt.show()))
                             .hint("Both sides must have the same type."),
@@ -2231,6 +3176,12 @@ impl Checker {
                             .hint("A top-level const is built only from literals, standard functions and earlier consts.")
                             .fix("Call it inside a function."),
                         );
+                    }
+                    // an argument left out where the parameter may be undefined (`x?: T`) is undefined
+                    while args.len() < f.params.len() && matches!(self.resolve(&f.params[args.len()]), Ty::Option(_)) {
+                        let mut none = Expr::new(std_call("#nil.undefined", Vec::new()), span);
+                        none.ty = f.params[args.len()].clone();
+                        args.push(none);
                     }
                     if args.len() != f.params.len() {
                         // a method's receiver is its first parameter: count what was written
@@ -2355,6 +3306,16 @@ impl Checker {
                 }
                 // a union of string literals is a string (as in TS)
                 let r = if is_str_union(&r) { Ty::Str } else { r };
+                // an `int` is a TS number too: `n.toFixed(2)` is the double's method
+                let r = if r == Ty::Int
+                    && stdlib::method(&r, &name).is_none()
+                    && stdlib::method(&Ty::Float, &name).is_some()
+                {
+                    self.coerce(recv, &Ty::Int, &Ty::Float);
+                    Ty::Float
+                } else {
+                    r
+                };
                 if let Some(mut sig) = stdlib::method(&r, &name) {
                     if let (Ty::Array(el), "toSorted", true) = (&r, name.as_str(), args.is_empty()) {
                         if !self.sub(el, &Ty::Str) {
@@ -2397,7 +3358,22 @@ impl Checker {
                         }
                     }
                     if let (Ty::Array(el), "join") = (&r, name.as_str()) {
-                        if !self.sub(el, &Ty::Str) {
+                        // numbers and booleans are joined as their text (TS's ToString)
+                        let kind = match self.resolve(el) {
+                            Ty::Int => Some(0),
+                            Ty::Float => Some(1),
+                            Ty::Bool => Some(2),
+                            _ => None,
+                        };
+                        if let Some(k) = kind {
+                            let at = recv.span;
+                            wrap(recv, Ty::arr(Ty::Str), |x| {
+                                std_call(
+                                    "#arr.toStrings",
+                                    vec![x, Expr { kind: ExprKind::Int(k), span: at, ty: Ty::Int }],
+                                )
+                            });
+                        } else if !self.sub(el, &Ty::Str) {
                             self.err(
                                 Diagnostic::new(
                                     "MARMOT-E204",
@@ -2409,6 +3385,7 @@ impl Checker {
                             );
                         }
                     }
+                    self.to_integer = matches!(r, Ty::Str | Ty::StrLit(_) | Ty::Array(_) | Ty::Float);
                     let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                     if let (Ty::Cap(Cap::Db), "findBy", [table, field, value]) = (&r, name.as_str(), &args[..]) {
                         self.check_find_by(table, field, value);
@@ -2533,6 +3510,7 @@ impl Checker {
         span: Span,
         explicit: &[Ty],
     ) -> Ty {
+        let to_integer = std::mem::replace(&mut self.to_integer, false);
         let mut s: Vec<Option<Ty>> = vec![None; sig.vars as usize];
         if !explicit.is_empty() {
             if explicit.len() == sig.vars as usize {
@@ -2587,12 +3565,22 @@ impl Checker {
                     self.allowed_cap = Some(a.span);
                 }
             }
-            let t = if contains_var(&p_now) { self.infer(a, None) } else { self.expect(a, &p_now) };
+            let int_var = contains_var(p) && self.resolve(&p_now) == Ty::Int;
+            let t = if contains_var(&p_now) {
+                self.infer(a, None)
+            } else if int_var {
+                // bound to `int` by an earlier argument; a `number` here makes it `number`
+                self.infer(a, Some(&p_now))
+            } else if to_integer && p_now == Ty::Int {
+                self.expect_integer(a, "#num.toInteger")
+            } else {
+                self.expect(a, &p_now)
+            };
             self.allowed_cap = None;
             if contains_cap(&t) && !cap_param {
                 self.err(cap_leak(a.span, "passed here"));
             }
-            if contains_var(&p_now) && !self.unify(&p_now, &t, &mut s) {
+            if (contains_var(&p_now) && !self.unify(&p_now, &t, &mut s)) || (int_var && !self.unify(p, &t, &mut s)) {
                 self.err(Diagnostic::new(
                     "MARMOT-E201",
                     a.span,
@@ -2600,21 +3588,57 @@ impl Checker {
                 ));
             }
         }
-        // lambdas
+        // lambdas; again when an `int` type argument became `number` while checking them (the
+        // arrow functions' parameters may have that type: `reduce((acc, x) => acc + x, 0)`)
+        let saved: Vec<(usize, Expr)> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| matches!(a.kind, ExprKind::Lambda { .. }))
+            .map(|(i, a)| (i, a.clone()))
+            .collect();
+        for round in 0..2 {
+            let snap = self.snapshot();
+            let mut rerun = false;
+            for (a, p) in args.iter_mut().zip(sig.params.iter()) {
+                if !matches!(a.kind, ExprKind::Lambda { .. }) {
+                    continue;
+                }
+                let p_now = subst(p, &s);
+                let Ty::Fn(ps, r) = p_now else {
+                    self.err(Diagnostic::new("MARMOT-E113", a.span, format!("{name} does not take a function")));
+                    continue;
+                };
+                // a result bound to `int` may still turn out to be a `number`: infer it
+                let r = match p {
+                    Ty::Fn(_, pr) if contains_var(pr) && self.resolve(&r) == Ty::Int => (**pr).clone(),
+                    _ => *r,
+                };
+                let t = self.lambda(a, &ps, &r);
+                if let Ty::Fn(_, got_r) = &t {
+                    if contains_var(&r) {
+                        self.widened.set(false);
+                        self.unify(&r, got_r, &mut s);
+                        rerun |= self.widened.get();
+                    }
+                }
+            }
+            if !rerun || round == 1 {
+                break;
+            }
+            self.restore(snap);
+            for (i, a) in &saved {
+                args[*i] = a.clone();
+            }
+        }
+        // arguments checked as `int` where the type argument became `number`
         for (a, p) in args.iter_mut().zip(sig.params.iter()) {
-            if !matches!(a.kind, ExprKind::Lambda { .. }) {
+            if matches!(a.kind, ExprKind::Lambda { .. }) {
                 continue;
             }
-            let p_now = subst(p, &s);
-            let Ty::Fn(ps, r) = p_now else {
-                self.err(Diagnostic::new("MARMOT-E113", a.span, format!("{name} does not take a function")));
-                continue;
-            };
-            let t = self.lambda(a, &ps, &r);
-            if let Ty::Fn(_, got_r) = &t {
-                if contains_var(&r) {
-                    self.unify(&r, got_r, &mut s);
-                }
+            let pf = subst(p, &s);
+            if !contains_var(&pf) && !self.sub(&a.ty, &pf) {
+                let at = a.ty.clone();
+                self.coerce(a, &at, &pf);
             }
         }
         let ret = subst(&sig.ret, &s);
@@ -2657,9 +3681,11 @@ impl Checker {
                             }
                         }
                     }
-                    (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
-                        self.bind_from(a, b, s, d + 1)
-                    }
+                    (Ty::Option(a), Ty::Option(b))
+                    | (Ty::Null(a), Ty::Null(b))
+                    | (Ty::Array(a), Ty::Array(b))
+                    | (Ty::Table(a), Ty::Table(b)) => self.bind_from(a, b, s, d + 1),
+                    (Ty::Option(a), Ty::Null(b)) | (Ty::Null(a), Ty::Option(b)) => self.bind_from(a, b, s, d + 1),
                     (Ty::Result(a1, b1), Ty::Result(a2, b2))
                     | (Ty::Map(a1, b1), Ty::Map(a2, b2))
                     | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => {
@@ -2681,8 +3707,14 @@ impl Checker {
                     } else if self.sub(&bound, t) {
                         s[*i as usize] = Some(widen(t));
                         true
+                    } else if self.resolve(&bound) == Ty::Int && self.resolve(t) == Ty::Float {
+                        // `Math.max(n, 0.5)`, `reduce((a, x) => a + x, 0)` over number[]: one
+                        // number type in TS; the `int` arguments are converted after inference
+                        s[*i as usize] = Some(Ty::Float);
+                        self.widened.set(true);
+                        true
                     } else {
-                        false
+                        self.resolve(&bound) == Ty::Float && self.resolve(t) == Ty::Int
                     }
                 }
                 None => {
@@ -2728,14 +3760,15 @@ impl Checker {
                         }
                         false
                     }
-                    (Ty::Option(a), Ty::Option(b)) | (Ty::Array(a), Ty::Array(b)) | (Ty::Table(a), Ty::Table(b)) => {
-                        self.unify(a, b, s)
-                    }
+                    (Ty::Option(a), Ty::Option(b))
+                    | (Ty::Null(a), Ty::Null(b))
+                    | (Ty::Array(a), Ty::Array(b))
+                    | (Ty::Table(a), Ty::Table(b)) => self.unify(a, b, s),
                     (Ty::Result(a1, b1), Ty::Result(a2, b2))
                     | (Ty::Map(a1, b1), Ty::Map(a2, b2))
                     | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => self.unify(a1, a2, s) && self.unify(b1, b2, s),
                     (_, Ty::Unknown) => true,
-                    (Ty::Option(_), Ty::Union(_)) | (Ty::Result(..), Ty::Union(_)) => {
+                    (Ty::Option(_) | Ty::Null(_), Ty::Union(_)) | (Ty::Result(..), Ty::Union(_)) => {
                         // a narrowed Option/Result variant
                         let ex = self.expand(&subst(pat, s));
                         self.sub(&rt, &ex)
@@ -2889,7 +3922,7 @@ impl Checker {
     fn plain_data(&self, t: &Ty, seen: &mut Vec<String>) -> bool {
         match t {
             Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Str | Ty::StrLit(_) => true,
-            Ty::Array(x) | Ty::Option(x) => self.plain_data(x, seen),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) => self.plain_data(x, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.plain_data(a, seen) && self.plain_data(b, seen),
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
@@ -3149,6 +4182,91 @@ fn missing_return(span: Span, name: &str) -> Diagnostic {
 }
 
 /// Names assigned anywhere inside a block (for loop-bound checks).
+/// Calls `f` on each direct sub-expression of `e` (not inside block-bodied arrow functions).
+pub fn for_each_child(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Regex { .. } => {}
+        ExprKind::Var(_) => {}
+        ExprKind::Template { exprs, .. } => exprs.iter_mut().for_each(f),
+        ExprKind::Field(x, _) | ExprKind::Unary(_, x) => f(x),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+            f(a);
+            f(b);
+        }
+        ExprKind::Call { args, .. } | ExprKind::StdCall { args, .. } => args.iter_mut().for_each(f),
+        ExprKind::Method { recv, args, .. } => {
+            f(recv);
+            args.iter_mut().for_each(f);
+        }
+        ExprKind::Record(fs) => {
+            for x in fs {
+                match x {
+                    RecField::Field(_, v) | RecField::Spread(v) => f(v),
+                }
+            }
+        }
+        ExprKind::Array(xs) => {
+            for x in xs {
+                match x {
+                    ArrElem::Item(v) | ArrElem::Spread(v) => f(v),
+                }
+            }
+        }
+        ExprKind::Cond(a, b, c) => {
+            f(a);
+            f(b);
+            f(c);
+        }
+        ExprKind::Lambda { body, .. } => {
+            if let LambdaBody::Expr(x) = body {
+                f(x);
+            }
+        }
+    }
+}
+
+/// Writes the types `widened` (by statement span) on the `let`/`const` statements of `b`,
+/// arrow function bodies included.
+fn annotate_lets(b: &mut Block, widened: &[(Span, Ty)]) {
+    fn expr(e: &mut Expr, w: &[(Span, Ty)]) {
+        for_each_child(e, &mut |x| expr(x, w));
+        if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
+            annotate_lets(b, w);
+        }
+    }
+    for s in b.iter_mut() {
+        match &mut s.kind {
+            StmtKind::Let { ty, value, .. } => {
+                if let Some((_, t)) = widened.iter().find(|(at, _)| *at == s.span) {
+                    *ty = Some(t.clone());
+                }
+                expr(value, widened);
+            }
+            StmtKind::Assign { value, .. } | StmtKind::Return(value) | StmtKind::Expr(value) => expr(value, widened),
+            StmtKind::If { then, els, .. } => {
+                annotate_lets(then, widened);
+                if let Some(e) = els {
+                    annotate_lets(e, widened);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for c in cases {
+                    annotate_lets(&mut c.body, widened);
+                }
+                if let Some(d) = default {
+                    annotate_lets(d, widened);
+                }
+            }
+            StmtKind::ForOf { body, iter, .. } => {
+                expr(iter, widened);
+                annotate_lets(body, widened);
+            }
+            StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => annotate_lets(body, widened),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
 pub fn assigned_names(b: &Block) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     fn walk(b: &Block, out: &mut BTreeSet<String>) {

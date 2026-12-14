@@ -90,7 +90,7 @@ The response of `net.get` (the body is UTF-8).
 type Option<T> = { kind: "some"; value: T } | { kind: "none" }
 ```
 
-A value that may be missing. Inside `if (o.kind === "some")` read `o.value`.
+A value that may be missing: TS's `T | undefined` (what `Map.get`, `find`, `xs[i]` and `a?: T` give). Check it with `o !== undefined` (then `o` is the value), or `o ?? fallback`, `o?.field`; `o.kind === "some"` and `o.value` work too.
 
 ## Result
 
