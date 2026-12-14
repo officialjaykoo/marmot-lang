@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 fn check(files: &[(&str, &str)]) -> marmot::program::Program {
     let map: HashMap<String, String> = files.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
-    let read = |p: &str| map.get(p).cloned().ok_or_else(|| "없음".to_string());
+    let read = |p: &str| map.get(p).cloned().ok_or_else(|| "missing".to_string());
     marmot::check_program(files[0].0, &read).expect("entry readable")
 }
 
@@ -118,7 +118,7 @@ fn cycles_and_recursion_across_files() {
     let got = codes(&p);
     assert!(got.contains(&("b.marmot.ts".to_string(), "MARMOT-E117")), "{got:?}");
     let msg = p.diags[1].iter().find(|d| d.code == "MARMOT-E117").map(|d| d.message.clone()).unwrap_or_default();
-    assert!(msg.contains("a.marmot.ts → b.marmot.ts → a.marmot.ts"), "{msg}");
+    assert!(msg.contains("a.marmot.ts -> b.marmot.ts -> a.marmot.ts"), "{msg}");
 
     // imports never form a cycle, so a call chain through files always ends
     let p = check(&[

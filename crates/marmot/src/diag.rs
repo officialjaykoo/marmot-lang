@@ -6,57 +6,57 @@ use crate::json::{Json, JsonObj};
 /// `docs/marmot-rules.md` must list exactly these codes (checked by a test).
 pub const CODES: &[(&str, &str)] = &[
     // E1xx: TS subset
-    ("MARMOT-E100", "any·unknown·never·object 타입 없음"),
-    ("MARMOT-E101", "null·undefined·?.·??·선택 속성 없음"),
-    ("MARMOT-E102", "throw·try 없음"),
-    ("MARMOT-E103", "interface·this·new 없음 (class 밖)"),
-    ("MARMOT-E104", "== 와 != 없음"),
-    ("MARMOT-E105", "number 타입 없음"),
-    ("MARMOT-E106", "값을 고칠 수 없음"),
-    ("MARMOT-E107", "문자열 s[i] 없음"),
-    ("MARMOT-E108", "TS 전역 함수 없음"),
-    ("MARMOT-E109", "async·await·Promise·generator 없음"),
-    ("MARMOT-E110", "지원하지 않는 타입 문법"),
-    ("MARMOT-E111", "import·export 형태 제한"),
-    ("MARMOT-E112", "var 없음"),
-    ("MARMOT-E113", "함수 값 제한"),
-    ("MARMOT-E114", "지원하지 않는 문법"),
-    ("MARMOT-E115", "정규식 제한"),
-    ("MARMOT-E116", "타입 매개변수 제약·기본값 없음"),
-    ("MARMOT-E117", "순환 import"),
-    ("MARMOT-E118", "가져올 파일·이름 없음"),
-    ("MARMOT-E119", "class 제한 (상속·static·접근자 없음, 필드는 생성자에서 한 번)"),
-    ("MARMOT-E199", "TS 문법 오류"),
+    ("MARMOT-E100", "no any, unknown, never or object type"),
+    ("MARMOT-E101", "no null, undefined, ?., ?? or optional properties"),
+    ("MARMOT-E102", "no throw or try"),
+    ("MARMOT-E103", "no interface; this and new only with classes"),
+    ("MARMOT-E104", "no == or !="),
+    ("MARMOT-E105", "no number type"),
+    ("MARMOT-E106", "value cannot be changed here"),
+    ("MARMOT-E107", "no string indexing s[i]"),
+    ("MARMOT-E108", "no TS global functions"),
+    ("MARMOT-E109", "no async, await, Promise or generators"),
+    ("MARMOT-E110", "unsupported type syntax"),
+    ("MARMOT-E111", "restricted import or export form"),
+    ("MARMOT-E112", "no var"),
+    ("MARMOT-E113", "restricted function values"),
+    ("MARMOT-E114", "unsupported syntax"),
+    ("MARMOT-E115", "restricted regular expressions"),
+    ("MARMOT-E116", "no type parameter constraints or defaults"),
+    ("MARMOT-E117", "circular import"),
+    ("MARMOT-E118", "imported file or name not found"),
+    ("MARMOT-E119", "class restrictions (no inheritance, static or accessors; fields set once in the constructor)"),
+    ("MARMOT-E199", "TS syntax error"),
     // E2xx: names and types
-    ("MARMOT-E200", "없는 이름"),
-    ("MARMOT-E201", "타입이 맞지 않음"),
-    ("MARMOT-E202", "int·float 섞기, int / int"),
-    ("MARMOT-E203", "decimal 연산자"),
-    ("MARMOT-E204", "암묵적 형변환"),
-    ("MARMOT-E205", "없는 필드·메서드·표준 함수"),
-    ("MARMOT-E206", "Option·Result를 열지 않고 사용"),
-    ("MARMOT-E207", "Result를 버림"),
-    ("MARMOT-E208", "switch 갈래 문제"),
-    ("MARMOT-E209", "레코드·배열·사전에 === 사용"),
-    ("MARMOT-E210", "다시 묶을 수 없는 이름"),
-    ("MARMOT-E211", "타입을 알 수 없음"),
-    ("MARMOT-E212", "인자 개수"),
-    ("MARMOT-E213", "잘못된 리터럴"),
-    ("MARMOT-E214", "같은 이름 두 번"),
-    ("MARMOT-E215", "진입 함수 모양"),
-    ("MARMOT-E217", "바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜)"),
+    ("MARMOT-E200", "unknown name"),
+    ("MARMOT-E201", "type mismatch"),
+    ("MARMOT-E202", "int and float mixed, or int / int"),
+    ("MARMOT-E203", "operator on decimal"),
+    ("MARMOT-E204", "implicit conversion"),
+    ("MARMOT-E205", "unknown field, method or standard function"),
+    ("MARMOT-E206", "Option or Result used without checking kind"),
+    ("MARMOT-E207", "Result discarded"),
+    ("MARMOT-E208", "switch case problem"),
+    ("MARMOT-E209", "=== on records, arrays or maps"),
+    ("MARMOT-E210", "name cannot be reassigned"),
+    ("MARMOT-E211", "type cannot be inferred"),
+    ("MARMOT-E212", "wrong number of arguments"),
+    ("MARMOT-E213", "invalid literal"),
+    ("MARMOT-E214", "duplicate name"),
+    ("MARMOT-E215", "entry function shape"),
+    ("MARMOT-E217", "changed value is also held elsewhere (TS would change both)"),
     // E3xx: effects
-    ("MARMOT-E300", "전역 I/O 없음"),
-    ("MARMOT-E301", "능력 값 유출"),
-    ("MARMOT-E302", "능력 타입 위치"),
-    ("MARMOT-E303", "C 함수 선언(declare function) 모양"),
+    ("MARMOT-E300", "no global I/O"),
+    ("MARMOT-E301", "capability value escapes"),
+    ("MARMOT-E302", "capability type in the wrong place"),
+    ("MARMOT-E303", "C function declaration (declare function) shape"),
     // E4xx: termination
-    ("MARMOT-E400", "while·do 없음"),
-    ("MARMOT-E401", "상호 재귀 없음"),
-    ("MARMOT-E402", "for 형태 제한"),
-    ("MARMOT-E403", "반복 변수·범위 바꾸기"),
-    ("MARMOT-E404", "모든 경로가 return 하지 않음"),
-    ("MARMOT-E405", "재귀 호출에서 줄어드는 인자를 보이지 못함"),
+    ("MARMOT-E400", "no while or do"),
+    ("MARMOT-E401", "no mutual recursion"),
+    ("MARMOT-E402", "restricted for loop form"),
+    ("MARMOT-E403", "loop variable or range changed"),
+    ("MARMOT-E404", "not all paths return"),
+    ("MARMOT-E405", "recursive call without a decreasing argument"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
@@ -76,11 +76,11 @@ pub struct Diagnostic {
     pub code: &'static str,
     pub span: Span,
     pub message: String,
-    /// What a TS author would expect ("TS에선").
+    /// What a TS author would expect ("in TS").
     pub ts_habit: Option<String>,
-    /// How it works here ("여기선").
+    /// How it works here ("in marmot").
     pub hint: Option<String>,
-    /// Fixed code ("고치기").
+    /// Fixed code ("fix").
     pub fix: Option<String>,
     /// The exact replacement `marmot fix` applies (shown instead of `fix`).
     pub edit: Option<Edit>,
@@ -256,7 +256,7 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         let text = idx.line_text(line);
         let width = line.to_string().len();
         let pad = " ".repeat(width);
-        out.push_str(&format!("오류[{}]: {}\n", d.code, d.message));
+        out.push_str(&format!("error[{}]: {}\n", d.code, d.message));
         out.push_str(&format!("{pad}--> {file}:{line}:{col}\n"));
         out.push_str(&format!("{pad} |\n"));
         out.push_str(&format!("{line} | {text}\n"));
@@ -269,27 +269,27 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         };
         out.push_str(&format!("{pad} | {}{}\n", " ".repeat(col - 1), "^".repeat(caret_len)));
         if let Some(t) = &d.ts_habit {
-            out.push_str(&format!("{pad} = TS에선: {t}\n"));
+            out.push_str(&format!("{pad} = in TS: {t}\n"));
         }
         if let Some(h) = &d.hint {
-            out.push_str(&format!("{pad} = 여기선: {h}\n"));
+            out.push_str(&format!("{pad} = in marmot: {h}\n"));
         }
         if let Some(e) = &d.edit {
             let old = src.get(e.span.start as usize..e.span.end as usize).unwrap_or("");
             let new = e.text(src);
             if old.contains('\n') || new.contains('\n') {
-                out.push_str(&format!("{pad} = 고치기 (marmot fix): 표시한 곳을 이렇게\n"));
+                out.push_str(&format!("{pad} = fix (marmot fix): replace the marked code with\n"));
                 for l in new.lines() {
                     out.push_str(&format!("{pad} |   {}\n", l.trim_end_matches('\r')));
                 }
             } else {
-                out.push_str(&format!("{pad} = 고치기 (marmot fix): `{old}` → `{new}`\n"));
+                out.push_str(&format!("{pad} = fix (marmot fix): replace `{old}` with `{new}`\n"));
             }
             if let Some(why) = e.changes_ts {
-                out.push_str(&format!("{pad} = 주의: 이 고치기는 TS에서의 동작을 바꿉니다 — {why}\n"));
+                out.push_str(&format!("{pad} = warning: this fix changes what the program does in TS: {why}\n"));
             }
         } else if let Some(f) = &d.fix {
-            out.push_str(&format!("{pad} = 고치기: {f}\n"));
+            out.push_str(&format!("{pad} = fix: {f}\n"));
         }
         out.push('\n');
     }
@@ -302,12 +302,15 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
         .iter()
         .map(|d| {
             let (line, column) = idx.pos(d.span.start);
+            let (end_line, end_column) = idx.pos(d.span.end.max(d.span.start));
             let mut o = JsonObj::new();
             o.str("code", d.code);
             o.str("severity", "ERROR");
             o.str("file", file);
             o.int("line", line as i64);
             o.int("column", column as i64);
+            o.int("end_line", end_line as i64);
+            o.int("end_column", end_column as i64);
             o.str("message", &d.message);
             o.opt_str("ts_habit", d.ts_habit.as_deref());
             o.opt_str("hint", d.hint.as_deref());
@@ -321,6 +324,13 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
                 eo.int("end_line", end_line as i64);
                 eo.int("end_column", end_column as i64);
                 eo.str("text", &e.text(src));
+                // As rustfix: "machine-applicable" keeps what the program does in TS;
+                // "changes-ts-behavior" is still applied by `marmot fix`, which says why.
+                eo.str(
+                    "applicability",
+                    if e.changes_ts.is_some() { "changes-ts-behavior" } else { "machine-applicable" },
+                );
+                eo.opt_str("note", e.changes_ts);
                 o.put("edit", eo.build());
             }
             o.build()

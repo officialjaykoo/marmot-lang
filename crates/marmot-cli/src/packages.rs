@@ -152,7 +152,7 @@ fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
     if let Some(d) = dir {
         c.arg("-C").arg(d);
     }
-    let out = c.args(args).output().map_err(|e| format!("git을 실행할 수 없습니다: {e}"))?;
+    let out = c.args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -188,7 +188,7 @@ fn add_locked(name: &str, git_url: &str, tag: &str, lock: &mut BTreeMap<String, 
             return Ok(());
         }
         if !(l.git == git_url) {
-            return Err(format!("패키지 이름 `{name}`이 이미 다른 저장소({})를 가리킵니다", l.git));
+            return Err(format!("package name `{name}` already points to another repository ({})", l.git));
         }
     }
     let (commit, hash, dir) = download(git_url, tag)?;
@@ -198,7 +198,7 @@ fn add_locked(name: &str, git_url: &str, tag: &str, lock: &mut BTreeMap<String, 
         for (dep, (g, t)) in manifest_deps(&read_json(&dir.join(MANIFEST))?) {
             if let Some(l) = lock.get(&dep) {
                 if l.git != g || l.tag != t {
-                    return Err(format!("`{name}`은 `{dep}` {t}를 원하지만 이미 {}입니다", l.tag));
+                    return Err(format!("`{name}` wants `{dep}` {t}, but {} is already chosen", l.tag));
                 }
                 continue;
             }
@@ -223,7 +223,7 @@ pub fn cmd_add(args: &[String]) -> u8 {
         i += 1;
     }
     let Some((git_url, tag)) = spec.as_deref().and_then(|s| s.rsplit_once('@')) else {
-        eprintln!("사용법: marmot add <git 주소>@<태그> [--as 이름]");
+        eprintln!("usage: marmot add <git url>@<tag> [--as name]");
         return 2;
     };
     let name = alias.unwrap_or_else(|| {
@@ -233,7 +233,7 @@ pub fn cmd_add(args: &[String]) -> u8 {
     let ok_name = !name.is_empty()
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
     if !ok_name {
-        eprintln!("패키지 이름 `{name}`은 소문자·숫자·-·_만 씁니다 (--as 이름으로 정하세요)");
+        eprintln!("package name `{name}` may use only lowercase letters, digits, - and _ (choose one with --as name)");
         return 2;
     }
     let dir = std::env::current_dir().unwrap_or_default();
@@ -286,9 +286,9 @@ pub fn cmd_fetch(_args: &[String]) -> u8 {
             continue;
         }
         match download(&l.git, &l.commit) {
-            Ok((_, hash, _)) if hash == l.hash => println!("{name} {} 받음", l.tag),
+            Ok((_, hash, _)) if hash == l.hash => println!("{name} {} fetched", l.tag),
             Ok((_, hash, _)) => {
-                eprintln!("`{name}`의 내용이 marmot.lock과 다릅니다 (기대 {}, 받은 {hash})", l.hash);
+                eprintln!("the content of `{name}` differs from marmot.lock (expected {}, got {hash})", l.hash);
                 return 1;
             }
             Err(e) => {
@@ -310,11 +310,13 @@ pub fn resolve(entry: &str) -> Result<BTreeMap<String, PathBuf>, String> {
     for (name, l) in lock {
         let pdir = package_dir(&l.hash);
         if !pdir.is_dir() {
-            return Err(format!("패키지 `{name}`가 아직 없습니다: marmot fetch를 실행하세요"));
+            return Err(format!("package `{name}` is not downloaded yet: run marmot fetch"));
         }
         let got = content_hash(&pdir)?;
         if got != l.hash {
-            return Err(format!("패키지 `{name}`의 내용이 marmot.lock과 다릅니다 (marmot fetch로 다시 받으세요)"));
+            return Err(format!(
+                "the content of package `{name}` differs from marmot.lock (download it again with marmot fetch)"
+            ));
         }
         out.insert(name, pdir);
     }
@@ -327,7 +329,7 @@ pub fn read(packages: &BTreeMap<String, PathBuf>, path: &str) -> Result<String, 
         Some(rest) => {
             let (name, file) = rest.split_once('/').unwrap_or((rest, ""));
             let dir =
-                packages.get(name).ok_or_else(|| format!("marmot.json·marmot.lock에 패키지 `{name}`가 없습니다"))?;
+                packages.get(name).ok_or_else(|| format!("package `{name}` is not in marmot.json and marmot.lock"))?;
             std::fs::read_to_string(dir.join(file)).map_err(|e| e.to_string())
         }
         None => std::fs::read_to_string(path).map_err(|e| e.to_string()),

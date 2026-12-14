@@ -76,6 +76,6 @@ fn c_boundary_edges() {
         .output()
         .expect("marmot run");
     assert_eq!(res.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&res.stderr).contains("--link 이름"), "{}", String::from_utf8_lossy(&res.stderr));
+    assert!(String::from_utf8_lossy(&res.stderr).contains("--link name"), "{}", String::from_utf8_lossy(&res.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }

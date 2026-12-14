@@ -9,7 +9,7 @@
 //! their names; `shape` hashes the names, so a union value tells its variant. `Option` and
 //! `Result` are the unions of records they are in TS.
 //!
-//! Memory (08 5장): Perceus-style reference counting. Every local owns one reference. A use
+//! Memory (08 chapter 5): Perceus-style reference counting. Every local owns one reference. A use
 //! passes ownership when it is the last mention of the variable in its statement (evaluated
 //! last), the variable is dead afterwards and the use is not under `?:`/`&&`/`||`; other uses
 //! `dup`. A variable is dropped as soon as it is dead. Field reads, loop elements and lambda
@@ -149,7 +149,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     }
     let isa = cranelift_native::builder()
-        .map_err(|e| format!("이 컴퓨터는 네이티브 출력을 지원하지 않습니다: {e}"))?
+        .map_err(|e| format!("native output is not supported on this computer: {e}"))?
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())?;
     let builder = ObjectBuilder::new(isa, "marmot_program", default_libcall_names()).map_err(|e| e.to_string())?;
@@ -183,7 +183,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
             (false, _) if main.params.first().is_some_and(|p| matches!(&p.ty, Ty::Named(n) if n == "Cli")) => {
                 Entry::Cli
             }
-            _ => return Err(g.err(entry, main.span, "이런 모양의 main")),
+            _ => return Err(g.err(entry, main.span, "a main of this shape")),
         };
         let main_id = g.instance(&q, &[], entry, main.span)?;
         g.drain()?;
@@ -200,25 +200,25 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         return g.module.finish().emit().map_err(|e| e.to_string());
     }
     // No `main`: every exported non-generic function is an entry, called by name with its
-    // arguments as one JSON object (`marmot run 파일 함수 '{"이름": 값}'`).
+    // arguments as one JSON object (`marmot run file function '{"name": value}'`).
     let mut targets = Vec::new();
     for f in own.iter().filter(|f| f.exported && f.tparams.is_empty()) {
         let id = g.instance(&prog.qualify(entry, &f.name), &[], entry, f.span)?;
         let mut args = Vec::new();
         for p in &f.params {
-            let t = g.nty(&p.ty).ok_or_else(|| g.err(entry, p.span, "이 매개변수 타입"))?;
+            let t = g.nty(&p.ty).ok_or_else(|| g.err(entry, p.span, "this parameter type"))?;
             args.push(match t {
                 NTy::Cap(_) => None,
                 t => Some((p.name.clone(), g.desc(&t))),
             });
         }
-        let rt = g.nty(&f.ret).ok_or_else(|| g.err(entry, f.span, "이 반환 타입"))?;
+        let rt = g.nty(&f.ret).ok_or_else(|| g.err(entry, f.span, "this return type"))?;
         let is_result = matches!(&f.ret, Ty::Result(..));
         targets.push(Target { name: f.name.clone(), id, args, ret: Some((g.desc(&rt), is_result)) });
     }
     if targets.is_empty() {
         return Err(format!(
-            "{}: 진입점이 없습니다: `export function main` 또는 내보낸 함수가 필요합니다",
+            "{}: no entry point: needs `export function main` or an exported function",
             prog.files[entry].id
         ));
     }
@@ -309,7 +309,7 @@ impl<'p> Gen<'p> {
     fn err(&self, m: usize, span: Span, what: &str) -> String {
         let f = &self.prog.files[m];
         let (line, col) = LineIndex::new(&f.src).pos(span.start);
-        format!("{}:{line}:{col}: 네이티브 출력은 아직 {what}을(를) 다루지 않습니다 (컴파일러 버그)", f.id)
+        format!("{}:{line}:{col}: native output does not handle {what} yet (compiler bug)", f.id)
     }
 
     // ---------- types ----------
@@ -602,22 +602,22 @@ impl<'p> Gen<'p> {
         }
         let (params, subst) = if let Some((fm, f)) = self.fns.get(q).copied() {
             if f.tparams.len() != targs.len() {
-                return Err(self.err(fm, f.span, "타입 인자를 알 수 없는 제네릭 호출"));
+                return Err(self.err(fm, f.span, "a generic call with unknown type arguments"));
             }
             let subst: BTreeMap<String, Ty> = f.tparams.iter().cloned().zip(targs.iter().cloned()).collect();
             for p in &f.params {
                 if self.nty(&subst_ty(&p.ty, &subst)).is_none() {
-                    return Err(self.err(fm, p.span, &format!("매개변수 타입 `{}`", p.ty.show())));
+                    return Err(self.err(fm, p.span, &format!("the parameter type `{}`", p.ty.show())));
                 }
             }
             if self.nty(&subst_ty(&f.ret, &subst)).is_none() {
-                return Err(self.err(fm, f.span, &format!("반환 타입 `{}`", f.ret.show())));
+                return Err(self.err(fm, f.span, &format!("the return type `{}`", f.ret.show())));
             }
             (f.params.len(), subst)
         } else if self.consts.contains_key(q) {
             (0, BTreeMap::new())
         } else {
-            return Err(self.err(m, span, &format!("표준 함수 `{}`", local_name(q))));
+            return Err(self.err(m, span, &format!("the standard function `{}`", local_name(q))));
         };
         let sig = self.signature(params);
         let name = format!("marmot_f{}", self.instances.len());
@@ -727,7 +727,7 @@ impl<'p> Gen<'p> {
         }
         self.module
             .define_function(id, &mut ctx)
-            .map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))?;
+            .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -810,14 +810,14 @@ impl<'p> Gen<'p> {
         }
         self.module
             .define_function(id, &mut ctx)
-            .map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))?;
+            .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))?;
         self.module.finish().emit().map_err(|e| e.to_string())
     }
 
     /// `marmot_handler(req) -> res` calls `handle(req, capabilities...)`; `marmot_main` runs the
     /// runtime's HTTP server (`marmot_serve`) with it.
     fn server_wrapper(&mut self, handle: FuncId, nparams: usize) -> Result<(), String> {
-        let gen_err = |e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}");
+        let gen_err = |e| format!("native code generation failed (compiler bug): {e:?}");
         let mut hsig = self.module.make_signature();
         hsig.params.push(AbiParam::new(I64));
         hsig.returns.push(AbiParam::new(I64));
@@ -908,6 +908,8 @@ impl<'p> Gen<'p> {
             b.ins().return_(&[code]);
             b.finalize(frontend);
         }
-        self.module.define_function(id, &mut ctx).map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))
+        self.module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))
     }
 }

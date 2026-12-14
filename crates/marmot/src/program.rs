@@ -95,7 +95,7 @@ fn import_target(path: &str, from: &str) -> Result<String, String> {
     if from.starts_with("./") || from.starts_with("../") {
         let target = join(dir_of(path), from);
         match package_root(path) {
-            Some(root) if !target.starts_with(root) => Err(format!("{from}: 패키지 밖을 가리킵니다")),
+            Some(root) if !target.starts_with(root) => Err(format!("{from}: points outside the package")),
             _ => Ok(target),
         }
     } else {
@@ -144,7 +144,7 @@ impl Loader<'_> {
             let target = match import_target(path, &from) {
                 Ok(t) => t,
                 Err(e) => {
-                    self.diags[idx].push(Diagnostic::new("MARMOT-E118", span, format!("가져올 수 없습니다: {e}")));
+                    self.diags[idx].push(Diagnostic::new("MARMOT-E118", span, format!("cannot import: {e}")));
                     continue;
                 }
             };
@@ -153,10 +153,10 @@ impl Loader<'_> {
                     let mut cycle: Vec<String> = self.stack[pos..].iter().map(|&m| self.paths[m].clone()).collect();
                     cycle.push(target.clone());
                     self.diags[idx].push(
-                        Diagnostic::new("MARMOT-E117", span, format!("순환 import입니다: {}", cycle.join(" → ")))
-                            .ts("파일끼리 서로 import 할 수 있습니다.")
-                            .hint("import는 한 방향으로만 흐릅니다. 함께 쓰는 타입·함수를 새 파일로 옮겨 양쪽이 그 파일을 가져오게 합니다.")
-                            .fix("// shared.marmot.ts 에 공통 부분을 두고 양쪽에서 import { ... } from \"./shared.marmot.ts\";"),
+                        Diagnostic::new("MARMOT-E117", span, format!("circular import: {}", cycle.join(" -> ")))
+                            .ts("Files may import each other.")
+                            .hint("Imports flow in one direction. Move the shared types and functions to a new file that both sides import.")
+                            .fix("// put the shared part in shared.marmot.ts and import { ... } from \"./shared.marmot.ts\"; on both sides"),
                     );
                     continue;
                 }
@@ -168,8 +168,8 @@ impl Loader<'_> {
                     self.targets.insert((idx, k), t);
                 }
                 Err(e) => self.diags[idx].push(
-                    Diagnostic::new("MARMOT-E118", span, format!("가져올 파일을 읽을 수 없습니다: {target} ({e})"))
-                        .hint("경로는 이 파일이 있는 폴더 기준입니다."),
+                    Diagnostic::new("MARMOT-E118", span, format!("cannot read the imported file: {target} ({e})"))
+                        .hint("Paths are relative to the folder of this file."),
                 ),
             }
         }
@@ -246,23 +246,25 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
             for (name, span) in &imp.names {
                 let d = match own[t].get(name) {
                     None => Some(
-                        Diagnostic::new("MARMOT-E118", *span, format!("`{name}`는 {}에 없습니다", imp.from))
-                            .hint("가져올 수 있는 것은 그 파일 맨 위의 export된 type·function·const입니다."),
+                        Diagnostic::new("MARMOT-E118", *span, format!("`{name}` is not declared in {}", imp.from))
+                            .hint(
+                                "Only the exported top-level types, functions and consts of that file can be imported.",
+                            ),
                     ),
                     Some((_, false)) => Some(
-                        Diagnostic::new(
-                            "MARMOT-E118",
-                            *span,
-                            format!("`{name}`는 {}에서 export되지 않았습니다", imp.from),
-                        )
-                        .ts("TS와 같습니다: export한 이름만 가져옵니다.")
-                        .fix(format!("export 를 {name} 선언 앞에 붙이세요.")),
+                        Diagnostic::new("MARMOT-E118", *span, format!("`{name}` is not exported from {}", imp.from))
+                            .ts("Same as TS: only exported names can be imported.")
+                            .fix(format!("Put export in front of the declaration of {name}.")),
                     ),
                     Some((kind, true)) => {
                         if own[m].contains_key(name) || imported.contains_key(name) {
                             Some(
-                                Diagnostic::new("MARMOT-E214", *span, format!("`{name}`가 이 파일에 이미 있습니다"))
-                                    .fix("둘 중 하나의 이름을 바꾸세요."),
+                                Diagnostic::new(
+                                    "MARMOT-E214",
+                                    *span,
+                                    format!("`{name}` is already declared in this file"),
+                                )
+                                .fix("Rename one of them."),
                             )
                         } else {
                             imported.insert(name.clone(), (t, *kind));

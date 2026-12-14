@@ -29,15 +29,15 @@ fn marmot_fix_applies_every_edit_and_checks_again() {
 
     let (code, out) = marmot(&["fix", &path]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("15곳 고침, 문제 없음"), "{out}");
+    assert!(out.contains("applied 15 edits, no errors"), "{out}");
     assert_eq!(read(&file), read(&root.join("tests/fix/after.marmot.ts")));
     // the copy (`const zs = ys;`) and the field rewrites change what TS would do: said so
-    assert!(out.contains("habits.marmot.ts:29: 복사하므로"), "{out}");
-    assert!(out.contains("habits.marmot.ts:28: 안쪽 레코드를 새로 만들므로"), "{out}");
+    assert!(out.contains("habits.marmot.ts:29: it copies"), "{out}");
+    assert!(out.contains("habits.marmot.ts:28: it builds a new inner record"), "{out}");
 
     let (code, out) = marmot(&["fix", &path]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("0곳 고침, 문제 없음"), "{out}");
+    assert!(out.contains("applied 0 edits, no errors"), "{out}");
     assert_eq!(read(&file), read(&root.join("tests/fix/after.marmot.ts")));
 }
 
@@ -51,7 +51,7 @@ fn marmot_fix_leaves_what_has_no_exact_edit() {
     let path = file.to_string_lossy().into_owned();
     let (code, out) = marmot(&["fix", &path]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("1곳 고침, 남은 오류는 직접 고칩니다"), "{out}");
+    assert!(out.contains("applied 1 edit; fix the remaining errors by hand"), "{out}");
     assert!(out.contains("MARMOT-E205"), "{out}");
     assert_eq!(read(&file), src.replace("x == 0", "x === 0"));
 

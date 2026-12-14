@@ -3182,7 +3182,7 @@ pub extern "C" fn marmot_assert_equal(a: V, b: V, ptr: V, len: i64, at: V) -> V 
     let message = if eq(a, b, &ds.main, &ds) {
         String::new()
     } else {
-        format!("assertEqual: 기대 {}, 실제 {}", json_text(b, &ds.main, &ds), json_text(a, &ds.main, &ds))
+        format!("assertEqual: expected {}, got {}", json_text(b, &ds.main, &ds), json_text(a, &ds.main, &ds))
     };
     check(message.is_empty(), message, at)
 }
@@ -3190,7 +3190,7 @@ pub extern "C" fn marmot_assert_equal(a: V, b: V, ptr: V, len: i64, at: V) -> V 
 /// `assertTrue(cond)` at `at`.
 #[no_mangle]
 pub extern "C" fn marmot_assert_true(c: i64, at: V) -> V {
-    let message = if c != 0 { String::new() } else { "assertTrue: 조건이 거짓입니다".to_string() };
+    let message = if c != 0 { String::new() } else { "assertTrue: the condition is false".to_string() };
     check(c != 0, message, at)
 }
 

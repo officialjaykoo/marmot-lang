@@ -16,18 +16,15 @@ fn marmot_test_reports_passes_failures_and_stops() {
         .expect("marmot runs");
     let stdout = String::from_utf8_lossy(&res.stdout);
     let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
-    assert!(lines.contains(&"통과  testAdd"), "{stdout}");
+    assert!(lines.contains(&"pass  testAdd"), "{stdout}");
     // `db: Db` tests, each with its own in-memory database
-    assert!(lines.contains(&"통과  testInsertOnce"), "{stdout}");
-    assert!(lines.contains(&"통과  testInsertAgain"), "{stdout}");
-    assert!(lines.contains(&"실패  testWrong"), "{stdout}");
-    assert!(lines.contains(&"tests/test-command/math.test.marmot.ts:6:38  assertEqual: 기대 5, 실제 4"), "{stdout}");
-    assert!(lines.contains(&"실패  testStop"), "{stdout}");
-    assert!(
-        lines.iter().any(|l| l.starts_with("실행 중 멈춤: marmot: int result not exact as a TS number")),
-        "{stdout}"
-    );
-    assert!(lines.contains(&"결과: 통과 3 · 실패 2 · 컴파일 실패 파일 0"), "{stdout}");
+    assert!(lines.contains(&"pass  testInsertOnce"), "{stdout}");
+    assert!(lines.contains(&"pass  testInsertAgain"), "{stdout}");
+    assert!(lines.contains(&"fail  testWrong"), "{stdout}");
+    assert!(lines.contains(&"tests/test-command/math.test.marmot.ts:6:38  assertEqual: expected 5, got 4"), "{stdout}");
+    assert!(lines.contains(&"fail  testStop"), "{stdout}");
+    assert!(lines.iter().any(|l| l.starts_with("crashed: marmot: int result not exact as a TS number")), "{stdout}");
+    assert!(lines.contains(&"result: 3 passed, 2 failed, 0 files did not compile"), "{stdout}");
     assert!(!stdout.contains("memory error"), "{stdout}");
     assert_eq!(res.status.code(), Some(1));
 }

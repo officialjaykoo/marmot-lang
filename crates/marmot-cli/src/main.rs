@@ -6,18 +6,18 @@ use std::process::ExitCode;
 mod lsp;
 mod packages;
 
-const USAGE: &str = "사용법:
-  marmot check <파일.marmot.ts> [--format text|json] [--effects]   검증만 (빠름)
-  marmot fix <파일.marmot.ts>...                                      오류의 '고치기 (marmot fix)'를 파일에 적용하고 다시 검사
-  marmot ir <파일.marmot.ts>                                         Marmot IR JSON 덤프
-  marmot build <파일.marmot.ts> [--out 폴더] [--link 이름] [--link-dir 폴더]  실행 파일 (기본 폴더: .marmot-out/<이름>; --link: C 라이브러리)
-  marmot run [--link 이름] [--link-dir 폴더] <파일.marmot.ts> [인자...] [--이름 값...]  빌드 후 실행 (파일 뒤는 모두 프로그램 몫)
-  marmot run <파일.marmot.ts> <함수> '<JSON 인자>'                     (main이 없을 때) 내보낸 함수 하나를 실행
-  marmot test [파일·폴더...]                                       *.test.marmot.ts 의 test 함수 실행 (기본: 현재 폴더)
-  marmot doc [--out 폴더]                                          API 레퍼런스 생성 (기본: docs/reference)
-  marmot add <git 주소>@<태그> [--as 이름]                         패키지 추가 (marmot.json·marmot.lock)
-  marmot fetch                                                     marmot.lock의 패키지를 받아 둠 (내용 해시 확인)
-  marmot lsp                                                       언어 서버 (표준 입출력, VS Code 확장이 띄움)
+const USAGE: &str = "usage:
+  marmot check <file.marmot.ts> [--format text|json] [--effects]   check only (fast)
+  marmot fix <file.marmot.ts>...                                     apply the errors' 'fix (marmot fix)' edits to the files, then check again
+  marmot ir <file.marmot.ts>                                         Marmot IR JSON dump
+  marmot build <file.marmot.ts> [--out dir] [--link name] [--link-dir dir]  executable (default dir: .marmot-out/<name>; --link: C library)
+  marmot run [--link name] [--link-dir dir] <file.marmot.ts> [args...] [--name value...]  build, then run (everything after the file goes to the program)
+  marmot run <file.marmot.ts> <function> '<JSON arguments>'            (without main) run one exported function
+  marmot test [files or dirs...]                                     run the test functions of *.test.marmot.ts (default: current dir)
+  marmot doc [--out dir]                                             generate the API reference (default: docs/reference)
+  marmot add <git url>@<tag> [--as name]                             add a package (marmot.json, marmot.lock)
+  marmot fetch                                                       download the packages in marmot.lock (checks the content hash)
+  marmot lsp                                                         language server (standard input/output, started by the VS Code extension)
 ";
 
 fn main() -> ExitCode {
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             0
         }
         other => {
-            eprintln!("알 수 없는 명령: {other}\n{USAGE}");
+            eprintln!("unknown command: {other}\n{USAGE}");
             2
         }
     };
@@ -63,21 +63,21 @@ fn cmd_doc(args: &[String]) -> u8 {
     let pages = match marmot::reference::pages() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("레퍼런스를 만들 수 없습니다 (컴파일러 버그):\n{e}");
+            eprintln!("cannot generate the reference (compiler bug):\n{e}");
             return 1;
         }
     };
     if let Err(e) = std::fs::create_dir_all(&out) {
-        eprintln!("폴더를 만들 수 없습니다: {}: {e}", out.display());
+        eprintln!("cannot create directory: {}: {e}", out.display());
         return 2;
     }
     for (name, text) in &pages {
         if let Err(e) = std::fs::write(out.join(name), text) {
-            eprintln!("파일을 쓸 수 없습니다: {name}: {e}");
+            eprintln!("cannot write file: {name}: {e}");
             return 2;
         }
     }
-    println!("{}개 파일: {}", pages.len(), display_path(&out.to_string_lossy()));
+    println!("{} files: {}", pages.len(), display_path(&out.to_string_lossy()));
     0
 }
 
@@ -89,7 +89,7 @@ fn display_path(p: &str) -> String {
 /// Loads and checks `path` with everything it imports.
 fn load(path: &str) -> Result<marmot::program::Program, u8> {
     if !path.ends_with(".marmot.ts") {
-        eprintln!("소스 파일은 .marmot.ts 로 끝나야 합니다: {path}");
+        eprintln!("source files must end in .marmot.ts: {path}");
         return Err(2);
     }
     let packages = match packages::resolve(path) {
@@ -100,7 +100,7 @@ fn load(path: &str) -> Result<marmot::program::Program, u8> {
         }
     };
     marmot::check_program(&display_path(path), &|p: &str| packages::read(&packages, p)).map_err(|e| {
-        eprintln!("파일을 읽을 수 없습니다: {path}: {e}");
+        eprintln!("cannot read file: {path}: {e}");
         2
     })
 }
@@ -115,7 +115,7 @@ fn report(prog: &marmot::program::Program, to_stderr: bool) -> usize {
     }
     let n = prog.error_count();
     if n > 0 {
-        text.push_str(&format!("{}: 오류 {n}개\n", prog.files[prog.entry].path));
+        text.push_str(&format!("{}: {n} error{}\n", prog.files[prog.entry].path, if n == 1 { "" } else { "s" }));
     }
     if to_stderr {
         eprint!("{text}");
@@ -145,7 +145,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                     Some("json") => o.format_json = true,
                     Some("text") => o.format_json = false,
                     _ => {
-                        eprintln!("--format 은 text 또는 json 입니다");
+                        eprintln!("--format must be text or json");
                         return Err(2);
                     }
                 }
@@ -156,7 +156,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                 match args.get(i) {
                     Some(v) => o.out = Some(v.clone()),
                     None => {
-                        eprintln!("--out 다음에 폴더가 필요합니다");
+                        eprintln!("--out needs a directory");
                         return Err(2);
                     }
                 }
@@ -167,13 +167,13 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                     Some(v) if flag == "--link" => o.link.push(format!("-l{v}")),
                     Some(v) => o.link.push(format!("-L{v}")),
                     None => {
-                        eprintln!("{flag} 다음에 이름이 필요합니다");
+                        eprintln!("{flag} needs a name");
                         return Err(2);
                     }
                 }
             }
             s if s.starts_with("--") => {
-                eprintln!("알 수 없는 옵션: {s}");
+                eprintln!("unknown option: {s}");
                 return Err(2);
             }
             s => o.files.push(s.to_string()),
@@ -205,7 +205,7 @@ fn cmd_check(args: &[String]) -> u8 {
                 reports.push(marmot::diag::to_json(&file.path, &file.src, diags));
             }
         } else if prog.error_count() == 0 {
-            println!("{}: 문제 없음", prog.files[prog.entry].path);
+            println!("{}: no errors", prog.files[prog.entry].path);
             if opts.effects {
                 let many = prog.modules.len() > 1;
                 for (file, module) in prog.files.iter().zip(prog.modules.iter()) {
@@ -249,10 +249,10 @@ fn cmd_fix(args: &[String]) -> u8 {
                 break;
             }
             for note in marmot::diag::ts_changes(&file.path, &file.src, diags) {
-                println!("주의: {note}");
+                println!("warning: {note}");
             }
             if let Err(e) = std::fs::write(f, text) {
-                eprintln!("파일을 쓸 수 없습니다: {f}: {e}");
+                eprintln!("cannot write file: {f}: {e}");
                 return 2;
             }
             total += n;
@@ -263,9 +263,12 @@ fn cmd_fix(args: &[String]) -> u8 {
         };
         let path = &prog.files[prog.entry].path;
         if prog.error_count() == 0 {
-            println!("{path}: {total}곳 고침, 문제 없음");
+            println!("{path}: applied {total} edit{}, no errors", if total == 1 { "" } else { "s" });
         } else {
-            println!("{path}: {total}곳 고침, 남은 오류는 직접 고칩니다");
+            println!(
+                "{path}: applied {total} edit{}; fix the remaining errors by hand",
+                if total == 1 { "" } else { "s" }
+            );
             report(&prog, false);
             failed = true;
         }
@@ -326,13 +329,13 @@ fn build_native(
     };
     let obj_path = out_dir.join(format!("{name}.o"));
     if let Err(e) = std::fs::create_dir_all(out_dir).and_then(|_| std::fs::write(&obj_path, &obj)) {
-        eprintln!("파일을 쓸 수 없습니다: {}: {e}", obj_path.display());
+        eprintln!("cannot write file: {}: {e}", obj_path.display());
         return Err(2);
     }
     let lib = runtime_lib()?;
     let exe = out_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if env!("MARMOT_TARGET").ends_with("msvc") {
-        eprintln!("네이티브 출력의 링크는 아직 MSVC 대상을 다루지 않습니다 (gnu 대상의 marmot를 쓰세요)");
+        eprintln!("linking native output does not support MSVC targets yet (use a marmot built for a gnu target)");
         return Err(2);
     }
     // MARMOT_LINKER: a C linker driver (gcc, clang, cc) to use instead of the recorded one.
@@ -352,16 +355,16 @@ fn build_native(
         Ok(_) => {
             if prog_declares_c(prog) {
                 eprintln!(
-                    "링크 실패: {linker}가 실패했습니다. `declare function`의 C 기호가 없다고 하면 \
-                     C 라이브러리를 --link 이름 [--link-dir 폴더]로 주세요 (그 밖에는 컴파일러 버그일 수 있습니다)"
+                    "link failed: {linker} failed. If it reports missing C symbols of a `declare function`, \
+                     pass the C library with --link name [--link-dir dir] (otherwise this may be a compiler bug)"
                 );
             } else {
-                eprintln!("링크 실패: {linker}가 실패했습니다 (컴파일러 버그일 수 있습니다)");
+                eprintln!("link failed: {linker} failed (this may be a compiler bug)");
             }
             Err(3)
         }
         Err(e) => {
-            eprintln!("네이티브 출력의 링크에는 C 링커가 필요합니다 ({linker}, MARMOT_LINKER로 바꿀 수 있음): {e}");
+            eprintln!("linking native output needs a C linker ({linker}; set MARMOT_LINKER to change it): {e}");
             Err(2)
         }
     }
@@ -376,7 +379,7 @@ fn runtime_lib() -> Result<PathBuf, u8> {
     match lib {
         Some(l) if l.is_file() => Ok(l),
         _ => {
-            eprintln!("네이티브 런타임 라이브러리(libmarmot_rt.a)를 marmot 옆에서 찾지 못했습니다 (cargo build로 함께 만들거나 MARMOT_RT_LIB로 알려 주세요)");
+            eprintln!("cannot find the native runtime library (libmarmot_rt.a) next to marmot (build it with cargo build, or set MARMOT_RT_LIB)");
             Err(2)
         }
     }
@@ -412,7 +415,7 @@ fn cmd_run(args: &[String]) -> u8 {
     let mut i = 0;
     while let Some(flag @ ("--link" | "--link-dir")) = args.get(i).map(String::as_str) {
         let Some(v) = args.get(i + 1) else {
-            eprintln!("{flag} 다음에 이름이 필요합니다");
+            eprintln!("{flag} needs a name");
             return 2;
         };
         link.push(if flag == "--link" { format!("-l{v}") } else { format!("-L{v}") });
@@ -430,7 +433,7 @@ fn cmd_run(args: &[String]) -> u8 {
     match status {
         Ok(s) => s.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1),
         Err(e) => {
-            eprintln!("실행 파일을 실행할 수 없습니다: {}: {e}", exe.display());
+            eprintln!("cannot run the executable: {}: {e}", exe.display());
             2
         }
     }
@@ -480,12 +483,12 @@ fn cmd_test(args: &[String]) -> u8 {
     let mut files = Vec::new();
     for r in &roots {
         if r.starts_with("--") {
-            eprintln!("알 수 없는 옵션: {r}");
+            eprintln!("unknown option: {r}");
             return 2;
         }
         let p = Path::new(r);
         if !p.exists() {
-            eprintln!("없는 경로: {r}");
+            eprintln!("no such path: {r}");
             return 2;
         }
         find_tests(p, &mut files);
@@ -493,7 +496,7 @@ fn cmd_test(args: &[String]) -> u8 {
     files.sort();
     files.dedup();
     if files.is_empty() {
-        eprintln!("테스트 파일(*.test.marmot.ts)을 찾지 못했습니다");
+        eprintln!("no test files (*.test.marmot.ts) found");
         return 2;
     }
     let (mut passed, mut failed, mut broken) = (0, 0, 0);
@@ -516,7 +519,7 @@ fn cmd_test(args: &[String]) -> u8 {
             })
             .collect();
         if tests.is_empty() {
-            println!("  (test 함수 없음)");
+            println!("  (no test functions)");
             continue;
         }
         let out = scratch("marmot-test", &format!("{k}-{file}"));
@@ -532,7 +535,7 @@ fn cmd_test(args: &[String]) -> u8 {
             let output = match std::process::Command::new(&exe).arg(name).output() {
                 Ok(o) => o,
                 Err(e) => {
-                    eprintln!("실행 파일을 실행할 수 없습니다: {}: {e}", exe.display());
+                    eprintln!("cannot run the executable: {}: {e}", exe.display());
                     return 2;
                 }
             };
@@ -544,12 +547,12 @@ fn cmd_test(args: &[String]) -> u8 {
                     (Some("PASS"), Some(name), _) => {
                         passed += 1;
                         seen = true;
-                        println!("  통과  {name}");
+                        println!("  pass  {name}");
                     }
                     (Some("FAIL"), Some(name), _) => {
                         failed += 1;
                         seen = true;
-                        println!("  실패  {name}");
+                        println!("  fail  {name}");
                     }
                     (Some("AT"), Some(at), Some(msg)) => {
                         // module id → the path the user knows
@@ -570,13 +573,13 @@ fn cmd_test(args: &[String]) -> u8 {
             if !seen {
                 // the test stopped (a runtime stop such as int overflow): its message is on stderr
                 failed += 1;
-                println!("  실패  {name}");
+                println!("  fail  {name}");
                 let msg = String::from_utf8_lossy(&output.stderr);
-                println!("        실행 중 멈춤: {}", msg.trim());
+                println!("        crashed: {}", msg.trim());
             }
         }
     }
-    println!("결과: 통과 {passed} · 실패 {failed} · 컴파일 실패 파일 {broken}");
+    println!("result: {passed} passed, {failed} failed, {broken} files did not compile");
     u8::from(failed > 0 || broken > 0)
 }
 

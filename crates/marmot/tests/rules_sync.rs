@@ -13,5 +13,5 @@ fn rules_summary_lists_exactly_the_verifier_codes() {
     in_doc.sort();
     let mut in_code: Vec<String> = marmot::diag::CODES.iter().map(|(c, _)| c.to_string()).collect();
     in_code.sort();
-    assert_eq!(in_doc, in_code, "docs/marmot-rules.md 오류 코드 표와 diag::CODES가 다릅니다");
+    assert_eq!(in_doc, in_code, "the error code table in docs/marmot-rules.md differs from diag::CODES");
 }

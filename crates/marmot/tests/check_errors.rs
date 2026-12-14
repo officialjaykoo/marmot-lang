@@ -289,18 +289,18 @@ fn decreasing_recursion() {
     // (source, words the message must contain: the call and the argument)
     let rejected: &[(&str, &[&str])] = &[
         ("function f(n: int): int { return n === 0 ? 0 : f(n - 1); }", &["f(n - 1)", "`n`", "n >= 0"]),
-        ("function f(n: int): int { if (n > 10) { return 0; } return f(n + 1); }", &["f(n + 1)", "`n`", "줄지 않습니다"]),
-        ("function f(n: int, s: string): int { return f(n, s); }", &["f(n, s)", "`n`", "`s`", "그대로"]),
+        ("function f(n: int): int { if (n > 10) { return 0; } return f(n + 1); }", &["f(n + 1)", "`n`", "does not decrease"]),
+        ("function f(n: int, s: string): int { return f(n, s); }", &["f(n, s)", "`n`", "`s`", "passed unchanged"]),
         ("function f(xs: int[]): int { return f(xs.slice(1)); }", &["f(xs.slice(1))", "`xs`", "xs.length >= 1"]),
-        ("function f(t: Tree): int { return t.kind === \"node\" ? f(t) : 0; }", &["f(t)", "`t`", "그대로"]),
+        ("function f(t: Tree): int { return t.kind === \"node\" ? f(t) : 0; }", &["f(t)", "`t`", "passed unchanged"]),
         ("function f(a: Tree, b: Tree): int { return a.kind === \"node\" ? f(b, a.left) : 0; }", &["f(b, a.left)", "`b`", "`a.left`"]),
-        ("function f(a: int, b: int): int { if (a <= 0 || b <= 0) { return 0; } return f(a - 1, b + 1) + f(a + 1, b - 1); }", &["서로 다른 인자"]),
+        ("function f(a: int, b: int): int { if (a <= 0 || b <= 0) { return 0; } return f(a - 1, b + 1) + f(a + 1, b - 1); }", &["different arguments"]),
         ("function f(lo: int, hi: int): int { decreases(hi - lo); if (lo >= hi) { return 0; } return f(lo, hi + 1); }", &["f(lo, hi + 1)", "decreases(hi - lo)"]),
         ("function f(n: int): int { decreases(n); return f(n - 1); }", &["f(n - 1)", "n >= 0"]),
-        ("function f(n: int): int { if (n <= 0) { return 0; } decreases(n); return f(n - 1); }", &["첫 문장"]),
-        ("function g(n: int): int { return decreases(n); }", &["첫 문장"]),
-        ("function f(xs: int[]): int { decreases(xs.at(0)); return 0; }", &["읽을 수 없습니다"]),
-        ("function ack(m: int, n: int): int { if (m <= 0) { return n + 1; } if (n <= 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }", &["서로 다른 인자"]),
+        ("function f(n: int): int { if (n <= 0) { return 0; } decreases(n); return f(n - 1); }", &["first statement"]),
+        ("function g(n: int): int { return decreases(n); }", &["first statement"]),
+        ("function f(xs: int[]): int { decreases(xs.at(0)); return 0; }", &["cannot read"]),
+        ("function ack(m: int, n: int): int { if (m <= 0) { return n + 1; } if (n <= 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }", &["different arguments"]),
     ];
     for (src, words) in rejected {
         let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
@@ -341,27 +341,27 @@ fn local_changes_agree_with_ts() {
         assert_clean(&with_prelude(&format!("{base}{src}")));
     }
     let rejected: &[(&str, &str, &str)] = &[
-        ("function f(xs: int[]): int { xs.push(1); return xs.length; }", "MARMOT-E106", "매개변수 `xs`"),
-        ("function f(): int { const xss = [[1]]; for (const xs of xss) { xs.push(2); } return 0; }", "MARMOT-E106", "반복 변수"),
-        ("function f(a: int[]): int { const xs = a; xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
-        ("function f(p: P): int { const ts = p.tags; ts.push(\"x\"); return ts.length; }", "MARMOT-E217", "`ts`를 바꾸는데"),
-        ("function f(): int { const xs = id([1]); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
-        ("function g(a: int[]): int[] { if (a.length > 0) { return a; } return []; }\nfunction f(a: int[]): int { const xs = g(a); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
-        ("function g(n: int): int[] { decreases(n); if (n <= 0) { return []; } return g(n - 1); }\nfunction f(): int { const xs = g(2); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs`를 바꾸는데"),
-        ("function f(): int { const xs = [1]; const ys = xs; xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const o = some(xs); xs.push(2); return o.kind === \"some\" ? o.value.length : 0; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const r: Result<int[], string> = ok(xs); xs.push(2); return 0; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const n: Option<int[]> = none(); const ys = unwrapOr(n, xs); xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const ys = [xs, [5]].filter((a) => a.length > 0); xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const ys = [...[xs]]; xs.push(2); return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs = [1]; const box = { items: xs }; xs.push(2); return box.items.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MARMOT-E217", "담은 뒤에도"),
-        ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MARMOT-E217", "담은 뒤에도"),
+        ("function f(xs: int[]): int { xs.push(1); return xs.length; }", "MARMOT-E106", "parameter `xs`"),
+        ("function f(): int { const xss = [[1]]; for (const xs of xss) { xs.push(2); } return 0; }", "MARMOT-E106", "loop variable"),
+        ("function f(a: int[]): int { const xs = a; xs.push(2); return xs.length; }", "MARMOT-E217", "`xs` is changed, but"),
+        ("function f(p: P): int { const ts = p.tags; ts.push(\"x\"); return ts.length; }", "MARMOT-E217", "`ts` is changed, but"),
+        ("function f(): int { const xs = id([1]); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs` is changed, but"),
+        ("function g(a: int[]): int[] { if (a.length > 0) { return a; } return []; }\nfunction f(a: int[]): int { const xs = g(a); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs` is changed, but"),
+        ("function g(n: int): int[] { decreases(n); if (n <= 0) { return []; } return g(n - 1); }\nfunction f(): int { const xs = g(2); xs.push(2); return xs.length; }", "MARMOT-E217", "`xs` is changed, but"),
+        ("function f(): int { const xs = [1]; const ys = xs; xs.push(2); return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const o = some(xs); xs.push(2); return o.kind === \"some\" ? o.value.length : 0; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const r: Result<int[], string> = ok(xs); xs.push(2); return 0; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const n: Option<int[]> = none(); const ys = unwrapOr(n, xs); xs.push(2); return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const ys = [xs, [5]].filter((a) => a.length > 0); xs.push(2); return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const ys = [...[xs]]; xs.push(2); return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs = [1]; const box = { items: xs }; xs.push(2); return box.items.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
+        ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MARMOT-E217", "after it was stored elsewhere"),
         ("function f(): int { const xs = [1, 2]; for (const x of xs) { xs.push(x); } return xs.length; }", "MARMOT-E403", "for (… of xs)"),
-        ("function f(): int { const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { xs.pop(); } return 0; }", "MARMOT-E403", "반복 범위"),
-        ("function f(): int { const out: int[] = []; const ys = [1].map((x) => { out.push(x); return x; }); return ys.length; }", "MARMOT-E210", "바깥 변수 `out`"),
+        ("function f(): int { const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { xs.pop(); } return 0; }", "MARMOT-E403", "loop range"),
+        ("function f(): int { const out: int[] = []; const ys = [1].map((x) => { out.push(x); return x; }); return ys.length; }", "MARMOT-E210", "outer variable `out`"),
         ("function f(): int { const xs = [3, 1]; const s = xs.sort(); return s.length; }", "MARMOT-E106", "sort"),
-        ("function f(p: P): int { const q = { p }; q.p.x = 2; return 0; }", "MARMOT-E106", "두 단계"),
+        ("function f(p: P): int { const q = { p }; q.p.x = 2; return 0; }", "MARMOT-E106", "two levels"),
         ("class C { n: int = 0; }\nfunction f(): int { const c = new C(); c.n = 2; return c.n; }", "MARMOT-E106", "class"),
         ("function f(): int { const xs = [1]; xs[0] += 1; return 0; }", "MARMOT-E106", "xs[i] +="),
     ];
@@ -389,7 +389,7 @@ export function main(cli: Cli, fs: Fs): Exit {
     let checked = marmot::check_source("t.marmot.ts", src);
     assert!(checked.diags.is_empty());
     let report = marmot::effects_report(&checked.module);
-    assert_eq!(report, "main(cli, fs): fs\npure(n): (순수)\nsave(db, rand): db, rand\n");
+    assert_eq!(report, "main(cli, fs): fs\npure(n): (pure)\nsave(db, rand): db, rand\n");
 }
 
 #[test]

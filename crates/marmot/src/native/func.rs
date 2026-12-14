@@ -64,7 +64,7 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
     let mut csig = g.module.make_signature();
     csig.params.extend(f.params.iter().skip(1).map(|p| AbiParam::new(cty(&p.ty))));
     csig.returns.push(AbiParam::new(cty(&f.ret)));
-    let fail = |e: cranelift_module::ModuleError| format!("C 함수 `{}`를 선언할 수 없습니다: {e}", f.name);
+    let fail = |e: cranelift_module::ModuleError| format!("cannot declare the C function `{}`: {e}", f.name);
     let cid = g.module.declare_function(&f.name, Linkage::Import, &csig).map_err(fail)?;
     let str_in = g.rt_fn("marmot_ffi_str_in", 1, true);
     let str_free = g.rt_fn("marmot_ffi_str_free", 1, false);
@@ -126,7 +126,7 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
         b.ins().return_(&[out]);
         b.finalize(frontend);
     }
-    g.module.define_function(id, &mut ctx).map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))
+    g.module.define_function(id, &mut ctx).map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))
 }
 
 pub fn compile(g: &mut Gen, key: &str) -> R<()> {
@@ -174,7 +174,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
         f.b.switch_to_block(start);
         f.b.seal_block(start);
         for (i, (name, ty)) in params.iter().enumerate() {
-            let t = f.ty(ty).ok_or_else(|| f.err(Span::new(0, 0), "매개변수 타입"))?;
+            let t = f.ty(ty).ok_or_else(|| f.err(Span::new(0, 0), "this parameter type"))?;
             let v = f.b.block_params(start)[i];
             let var = f.b.declare_var(I64);
             f.b.def_var(var, v);
@@ -190,7 +190,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
         f.panic_blocks();
         f.b.finalize(frontend);
     }
-    g.module.define_function(id, &mut ctx).map_err(|e| format!("네이티브 코드 생성 실패 (컴파일러 버그): {e:?}"))
+    g.module.define_function(id, &mut ctx).map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))
 }
 
 enum Jump {
@@ -229,7 +229,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     fn ty_of(&self, e: &Expr) -> R<NTy> {
-        self.ty(&e.ty).ok_or_else(|| self.err(e.span, &format!("타입 `{}`", e.ty.show())))
+        self.ty(&e.ty).ok_or_else(|| self.err(e.span, &format!("the type `{}`", e.ty.show())))
     }
 
     fn res(&self, t: &NTy) -> NTy {
@@ -560,7 +560,8 @@ impl FnGen<'_, '_, '_> {
     fn read_field(&mut self, p: Value, t: &NTy, f: &str, span: Span) -> R<Value> {
         match self.res(t) {
             NTy::Rec(fs) => {
-                let i = fs.iter().position(|(n, _)| n == f).ok_or_else(|| self.err(span, &format!("필드 `{f}`")))?;
+                let i =
+                    fs.iter().position(|(n, _)| n == f).ok_or_else(|| self.err(span, &format!("the field `{f}`")))?;
                 Ok(self.load(p, HEADER + i as i32))
             }
             NTy::Union(vs) => {
@@ -574,7 +575,7 @@ impl FnGen<'_, '_, '_> {
                     }
                 }
                 let Some(&(_, first)) = cands.first() else {
-                    return Err(self.err(span, &format!("필드 `{f}`")));
+                    return Err(self.err(span, &format!("the field `{f}`")));
                 };
                 if cands.iter().all(|c| c.1 == first) {
                     return Ok(self.load(p, HEADER + first as i32));
@@ -590,7 +591,7 @@ impl FnGen<'_, '_, '_> {
                 let addr = self.b.ins().iadd(p, off);
                 Ok(self.b.ins().load(I64, MemFlagsData::trusted(), addr, HEADER * 8))
             }
-            _ => Err(self.err(span, &format!("`.{f}` 읽기"))),
+            _ => Err(self.err(span, &format!("reading `.{f}`"))),
         }
     }
 
@@ -663,7 +664,7 @@ impl FnGen<'_, '_, '_> {
                 a.remove(name);
                 self.set_ctx(&[value], &a);
                 let (v, _) = self.expr(value)?;
-                let (var, t) = self.vars.get(name).cloned().ok_or_else(|| self.err(s.span, "이 대입"))?;
+                let (var, t) = self.vars.get(name).cloned().ok_or_else(|| self.err(s.span, "this assignment"))?;
                 if t.heap() {
                     if self.held.remove(name) {
                         let old = self.b.use_var(var);
@@ -748,7 +749,7 @@ impl FnGen<'_, '_, '_> {
                 let (n, map) = match &t {
                     NTy::Arr(_) => (self.rt("marmot_arr_len", &[it]), false),
                     NTy::Map(..) => (self.rt("marmot_map_len", &[it]), true),
-                    _ => return Err(self.err(iter.span, "이 for...of")),
+                    _ => return Err(self.err(iter.span, "this for...of")),
                 };
                 self.pinned.push(it);
                 let iv = self.b.declare_var(I64);
@@ -785,7 +786,7 @@ impl FnGen<'_, '_, '_> {
                                 f.bind(k, kv, (**kt).clone(), false);
                                 f.bind(v, vv, (**vt).clone(), false);
                             }
-                            _ => return Err(f.err(s.span, "이 for...of 모양")),
+                            _ => return Err(f.err(s.span, "this for...of shape")),
                         }
                         Ok(())
                     },
@@ -819,7 +820,7 @@ impl FnGen<'_, '_, '_> {
                     Jump::Switch { .. } => None,
                 });
                 let Some((blk, live, pinned)) = target else {
-                    return Err(self.err(s.span, "반복 밖의 break·continue"));
+                    return Err(self.err(s.span, "break or continue outside a loop"));
                 };
                 self.drop_dead(&live);
                 if let Some(p) = pinned {
@@ -1020,7 +1021,7 @@ impl FnGen<'_, '_, '_> {
                     }
                     return Ok((v, t));
                 }
-                let q = self.const_name(x).ok_or_else(|| self.err(e.span, &format!("이름 `{x}`")))?;
+                let q = self.const_name(x).ok_or_else(|| self.err(e.span, &format!("the name `{x}`")))?;
                 let t = self.ty_of(e)?;
                 let id = self.g.instance(&q, &[], self.m, e.span)?;
                 let r = self.fref(id);
@@ -1086,8 +1087,8 @@ impl FnGen<'_, '_, '_> {
                 self.b.seal_block(mb);
                 Ok((self.b.block_params(mb)[0], t))
             }
-            ExprKind::Regex { .. } => Err(self.err(e.span, "정규식")),
-            ExprKind::Lambda { .. } => Err(self.err(e.span, "값으로 쓰는 화살표 함수")),
+            ExprKind::Regex { .. } => Err(self.err(e.span, "a regular expression")),
+            ExprKind::Lambda { .. } => Err(self.err(e.span, "an arrow function used as a value")),
         }
     }
 
@@ -1117,7 +1118,7 @@ impl FnGen<'_, '_, '_> {
                     NTy::Bool => "marmot_sb_bool",
                     NTy::Str => "marmot_sb_str",
                     NTy::Dec => "marmot_sb_dec",
-                    _ => return Err(self.err(x.span, "이 템플릿 값")),
+                    _ => return Err(self.err(x.span, "this template value")),
                 };
                 self.rt(f, &[sb, v]);
                 self.release(v, owned);
@@ -1149,8 +1150,8 @@ impl FnGen<'_, '_, '_> {
                     NTy::Rec(fs) if fs.iter().map(|(n, _)| n).eq(names.iter()) => Some(fs),
                     _ => None,
                 })
-                .ok_or_else(|| self.err(e.span, "이 레코드"))?,
-            _ => return Err(self.err(e.span, "이 레코드")),
+                .ok_or_else(|| self.err(e.span, "this record"))?,
+            _ => return Err(self.err(e.span, "this record")),
         };
         let pos = |n: &str| layout.iter().position(|(f, _)| f == n);
         // (value, source position) per field; a later source position wins.
@@ -1160,7 +1161,7 @@ impl FnGen<'_, '_, '_> {
             match f {
                 RecField::Field(n, x) => {
                     let (v, _) = self.expr(x)?;
-                    let i = pos(n).ok_or_else(|| self.err(x.span, "이 필드"))?;
+                    let i = pos(n).ok_or_else(|| self.err(x.span, "this field"))?;
                     if let Some((old, _)) = slots[i].replace((v, k)) {
                         if layout[i].1.heap() {
                             self.drop_val(old);
@@ -1252,7 +1253,7 @@ impl FnGen<'_, '_, '_> {
         span: Span,
     ) -> R<()> {
         let NTy::Rec(sf) = self.res(st) else {
-            return Err(self.err(span, "이 펼치기"));
+            return Err(self.err(span, "this spread"));
         };
         for (j, (n, ft)) in sf.iter().enumerate() {
             let Some(i) = layout.iter().position(|(f, _)| f == n) else { continue };
@@ -1273,13 +1274,13 @@ impl FnGen<'_, '_, '_> {
     }
 
     fn filled(&self, slots: &[Option<(Value, usize)>], span: Span) -> R<Vec<Value>> {
-        slots.iter().map(|s| s.map(|x| x.0).ok_or_else(|| self.err(span, "빠진 필드"))).collect()
+        slots.iter().map(|s| s.map(|x| x.0).ok_or_else(|| self.err(span, "a missing field"))).collect()
     }
 
     fn array(&mut self, e: &Expr, items: &[ArrElem]) -> R<(Value, NTy)> {
         let t = self.res(&self.ty_of(e)?);
         let NTy::Arr(et) = &t else {
-            return Err(self.err(e.span, "이 배열"));
+            return Err(self.err(e.span, "this array"));
         };
         let heap = self.b.ins().iconst(I64, i64::from(et.heap()));
         let (mut base, rest) = match items.first() {
@@ -1334,7 +1335,7 @@ impl FnGen<'_, '_, '_> {
                     }
                 }
                 BinOp::Add => return Ok((self.rt_borrowed("marmot_str_concat", &[l, r])?, NTy::Str)),
-                _ => return Err(self.err(e.span, "이 문자열 연산")),
+                _ => return Err(self.err(e.span, "this string operation")),
             };
             return Ok((v, NTy::Bool));
         }
@@ -1361,12 +1362,12 @@ impl FnGen<'_, '_, '_> {
                 BinOp::Mul => self.b.ins().fmul(x, y),
                 BinOp::Div => self.b.ins().fdiv(x, y),
                 BinOp::Rem => return Ok((self.rt("marmot_fmod", &[a, b]), NTy::Float)),
-                _ => return Err(self.err(e.span, "이 float 연산")),
+                _ => return Err(self.err(e.span, "this float operation")),
             };
             return Ok((self.float_bits(v), NTy::Float));
         }
         if !matches!(lt, NTy::Int | NTy::Bool) {
-            return Err(self.err(e.span, "이 연산"));
+            return Err(self.err(e.span, "this operation"));
         }
         let cc = match op {
             BinOp::Lt => Some(IntCC::SignedLessThan),
@@ -1411,7 +1412,7 @@ impl FnGen<'_, '_, '_> {
                 let zero = self.b.ins().iconst(I64, 0);
                 self.b.ins().select(minus1, zero, r)
             }
-            _ => return Err(self.err(e.span, "이 연산")),
+            _ => return Err(self.err(e.span, "this operation")),
         };
         Ok((v, NTy::Int))
     }
@@ -1523,7 +1524,7 @@ impl FnGen<'_, '_, '_> {
                 let v = int(self, x)?;
                 Ok((self.rt("marmot_float_to_int", &[v]), t?))
             }
-            _ => Err(self.err(e.span, &format!("표준 함수 `{name}`"))),
+            _ => Err(self.err(e.span, &format!("the standard function `{name}`"))),
         }
     }
 
@@ -1531,12 +1532,12 @@ impl FnGen<'_, '_, '_> {
     /// to the worker; `receive(w)` waits for the next answer (`Result<Out, string>`).
     fn workers(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
         let heap_of = |f: &Self, t: &Ty| -> R<bool> {
-            Ok(f.ty(&subst_ty(t, &f.subst)).ok_or_else(|| f.err(e.span, "워커 메시지 타입"))?.heap())
+            Ok(f.ty(&subst_ty(t, &f.subst)).ok_or_else(|| f.err(e.span, "this worker message type"))?.heap())
         };
         match (name, args) {
             ("start", [Expr { kind: ExprKind::Var(q), .. }, ..]) => {
                 let Some(&(_, f)) = self.g.fns.get(q.as_str()) else {
-                    return Err(self.err(e.span, "워커 함수"));
+                    return Err(self.err(e.span, "this worker function"));
                 };
                 let (nparams, ret) = (f.params.len(), f.ret.clone());
                 let handler = self.g.instance(q, &[], self.m, e.span)?;
@@ -1558,14 +1559,14 @@ impl FnGen<'_, '_, '_> {
             }
             ("receive", [w]) => {
                 let Ty::Worker(_, out) = subst_ty(&w.ty, &self.subst) else {
-                    return Err(self.err(e.span, "워커 타입"));
+                    return Err(self.err(e.span, "this worker type"));
                 };
                 let h = i64::from(heap_of(self, &out)?);
                 let heap = self.b.ins().iconst(I64, h);
                 let (wv, _, _) = self.borrow(w)?;
                 Ok((self.rt("marmot_worker_receive", &[wv, heap]), self.ty_of(e)?))
             }
-            _ => Err(self.err(e.span, &format!("메서드 `workers.{name}`"))),
+            _ => Err(self.err(e.span, &format!("the method `workers.{name}`"))),
         }
     }
 
@@ -1666,9 +1667,9 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete" | "findBy") => {
                 // The row type's description goes along, to write and read rows as JSON.
                 let Some(Ty::Table(row)) = args.first().map(|a| subst_ty(&a.ty, &self.subst)) else {
-                    return Err(self.err(e.span, &format!("메서드 `.{name}`")));
+                    return Err(self.err(e.span, &format!("the method `.{name}`")));
                 };
-                let rt_row = self.ty(&row).ok_or_else(|| self.err(e.span, "이 표의 행 타입"))?;
+                let rt_row = self.ty(&row).ok_or_else(|| self.err(e.span, "this table's row type"))?;
                 let d = self.g.desc(&rt_row);
                 let (addr, len) = self.blob(&d);
                 let f = match name {
@@ -1701,7 +1702,7 @@ impl FnGen<'_, '_, '_> {
             return Ok((self.rt_borrowed(f, &all)?, t));
         }
         let NTy::Arr(et) = &rt else {
-            return Err(self.err(e.span, &format!("메서드 `.{name}`")));
+            return Err(self.err(e.span, &format!("the method `.{name}`")));
         };
         let et = (**et).clone();
         match (name, args) {
@@ -1710,7 +1711,7 @@ impl FnGen<'_, '_, '_> {
                     NTy::Float => 1,
                     NTy::Str => 2,
                     NTy::Int | NTy::Bool => 0,
-                    _ => return Err(self.err(e.span, "이 includes")),
+                    _ => return Err(self.err(e.span, "this includes")),
                 };
                 let (a, _, oa) = self.borrow(recv)?;
                 let (v, _, ov) = self.borrow(x)?;
@@ -1725,7 +1726,7 @@ impl FnGen<'_, '_, '_> {
                     NTy::Float => 1,
                     NTy::Str => 2,
                     NTy::Int | NTy::Bool => 0,
-                    _ => return Err(self.err(e.span, "이 indexOf")),
+                    _ => return Err(self.err(e.span, "this indexOf")),
                 };
                 let (a, _, oa) = self.borrow(recv)?;
                 let (v, _, ov) = self.borrow(x)?;
@@ -1742,7 +1743,7 @@ impl FnGen<'_, '_, '_> {
             ("toSorted", []) => Ok((self.rt_borrowed("marmot_arr_sorted_str", &all)?, self.ty_of(e)?)),
             ("flat", []) => {
                 let NTy::Arr(inner) = self.res(&et) else {
-                    return Err(self.err(e.span, "이 flat"));
+                    return Err(self.err(e.span, "this flat"));
                 };
                 let h = self.b.ins().iconst(I64, i64::from(inner.heap()));
                 Ok((self.rt_borrowed_with("marmot_arr_flat", &all, &[h])?, self.ty_of(e)?))
@@ -1781,7 +1782,7 @@ impl FnGen<'_, '_, '_> {
             ("map" | "filter", [lam]) => self.list_map(e, name == "map", recv, &et, lam, true),
             ("some" | "every", [lam]) => self.some_every(recv, &et, lam, name == "some"),
             ("toSorted", [lam]) => self.sorted(recv, &et, lam),
-            _ => Err(self.err(e.span, &format!("메서드 `.{name}`"))),
+            _ => Err(self.err(e.span, &format!("the method `.{name}`"))),
         }
     }
 
@@ -1843,10 +1844,10 @@ impl FnGen<'_, '_, '_> {
             }
             ("json.decode", [text]) => {
                 let Ty::Result(want, _) = subst_ty(&e.ty, &self.subst) else {
-                    return Err(self.err(e.span, "이 json.decode"));
+                    return Err(self.err(e.span, "this json.decode"));
                 };
                 let Some(d) = self.g.check_desc(&want) else {
-                    return Err(self.err(e.span, &format!("json.decode의 타입 `{}`", want.show())));
+                    return Err(self.err(e.span, &format!("the json.decode type `{}`", want.show())));
                 };
                 let (x, _, owned) = self.borrow(text)?;
                 let (addr, len) = self.blob(&d);
@@ -1856,7 +1857,7 @@ impl FnGen<'_, '_, '_> {
             }
             ("map.empty", []) => {
                 let NTy::Map(k, v) = self.res(&t) else {
-                    return Err(self.err(e.span, "이 Map"));
+                    return Err(self.err(e.span, "this Map"));
                 };
                 let sk = self.b.ins().iconst(I64, i64::from(*k == NTy::Str));
                 let hv = self.b.ins().iconst(I64, i64::from(v.heap()));
@@ -1896,7 +1897,7 @@ impl FnGen<'_, '_, '_> {
             }
             ("list.fold", [xs, init, lam]) => self.list_fold(e, xs, init, lam),
             ("map.map" | "map.filter" | "map.fold", _) => self.map_hof(e, name, args),
-            _ => Err(self.err(e.span, &format!("표준 함수 `{name}`"))),
+            _ => Err(self.err(e.span, &format!("the standard function `{name}`"))),
         }
     }
 
@@ -1905,7 +1906,7 @@ impl FnGen<'_, '_, '_> {
     /// Evaluates arrow function `lam` with borrowed arguments; the result is owned.
     fn lambda(&mut self, lam: &Expr, args: &[(Value, NTy)]) -> R<Value> {
         let ExprKind::Lambda { params, body, .. } = &lam.kind else {
-            return Err(self.err(lam.span, "함수 값"));
+            return Err(self.err(lam.span, "a function value"));
         };
         let saved_held = std::mem::take(&mut self.held);
         let saved_occ = std::mem::take(&mut self.occ);
@@ -1985,7 +1986,7 @@ impl FnGen<'_, '_, '_> {
     fn list_map(&mut self, e: &Expr, is_map: bool, xs: &Expr, et: &NTy, lam: &Expr, index: bool) -> R<(Value, NTy)> {
         let t = self.ty_of(e)?;
         let NTy::Arr(out_t) = self.res(&t) else {
-            return Err(self.err(e.span, "이 결과"));
+            return Err(self.err(e.span, "this result"));
         };
         let (a, _, owned) = self.borrow(xs)?;
         let n = self.rt("marmot_arr_len", &[a]);
@@ -2110,7 +2111,7 @@ impl FnGen<'_, '_, '_> {
                 let c = op(code as i64, self);
                 self.rt("marmot_math1", &[c, *x])
             }
-            _ => return Err(self.err(e.span, &format!("표준 함수 `{f}`"))),
+            _ => return Err(self.err(e.span, &format!("the standard function `{f}`"))),
         };
         Ok((r, t))
     }
@@ -2178,7 +2179,7 @@ impl FnGen<'_, '_, '_> {
     fn flat_map(&mut self, e: &Expr, xs: &Expr, et: &NTy, lam: &Expr) -> R<(Value, NTy)> {
         let t = self.ty_of(e)?;
         let NTy::Arr(ut) = self.res(&t) else {
-            return Err(self.err(e.span, "이 flatMap"));
+            return Err(self.err(e.span, "this flatMap"));
         };
         let (a, _, owned) = self.borrow(xs)?;
         let h = self.b.ins().iconst(I64, i64::from(ut.heap()));

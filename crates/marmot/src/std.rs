@@ -332,22 +332,22 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
         Ty::Str | Ty::StrLit(_) => match name {
             "substr" => Some((
                 "MARMOT-E205",
-                "substr는 낡은 메서드라 없습니다. 같은 뜻은 slice(시작, 끝)·substring(시작, 끝)입니다.",
+                "substr is a legacy method and does not exist. Use slice(start, end) or substring(start, end).",
                 "s.slice(1, 4)",
             )),
             "charCodeAt" => Some((
                 "MARMOT-E205",
-                "charCodeAt은 범위 밖에서 NaN을 돌려줘 없습니다. codePointAt(i)는 Option<int>입니다.",
+                "charCodeAt returns NaN out of range, so it does not exist. codePointAt(i) returns an Option<int>.",
                 "const c = s.codePointAt(0);",
             )),
             "match" | "matchAll" | "search" => Some((
                 "MARMOT-E205",
-                "정규식은 re.test(s)와 s.split(re)만 씁니다. 글 바꾸기는 replace(a, b)·replaceAll(a, b)(문자열 패턴)입니다.",
+                "Regular expressions are used only by re.test(s) and s.split(re). To replace text use replace(a, b) or replaceAll(a, b) (string patterns).",
                 "/^\\d+$/.test(s)",
             )),
             "localeCompare" | "normalize" | "toLocaleLowerCase" | "toLocaleUpperCase" => Some((
                 "MARMOT-E205",
-                "로케일에 따라 달라지는 메서드는 없습니다. 비교는 str.compare(a, b)(코드 포인트 순서)입니다.",
+                "Locale-dependent methods do not exist. Compare with str.compare(a, b) (UTF-16 order, the same as TS <).",
                 "str.compare(a, b) < 0",
             )),
             _ => None,
@@ -355,37 +355,37 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
         Ty::Array(_) => match name {
             "push" | "unshift" | "splice" | "sort" | "reverse" => Some((
                 "MARMOT-E106",
-                "지역 변수의 배열은 문장으로 바꿉니다(`xs.push(x);`, `xs.sort();` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 배열·길이를 돌려줌) 필드·원소(`p.items.push(x)`)를 바꾸는 것은 없습니다: 새 배열을 주는 toSorted·toReversed·toSpliced·[...xs, x]를 쓰거나 필드를 통째로 바꿉니다.",
-                "const sorted = xs.toSorted();  또는  p.items = [...p.items, x];",
+                "An array in a local variable is changed by a statement (`xs.push(x);`, `xs.sort();`; value semantics: only that variable changes). Using the call as a value (TS returns the same array or a length) or changing a field or element (`p.items.push(x)`) is not supported: use toSorted, toReversed, toSpliced or [...xs, x], which return a new array, or replace the whole field.",
+                "const sorted = xs.toSorted();  or  p.items = [...p.items, x];",
             )),
             "pop" | "shift" => Some((
                 "MARMOT-E106",
-                "pop·shift는 지역 배열에 문장(`xs.pop();`)이나 `const x = xs.pop();`(값은 Option)으로만 씁니다.",
+                "pop and shift work on a local array only as a statement (`xs.pop();`) or as `const x = xs.pop();` (the value is an Option).",
                 "const last = xs.pop();",
             )),
             "fill" | "copyWithin" => Some((
                 "MARMOT-E106",
-                "fill·copyWithin은 없습니다. 새 배열을 만듭니다.",
+                "fill and copyWithin do not exist. Build a new array.",
                 "xs = xs.map(() => 0);",
             )),
-            "forEach" => Some(("MARMOT-E205", "반복은 for...of로 씁니다.", "for (const x of items) { ... }")),
+            "forEach" => Some(("MARMOT-E205", "Loop with for...of.", "for (const x of items) { ... }")),
             "keys" | "entries" | "values" => Some((
                 "MARMOT-E205",
-                "반복자는 없습니다. 값은 for (const x of xs), 위치는 for (let i = 0; i < xs.length; i++)입니다.",
+                "Iterators do not exist. Loop over values with for (const x of xs), over positions with for (let i = 0; i < xs.length; i++).",
                 "for (let i = 0; i < xs.length; i++) { ... }",
             )),
-            "flat" => Some(("MARMOT-E205", "flat()은 배열의 배열(T[][])에만 씁니다(깊이 1).", "rows.flat()")),
+            "flat" => Some(("MARMOT-E205", "flat() works only on an array of arrays (T[][]), one level deep.", "rows.flat()")),
             _ => None,
         },
         Ty::Map(..) => match name {
             "set" | "delete" | "clear" => Some((
                 "MARMOT-E106",
-                "지역 변수의 Map은 문장으로 바꿉니다(`m.set(k, v);` — 값 의미: 그 변수만 바뀜). 값으로 쓰거나(TS는 같은 Map·boolean을 돌려줌) 필드의 Map을 바꾸는 것은 없습니다: map.set(m, k, v)이 새 Map을 돌려줍니다.",
+                "A Map in a local variable is changed by a statement (`m.set(k, v);`; value semantics: only that variable changes). Using the call as a value (TS returns the same Map or a boolean) or changing a Map in a field is not supported: map.set(m, k, v) returns a new Map.",
                 "counts.set(word, n + 1);",
             )),
             "keys" | "values" | "entries" | "forEach" => Some((
                 "MARMOT-E205",
-                "Map은 for (const [k, v] of m)으로 돌거나 map.keys(m)·map.values(m)으로 배열을 얻습니다.",
+                "Loop over a Map with for (const [k, v] of m), or get arrays with map.keys(m) and map.values(m).",
                 "for (const [k, v] of m) { ... }",
             )),
             _ => None,
@@ -399,12 +399,12 @@ pub fn missing_ns_advice(ns: &str, name: &str) -> Option<(&'static str, &'static
     match (ns, name) {
         ("Math", "random") => Some((
             "MARMOT-E300",
-            "난수는 rand: Rand 능력으로만 얻습니다 (전역 I/O 없음).",
+            "Random numbers come only from the rand: Rand capability (no global I/O).",
             "function pick(rand: Rand): string { return rand.uuid(); }",
         )),
         ("Number", "parseInt" | "parseFloat") => Some((
             "MARMOT-E108",
-            "parseInt·parseFloat는 실패하면 NaN을 돌려줘 없습니다. toInt(s)·str.toFloat(s)는 Option을 돌려줍니다.",
+            "parseInt and parseFloat return NaN on failure, so they do not exist. toInt(s) and str.toFloat(s) return an Option.",
             "const n = toInt(text);",
         )),
         _ => None,

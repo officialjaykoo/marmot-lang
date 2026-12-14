@@ -1,5 +1,5 @@
 //! Parsing (oxc) and lowering of the TS subset into Marmot IR.
-//! Everything outside the subset is reported here (MARMOT-E1xx) with "TS에선 / 여기선 / 고치기".
+//! Everything outside the subset is reported here (MARMOT-E1xx) with "in TS / in marmot / fix".
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{self as a, Statement};
@@ -48,46 +48,46 @@ pub const FORBIDDEN_GLOBALS: &[&str] = &[
 
 pub fn global_diag(name: &str, span: Span) -> Diagnostic {
     match name {
-        "undefined" => Diagnostic::new("MARMOT-E101", span, "이 언어에는 undefined가 없습니다")
-            .ts("값이 없으면 undefined를 씁니다.")
-            .hint("없을 수 있는 값은 Option<T>입니다.")
-            .fix("none()  또는  some(값)"),
+        "undefined" => Diagnostic::new("MARMOT-E101", span, "`undefined` does not exist in marmot")
+            .ts("undefined marks a missing value.")
+            .hint("A value that may be missing is an Option<T>.")
+            .fix("none()  or  some(value)"),
         "console" | "process" | "fetch" | "Bun" | "require" | "globalThis" | "window" | "setTimeout"
         | "setInterval" | "clearTimeout" | "Date" => Diagnostic::new(
             "MARMOT-E300",
             span,
-            format!("전역 I/O `{name}`는 없습니다"),
+            format!("no global I/O: `{name}` does not exist"),
         )
-        .ts("console·process·fetch·Date 같은 전역으로 바깥과 주고받습니다.")
-        .hint("부작용은 함수가 받은 능력 매개변수로만 합니다 (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand, log: Log). 출력은 main이 돌려주는 Exit의 stdout, 로그는 log.info(\"...\")·log.warn·log.error(stderr)입니다.")
+        .ts("Globals such as console, process, fetch and Date talk to the outside world.")
+        .hint("Side effects go only through capability parameters the function receives (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand, log: Log). Output is the stdout of the Exit that main returns; logs are log.info(\"...\"), log.warn and log.error (stderr).")
         .fix("function main(cli: Cli, fs: Fs): Exit { ... return { code: 0, stdout: \"...\\n\", stderr: \"\" }; }"),
         "parseInt" | "parseFloat" | "Number" | "isNaN" | "isFinite" | "NaN" | "Infinity" => {
-            Diagnostic::new("MARMOT-E108", span, format!("TS 전역 `{name}`는 없습니다"))
-                .ts("parseInt는 실패하면 NaN을 돌려줍니다.")
-                .hint("toInt(s)는 Option<int>를 돌려줍니다. 정수→실수는 toFloat(n), 실수→정수는 floatToInt(x).")
+            Diagnostic::new("MARMOT-E108", span, format!("the TS global `{name}` does not exist"))
+                .ts("parseInt returns NaN when it fails.")
+                .hint("toInt(s) returns Option<int>. int to float is toFloat(n), float to int is floatToInt(x).")
                 .fix("const n = toInt(text);  if (n.kind === \"none\") { ... }")
         }
-        "JSON" => Diagnostic::new("MARMOT-E108", span, "TS 전역 `JSON`은 없습니다")
-            .ts("JSON.parse는 실패하면 예외를 던집니다.")
-            .hint("json.parse(text)는 Result<Json, string>, json.stringify(v)는 Json을 글로 바꿉니다. 레코드는 json.encode(값)으로 Json이 됩니다.")
+        "JSON" => Diagnostic::new("MARMOT-E108", span, "the TS global `JSON` does not exist")
+            .ts("JSON.parse throws when it fails.")
+            .hint("json.parse(text) returns Result<Json, string>; json.stringify(v) turns a Json into text; json.encode(value) turns a record into Json.")
             .fix("const parsed = json.parse(text);  if (parsed.kind === \"err\") { ... }"),
-        "Math" => Diagnostic::new("MARMOT-E108", span, "`Math`는 값이 아니라 이름공간입니다")
-            .ts("Math를 변수에 담거나 넘길 수 있습니다.")
-            .hint("Math.max(a, b)·Math.PI처럼 바로 부릅니다. 난수는 rand: Rand 능력으로만 얻습니다.")
+        "Math" => Diagnostic::new("MARMOT-E108", span, "`Math` is a namespace, not a value")
+            .ts("Math can be stored in a variable or passed around.")
+            .hint("Call it directly, like Math.max(a, b) or Math.PI. Random numbers come only from the rand: Rand capability.")
             .fix("const bigger = Math.max(a, b);"),
         "String" | "Boolean" | "Symbol" | "BigInt" | "Object" | "Array" | "RegExp" => {
-            Diagnostic::new("MARMOT-E108", span, format!("TS 전역 `{name}`는 없습니다"))
-                .ts("String(x), Object.keys(o), Array.from(...) 같은 전역 도우미를 씁니다.")
-                .hint("글로 바꾸기는 템플릿 `${x}`, 사전 키는 map.keys(m), 정수 목록은 range(a, b)입니다.")
+            Diagnostic::new("MARMOT-E108", span, format!("the TS global `{name}` does not exist"))
+                .ts("Global helpers such as String(x), Object.keys(o) and Array.from(...).")
+                .hint("To make text use a template `${x}`; map keys are map.keys(m); a list of integers is range(a, b).")
                 .fix("const text = `${count}`;")
         }
-        "Promise" => Diagnostic::new("MARMOT-E109", span, "Promise는 없습니다")
-            .ts("비동기 작업은 Promise와 async/await로 씁니다.")
-            .hint("I/O는 동기처럼 씁니다. 능력 메서드가 바로 값을 돌려줍니다.")
+        "Promise" => Diagnostic::new("MARMOT-E109", span, "`Promise` does not exist in marmot")
+            .ts("Asynchronous work uses Promise and async/await.")
+            .hint("I/O is written synchronously: capability methods return their value directly.")
             .fix("const text = fs.readText(path);"),
-        _ => Diagnostic::new("MARMOT-E103", span, format!("`{name}`는 없습니다"))
-            .ts("Error·Proxy·Reflect 같은 객체를 씁니다.")
-            .hint("오류는 Result<T, E>의 err(...)로 돌려줍니다.")
+        _ => Diagnostic::new("MARMOT-E103", span, format!("`{name}` does not exist in marmot"))
+            .ts("Objects such as Error, Proxy and Reflect.")
+            .hint("Return errors as err(...) of a Result<T, E>.")
             .fix("return err(\"NOT_FOUND\");"),
     }
 }
@@ -105,8 +105,8 @@ pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
         for d in ret.diagnostics.iter() {
             let span = d.labels.first().map(|lab| sp(lab.span())).unwrap_or_default();
             l.diags.push(
-                Diagnostic::new("MARMOT-E199", span, format!("TS 문법 오류: {}", d.message))
-                    .hint("파일은 TypeScript 문법이어야 합니다."),
+                Diagnostic::new("MARMOT-E199", span, format!("TS syntax error: {}", d.message))
+                    .hint("The file must be valid TypeScript syntax."),
             );
         }
         return Lowered {
@@ -167,13 +167,13 @@ enum This {
 
 fn class_diag(span: Span, msg: &str) -> Diagnostic {
     Diagnostic::new("MARMOT-E119", span, msg.to_string())
-        .ts("class를 상속하고 메서드를 재정의합니다.")
-        .hint("class는 필드(읽기 전용)와 메서드만 둡니다. 상속 대신 합성(다른 class를 필드로 두기)이나 판별 유니온을 씁니다.")
+        .ts("Classes inherit and override methods.")
+        .hint("A class has only fields (read-only) and methods. Instead of inheritance use composition (another class as a field) or a discriminated union.")
         .fix("class Account { constructor(readonly owner: Person, readonly balance: decimal) {} }")
 }
 
 fn unsupported(span: Span, what: &str) -> Diagnostic {
-    Diagnostic::new("MARMOT-E114", span, format!("{what}은(는) 이 언어에서 쓸 수 없습니다"))
+    Diagnostic::new("MARMOT-E114", span, format!("{what} is not supported"))
 }
 
 impl<'s> Lower<'s> {
@@ -188,8 +188,8 @@ impl<'s> Lower<'s> {
     fn check_binding_name(&mut self, name: &str, span: Span) {
         if FORBIDDEN_GLOBALS.contains(&name) {
             self.err(
-                Diagnostic::new("MARMOT-E214", span, format!("`{name}`는 TS 전역 이름이라 새 이름으로 쓸 수 없습니다"))
-                    .fix("다른 이름을 고르세요."),
+                Diagnostic::new("MARMOT-E214", span, format!("`{name}` is a TS global name and cannot be declared"))
+                    .fix("Choose another name."),
             );
         }
     }
@@ -200,28 +200,28 @@ impl<'s> Lower<'s> {
         match stmt {
             Statement::ExportDeclaration(e) => self.decl(&e.declaration, true, items),
             Statement::ExportDefaultDeclaration(d) => self.err(
-                Diagnostic::new("MARMOT-E111", sp(d.span), "export default는 쓸 수 없습니다")
-                    .hint("이름 있는 export만 씁니다.")
+                Diagnostic::new("MARMOT-E111", sp(d.span), "`export default` is not supported")
+                    .hint("Use named exports only.")
                     .fix("export function main(cli: Cli, fs: Fs): Exit { ... }"),
             ),
             Statement::ExportNamedDeclaration(d) => self.err(
-                Diagnostic::new("MARMOT-E111", sp(d.span), "export { ... } 목록은 쓸 수 없습니다")
-                    .hint("선언 앞에 export를 붙입니다.")
+                Diagnostic::new("MARMOT-E111", sp(d.span), "export lists `export { ... }` are not supported")
+                    .hint("Put export in front of the declaration.")
                     .fix("export function name(...) { ... }"),
             ),
             Statement::ExportAllDeclaration(d) => self.err(
-                Diagnostic::new("MARMOT-E111", sp(d.span), "export * 는 쓸 수 없습니다")
-                    .fix("선언 앞에 export를 붙이세요."),
+                Diagnostic::new("MARMOT-E111", sp(d.span), "`export *` is not supported")
+                    .fix("Put export in front of the declaration."),
             ),
             Statement::ExportFromDeclaration(d) => self.err(
-                Diagnostic::new("MARMOT-E111", sp(d.span), "export ... from 은 쓸 수 없습니다")
-                    .fix("선언 앞에 export를 붙이세요."),
+                Diagnostic::new("MARMOT-E111", sp(d.span), "`export ... from` is not supported")
+                    .fix("Put export in front of the declaration."),
             ),
             Statement::TSExportAssignment(d) => {
-                self.err(Diagnostic::new("MARMOT-E111", sp(d.span), "export = 는 쓸 수 없습니다"))
+                self.err(Diagnostic::new("MARMOT-E111", sp(d.span), "`export =` is not supported"))
             }
             Statement::TSNamespaceExportDeclaration(d) => {
-                self.err(Diagnostic::new("MARMOT-E111", sp(d.span), "export as namespace 는 쓸 수 없습니다"))
+                self.err(Diagnostic::new("MARMOT-E111", sp(d.span), "`export as namespace` is not supported"))
             }
             Statement::VariableDeclaration(_)
             | Statement::FunctionDeclaration(_)
@@ -241,10 +241,14 @@ impl<'s> Lower<'s> {
             other => {
                 let span = sp(other.span());
                 self.err(
-                    Diagnostic::new("MARMOT-E114", span, "모듈 맨 위에는 type·function·const 선언만 둘 수 있습니다")
-                        .ts("모듈을 불러올 때 맨 위 코드가 실행됩니다.")
-                        .hint("실행은 진입 함수(main 등)에서 시작합니다.")
-                        .fix("이 코드를 함수 안으로 옮기세요."),
+                    Diagnostic::new(
+                        "MARMOT-E114",
+                        span,
+                        "only type, function, class and const declarations are allowed at module top level",
+                    )
+                    .ts("Top-level code runs when the module is loaded.")
+                    .hint("Execution starts in the entry function (main and the like).")
+                    .fix("Move this code into a function."),
                 )
             }
         }
@@ -257,7 +261,7 @@ impl<'s> Lower<'s> {
         let shape = |msg: &str| {
             Diagnostic::new("MARMOT-E111", span, msg.to_string())
                 .hint(
-                    "다른 파일의 이름은 { } 안에 그대로 가져옵니다. 경로는 ./ 또는 ../로 시작하고 .marmot.ts로 끝납니다.",
+                    "Import names from another file inside { } unchanged. Paths start with ./ or ../ and end in .marmot.ts.",
                 )
                 .fix("import { parseLine, Line } from \"./lines.marmot.ts\";")
         };
@@ -269,14 +273,14 @@ impl<'s> Lower<'s> {
         });
         if !(from.starts_with("./") || from.starts_with("../") || package) || !from.ends_with(".marmot.ts") {
             self.err(
-                shape(&format!("import 경로 `{from}`는 쓸 수 없습니다"))
-                    .ts("npm 패키지나 확장자 없는 경로를 import 합니다.")
-                    .hint("경로는 ./·../로 시작하거나, marmot.json의 패키지 이름으로 시작해(`이름/파일.marmot.ts`) .marmot.ts로 끝납니다."),
+                shape(&format!("import path `{from}` is not supported"))
+                    .ts("Imports npm packages or paths without an extension.")
+                    .hint("A path starts with ./ or ../, or with a package name from marmot.json (`name/file.marmot.ts`), and ends in .marmot.ts."),
             );
             return None;
         }
         let Some(specs) = &d.specifiers else {
-            self.err(shape("이름 없는 import(부작용 import)는 쓸 수 없습니다"));
+            self.err(shape("imports without names (side-effect imports) are not supported"));
             return None;
         };
         let mut names = Vec::new();
@@ -286,19 +290,20 @@ impl<'s> Lower<'s> {
                     let imported = x.imported.name().as_str().to_string();
                     let local = x.local.name.as_str().to_string();
                     if imported != local {
-                        self.err(shape(&format!("`{imported} as {local}`처럼 이름을 바꿔 가져올 수 없습니다")));
+                        self.err(shape(&format!("renaming imports (`{imported} as {local}`) is not supported")));
                         continue;
                     }
                     names.push((local, sp(x.span)));
                 }
                 a::ImportDeclarationSpecifier::ImportDefaultSpecifier(x) => {
                     self.err(
-                        shape("default import는 쓸 수 없습니다").ts("import x from \"...\" 로 기본값을 가져옵니다."),
+                        shape("default imports are not supported")
+                            .ts("import x from \"...\" imports the default export."),
                     );
                     let _ = x;
                 }
                 a::ImportDeclarationSpecifier::ImportNamespaceSpecifier(x) => {
-                    self.err(shape("import * as 는 쓸 수 없습니다"));
+                    self.err(shape("`import * as` is not supported"));
                     let _ = x;
                 }
             }
@@ -312,14 +317,14 @@ impl<'s> Lower<'s> {
                 let span = sp(v.span);
                 if v.kind != a::VariableDeclarationKind::Const {
                     let (code, msg) = if v.kind == a::VariableDeclarationKind::Var {
-                        ("MARMOT-E112", "var는 없습니다")
+                        ("MARMOT-E112", "`var` does not exist in marmot")
                     } else {
-                        ("MARMOT-E106", "모듈 전역 값은 const만 됩니다")
+                        ("MARMOT-E106", "module-level values must be const")
                     };
                     self.err(
                         Diagnostic::new(code, span, msg)
-                            .ts("모듈 전역 변수를 함수들이 함께 고칩니다.")
-                            .hint("모듈 전역은 바뀌지 않는 const입니다. 바뀌는 값은 함수 안의 let에 둡니다.")
+                            .ts("Functions share and change module-level variables.")
+                            .hint("Module-level values are const and never change. Keep changing values in a let inside a function.")
                             .edit(Edit::new(Span::new(v.span.start, v.span.start + 3)).t("const")),
                     );
                     return;
@@ -330,8 +335,8 @@ impl<'s> Lower<'s> {
                     let ty = decl.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
                     let Some(init) = &decl.init else {
                         self.err(
-                            Diagnostic::new("MARMOT-E101", sp(decl.span), "const에 값이 없습니다")
-                                .fix("const NAME = 값;"),
+                            Diagnostic::new("MARMOT-E101", sp(decl.span), "const without a value")
+                                .fix("const NAME = value;"),
                         );
                         continue;
                     };
@@ -347,7 +352,7 @@ impl<'s> Lower<'s> {
             a::Declaration::TSTypeAliasDeclaration(t) => {
                 let params = self.type_params(t.type_parameters.as_deref());
                 if t.declare {
-                    self.err(Diagnostic::new("MARMOT-E110", sp(t.span), "declare는 쓸 수 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E110", sp(t.span), "`declare` is not supported here"));
                 }
                 let name = t.id.name.as_str().to_string();
                 self.check_binding_name(&name, sp(t.id.span));
@@ -358,28 +363,30 @@ impl<'s> Lower<'s> {
             }
             a::Declaration::ClassDeclaration(c) => self.class(c, exported, items),
             a::Declaration::TSInterfaceDeclaration(i) => self.err(
-                Diagnostic::new("MARMOT-E103", sp(i.span), "interface는 없습니다")
-                    .ts("객체 모양을 interface로 적고 extends로 넓힙니다.")
-                    .hint("레코드 모양은 type 별칭으로 적습니다.")
+                Diagnostic::new("MARMOT-E103", sp(i.span), "`interface` does not exist in marmot")
+                    .ts("An interface describes an object shape and extends widens it.")
+                    .hint("Write record shapes as type aliases.")
                     .fix(format!("type {} = {{ ... }};", i.id.name.as_str())),
             ),
             a::Declaration::TSEnumDeclaration(e) => self.err(
-                Diagnostic::new("MARMOT-E110", sp(e.span), "enum은 없습니다")
-                    .ts("enum으로 이름 붙은 상수 집합을 만듭니다.")
-                    .hint("문자열 리터럴 유니온을 씁니다. switch가 빠진 갈래를 잡아 줍니다.")
+                Diagnostic::new("MARMOT-E110", sp(e.span), "`enum` does not exist in marmot")
+                    .ts("enum makes a set of named constants.")
+                    .hint("Use a union of string literals; switch then reports missing cases.")
                     .fix(format!("type {} = \"A\" | \"B\";", e.id.name.as_str())),
             ),
             a::Declaration::TSExternalModuleDeclaration(m) => self.err(
-                Diagnostic::new("MARMOT-E110", sp(m.span), "module 선언은 없습니다").fix("맨 위 선언으로 펼치세요."),
+                Diagnostic::new("MARMOT-E110", sp(m.span), "`module` declarations do not exist")
+                    .fix("Move the declarations to top level."),
             ),
             a::Declaration::TSNamespaceDeclaration(m) => self.err(
-                Diagnostic::new("MARMOT-E110", sp(m.span), "namespace 선언은 없습니다").fix("맨 위 선언으로 펼치세요."),
+                Diagnostic::new("MARMOT-E110", sp(m.span), "`namespace` declarations do not exist")
+                    .fix("Move the declarations to top level."),
             ),
             a::Declaration::TSGlobalDeclaration(m) => {
-                self.err(Diagnostic::new("MARMOT-E110", sp(m.span), "declare global은 없습니다"))
+                self.err(Diagnostic::new("MARMOT-E110", sp(m.span), "`declare global` does not exist"))
             }
             a::Declaration::TSImportEqualsDeclaration(m) => {
-                self.err(Diagnostic::new("MARMOT-E111", sp(m.span), "import = 는 쓸 수 없습니다"))
+                self.err(Diagnostic::new("MARMOT-E111", sp(m.span), "`import =` is not supported"))
             }
         }
     }
@@ -390,19 +397,19 @@ impl<'s> Lower<'s> {
     fn class(&mut self, c: &a::Class, exported: bool, items: &mut Vec<Item>) {
         let span = sp(c.span);
         let Some(id) = &c.id else {
-            self.err(Diagnostic::new("MARMOT-E113", span, "이름 없는 class는 쓸 수 없습니다"));
+            self.err(Diagnostic::new("MARMOT-E113", span, "a class needs a name"));
             return;
         };
         let name = id.name.as_str().to_string();
         self.check_binding_name(&name, sp(id.span));
         if c.heritage.is_some() {
-            self.err(class_diag(span, "extends(상속)는 없습니다"));
+            self.err(class_diag(span, "`extends` (inheritance) does not exist"));
         }
         if c.r#abstract {
-            self.err(class_diag(span, "abstract class는 없습니다"));
+            self.err(class_diag(span, "abstract classes do not exist"));
         }
         if c.declare || !c.decorators.is_empty() {
-            self.err(Diagnostic::new("MARMOT-E110", span, "declare·데코레이터는 class에 쓸 수 없습니다"));
+            self.err(Diagnostic::new("MARMOT-E110", span, "`declare` and decorators cannot be used on a class"));
         }
         let tparams = self.type_params(c.type_parameters.as_deref());
         let outer = std::mem::replace(&mut self.tparams, tparams.clone());
@@ -429,7 +436,7 @@ impl<'s> Lower<'s> {
             match el {
                 a::ClassElement::PropertyDefinition(p) => {
                     if p.r#static {
-                        self.err(class_diag(espan, "static 필드는 없습니다").fix("모듈 맨 위 const를 씁니다."));
+                        self.err(class_diag(espan, "static fields do not exist").fix("Use a top-level const."));
                         continue;
                     }
                     if p.r#type == a::PropertyDefinitionType::TSAbstractPropertyDefinition
@@ -437,20 +444,20 @@ impl<'s> Lower<'s> {
                         || p.declare
                         || p.definite
                     {
-                        self.err(class_diag(espan, "abstract·override·declare·! 필드는 없습니다"));
+                        self.err(class_diag(espan, "abstract, override, declare and `!` fields do not exist"));
                         continue;
                     }
                     if !matches!(p.accessibility, None | Some(a::TSAccessibility::Public)) {
-                        self.err(class_diag(espan, "private·protected는 없습니다"));
+                        self.err(class_diag(espan, "private and protected do not exist"));
                     }
                     if p.optional {
                         self.err(
-                            Diagnostic::new("MARMOT-E101", espan, "선택 필드(x?: T)는 없습니다")
+                            Diagnostic::new("MARMOT-E101", espan, "optional fields (x?: T) do not exist")
                                 .fix("x: Option<string>"),
                         );
                     }
                     if matches!(p.key, a::PropertyKey::PrivateIdentifier(_)) {
-                        self.err(class_diag(espan, "#비공개 필드는 없습니다"));
+                        self.err(class_diag(espan, "#private fields do not exist"));
                         continue;
                     }
                     let Some(fname) = self.prop_key(&p.key) else { continue };
@@ -458,8 +465,8 @@ impl<'s> Lower<'s> {
                         Some(t) => self.ty(&t.type_annotation),
                         None => {
                             self.err(
-                                Diagnostic::new("MARMOT-E211", espan, format!("필드 `{fname}`에 타입이 없습니다"))
-                                    .hint("class 필드의 타입은 항상 적습니다.")
+                                Diagnostic::new("MARMOT-E211", espan, format!("field `{fname}` has no type"))
+                                    .hint("Always write the type of a class field.")
                                     .fix(format!("{fname}: int = 0;")),
                             );
                             Ty::Unknown
@@ -474,32 +481,33 @@ impl<'s> Lower<'s> {
                 }
                 a::ClassElement::MethodDefinition(m) => {
                     if m.r#static {
-                        self.err(class_diag(espan, "static 메서드는 없습니다").fix("모듈 맨 위 function을 씁니다."));
+                        self.err(class_diag(espan, "static methods do not exist").fix("Use a top-level function."));
                         continue;
                     }
                     if m.r#type == a::MethodDefinitionType::TSAbstractMethodDefinition || m.r#override {
-                        self.err(class_diag(espan, "abstract·override 메서드는 없습니다"));
+                        self.err(class_diag(espan, "abstract and override methods do not exist"));
                         continue;
                     }
                     if !matches!(m.accessibility, None | Some(a::TSAccessibility::Public)) {
-                        self.err(class_diag(espan, "private·protected는 없습니다"));
+                        self.err(class_diag(espan, "private and protected do not exist"));
                     }
                     if !m.decorators.is_empty() || m.optional {
-                        self.err(Diagnostic::new("MARMOT-E110", espan, "데코레이터·선택 메서드는 없습니다"));
+                        self.err(Diagnostic::new("MARMOT-E110", espan, "decorators and optional methods do not exist"));
                     }
                     match m.kind {
                         a::MethodDefinitionKind::Get | a::MethodDefinitionKind::Set => self.err(
-                            class_diag(espan, "get·set 접근자는 없습니다").fix("area(): float { ... }  // 보통 메서드"),
+                            class_diag(espan, "get and set accessors do not exist")
+                                .fix("area(): float { ... }  // a plain method"),
                         ),
                         a::MethodDefinitionKind::Constructor => {
                             if ctor.is_some() {
-                                self.err(class_diag(espan, "생성자가 두 개 있습니다"));
+                                self.err(class_diag(espan, "a class has two constructors"));
                             }
                             ctor = Some(&m.value);
                         }
                         a::MethodDefinitionKind::Method => {
                             if matches!(m.key, a::PropertyKey::PrivateIdentifier(_)) {
-                                self.err(class_diag(espan, "#비공개 메서드는 없습니다"));
+                                self.err(class_diag(espan, "#private methods do not exist"));
                                 continue;
                             }
                             if let Some(mname) = self.prop_key(&m.key) {
@@ -508,7 +516,10 @@ impl<'s> Lower<'s> {
                         }
                     }
                 }
-                _ => self.err(class_diag(espan, "static 블록·accessor·색인 시그니처는 class에 없습니다")),
+                _ => self.err(class_diag(
+                    espan,
+                    "static blocks, accessor fields and index signatures do not exist in classes",
+                )),
             }
         }
         // constructor parameters marked `readonly`/`public` are fields too
@@ -525,7 +536,7 @@ impl<'s> Lower<'s> {
                 }
             }
             if f.r#async || f.generator {
-                self.err(Diagnostic::new("MARMOT-E109", sp(f.span), "async 생성자는 없습니다"));
+                self.err(Diagnostic::new("MARMOT-E109", sp(f.span), "async constructors do not exist"));
             }
         }
         // TS field initializers do not see constructor parameters: reject the name clash
@@ -537,22 +548,26 @@ impl<'s> Lower<'s> {
             if let Some(p) = ctor_params.iter().find(|p| free.contains(&p.name)) {
                 self.err(class_diag(
                     *fspan,
-                    &format!("필드 초깃값이 생성자 매개변수와 같은 이름 `{}`를 씁니다", p.name),
+                    &format!("a field initializer uses `{}`, which is also a constructor parameter name", p.name),
                 ));
             }
         }
         let mut seen: Vec<&str> = Vec::new();
         for (f, _, _, fspan) in &fields {
             if seen.contains(&f.as_str()) {
-                self.err(Diagnostic::new("MARMOT-E214", *fspan, format!("필드 `{f}`가 두 번 있습니다")));
+                self.err(Diagnostic::new("MARMOT-E214", *fspan, format!("field `{f}` is declared twice")));
             }
             seen.push(f);
         }
         for (m, _, mspan) in &methods {
             if seen.contains(&m.as_str()) || m == "new" {
                 self.err(
-                    Diagnostic::new("MARMOT-E214", *mspan, format!("메서드 이름 `{m}`가 필드·다른 메서드와 겹칩니다"))
-                        .hint("`new`는 생성자를 부르는 이름이라 메서드 이름으로 쓸 수 없습니다."),
+                    Diagnostic::new(
+                        "MARMOT-E214",
+                        *mspan,
+                        format!("method name `{m}` clashes with a field or another method"),
+                    )
+                    .hint("`new` calls the constructor and cannot be a method name."),
                 );
             }
             seen.push(m);
@@ -602,21 +617,17 @@ impl<'s> Lower<'s> {
                                 assigned.push(fname.clone());
                                 match fields.iter().find(|x| x.0 == fname) {
                                     _ if again => self.err(
-                                        Diagnostic::new(
-                                            "MARMOT-E106",
-                                            sspan,
-                                            format!("필드 `{fname}`를 두 번 정합니다"),
-                                        )
-                                        .hint("필드는 생성자에서 한 번만 정합니다."),
+                                        Diagnostic::new("MARMOT-E106", sspan, format!("field `{fname}` is set twice"))
+                                            .hint("Set each field once in the constructor."),
                                     ),
                                     None => self.err(
                                         Diagnostic::new(
                                             "MARMOT-E201",
                                             sspan,
-                                            format!("필드 `{fname}`는 이 class에 없습니다"),
+                                            format!("field `{fname}` is not declared in this class"),
                                         )
-                                        .ts("생성자에서 this에 새 필드를 붙입니다.")
-                                        .hint("필드는 class 본문에 타입과 함께 선언합니다.")
+                                        .ts("A constructor adds new fields to this.")
+                                        .hint("Declare every field with its type in the class body.")
                                         .fix(format!("{fname}: string;")),
                                     ),
                                     Some((_, ty, _, _)) => set(&mut body, &fname, &ty.clone(), value, sspan),
@@ -627,13 +638,13 @@ impl<'s> Lower<'s> {
                     }
                 }
                 if let Statement::ReturnStatement(_) = st {
-                    self.err(class_diag(sspan, "생성자에서 return은 쓸 수 없습니다"));
+                    self.err(class_diag(sspan, "`return` is not allowed in a constructor"));
                     continue;
                 }
                 self.stmt(st, &mut body);
             }
             if body.iter().any(stmt_returns) {
-                self.err(class_diag(sp(f.span), "생성자에서 return은 쓸 수 없습니다"));
+                self.err(class_diag(sp(f.span), "`return` is not allowed in a constructor"));
             }
             let done = std::mem::replace(&mut self.this, saved);
             if let This::Ctor { assigned: a, .. } = done {
@@ -645,9 +656,9 @@ impl<'s> Lower<'s> {
         for (f, _, _, fspan) in &fields {
             if !assigned.contains(f) {
                 self.err(
-                    Diagnostic::new("MARMOT-E119", *fspan, format!("필드 `{f}`를 생성자에서 정하지 않았습니다"))
-                        .ts("정하지 않은 필드는 undefined입니다.")
-                        .hint("모든 필드는 초깃값을 주거나 생성자에서 this.필드 = 값; 으로 정합니다.")
+                    Diagnostic::new("MARMOT-E119", *fspan, format!("field `{f}` is not set in the constructor"))
+                        .ts("A field that is never set is undefined.")
+                        .hint("Give every field an initializer or set it in the constructor with this.field = value;.")
                         .fix(format!("this.{f} = ...;")),
                 );
             }
@@ -676,7 +687,7 @@ impl<'s> Lower<'s> {
         // methods
         for (mname, f, mspan) in methods {
             if f.r#async || f.generator {
-                self.err(Diagnostic::new("MARMOT-E109", mspan, "async 메서드와 generator는 없습니다"));
+                self.err(Diagnostic::new("MARMOT-E109", mspan, "async methods and generators do not exist"));
             }
             let own = self.type_params(f.type_parameters.as_deref());
             let mut all = tparams.clone();
@@ -685,7 +696,7 @@ impl<'s> Lower<'s> {
                     self.err(Diagnostic::new(
                         "MARMOT-E214",
                         mspan,
-                        format!("타입 매개변수 `{p}`가 class에도 있습니다"),
+                        format!("type parameter `{p}` is also a type parameter of the class"),
                     ));
                 } else {
                     all.push(p);
@@ -697,8 +708,8 @@ impl<'s> Lower<'s> {
                 Some(t) => self.ty(&t.type_annotation),
                 None => {
                     self.err(
-                        Diagnostic::new("MARMOT-E211", mspan, format!("메서드 `{mname}`에 반환 타입이 없습니다"))
-                            .hint("메서드 경계의 타입은 항상 적습니다.")
+                        Diagnostic::new("MARMOT-E211", mspan, format!("method `{mname}` has no return type"))
+                            .hint("Always write the types at method boundaries.")
                             .fix(format!("{mname}(...): int {{ ... }}")),
                     );
                     Ty::Unknown
@@ -736,9 +747,9 @@ impl<'s> Lower<'s> {
             let name = p.name.name.as_str().to_string();
             if p.constraint.is_some() || p.default.is_some() || p.r#in || p.out || p.r#const {
                 self.err(
-                    Diagnostic::new("MARMOT-E116", sp(p.span), "타입 매개변수에는 제약·기본값을 쓸 수 없습니다")
-                        .ts("T extends Shape, T = string 처럼 제약과 기본값을 줍니다.")
-                        .hint("제약 없는 단순한 타입 매개변수만 됩니다. 모양이 필요하면 구체 타입을 받으세요.")
+                    Diagnostic::new("MARMOT-E116", sp(p.span), "type parameters cannot have constraints or defaults")
+                        .ts("Constraints and defaults such as T extends Shape, T = string.")
+                        .hint("Only plain type parameters without constraints. If you need a shape, take a concrete type.")
                         .fix("function first<T>(items: T[]): Option<T>"),
                 );
             }
@@ -746,7 +757,7 @@ impl<'s> Lower<'s> {
                 self.err(Diagnostic::new(
                     "MARMOT-E214",
                     sp(p.span),
-                    format!("타입 매개변수 `{name}`가 두 번 있습니다"),
+                    format!("type parameter `{name}` is declared twice"),
                 ));
                 continue;
             }
@@ -757,9 +768,9 @@ impl<'s> Lower<'s> {
 
     fn generics(&mut self, span: Span) {
         self.err(
-            Diagnostic::new("MARMOT-E116", span, "화살표 함수에는 타입 매개변수를 쓸 수 없습니다")
-                .ts("<T>(x: T) => x 처럼 제네릭 화살표 함수를 씁니다.")
-                .hint("제네릭은 맨 위 function과 type에만 씁니다.")
+            Diagnostic::new("MARMOT-E116", span, "arrow functions cannot have type parameters")
+                .ts("Generic arrow functions such as <T>(x: T) => x.")
+                .hint("Generics are only for top-level functions and types.")
                 .fix("function id<T>(x: T): T { return x; }"),
         );
     }
@@ -769,9 +780,9 @@ impl<'s> Lower<'s> {
             a::BindingPattern::BindingIdentifier(id) => Some((id.name.as_str().to_string(), sp(id.span))),
             other => {
                 self.err(
-                    Diagnostic::new("MARMOT-E114", sp(other.span()), "구조 분해 선언은 쓸 수 없습니다")
-                        .ts("const { a, b } = obj; 처럼 꺼냅니다.")
-                        .hint("필드는 점으로 읽습니다. 구조 분해는 Map을 도는 for (const [k, v] of m)에서만 됩니다.")
+                    Diagnostic::new("MARMOT-E114", sp(other.span()), "destructuring declarations are not supported")
+                        .ts("Unpacks with const { a, b } = obj;.")
+                        .hint("Read fields with a dot. Destructuring works only in for (const [k, v] of m) over a Map.")
                         .fix("const a = obj.a;"),
                 );
                 None
@@ -782,32 +793,32 @@ impl<'s> Lower<'s> {
     fn function(&mut self, f: &a::Function, exported: bool) -> Option<FnDef> {
         let span = sp(f.span);
         let Some(id) = &f.id else {
-            self.err(Diagnostic::new("MARMOT-E113", span, "이름 없는 함수는 쓸 수 없습니다"));
+            self.err(Diagnostic::new("MARMOT-E113", span, "a function needs a name"));
             return None;
         };
         let name = id.name.as_str().to_string();
         self.check_binding_name(&name, sp(id.span));
         if f.r#async || f.generator {
             self.err(
-                Diagnostic::new("MARMOT-E109", span, "async 함수와 generator는 없습니다")
-                    .ts("I/O를 async/await로 기다립니다.")
-                    .hint("I/O는 동기처럼 씁니다. 능력 메서드가 바로 값을 돌려줍니다.")
+                Diagnostic::new("MARMOT-E109", span, "async functions and generators do not exist")
+                    .ts("Waits for I/O with async/await.")
+                    .hint("I/O is written synchronously: capability methods return their value directly.")
                     .fix(format!("function {name}(...) {{ ... }}")),
             );
         }
         let tparams = self.type_params(f.type_parameters.as_deref());
         let outer = std::mem::replace(&mut self.tparams, tparams.clone());
         if let Some(t) = &f.this_param {
-            self.err(Diagnostic::new("MARMOT-E103", sp(t.span), "this 매개변수는 없습니다"));
+            self.err(Diagnostic::new("MARMOT-E103", sp(t.span), "`this` parameters do not exist"));
         }
         let params = self.params(&f.params, true);
         let ret = match &f.return_type {
             Some(t) => self.ty(&t.type_annotation),
             None => {
                 self.err(
-                    Diagnostic::new("MARMOT-E211", sp(id.span), format!("함수 `{name}`에 반환 타입이 없습니다"))
-                        .ts("반환 타입을 생략하면 추론합니다.")
-                        .hint("함수 경계의 타입은 항상 적습니다. 그래야 오류가 함수 안에서 바로 보입니다.")
+                    Diagnostic::new("MARMOT-E211", sp(id.span), format!("function `{name}` has no return type"))
+                        .ts("A missing return type is inferred.")
+                        .hint("Always write the types at function boundaries, so errors show up inside the function.")
                         .fix(format!("function {name}(...): Result<Out, Err> {{ ... }}")),
                 );
                 Ty::Unknown
@@ -818,7 +829,11 @@ impl<'s> Lower<'s> {
             // `declare function`: a C function (checked as such by the checker)
             None if f.declare => Vec::new(),
             None => {
-                self.err(Diagnostic::new("MARMOT-E110", span, "본문 없는 함수 선언(오버로드)은 쓸 수 없습니다"));
+                self.err(Diagnostic::new(
+                    "MARMOT-E110",
+                    span,
+                    "function declarations without a body (overloads) are not supported",
+                ));
                 Vec::new()
             }
         };
@@ -843,8 +858,8 @@ impl<'s> Lower<'s> {
         let mut out = Vec::new();
         if let Some(r) = &ps.rest {
             self.err(
-                Diagnostic::new("MARMOT-E113", sp(r.span), "나머지 매개변수(...args)는 쓸 수 없습니다")
-                    .hint("배열 매개변수를 받으세요.")
+                Diagnostic::new("MARMOT-E113", sp(r.span), "rest parameters (...args) are not supported")
+                    .hint("Take an array parameter.")
                     .fix("function f(items: string[]): ..."),
             );
         }
@@ -852,30 +867,34 @@ impl<'s> Lower<'s> {
             let span = sp(p.span);
             if p.optional {
                 self.err(
-                    Diagnostic::new("MARMOT-E101", span, "선택 매개변수(x?: T)는 없습니다")
-                        .ts("값을 안 넘기면 undefined가 됩니다.")
-                        .hint("없을 수 있는 값은 Option<T>로 받습니다.")
+                    Diagnostic::new("MARMOT-E101", span, "optional parameters (x?: T) do not exist")
+                        .ts("An argument that is not passed is undefined.")
+                        .hint("Take a value that may be missing as an Option<T>.")
                         .fix("x: Option<string>"),
                 );
             }
             if p.initializer.is_some() {
                 self.err(
-                    Diagnostic::new("MARMOT-E113", span, "기본값 매개변수는 쓸 수 없습니다")
-                        .hint("호출하는 쪽에서 값을 넘기거나 Option<T>로 받습니다.")
+                    Diagnostic::new("MARMOT-E113", span, "default parameter values are not supported")
+                        .hint("Pass the value at the call, or take an Option<T>.")
                         .fix("x: Option<int>  →  const n = unwrapOr(x, 10);"),
                 );
             }
             let prop = p.accessibility.is_some() || p.readonly;
             if !p.decorators.is_empty() || p.r#override || (prop && !self.param_props) {
-                self.err(Diagnostic::new("MARMOT-E110", span, "매개변수 꾸밈(데코레이터·접근 제한자)은 없습니다"));
+                self.err(Diagnostic::new(
+                    "MARMOT-E110",
+                    span,
+                    "parameter modifiers (decorators, accessibility) do not exist",
+                ));
             } else if prop && !matches!(p.accessibility, None | Some(a::TSAccessibility::Public)) {
-                self.err(class_diag(span, "private·protected는 없습니다"));
+                self.err(class_diag(span, "private and protected do not exist"));
             }
             let (name, nspan) = match &p.pattern {
                 a::BindingPattern::BindingIdentifier(id) => (id.name.as_str().to_string(), sp(id.span)),
                 other => {
                     self.err(
-                        Diagnostic::new("MARMOT-E113", sp(other.span()), "매개변수 구조 분해는 쓸 수 없습니다")
+                        Diagnostic::new("MARMOT-E113", sp(other.span()), "destructuring parameters are not supported")
                             .fix("function f(input: Input) { const a = input.a; ... }"),
                     );
                     continue;
@@ -887,8 +906,8 @@ impl<'s> Lower<'s> {
                 None => {
                     if require_types {
                         self.err(
-                            Diagnostic::new("MARMOT-E211", nspan, format!("매개변수 `{name}`에 타입이 없습니다"))
-                                .hint("함수 매개변수의 타입은 항상 적습니다.")
+                            Diagnostic::new("MARMOT-E211", nspan, format!("parameter `{name}` has no type"))
+                                .hint("Always write the types of function parameters.")
                                 .fix(format!("{name}: string")),
                         );
                     }
@@ -909,9 +928,9 @@ impl<'s> Lower<'s> {
             a::TSType::TSStringKeyword(_) => Ty::Str,
             a::TSType::TSNumberKeyword(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E105", span, "number 타입은 없습니다")
-                        .ts("정수·실수·돈을 모두 number로 씁니다.")
-                        .hint("정수는 int, 실수는 float, 돈·정확한 소수는 decimal입니다.")
+                    Diagnostic::new("MARMOT-E105", span, "the `number` type does not exist")
+                        .ts("Integers, floats and money are all number.")
+                        .hint("Integers are int, floats are float, money and exact decimals are decimal.")
                         .fix("count: int"),
                 );
                 Ty::Unknown
@@ -921,18 +940,18 @@ impl<'s> Lower<'s> {
             | a::TSType::TSNeverKeyword(_)
             | a::TSType::TSObjectKeyword(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E100", span, format!("`{}` 타입은 없습니다", self.text(span)))
-                        .ts("any·unknown으로 타입 검사를 끄거나 미룹니다.")
-                        .hint("정확한 타입을 적습니다. 검증 전 JSON은 Json 타입입니다.")
+                    Diagnostic::new("MARMOT-E100", span, format!("the `{}` type does not exist", self.text(span)))
+                        .ts("any and unknown switch type checking off or postpone it.")
+                        .hint("Write the exact type. Unchecked JSON has the type Json.")
                         .fix("value: Json"),
                 );
                 Ty::Unknown
             }
             a::TSType::TSNullKeyword(_) | a::TSType::TSUndefinedKeyword(_) | a::TSType::TSVoidKeyword(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E101", span, format!("`{}` 타입은 없습니다", self.text(span)))
-                        .ts("T | null 이나 void로 값 없음을 나타냅니다.")
-                        .hint("없을 수 있는 값은 Option<T>, 실패할 수 있는 일은 Result<T, E>입니다. 모든 함수는 값을 돌려줍니다.")
+                    Diagnostic::new("MARMOT-E101", span, format!("the `{}` type does not exist", self.text(span)))
+                        .ts("T | null or void mark a missing value.")
+                        .hint("A value that may be missing is an Option<T>; work that may fail is a Result<T, E>. Every function returns a value.")
                         .fix("Option<string>"),
                 );
                 Ty::Unknown
@@ -942,7 +961,7 @@ impl<'s> Lower<'s> {
                 match &op.type_annotation {
                     a::TSType::TSArrayType(_) => self.ty(&op.type_annotation),
                     _ => {
-                        self.err(Diagnostic::new("MARMOT-E110", span, "readonly는 배열 타입 앞에만 씁니다"));
+                        self.err(Diagnostic::new("MARMOT-E110", span, "readonly goes only before an array type"));
                         Ty::Unknown
                     }
                 }
@@ -962,9 +981,9 @@ impl<'s> Lower<'s> {
                         e = e.s(sp(t.span()));
                     }
                     self.err(
-                        Diagnostic::new("MARMOT-E101", span, format!("`{}` 타입은 없습니다", self.text(span)))
-                            .ts("T | null 이나 T | undefined로 값 없음을 나타냅니다.")
-                            .hint("없을 수 있는 값은 Option<T>입니다: none()·some(값), 꺼낼 때는 o.kind를 확인하거나 unwrapOr(o, 기본값).")
+                        Diagnostic::new("MARMOT-E101", span, format!("the `{}` type does not exist", self.text(span)))
+                            .ts("T | null or T | undefined mark a missing value.")
+                            .hint("A value that may be missing is an Option<T>: none() or some(value); to read it check o.kind or use unwrapOr(o, fallback).")
                             .edit(e.t(">")),
                     );
                     let items: Vec<Ty> = rest.iter().map(|t| self.ty(t)).collect();
@@ -980,15 +999,15 @@ impl<'s> Lower<'s> {
                         self.err(Diagnostic::new(
                             "MARMOT-E213",
                             span,
-                            "짝 없는 서로게이트가 든 문자열은 쓸 수 없습니다",
+                            "strings with unpaired surrogates are not supported",
                         ));
                         Ty::Unknown
                     }
                 },
                 _ => {
                     self.err(
-                        Diagnostic::new("MARMOT-E110", span, "문자열이 아닌 리터럴 타입은 쓸 수 없습니다")
-                            .hint("리터럴 타입은 문자열만 됩니다 (\"A\" | \"B\").")
+                        Diagnostic::new("MARMOT-E110", span, "literal types other than strings are not supported")
+                            .hint("Literal types are strings only (\"A\" | \"B\").")
                             .fix("type Mode = \"on\" | \"off\";"),
                     );
                     Ty::Unknown
@@ -1002,9 +1021,9 @@ impl<'s> Lower<'s> {
                             let fspan = sp(p.span);
                             if p.optional {
                                 self.err(
-                                    Diagnostic::new("MARMOT-E101", fspan, "선택 속성(a?: T)은 없습니다")
-                                        .ts("속성이 없으면 undefined입니다.")
-                                        .hint("없을 수 있는 속성은 Option<T> 타입으로 적고 항상 채웁니다.")
+                                    Diagnostic::new("MARMOT-E101", fspan, "optional properties (a?: T) do not exist")
+                                        .ts("A missing property is undefined.")
+                                        .hint("Give a property that may be missing the type Option<T> and always fill it.")
                                         .fix("note: Option<string>"),
                                 );
                             }
@@ -1015,7 +1034,7 @@ impl<'s> Lower<'s> {
                                     self.err(Diagnostic::new(
                                         "MARMOT-E211",
                                         fspan,
-                                        format!("속성 `{name}`에 타입이 없습니다"),
+                                        format!("property `{name}` has no type"),
                                     ));
                                     Ty::Unknown
                                 }
@@ -1024,7 +1043,7 @@ impl<'s> Lower<'s> {
                                 self.err(Diagnostic::new(
                                     "MARMOT-E214",
                                     fspan,
-                                    format!("속성 `{name}`이 두 번 있습니다"),
+                                    format!("property `{name}` is declared twice"),
                                 ));
                                 continue;
                             }
@@ -1034,10 +1053,10 @@ impl<'s> Lower<'s> {
                             Diagnostic::new(
                                 "MARMOT-E110",
                                 sp(other.span()),
-                                "레코드 타입에는 `이름: 타입` 속성만 씁니다",
+                                "record types contain only `name: type` properties",
                             )
-                            .ts("메서드·인덱스 서명([k: string]: T)을 적습니다.")
-                            .hint("키가 정해지지 않은 모음은 Map<string, T>입니다.")
+                            .ts("Methods and index signatures ([k: string]: T).")
+                            .hint("A collection with open-ended keys is a Map<string, T>.")
                             .fix("Map<string, int>"),
                         ),
                     }
@@ -1048,7 +1067,7 @@ impl<'s> Lower<'s> {
                 let name = match &r.type_name {
                     a::TSTypeName::IdentifierReference(id) => id.name.as_str().to_string(),
                     _ => {
-                        self.err(Diagnostic::new("MARMOT-E110", span, "점이 든 타입 이름은 쓸 수 없습니다"));
+                        self.err(Diagnostic::new("MARMOT-E110", span, "dotted type names are not supported"));
                         return Ty::Unknown;
                     }
                 };
@@ -1060,35 +1079,35 @@ impl<'s> Lower<'s> {
             }
             a::TSType::TSFunctionType(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E113", span, "함수 타입은 쓸 수 없습니다")
-                        .ts("콜백을 매개변수로 받습니다.")
-                        .hint("함수 값은 표준 함수(map, filter, toSorted ...)에 넘기는 화살표 함수로만 씁니다.")
+                    Diagnostic::new("MARMOT-E113", span, "function types are not supported")
+                        .ts("Callbacks are taken as parameters.")
+                        .hint("Function values are only arrow functions passed to standard functions (map, filter, toSorted ...).")
                         .fix("items.map((x) => x.id)"),
                 );
                 Ty::Unknown
             }
             a::TSType::TSTupleType(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E110", span, "튜플 타입은 없습니다")
-                        .hint("이름 있는 필드의 레코드를 씁니다.")
+                    Diagnostic::new("MARMOT-E110", span, "tuple types do not exist")
+                        .hint("Use a record with named fields.")
                         .fix("{ word: string; count: int }"),
                 );
                 Ty::Unknown
             }
             a::TSType::TSIntersectionType(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E110", span, "교차 타입(A & B)은 없습니다")
-                        .hint("필드를 모두 적은 레코드 타입을 새로 만듭니다.")
+                    Diagnostic::new("MARMOT-E110", span, "intersection types (A & B) do not exist")
+                        .hint("Write a new record type with all the fields.")
                         .fix("type Both = { a: int; b: int };"),
                 );
                 Ty::Unknown
             }
             _ => {
                 self.err(
-                    Diagnostic::new("MARMOT-E110", span, format!("이 타입 문법은 쓸 수 없습니다: {}", self.text(span)))
-                        .ts("조건부·매핑·keyof·typeof·인덱스 타입으로 타입을 계산합니다.")
-                        .hint("타입은 int·float·decimal·boolean·string·리터럴·배열·Map·레코드·유니온·Option·Result·Json만 씁니다.")
-                        .fix("필요한 모양을 레코드나 유니온으로 직접 적으세요."),
+                    Diagnostic::new("MARMOT-E110", span, format!("unsupported type syntax: {}", self.text(span)))
+                        .ts("Types are computed with conditional, mapped, keyof, typeof and indexed access types.")
+                        .hint("Types are int, float, decimal, boolean, string, literals, arrays, Map, records, unions, Option, Result and Json.")
+                        .fix("Write the shape you need directly as a record or a union."),
                 );
                 Ty::Unknown
             }
@@ -1101,7 +1120,7 @@ impl<'s> Lower<'s> {
                 self.err(Diagnostic::new(
                     "MARMOT-E212",
                     span,
-                    format!("타입 매개변수 `{name}`에는 타입 인자를 줄 수 없습니다"),
+                    format!("type parameter `{name}` cannot take type arguments"),
                 ));
             }
             return Ty::Param(name.to_string());
@@ -1112,8 +1131,8 @@ impl<'s> Lower<'s> {
             "Result" | "Map" | "ReadonlyMap" | "Worker" => want(2),
             "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Set" | "Promise" => {
                 self.err(
-                    Diagnostic::new("MARMOT-E110", span, format!("`{name}<...>` 타입은 없습니다"))
-                        .hint("키가 정해지지 않은 모음은 Map<K, V>, 모양이 정해진 값은 레코드 타입입니다.")
+                    Diagnostic::new("MARMOT-E110", span, format!("the `{name}<...>` type does not exist"))
+                        .hint("A collection with open-ended keys is a Map<K, V>; a value with a fixed shape is a record type.")
                         .fix("Map<string, int>"),
                 );
                 return Ty::Unknown;
@@ -1122,7 +1141,7 @@ impl<'s> Lower<'s> {
         };
         if arity == 0 && !args.is_empty() {
             if matches!(name, "int" | "float" | "decimal" | "RegExp") || Cap::from_name(name).is_some() {
-                self.err(Diagnostic::new("MARMOT-E212", span, format!("`{name}`에는 타입 인자가 없습니다")));
+                self.err(Diagnostic::new("MARMOT-E212", span, format!("`{name}` takes no type arguments")));
                 return Ty::Unknown;
             }
             // a generic user alias; the checker verifies the name and the count
@@ -1130,11 +1149,7 @@ impl<'s> Lower<'s> {
         }
         if args.len() != arity {
             {
-                self.err(Diagnostic::new(
-                    "MARMOT-E212",
-                    span,
-                    format!("`{name}`에는 타입 인자가 {arity}개 필요합니다"),
-                ));
+                self.err(Diagnostic::new("MARMOT-E212", span, format!("`{name}` needs {arity} type arguments")));
             }
             return Ty::Unknown;
         }
@@ -1173,8 +1188,8 @@ impl<'s> Lower<'s> {
             a::PropertyKey::StringLiteral(s) => s.value.as_str().map(|v| v.to_string()),
             other => {
                 self.err(
-                    Diagnostic::new("MARMOT-E114", sp(other.span()), "계산된 속성 이름은 쓸 수 없습니다")
-                        .hint("키가 정해지지 않은 모음은 Map입니다.")
+                    Diagnostic::new("MARMOT-E114", sp(other.span()), "computed property names are not supported")
+                        .hint("A collection with open-ended keys is a Map.")
                         .fix("map.set(m, key, value)"),
                 );
                 None
@@ -1221,7 +1236,7 @@ impl<'s> Lower<'s> {
             }
             Statement::ForOfStatement(f) => {
                 if f.r#await {
-                    self.err(Diagnostic::new("MARMOT-E109", span, "for await는 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E109", span, "`for await` does not exist"));
                 }
                 let pat = self.for_of_pat(&f.left);
                 let iter = self.expr(&f.right);
@@ -1236,15 +1251,15 @@ impl<'s> Lower<'s> {
                 }
             }
             Statement::ForInStatement(_) => self.err(
-                Diagnostic::new("MARMOT-E402", span, "for...in은 없습니다")
-                    .ts("for (const key in obj)로 객체 키를 돕니다.")
-                    .hint("Map은 for (const [k, v] of m), 배열은 for (const x of items)로 돕니다.")
+                Diagnostic::new("MARMOT-E402", span, "`for...in` does not exist")
+                    .ts("for (const key in obj) loops over object keys.")
+                    .hint("Loop over a Map with for (const [k, v] of m) and over an array with for (const x of items).")
                     .fix("for (const key of map.keys(m)) { ... }"),
             ),
             Statement::WhileStatement(_) | Statement::DoWhileStatement(_) => self.err(
-                Diagnostic::new("MARMOT-E400", span, "while·do...while은 없습니다 (끝남 보장)")
-                    .ts("조건이 거짓이 될 때까지 반복합니다.")
-                    .hint("반복은 끝이 정해진 for...of나 for (let i = a; i < b; i++)만 됩니다.")
+                Diagnostic::new("MARMOT-E400", span, "`while` and `do...while` do not exist (every loop must end)")
+                    .ts("Loops until the condition is false.")
+                    .hint("Loops are for...of or for (let i = a; i < b; i++), whose end is fixed.")
                     .fix("for (const i of range(0, n)) { ... }"),
             ),
             Statement::ReturnStatement(r) => match &r.argument {
@@ -1253,55 +1268,56 @@ impl<'s> Lower<'s> {
                     push(out, StmtKind::Return(e));
                 }
                 None => self.err(
-                    Diagnostic::new("MARMOT-E201", span, "값 없는 return은 없습니다")
-                        .hint("모든 함수는 값을 돌려줍니다.")
+                    Diagnostic::new("MARMOT-E201", span, "`return` without a value does not exist")
+                        .hint("Every function returns a value.")
                         .fix("return ok(value);"),
                 ),
             },
             Statement::BreakStatement(b) => {
                 if b.label.is_some() {
-                    self.err(Diagnostic::new("MARMOT-E114", span, "이름표 붙은 break는 쓸 수 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E114", span, "labeled `break` is not supported"));
                 }
                 push(out, StmtKind::Break);
             }
             Statement::ContinueStatement(c) => {
                 if c.label.is_some() {
-                    self.err(Diagnostic::new("MARMOT-E114", span, "이름표 붙은 continue는 쓸 수 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E114", span, "labeled `continue` is not supported"));
                 }
                 push(out, StmtKind::Continue);
             }
             Statement::ThrowStatement(_) | Statement::TryStatement(_) => self.err(
-                Diagnostic::new("MARMOT-E102", span, "throw·try는 없습니다")
-                    .ts("오류를 던지고 try/catch로 받습니다.")
-                    .hint("실패는 Result<T, E> 값으로 돌려주고, 부르는 쪽이 r.kind를 확인합니다.")
+                Diagnostic::new("MARMOT-E102", span, "`throw` and `try` do not exist")
+                    .ts("Errors are thrown and caught with try/catch.")
+                    .hint("Return failure as a Result<T, E> value; the caller checks r.kind.")
                     .fix("return err(\"INVALID_INPUT\");"),
             ),
             Statement::BlockStatement(b) => self.err(
-                Diagnostic::new("MARMOT-E114", sp(b.span), "따로 떨어진 블록 { }은 쓸 수 없습니다")
-                    .hint("블록은 if·for·switch·함수 본문에만 둡니다.")
-                    .fix("중괄호를 지우거나 함수로 나누세요."),
+                Diagnostic::new("MARMOT-E114", sp(b.span), "standalone blocks { } are not supported")
+                    .hint("Blocks belong only to if, for, switch and function bodies.")
+                    .fix("Remove the braces or split the code into a function."),
             ),
             Statement::EmptyStatement(_) => {}
-            Statement::LabeledStatement(_) => self.err(unsupported(span, "이름표(label:)")),
+            Statement::LabeledStatement(_) => self.err(unsupported(span, "a label (label:)")),
             Statement::WithStatement(_) => self.err(unsupported(span, "with")),
             Statement::DebuggerStatement(_) => self.err(unsupported(span, "debugger")),
             Statement::FunctionDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E113", span, "함수 안에 함수를 선언할 수 없습니다")
-                    .hint("함수는 모듈 맨 위에 둡니다.")
-                    .fix("이 함수를 모듈 맨 위로 옮기세요."),
+                Diagnostic::new("MARMOT-E113", span, "functions cannot be declared inside functions")
+                    .hint("Functions go at module top level.")
+                    .fix("Move this function to module top level."),
             ),
             Statement::ClassDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E119", span, "class는 모듈 맨 위에만 둡니다")
-                    .fix("이 class를 모듈 맨 위로 옮기세요."),
+                Diagnostic::new("MARMOT-E119", span, "classes go only at module top level")
+                    .fix("Move this class to module top level."),
             ),
             Statement::TSInterfaceDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E103", span, "interface는 없습니다").fix("모듈 맨 위에 type 별칭을 쓰세요."),
+                Diagnostic::new("MARMOT-E103", span, "`interface` does not exist in marmot")
+                    .fix("Write a type alias at module top level."),
             ),
             Statement::TSTypeAliasDeclaration(_) => self.err(
-                Diagnostic::new("MARMOT-E114", span, "type 선언은 모듈 맨 위에만 둡니다")
-                    .fix("이 type을 모듈 맨 위로 옮기세요."),
+                Diagnostic::new("MARMOT-E114", span, "type declarations go only at module top level")
+                    .fix("Move this type to module top level."),
             ),
-            _ => self.err(unsupported(span, "이 문장")),
+            _ => self.err(unsupported(span, "this statement")),
         }
     }
 
@@ -1311,9 +1327,9 @@ impl<'s> Lower<'s> {
             a::VariableDeclarationKind::Let => true,
             a::VariableDeclarationKind::Var => {
                 self.err(
-                    Diagnostic::new("MARMOT-E112", sp(v.span), "var는 없습니다")
-                        .ts("var는 함수 전체에서 보이는 변수입니다.")
-                        .hint("바뀌지 않으면 const, 다시 묶으면 let입니다.")
+                    Diagnostic::new("MARMOT-E112", sp(v.span), "`var` does not exist in marmot")
+                        .ts("var is visible in the whole function.")
+                        .hint("Use const for a value that never changes, let for one that is reassigned.")
                         .edit(Edit::new(Span::new(v.span.start, v.span.start + 3)).t("let")),
                 );
                 true
@@ -1329,9 +1345,9 @@ impl<'s> Lower<'s> {
             let ty = d.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
             let Some(init) = &d.init else {
                 self.err(
-                    Diagnostic::new("MARMOT-E101", sp(d.span), format!("`{name}`에 처음 값이 없습니다"))
-                        .ts("let x; 는 undefined로 시작합니다.")
-                        .hint("모든 변수는 선언할 때 값을 줍니다.")
+                    Diagnostic::new("MARMOT-E101", sp(d.span), format!("`{name}` has no initial value"))
+                        .ts("let x; starts as undefined.")
+                        .hint("Give every variable a value when it is declared.")
                         .fix(format!("let {name} = 0;")),
                 );
                 continue;
@@ -1361,7 +1377,7 @@ impl<'s> Lower<'s> {
                                     .t(format!(", {}: ", m.property.name))
                                     .s(sp(asg.right.span()))
                                     .t(" }")
-                                    .changing_ts("안쪽 레코드를 새로 만들므로 그것을 붙잡은 다른 곳은 이제 바뀌지 않습니다 (marmot에서 원래 그렇듯)");
+                                    .changing_ts("it builds a new inner record, so other places holding the old one no longer change (as always in marmot)");
                                 d.edit = Some(e);
                             }
                         }
@@ -1379,11 +1395,11 @@ impl<'s> Lower<'s> {
                     AssignmentOperator::LogicalAnd => Some(BinOp::And),
                     AssignmentOperator::LogicalOr => Some(BinOp::Or),
                     AssignmentOperator::LogicalNullish => {
-                        self.err(Diagnostic::new("MARMOT-E101", span, "??= 는 없습니다").fix("Option을 쓰세요."));
+                        self.err(Diagnostic::new("MARMOT-E101", span, "`??=` does not exist").fix("Use an Option."));
                         return;
                     }
                     _ => {
-                        self.err(unsupported(span, "이 대입 연산자"));
+                        self.err(unsupported(span, "this assignment operator"));
                         return;
                     }
                 };
@@ -1406,10 +1422,10 @@ impl<'s> Lower<'s> {
     }
 
     fn mutation_diag(&self, span: Span) -> Diagnostic {
-        Diagnostic::new("MARMOT-E106", span, "값은 만든 뒤 고칠 수 없습니다 (기본 불변)")
-            .ts("obj.field = x; arr[i] = x; 로 그 자리에서 고칩니다.")
-            .hint("고친 새 값을 만듭니다. 지역 변수는 let으로 다시 묶을 수 있습니다.")
-            .fix("const updated = { ...note, title: \"새 제목\" };")
+        Diagnostic::new("MARMOT-E106", span, "this value cannot be changed here")
+            .ts("obj.field = x; and arr[i] = x; change the value in place.")
+            .hint("Build a new, changed value. A local variable can be rebound with let.")
+            .fix("const updated = { ...note, title: \"new title\" };")
     }
 
     /// `name = v` / `name op= v`, or a change in place of a local: `p.f = v` becomes
@@ -1440,9 +1456,9 @@ impl<'s> Lower<'s> {
             Target::Index(root, at, index) => {
                 if op.is_some() {
                     self.err(
-                        Diagnostic::new("MARMOT-E106", span, "xs[i] += …·xs[i]++는 없습니다")
-                            .ts("xs[i]가 undefined면 NaN이 들어갑니다.")
-                            .hint("원소 읽기 xs[i]는 Option입니다. 읽은 값을 열고 xs[i] = 새 값; 으로 넣습니다.")
+                        Diagnostic::new("MARMOT-E106", span, "`xs[i] += …` and `xs[i]++` are not supported")
+                            .ts("If xs[i] is undefined, NaN is stored.")
+                            .hint("Reading xs[i] gives an Option. Unwrap the value you read and store it with xs[i] = newValue;.")
                             .fix("xs[i] = unwrapOr(xs[i], 0) + 1;"),
                     );
                     return None;
@@ -1482,10 +1498,10 @@ impl<'s> Lower<'s> {
                     Diagnostic::new(
                         "MARMOT-E106",
                         span,
-                        format!("`{outer}.{f} = …`처럼 두 단계 아래를 바꿀 수 없습니다"),
+                        format!("cannot change a value two levels down (`{outer}.{f} = …`)"),
                     )
-                    .ts("안쪽 객체를 그 자리에서 고칩니다(그 객체를 붙잡은 다른 곳도 바뀜).")
-                    .hint("한 단계씩 바꿉니다: 안쪽 레코드를 고친 새 값으로 바깥 필드를 바꿉니다.")
+                    .ts("Changes the inner object in place (everything else holding that object changes too).")
+                    .hint("Change one level at a time: set the outer field to a changed copy of the inner record.")
                     .fix(format!("{outer} = {{ ...{outer}, {f}: … }};")),
                 );
                 None
@@ -1507,17 +1523,17 @@ impl<'s> Lower<'s> {
                 if matches!(m.object, a::Expression::ThisExpression(_)) && self.this != This::Outside =>
             {
                 let d = if self.this == This::Method {
-                    Diagnostic::new("MARMOT-E106", sp(t.span()), "class 필드는 읽기 전용입니다")
-                        .ts("메서드에서 this.a = x; 로 그 자리에서 고칩니다.")
-                        .hint("고친 값은 새 인스턴스로 돌려줍니다.")
+                    Diagnostic::new("MARMOT-E106", sp(t.span()), "class fields are read-only")
+                        .ts("A method changes a field in place with this.a = x;.")
+                        .hint("Return the changed value as a new instance.")
                         .fix("return new Counter(this.count + 1);")
                 } else {
                     Diagnostic::new(
                         "MARMOT-E119",
                         sp(t.span()),
-                        "this.필드 = 값; 은 생성자 본문 맨 위 단계에서 필드마다 한 번만 씁니다",
+                        "`this.field = value;` may appear only at the top level of the constructor body, once per field",
                     )
-                    .hint("조건에 따라 다른 값이면 조건식으로 한 번에 정합니다.")
+                    .hint("If the value depends on a condition, set it once with a conditional expression.")
                     .fix("this.label = ok ? \"yes\" : \"no\";")
                 };
                 self.err(d);
@@ -1535,7 +1551,7 @@ impl<'s> Lower<'s> {
                 None
             }
             other => {
-                self.err(unsupported(sp(other.span()), "이 대입 대상"));
+                self.err(unsupported(sp(other.span()), "this assignment target"));
                 None
             }
         }
@@ -1564,13 +1580,13 @@ impl<'s> Lower<'s> {
 
     fn for_of_pat(&mut self, left: &a::ForStatementLeft) -> Option<ForPat> {
         let a::ForStatementLeft::VariableDeclaration(v) = left else {
-            self.err(unsupported(sp(left.span()), "선언 없는 for...of 변수"));
+            self.err(unsupported(sp(left.span()), "a for...of variable without a declaration"));
             return None;
         };
         if v.kind != a::VariableDeclarationKind::Const {
             self.err(
-                Diagnostic::new("MARMOT-E403", sp(v.span), "for...of 변수는 const로 씁니다")
-                    .hint("반복 변수는 다시 묶지 않습니다.")
+                Diagnostic::new("MARMOT-E403", sp(v.span), "a for...of variable must be const")
+                    .hint("Loop variables are not rebound.")
                     .fix("for (const item of items) { ... }"),
             );
         }
@@ -1587,7 +1603,7 @@ impl<'s> Lower<'s> {
                     match el {
                         a::ArrayPatternElement::BindingIdentifier(id) => names.push(id.name.as_str().to_string()),
                         _ => {
-                            self.err(unsupported(sp(ap.span), "이 구조 분해"));
+                            self.err(unsupported(sp(ap.span), "this destructuring"));
                             return None;
                         }
                     }
@@ -1599,7 +1615,7 @@ impl<'s> Lower<'s> {
                     Diagnostic::new(
                         "MARMOT-E114",
                         sp(other.span()),
-                        "for...of의 구조 분해는 [키, 값] 두 이름만 됩니다",
+                        "destructuring in for...of takes exactly two names, [key, value]",
                     )
                     .fix("for (const [word, count] of counts) { ... }"),
                 );
@@ -1611,10 +1627,10 @@ impl<'s> Lower<'s> {
     fn for_range(&mut self, f: &a::ForStatement, span: Span) -> Option<StmtKind> {
         let bad = |l: &mut Self| {
             l.err(
-                Diagnostic::new("MARMOT-E402", span, "for는 정해진 모양만 됩니다 (끝남 보장)")
-                    .ts("for (초기; 조건; 갱신)에 아무 식이나 씁니다.")
-                    .hint("for (let i = 시작; i < 끝; i++) 모양이나 for...of만 됩니다.")
-                    .fix("for (let i = 0; i < n; i++) { ... }  또는  for (const i of range(0, n)) { ... }"),
+                Diagnostic::new("MARMOT-E402", span, "this for loop form is not supported (every loop must end)")
+                    .ts("for (init; condition; update) takes any expressions.")
+                    .hint("Only for (let i = start; i < end; i++) and for...of.")
+                    .fix("for (let i = 0; i < n; i++) { ... }  or  for (const i of range(0, n)) { ... }"),
             );
             None
         };
@@ -1653,7 +1669,8 @@ impl<'s> Lower<'s> {
             let ty = self.ty(&t.type_annotation);
             if ty != Ty::Int && ty != Ty::Unknown {
                 self.err(
-                    Diagnostic::new("MARMOT-E201", sp(t.span), "반복 변수는 int입니다").fix(format!("let {var} = 0")),
+                    Diagnostic::new("MARMOT-E201", sp(t.span), "the loop variable is an int")
+                        .fix(format!("let {var} = 0")),
                 );
             }
         }
@@ -1676,13 +1693,13 @@ impl<'s> Lower<'s> {
             match &c.test {
                 Some(a::Expression::StringLiteral(s)) => match s.value.as_str() {
                     Some(v) => pending.push((v.to_string(), sp(s.span))),
-                    None => self.err(Diagnostic::new("MARMOT-E213", sp(s.span), "짝 없는 서로게이트가 든 문자열")),
+                    None => self.err(Diagnostic::new("MARMOT-E213", sp(s.span), "string with an unpaired surrogate")),
                 },
                 Some(other) => self.err(
-                    Diagnostic::new("MARMOT-E208", sp(other.span()), "case에는 문자열 리터럴만 씁니다")
-                        .ts("case에 아무 식이나 씁니다.")
+                    Diagnostic::new("MARMOT-E208", sp(other.span()), "a case takes only a string literal")
+                        .ts("A case takes any expression.")
                         .hint(
-                            "switch는 문자열 리터럴 유니온이나 판별 유니온의 kind를 나눕니다. 다른 조건은 if로 씁니다.",
+                            "switch splits a union of string literals or the kind of a discriminated union. Write other conditions with if.",
                         )
                         .fix("case \"paid\":"),
                 ),
@@ -1691,7 +1708,7 @@ impl<'s> Lower<'s> {
             if c.consequent.is_empty() {
                 if i + 1 == n {
                     self.err(
-                        Diagnostic::new("MARMOT-E208", cspan, "마지막 case에 본문이 없습니다")
+                        Diagnostic::new("MARMOT-E208", cspan, "the last case has no body")
                             .fix("case \"x\": return ...;"),
                     );
                 }
@@ -1716,18 +1733,18 @@ impl<'s> Lower<'s> {
                 body.pop();
             } else if !block_exits(&body) && i + 1 != n {
                 self.err(
-                    Diagnostic::new("MARMOT-E208", cspan, "case가 아래로 흘러 내려갑니다")
-                        .ts("break를 빼면 다음 case로 이어집니다.")
-                        .hint("각 case는 return이나 break로 끝납니다. 같은 일을 하는 case는 case \"a\": case \"b\": 처럼 붙여 씁니다.")
+                    Diagnostic::new("MARMOT-E208", cspan, "this case falls through to the next one")
+                        .ts("Without break, execution continues into the next case.")
+                        .hint("End every case with return or break. Cases that do the same thing are stacked: case \"a\": case \"b\":.")
                         .fix("break;"),
                 );
             }
             if pending_default {
                 if !pending.is_empty() {
-                    self.err(Diagnostic::new("MARMOT-E208", cspan, "default와 case를 한 본문에 붙일 수 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E208", cspan, "default and a case cannot share one body"));
                 }
                 if default.is_some() {
-                    self.err(Diagnostic::new("MARMOT-E208", cspan, "default가 두 번 있습니다"));
+                    self.err(Diagnostic::new("MARMOT-E208", cspan, "default appears twice"));
                 }
                 default = Some(body);
                 pending.clear();
@@ -1751,7 +1768,11 @@ impl<'s> Lower<'s> {
             a::Expression::StringLiteral(s) => match s.value.as_str() {
                 Some(v) => ExprKind::Str(v.to_string()),
                 None => {
-                    self.err(Diagnostic::new("MARMOT-E213", span, "짝 없는 서로게이트가 든 문자열은 쓸 수 없습니다"));
+                    self.err(Diagnostic::new(
+                        "MARMOT-E213",
+                        span,
+                        "strings with unpaired surrogates are not supported",
+                    ));
                     ExprKind::Str(String::new())
                 }
             },
@@ -1761,11 +1782,7 @@ impl<'s> Lower<'s> {
                     match q.value.cooked.and_then(|c| c.as_str()) {
                         Some(c) => quasis.push(c.to_string()),
                         None => {
-                            self.err(Diagnostic::new(
-                                "MARMOT-E213",
-                                sp(q.span),
-                                "템플릿 문자열의 이스케이프가 잘못됐습니다",
-                            ));
+                            self.err(Diagnostic::new("MARMOT-E213", sp(q.span), "invalid escape in template string"));
                             quasis.push(String::new());
                         }
                     }
@@ -1776,9 +1793,9 @@ impl<'s> Lower<'s> {
             a::Expression::RegExpLiteral(r) => {
                 if !r.regex.flags.is_empty() {
                     self.err(
-                        Diagnostic::new("MARMOT-E115", span, "정규식 플래그는 쓸 수 없습니다")
-                            .ts("/x/g, /x/i 처럼 플래그를 붙입니다.")
-                            .hint("플래그 없는 정규식만 됩니다. 대소문자는 먼저 toLowerCase()로 맞춥니다.")
+                        Diagnostic::new("MARMOT-E115", span, "regular expression flags are not supported")
+                            .ts("Flags such as /x/g and /x/i.")
+                            .hint("Only regular expressions without flags. For case-insensitive matching call toLowerCase() first.")
                             .fix("/^[a-z]+$/.test(s.toLowerCase())"),
                     );
                 }
@@ -1794,9 +1811,9 @@ impl<'s> Lower<'s> {
             }
             a::Expression::NullLiteral(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E101", span, "이 언어에는 null이 없습니다")
-                        .ts("값이 없으면 null을 씁니다.")
-                        .hint("없을 수 있는 값은 Option<T>입니다. 없음은 none(), 있음은 some(값)입니다.")
+                    Diagnostic::new("MARMOT-E101", span, "`null` does not exist in marmot")
+                        .ts("null marks a missing value.")
+                        .hint("A value that may be missing is an Option<T>: none() when missing, some(value) when present.")
                         .fix("return none();"),
                 );
                 ExprKind::Var("null".into())
@@ -1804,17 +1821,17 @@ impl<'s> Lower<'s> {
             a::Expression::ThisExpression(_) if self.this == This::Method => ExprKind::Var("this".into()),
             a::Expression::ThisExpression(_) if self.this != This::Outside => {
                 self.err(
-                    Diagnostic::new("MARMOT-E119", span, "생성자 안에서는 this를 값으로 쓸 수 없습니다")
-                        .ts("생성자에서 this를 넘기거나 메서드를 부릅니다.")
-                        .hint("생성자는 필드를 정하기만 합니다. 필드는 정한 뒤 this.a로 읽습니다. 계산은 함수로 빼서 그 결과를 필드에 넣습니다.")
+                    Diagnostic::new("MARMOT-E119", span, "`this` cannot be used as a value in a constructor")
+                        .ts("A constructor passes this around or calls methods.")
+                        .hint("A constructor only sets fields; once set, read them as this.a. Move computations into functions and store their results in fields.")
                         .fix("this.total = sum(items);"),
                 );
                 ExprKind::Var("this".into())
             }
             a::Expression::ThisExpression(_) | a::Expression::Super(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E103", span, "this·super는 없습니다")
-                        .hint("값은 매개변수로 받습니다.")
+                    Diagnostic::new("MARMOT-E103", span, "`this` and `super` do not exist here")
+                        .hint("Take values as parameters.")
                         .fix("function rename(note: Note, title: string): Note { ... }"),
                 );
                 ExprKind::Var("this".into())
@@ -1851,21 +1868,21 @@ impl<'s> Lower<'s> {
                 let callee = self.text(sp(n.callee.span())).to_string();
                 let (hint, fix) = match callee.as_str() {
                     "Map" => (
-                        "new Map()은 빈 Map, new Map(m)은 복사입니다. 쌍의 배열로 만드는 것은 없습니다.",
+                        "new Map() is an empty Map and new Map(m) is a copy; building one from an array of pairs is not supported.",
                         "const counts = new Map<string, int>();",
                     ),
                     "Set" => (
-                        "집합 대신 Map<string, boolean>이나 배열의 includes를 씁니다.",
+                        "Instead of a Set use a Map<string, boolean> or includes on an array.",
                         "const seen: Map<string, boolean> = map.empty();",
                     ),
-                    "Date" => ("시각은 clock: Clock 능력의 clock.nowMs()로 얻습니다.", "const now = clock.nowMs();"),
-                    "RegExp" => ("정규식은 리터럴로 씁니다.", "/^[a-z]+$/.test(s)"),
-                    "Error" => ("오류는 Result의 err(...)로 돌려줍니다.", "return err(\"INVALID\");"),
-                    _ => ("값은 레코드 리터럴로 만듭니다.", "const p: Point = { x: 1, y: 2 };"),
+                    "Date" => ("Get the time from the clock: Clock capability with clock.nowMs().", "const now = clock.nowMs();"),
+                    "RegExp" => ("Write regular expressions as literals.", "/^[a-z]+$/.test(s)"),
+                    "Error" => ("Return errors as err(...) of a Result.", "return err(\"INVALID\");"),
+                    _ => ("Build values as record literals.", "const p: Point = { x: 1, y: 2 };"),
                 };
                 self.err(
-                    Diagnostic::new("MARMOT-E103", span, format!("new {callee}(...)는 없습니다"))
-                        .ts("new로 객체를 만듭니다.")
+                    Diagnostic::new("MARMOT-E103", span, format!("`new {callee}(...)` is not supported"))
+                        .ts("new creates objects.")
                         .hint(hint)
                         .fix(fix),
                 );
@@ -1879,7 +1896,7 @@ impl<'s> Lower<'s> {
                             items.push(ArrElem::Spread(self.expr(&s.argument)))
                         }
                         a::ArrayExpressionElement::Elision(el) => {
-                            self.err(unsupported(sp(el.span), "빈 칸 있는 배열([1, , 2])"))
+                            self.err(unsupported(sp(el.span), "an array with holes ([1, , 2])"))
                         }
                         other => {
                             if let Some(x) = other.as_expression() {
@@ -1903,9 +1920,13 @@ impl<'s> Lower<'s> {
                             fields.push(RecField::Spread(self.expr(&s.argument)))
                         }
                         a::ObjectPropertyKind::MethodProperty(m) => self.err(
-                            Diagnostic::new("MARMOT-E113", sp(m.span), "레코드에 메서드·get·set을 둘 수 없습니다")
-                                .hint("동작은 모듈 맨 위 함수로 씁니다.")
-                                .fix("function area(s: Shape): float { ... }"),
+                            Diagnostic::new(
+                                "MARMOT-E113",
+                                sp(m.span),
+                                "records cannot have methods, getters or setters",
+                            )
+                            .hint("Write behaviour as top-level functions.")
+                            .fix("function area(s: Shape): float { ... }"),
                         ),
                     }
                 }
@@ -1918,13 +1939,13 @@ impl<'s> Lower<'s> {
                 if let This::Ctor { fields, assigned } = &self.this {
                     if !assigned.contains(&f) {
                         let msg = if fields.contains(&f) {
-                            format!("필드 `{f}`를 정하기 전에 읽습니다")
+                            format!("field `{f}` is read before it is set")
                         } else {
-                            format!("필드 `{f}`는 이 class에 없습니다")
+                            format!("field `{f}` is not declared in this class")
                         };
                         self.err(
                             Diagnostic::new("MARMOT-E119", span, msg)
-                                .hint("생성자에서는 먼저 this.필드 = 값; 으로 정하고 그 뒤에 읽습니다.")
+                                .hint("In a constructor, first set the field with this.field = value; and read it after that.")
                                 .fix(format!("this.{f} = ...;")),
                         );
                     }
@@ -1947,7 +1968,7 @@ impl<'s> Lower<'s> {
                 ExprKind::Index(Box::new(obj), Box::new(idx))
             }
             a::Expression::PrivateFieldExpression(_) => {
-                self.err(Diagnostic::new("MARMOT-E103", span, "#private 필드는 없습니다"));
+                self.err(Diagnostic::new("MARMOT-E103", span, "#private fields do not exist"));
                 ExprKind::Var("this".into())
             }
             a::Expression::CallExpression(c) => return self.call(c, span),
@@ -1970,11 +1991,14 @@ impl<'s> Lower<'s> {
                     BinaryOperator::StrictInequality => BinOp::Ne,
                     BinaryOperator::Equality | BinaryOperator::Inequality => {
                         let strict = if b.operator == BinaryOperator::Equality { "===" } else { "!==" };
-                        let mut d =
-                            Diagnostic::new("MARMOT-E104", span, format!("`{}`는 없습니다", b.operator.as_str()))
-                                .ts("==는 타입을 바꿔 가며 비교합니다 (\"1\" == 1 이 참).")
-                                .hint(format!("항상 {strict}를 씁니다. 두 쪽 타입이 같아야 합니다."))
-                                .fix(format!("a {strict} b"));
+                        let mut d = Diagnostic::new(
+                            "MARMOT-E104",
+                            span,
+                            format!("`{}` does not exist in marmot", b.operator.as_str()),
+                        )
+                        .ts("== converts types while comparing (\"1\" == 1 is true).")
+                        .hint(format!("Always use {strict}. Both sides must have the same type."))
+                        .fix(format!("a {strict} b"));
                         // the operator itself, between the operands (comments aside)
                         let (from, to) = (b.left.span().end as usize, b.right.span().start as usize);
                         if let Some(at) = self.src.get(from..to).and_then(|t| t.find(b.operator.as_str())) {
@@ -1990,15 +2014,15 @@ impl<'s> Lower<'s> {
                     }
                     BinaryOperator::In | BinaryOperator::Instanceof => {
                         self.err(
-                            Diagnostic::new("MARMOT-E114", span, format!("`{}` 연산자는 없습니다", b.operator.as_str()))
-                                .ts("값의 종류를 실행 중에 확인합니다.")
-                                .hint("타입이 이미 정해져 있습니다. 갈래는 판별 유니온의 kind로 나눕니다. 사전 키는 m.has(k)입니다.")
+                            Diagnostic::new("MARMOT-E114", span, format!("the `{}` operator does not exist", b.operator.as_str()))
+                                .ts("Checks the kind of a value at run time.")
+                                .hint("Types are already known. Split cases by the kind of a discriminated union; for map keys use m.has(k).")
                                 .fix("if (shape.kind === \"circle\") { ... }"),
                         );
                         BinOp::Eq
                     }
                     other => {
-                        self.err(unsupported(span, &format!("`{}` 연산자", other.as_str())));
+                        self.err(unsupported(span, &format!("the `{}` operator", other.as_str())));
                         BinOp::Add
                     }
                 };
@@ -2012,9 +2036,9 @@ impl<'s> Lower<'s> {
                     LogicalOperator::Or => BinOp::Or,
                     LogicalOperator::Coalesce => {
                         self.err(
-                            Diagnostic::new("MARMOT-E101", span, "`??`는 없습니다")
-                                .ts("null이나 undefined면 오른쪽 값을 씁니다.")
-                                .hint("Option<T>는 unwrapOr(o, 기본값)으로 엽니다.")
+                            Diagnostic::new("MARMOT-E101", span, "`??` does not exist in marmot")
+                                .ts("Uses the right side when the left is null or undefined.")
+                                .hint("Open an Option<T> with unwrapOr(o, fallback).")
                                 .fix("unwrapOr(counts.get(word), 0)"),
                         );
                         BinOp::Or
@@ -2034,24 +2058,24 @@ impl<'s> Lower<'s> {
                 UnaryOperator::LogicalNot => ExprKind::Unary(UnOp::Not, Box::new(self.expr(&u.argument))),
                 UnaryOperator::UnaryPlus => {
                     self.err(
-                        Diagnostic::new("MARMOT-E204", span, "단항 +로 숫자로 바꿀 수 없습니다")
-                            .ts("+\"42\"는 42가 됩니다.")
-                            .hint("글을 정수로 바꾸려면 toInt(s), 결과는 Option<int>입니다.")
+                        Diagnostic::new("MARMOT-E204", span, "unary + cannot convert to a number")
+                            .ts("+\"42\" becomes 42.")
+                            .hint("To turn text into an integer use toInt(s); the result is an Option<int>.")
                             .fix("toInt(text)"),
                     );
                     return self.expr(&u.argument);
                 }
                 UnaryOperator::Typeof => {
                     self.err(
-                        Diagnostic::new("MARMOT-E114", span, "typeof는 없습니다")
-                            .ts("typeof x === \"string\"으로 종류를 확인합니다.")
-                            .hint("타입이 이미 정해져 있습니다. 검증 전 JSON은 Json의 kind로 나눕니다.")
+                        Diagnostic::new("MARMOT-E114", span, "`typeof` does not exist")
+                            .ts("typeof x === \"string\" checks the kind of a value.")
+                            .hint("Types are already known. Split unchecked JSON by the kind of the Json value.")
                             .fix("if (v.kind === \"string\") { ... }"),
                     );
                     ExprKind::Str(String::new())
                 }
                 UnaryOperator::Void => {
-                    self.err(Diagnostic::new("MARMOT-E101", span, "void 연산자는 없습니다"));
+                    self.err(Diagnostic::new("MARMOT-E101", span, "the `void` operator does not exist"));
                     ExprKind::Var("undefined".into())
                 }
                 UnaryOperator::Delete => {
@@ -2060,22 +2084,22 @@ impl<'s> Lower<'s> {
                     ExprKind::Bool(true)
                 }
                 UnaryOperator::BitwiseNot => {
-                    self.err(unsupported(span, "`~` 연산자"));
+                    self.err(unsupported(span, "the `~` operator"));
                     ExprKind::Int(0)
                 }
             },
             a::Expression::UpdateExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E106", span, "식 안의 ++·--는 쓸 수 없습니다")
-                        .hint("다시 묶기는 문장으로 씁니다.")
+                    Diagnostic::new("MARMOT-E106", span, "`++` and `--` inside an expression are not supported")
+                        .hint("Write the rebinding as its own statement.")
                         .fix("count = count + 1;"),
                 );
                 ExprKind::Int(0)
             }
             a::Expression::AssignmentExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E114", span, "식 안의 대입은 쓸 수 없습니다")
-                        .hint("대입은 한 줄 문장으로 씁니다.")
+                    Diagnostic::new("MARMOT-E114", span, "assignment inside an expression is not supported")
+                        .hint("Write each assignment as its own statement.")
                         .fix("x = 1;"),
                 );
                 ExprKind::Int(0)
@@ -2089,24 +2113,24 @@ impl<'s> Lower<'s> {
             a::Expression::ParenthesizedExpression(p) => return self.expr(&p.expression),
             a::Expression::ArrowFunctionExpression(_) | a::Expression::FunctionExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E113", span, "함수 값은 표준 함수의 인자로만 씁니다")
-                        .ts("함수를 변수에 담거나 돌려줍니다.")
-                        .hint("이름 있는 함수는 모듈 맨 위에 function으로 선언합니다. 화살표 함수는 items.map(...) 같은 호출의 인자로만 씁니다.")
+                    Diagnostic::new("MARMOT-E113", span, "function values may only be arguments of standard functions")
+                        .ts("Functions are stored in variables or returned.")
+                        .hint("Declare named functions at module top level with function. Arrow functions are only arguments of calls such as items.map(...).")
                         .fix("function double(x: int): int { return x * 2; }"),
                 );
                 ExprKind::Int(0)
             }
             a::Expression::ClassExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E119", span, "class 식은 없습니다")
-                        .fix("모듈 맨 위에 class 선언을 쓰세요."),
+                    Diagnostic::new("MARMOT-E119", span, "class expressions do not exist")
+                        .fix("Write a class declaration at module top level."),
                 );
                 ExprKind::Int(0)
             }
             a::Expression::AwaitExpression(_) | a::Expression::YieldExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E109", span, "await·yield는 없습니다")
-                        .hint("I/O는 동기처럼 씁니다.")
+                    Diagnostic::new("MARMOT-E109", span, "`await` and `yield` do not exist")
+                        .hint("I/O is written synchronously.")
                         .fix("const text = fs.readText(path);"),
                 );
                 ExprKind::Int(0)
@@ -2117,9 +2141,9 @@ impl<'s> Lower<'s> {
             | a::Expression::TSNonNullExpression(_)
             | a::Expression::TSInstantiationExpression(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E110", span, "타입 단언(as, !, satisfies, <T>x)은 없습니다")
-                        .ts("as로 타입 검사기를 설득합니다.")
-                        .hint("타입은 바꿀 수 없습니다. 변수에 타입을 적거나 Option·Json을 kind로 나눠 엽니다.")
+                    Diagnostic::new("MARMOT-E110", span, "type assertions (as, !, satisfies, <T>x) do not exist")
+                        .ts("as talks the type checker into a type.")
+                        .hint("Types cannot be changed. Write the type on the variable, or open an Option or Json by its kind.")
                         .fix("const n: int = 0;"),
                 );
                 return match e {
@@ -2131,23 +2155,23 @@ impl<'s> Lower<'s> {
                 };
             }
             a::Expression::SequenceExpression(_) => {
-                self.err(unsupported(span, "쉼표 연산자"));
+                self.err(unsupported(span, "the comma operator"));
                 ExprKind::Int(0)
             }
             a::Expression::TaggedTemplateExpression(_) => {
-                self.err(unsupported(span, "태그 템플릿"));
+                self.err(unsupported(span, "a tagged template"));
                 ExprKind::Int(0)
             }
             a::Expression::BigIntLiteral(_) => {
                 self.err(
-                    Diagnostic::new("MARMOT-E114", span, "BigInt 리터럴은 없습니다")
-                        .hint("정수는 int(64비트), 더 큰 정확한 수는 decimal입니다.")
+                    Diagnostic::new("MARMOT-E114", span, "BigInt literals do not exist")
+                        .hint("Integers are int (64-bit); larger exact numbers are decimal.")
                         .fix("dec.lit(\"123456789012345678901\")"),
                 );
                 ExprKind::Int(0)
             }
             _ => {
-                self.err(unsupported(span, "이 식"));
+                self.err(unsupported(span, "this expression"));
                 ExprKind::Int(0)
             }
         };
@@ -2156,9 +2180,9 @@ impl<'s> Lower<'s> {
 
     fn optional_chain(&mut self, span: Span) {
         self.err(
-            Diagnostic::new("MARMOT-E101", span, "`?.`는 없습니다")
-                .ts("값이 null·undefined면 undefined가 됩니다.")
-                .hint("값은 항상 있습니다. 없을 수 있는 값은 Option<T>이고 kind로 엽니다.")
+            Diagnostic::new("MARMOT-E101", span, "`?.` does not exist in marmot")
+                .ts("Gives undefined when the value is null or undefined.")
+                .hint("Values are always present. A value that may be missing is an Option<T>; open it by its kind.")
                 .fix("if (found.kind === \"some\") { use(found.value); }"),
         );
     }
@@ -2191,12 +2215,12 @@ impl<'s> Lower<'s> {
                     "MARMOT-E213",
                     span,
                     format!(
-                        "TS에서 {}{raw}는 {rounded}가 됩니다 (2^53을 넘는 정수는 double이 정확히 담지 못함)",
+                        "in TS {}{raw} becomes {rounded} (a double cannot hold integers beyond 2^53 exactly)",
                         if neg { "-" } else { "" }
                     ),
                 )
-                .ts("수는 double 하나라 큰 정수를 조용히 반올림합니다.")
-                .hint("int는 TS 수가 정확히 담는 값만 씁니다. 더 큰 정확한 수는 decimal을 씁니다.");
+                .ts("Numbers are doubles, so large integers are rounded silently.")
+                .hint("An int holds only values a TS number holds exactly. Use decimal for larger exact numbers.");
                 d = match i64::try_from(rounded as i128) {
                     // the value TS reads: same meaning, now written exactly
                     Ok(_) => d.edit(Edit::new(span).t(format!("{rounded}"))),
@@ -2208,8 +2232,8 @@ impl<'s> Lower<'s> {
             Some(n) if v.fract() == 0.0 => Expr::new(ExprKind::Int(n), span),
             _ => {
                 self.err(
-                    Diagnostic::new("MARMOT-E213", span, "int는 64비트 정수(−2^63 ~ 2^63−1)입니다")
-                        .hint("더 큰 정확한 수는 decimal을 씁니다.")
+                    Diagnostic::new("MARMOT-E213", span, "int is a 64-bit integer (-2^63 to 2^63-1)")
+                        .hint("Use decimal for larger exact numbers.")
                         .fix("dec.lit(\"123456789012345678901234567890\")"),
                 );
                 Expr::new(ExprKind::Int(0), span)
@@ -2249,13 +2273,13 @@ impl<'s> Lower<'s> {
                 ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args, targs }
             }
             a::Expression::Super(_) => {
-                self.err(Diagnostic::new("MARMOT-E103", span, "super는 없습니다"));
+                self.err(Diagnostic::new("MARMOT-E103", span, "`super` does not exist"));
                 ExprKind::Int(0)
             }
             other => {
                 self.err(
-                    Diagnostic::new("MARMOT-E113", sp(other.span()), "함수 값을 부를 수 없습니다")
-                        .hint("모듈 맨 위에 선언한 함수나 표준 함수만 부릅니다.")
+                    Diagnostic::new("MARMOT-E113", sp(other.span()), "function values cannot be called")
+                        .hint("Call only top-level functions and standard functions.")
                         .fix("doThing(x)"),
                 );
                 ExprKind::Int(0)
@@ -2268,7 +2292,7 @@ impl<'s> Lower<'s> {
         let mut args = Vec::new();
         for arg in arguments {
             match arg {
-                a::Argument::SpreadElement(s) => self.err(unsupported(sp(s.span), "인자 펼치기(...args)")),
+                a::Argument::SpreadElement(s) => self.err(unsupported(sp(s.span), "spreading arguments (...args)")),
                 a::Argument::ArrowFunctionExpression(f) => args.push(self.lambda(f)),
                 other => {
                     if let Some(x) = other.as_expression() {
@@ -2283,7 +2307,7 @@ impl<'s> Lower<'s> {
     fn lambda(&mut self, f: &a::ArrowFunctionExpression) -> Expr {
         let span = sp(f.span);
         if f.r#async {
-            self.err(Diagnostic::new("MARMOT-E109", span, "async 화살표 함수는 없습니다"));
+            self.err(Diagnostic::new("MARMOT-E109", span, "async arrow functions do not exist"));
         }
         if f.type_parameters.is_some() {
             self.generics(span);

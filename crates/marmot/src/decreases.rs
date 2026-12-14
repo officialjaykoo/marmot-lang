@@ -127,8 +127,8 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
                 match args.first().and_then(|a| lin_param(&cx, &env, a)) {
                     Some(l) => written = Some((l, shown)),
                     None => out.push(
-                        Diagnostic::new("MARMOT-E405", e.span, format!("decreases({shown})의 식을 읽을 수 없습니다"))
-                            .hint("매개변수·`.length`·정수 리터럴의 +, -, 정수배만 씁니다.")
+                        Diagnostic::new("MARMOT-E405", e.span, format!("cannot read the measure of decreases({shown})"))
+                            .hint("Use only parameters, `.length` and integer literals, combined with +, - and integer multiples.")
                             .fix("decreases(hi - lo)"),
                     ),
                 }
@@ -138,8 +138,8 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
     walk_block(&mut cx, &f.body, &[], &mut env);
     for span in cx.written.iter().filter(|s| Some(**s) != first) {
         out.push(
-            Diagnostic::new("MARMOT-E405", *span, "decreases(…)는 함수 본문의 첫 문장에만 씁니다")
-                .hint("측정식은 함수마다 하나, `{` 바로 다음 문장으로 적습니다.")
+            Diagnostic::new("MARMOT-E405", *span, "decreases(…) may only be the first statement of a function body")
+                .hint("Write one measure per function, as the statement right after `{`.")
                 .fix("function f(lo: int, hi: int): int {\n  decreases(hi - lo);\n  …\n}"),
         );
     }
@@ -154,11 +154,11 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
                         "MARMOT-E405",
                         c.span,
                         format!(
-                            "재귀 호출 `{}`에서 decreases({shown})가 줄어든다고 보이지 못했습니다: {why}",
+                            "cannot show that decreases({shown}) decreases at the recursive call `{}`: {why}",
                             call_text(f, c)
                         ),
                     )
-                    .hint("측정식은 호출마다 1 이상 줄고, 호출하는 자리에서 0 이상이어야 합니다(앞의 조건으로 보임).")
+                    .hint("The measure must drop by at least 1 at every call and be at least 0 where the call is made (shown by the conditions before it).")
                     .fix("if (hi <= lo) { return …; }"),
                 );
             }
@@ -187,11 +187,11 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
                 Diagnostic::new(
                     "MARMOT-E405",
                     c.span,
-                    format!("재귀 호출 `{}`에서 줄어드는 인자를 보이지 못했습니다 — {}", call_text(f, c), reasons.join("; ")),
+                    format!("cannot show a decreasing argument at the recursive call `{}`: {}", call_text(f, c), reasons.join("; ")),
                 )
-                .ts("TS는 끝나지 않는 재귀도 받습니다(스택 넘침).")
-                .hint("인자 하나가 매번 줄어야 합니다: 매개변수의 필드·자식, 조건으로 지킨 `n - 1`(`if (n <= 0) return …;` 뒤), 길이를 확인한 `xs.slice(1)`. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적습니다.")
-                .fix("if (n <= 0) { return 0; }  또는  decreases(hi - lo);"),
+                .ts("TS accepts recursion that never ends (stack overflow).")
+                .hint("One argument must get smaller every time: a field or child of a parameter, `n - 1` guarded by a condition (after `if (n <= 0) return …;`), or `xs.slice(1)` after a length check. If the checker cannot find it, write `decreases(measure);` as the first statement of the body.")
+                .fix("if (n <= 0) { return 0; }  or  decreases(hi - lo);"),
             );
         }
         None => {
@@ -201,11 +201,11 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
                     "MARMOT-E405",
                     c.span,
                     format!(
-                        "`{}`의 재귀 호출들이 서로 다른 인자로 줄어듭니다 — 모든 호출에 같은 측정식이 필요합니다",
+                        "the recursive calls of `{}` decrease different arguments: all calls need the same measure",
                         f.name
                     ),
                 )
-                .hint("모든 자기 호출에서 함께 줄어드는 식을 본문 첫 문장에 `decreases(식);`으로 적습니다.")
+                .hint("Write a measure that decreases at every self-call as the first statement of the body: `decreases(measure);`.")
                 .fix("decreases(a + b);"),
             );
         }
@@ -623,15 +623,15 @@ fn substitute(cx: &Ctx, m: &Lin, c: &Call) -> Result<(Lin, Vec<Lin>, Vec<Lin>), 
         let (name, is_len) = match a {
             Atom::Param(n) => (n, false),
             Atom::Len(n) => (n, true),
-            Atom::Div(..) => return Err("측정식에 intDiv를 쓸 수 없습니다".into()),
+            Atom::Div(..) => return Err("intDiv cannot be used in a measure".into()),
         };
         let (i, _) = cx.params[name];
         let arg = &c.args[i];
         let v = if is_len { len_arg(cx, c, arg, &mut needs) } else { lin_def(cx, &c.env, arg, &c.facts, &mut more) };
         let v = v.ok_or_else(|| {
-            format!("인자 `{}`의 {}을 읽을 수 없습니다", show(arg), if is_len { "길이" } else { "값" })
+            format!("cannot read the {} of the argument `{}`", if is_len { "length" } else { "value" }, show(arg))
         })?;
-        out = out.add(&v.scale(*k).ok_or("너무 큰 수")?, 1).ok_or("너무 큰 수")?;
+        out = out.add(&v.scale(*k).ok_or("number too large")?, 1).ok_or("number too large")?;
     }
     Ok((out, needs, more))
 }
@@ -671,19 +671,19 @@ fn linear_ok(cx: &Ctx, m: &Lin, c: &Call) -> Result<(), String> {
     let facts = [c.facts.clone(), more].concat();
     for need in &needs {
         if !provable(need, &facts) {
-            return Err(format!("`{}`인 조건이 없습니다", show_fact(need)));
+            return Err(format!("no condition shows `{}`", show_fact(need)));
         }
     }
     // smaller by at least 1: `m - after - 1 >= 0`
-    let drop = m.add(&after, -1).and_then(|d| d.add(&Lin::konst(1), -1)).ok_or("너무 큰 수")?;
+    let drop = m.add(&after, -1).and_then(|d| d.add(&Lin::konst(1), -1)).ok_or("number too large")?;
     if !provable(&drop, &facts) {
         return Err(match after.add(m, -1).and_then(|d| d.as_const()) {
-            Some(_) => format!("`{}`의 값이 줄지 않습니다", show_lin(m)),
-            None => format!("`{}`의 값이 줄어든다고 보이지 못했습니다(호출 뒤: `{}`)", show_lin(m), show_lin(&after)),
+            Some(_) => format!("`{}` does not decrease", show_lin(m)),
+            None => format!("cannot show that `{}` decreases (after the call: `{}`)", show_lin(m), show_lin(&after)),
         });
     }
     if !provable(m, &facts) {
-        return Err(format!("`{}`인 조건이 없습니다", show_fact(m)));
+        return Err(format!("no condition shows `{}`", show_fact(m)));
     }
     Ok(())
 }
@@ -691,29 +691,29 @@ fn linear_ok(cx: &Ctx, m: &Lin, c: &Call) -> Result<(), String> {
 /// Why parameter `i` does not decrease at call `c` (for the message).
 fn why_not(cx: &Ctx, i: usize, c: &Call) -> String {
     let p = &cx.f.params[i];
-    let Some(arg) = c.args.get(i) else { return "인자 없음".into() };
+    let Some(arg) = c.args.get(i) else { return "no argument".into() };
     let a = show(arg);
     if matches!(&arg.kind, ExprKind::Var(x) if *x == p.name) {
-        return "같은 값을 그대로 넘깁니다".into();
+        return "passed unchanged".into();
     }
     match p.ty {
         Ty::Int => {
             let m = Lin::atom(Atom::Param(p.name.clone()));
             match linear_ok(cx, &m, c) {
-                Ok(()) => "줄어듦".into(),
+                Ok(()) => "decreases".into(),
                 Err(e) => format!("`{a}`: {e}"),
             }
         }
         Ty::Str | Ty::Array(_) => {
             let m = Lin::atom(Atom::Len(p.name.clone()));
             match linear_ok(cx, &m, c) {
-                Ok(()) => "줄어듦".into(),
-                Err(e) => format!("`{a}`의 길이: {e}"),
+                Ok(()) => "decreases".into(),
+                Err(e) => format!("length of `{a}`: {e}"),
             }
         }
         _ => match part_of(&c.env, arg) {
-            Some((q, true)) if q != p.name => format!("`{a}`: `{q}`의 일부이지 `{}`의 일부가 아닙니다", p.name),
-            _ => format!("`{a}`: `{}`의 필드·원소(일부)라고 보이지 못했습니다", p.name),
+            Some((q, true)) if q != p.name => format!("`{a}`: part of `{q}`, not of `{}`", p.name),
+            _ => format!("`{a}`: cannot show it is a field or element (a part) of `{}`", p.name),
         },
     }
 }

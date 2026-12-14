@@ -57,8 +57,7 @@ pub fn check_program(entry: &str, read: &dyn Fn(&str) -> Result<String, String>)
 /// Checks one source text as a program of one file.
 pub fn check_source(file: &str, src: &str) -> Checked {
     let wanted = program::normalize(file);
-    let read =
-        |p: &str| if p == wanted { Ok(src.to_string()) } else { Err("파일 하나만 검사하는 중".to_string()) };
+    let read = |p: &str| if p == wanted { Ok(src.to_string()) } else { Err("checking a single file".to_string()) };
     match check_program(file, &read) {
         Ok(mut prog) => {
             Checked { module: prog.modules.swap_remove(prog.entry), diags: prog.diags.swap_remove(prog.entry) }
@@ -82,7 +81,7 @@ pub fn effects_report(module: &ir::Module) -> String {
                     .filter(|p| matches!(p.ty, ir::Ty::Cap(_)))
                     .map(|p| p.name.as_str())
                     .collect::<Vec<_>>();
-                let caps = if caps.is_empty() { "(순수)".to_string() } else { caps.join(", ") };
+                let caps = if caps.is_empty() { "(pure)".to_string() } else { caps.join(", ") };
                 Some(format!("{}({params}): {caps}\n", f.name))
             }
             _ => None,

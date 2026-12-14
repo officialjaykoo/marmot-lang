@@ -14,12 +14,12 @@ fn every_example_passes_the_verifier() {
             bad.push(format!("{name}: {ex}\n  {:?}", d.iter().map(|d| (d.code, &d.message)).collect::<Vec<_>>()));
         }
     }
-    assert!(bad.is_empty(), "예가 검증기를 통과하지 못합니다:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "examples fail the checker:\n{}", bad.join("\n"));
 }
 
 #[test]
 fn committed_reference_is_up_to_date() {
-    let pages = marmot::reference::pages().unwrap_or_else(|e| panic!("레퍼런스 생성 실패:\n{e}"));
+    let pages = marmot::reference::pages().unwrap_or_else(|e| panic!("generating the reference failed:\n{e}"));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference");
     if std::env::var_os("MARMOT_UPDATE_REFERENCE").is_some() {
         std::fs::create_dir_all(&dir).expect("mkdir");
@@ -36,6 +36,6 @@ fn committed_reference_is_up_to_date() {
     }
     assert!(
         stale.is_empty(),
-        "docs/reference/가 생성 결과와 다릅니다: {stale:?}\n`marmot doc`이나 MARMOT_UPDATE_REFERENCE=1 cargo test -p marmot --test reference로 다시 만드세요"
+        "docs/reference/ differs from the generated pages: {stale:?}\nregenerate with `marmot doc` or MARMOT_UPDATE_REFERENCE=1 cargo test -p marmot --test reference"
     );
 }

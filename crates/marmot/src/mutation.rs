@@ -162,29 +162,29 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
                     "MARMOT-E217",
                     r.span,
                     format!(
-                        "`{name}`를 여기서 다른 곳에 담은 뒤에도 `{name}`를 바꿉니다 — TS에선 담은 쪽도 함께 바뀝니다"
+                        "`{name}` is changed after it was stored elsewhere here; in TS the stored value would change too"
                     ),
                 )
-                .ts("배열·객체는 같은 것을 가리키므로, 한쪽에서 바꾸면 다른 쪽도 바뀝니다.")
-                .hint("여기서 복사해 담거나(값이 갈라짐), 다 바꾼 뒤에 담습니다.")
-                .fix(format!("[...{name}]  또는  {{ ...{name} }}  또는  new Map({name})")),
+                .ts("Arrays and objects are shared, so changing one name changes the other.")
+                .hint("Store a copy here (the values separate), or store it after all changes.")
+                .fix(format!("[...{name}]  or  {{ ...{name} }}  or  new Map({name})")),
                 ReadKind::Iter(..) => Diagnostic::new(
                     "MARMOT-E403",
                     r.span,
-                    format!("`for (… of {name})` 안에서 `{name}`를 바꿉니다 — TS는 바뀐 배열을 계속 돕니다"),
+                    format!("`{name}` is changed inside `for (… of {name})`; TS keeps iterating over the changed array"),
                 )
-                .ts("돌면서 넣은 원소도 돌고(끝나지 않을 수 있음), 지운 원소는 건너뜁니다.")
-                .hint("복사본을 돌거나, 바꿀 것을 모아 반복 뒤에 바꿉니다.")
+                .ts("Elements added during the loop are visited too (it may never end) and removed ones are skipped.")
+                .hint("Iterate over a copy, or collect the changes and apply them after the loop.")
                 .fix(format!("for (const x of [...{name}]) {{ … }}")),
                 ReadKind::Bound(..) => Diagnostic::new(
                     "MARMOT-E403",
                     r.span,
                     format!(
-                        "반복 범위가 `{name}`를 읽는데 본문에서 `{name}`를 바꿉니다 — TS는 범위를 매번 다시 읽습니다"
+                        "the loop range reads `{name}`, but the body changes `{name}`; TS reads the range again on every iteration"
                     ),
                 )
-                .ts("for (let i = 0; i < xs.length; i++)는 매번 xs.length를 다시 읽습니다.")
-                .hint("반복 전에 범위를 const로 정하고, 그 범위가 바뀌지 않게 씁니다.")
+                .ts("for (let i = 0; i < xs.length; i++) reads xs.length again on every iteration.")
+                .hint("Fix the range in a const before the loop, and do not change it.")
                 .fix(format!("const n = {name}.length;  for (let i = 0; i < n; i++) {{ … }}")),
             });
         }
@@ -422,16 +422,15 @@ impl Walk<'_> {
         let mut d = Diagnostic::new(
                 "MARMOT-E217",
                 value.span,
-                format!("`{name}`를 바꾸는데, 이 값은 다른 곳과 같은 값일 수 있습니다 — TS에선 그쪽도 함께 바뀝니다"),
+                format!("`{name}` is changed, but its value may be shared with other places; in TS they would change too"),
             )
-            .ts("변수에 담아도 같은 배열·객체를 가리킵니다(매개변수·필드·원소·함수 결과).")
-            .hint("바꿀 변수는 새 값으로 시작합니다: 리터럴, 복사(`[...xs]`, `{ ...p }`, `new Map(m)`), map·filter·slice처럼 새 배열을 주는 메서드.")
+            .ts("Storing a value in a variable still points to the same array or object (parameters, fields, elements, function results).")
+            .hint("Start a variable you change with a new value: a literal, a copy (`[...xs]`, `{ ...p }`, `new Map(m)`), or a method that returns a new array (map, filter, slice).")
             .fix(format!("const {name} = {open}…{close};"));
         if value.span.start < value.span.end {
-            d =
-                d.edit(Edit::new(value.span).t(open).s(value.span).t(close).changing_ts(
-                    "복사하므로 처음 값을 붙잡은 다른 곳은 이제 바뀌지 않습니다 (marmot에서 원래 그렇듯)",
-                ));
+            d = d.edit(Edit::new(value.span).t(open).s(value.span).t(close).changing_ts(
+                "it copies, so other places holding the original value no longer change (as always in marmot)",
+            ));
         }
         self.out.push(d);
     }

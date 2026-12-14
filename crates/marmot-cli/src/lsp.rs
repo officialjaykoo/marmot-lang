@@ -539,13 +539,13 @@ fn item(label: &str, kind: CompletionItemKind, detail: Option<String>, doc: Opti
 }
 
 fn entry_item(x: &reference::Entry, kind: CompletionItemKind) -> CompletionItem {
-    let doc = if x.ts.is_empty() { x.doc.to_string() } else { format!("{}\n\nTS와 다른 점: {}", x.doc, x.ts) };
+    let doc = if x.ts.is_empty() { x.doc.to_string() } else { format!("{}\n\nDiffers from TS: {}", x.doc, x.ts) };
     item(x.name, kind, reference::signature(x).ok(), Some(doc))
 }
 
 fn lsp_diag(src: &str, d: &marmot::diag::Diagnostic) -> Diagnostic {
     let mut msg = d.message.clone();
-    for (label, v) in [("TS에선", &d.ts_habit), ("여기선", &d.hint), ("고치기", &d.fix)] {
+    for (label, v) in [("in TS", &d.ts_habit), ("in marmot", &d.hint), ("fix", &d.fix)] {
         if let Some(v) = v {
             msg.push_str(&format!("\n{label}: {v}"));
         }

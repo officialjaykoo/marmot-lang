@@ -85,178 +85,178 @@ const fn e(
 use At::{Cap as C, Const as K, Global as G, Method as M, Ns as N, Prop as P};
 use Recv::{Arr, ArrArr, Float, Int, Map, Regex, Str};
 
-const UTF16: &str = "위치는 TS와 같은 UTF-16 단위.";
+const UTF16: &str = "Positions are UTF-16 units, as in TS.";
 
 #[rustfmt::skip]
 pub const ENTRIES: &[Entry] = &[
     // ---- globals
-    e(G, "some", "value", "값이 있는 `Option`.", "`null`/`undefined` 대신 `Option<T>`.", "some(1)"),
-    e(G, "none", "", "값이 없는 `Option`. 타입은 변수에 적거나 타입 인자로 준다.", "`null`/`undefined` 대신.", "none<int>()"),
-    e(G, "ok", "value", "성공한 `Result`.", "`throw` 대신 `Result<T, E>`.", "ok<int, string>(1)"),
-    e(G, "err", "error", "실패한 `Result`. 오류는 보통 문자열 리터럴 유니온.", "`throw` 대신.", "err<int, string>(\"NOT_FOUND\")"),
-    e(G, "unwrapOr", "o, fallback", "`some`이면 그 값, `none`이면 `fallback`.", "`o ?? fallback`에 해당.", "unwrapOr(toInt(\"12\"), 0)"),
-    e(G, "equals", "a, b", "구조 비교(레코드·배열·Map은 내용으로).", "`===`는 기본값끼리만 쓴다.", "equals([1, 2], [1, 2])"),
-    e(G, "range", "start, end", "`start` 이상 `end` 미만의 정수 배열.", "", "range(0, 3)"),
-    e(G, "toInt", "s", "`-?숫자`꼴 글을 정수로. TS 수가 정확히 담지 못하거나 다른 꼴은 `none`.", "`parseInt` 대신 (NaN 없음).", "toInt(\"-42\")"),
-    e(G, "toFloat", "n", "정수를 실수로. `int`에는 `-0`이 없어 `toFloat(0 * -1)`은 `0`이다(TS는 `-0`; `1.0 / …`·`Math.atan2`에서만 보이는 남은 차이).", "TS에는 정수·실수 구분이 없다.", "toFloat(3)"),
-    e(G, "floatToInt", "x", "정수값인 실수를 정수로. 소수가 있거나 범위 밖이면 `none`.", "", "floatToInt(3.0)"),
-    e(G, "intDiv", "a, b", "0 쪽으로 버리는 정수 나눗셈, TS `Math.trunc(a / b)`와 같은 값(2^53 위에서도). 0으로 나누면 실행 중 멈춤.", "`int / int`는 없다.", "intDiv(7, 2)"),
-    e(G, "table", "name", "DB 표 이름. 변수에 `Table<T>`를 적고, `T`에는 `id: string`이 필요.", "", "table<Note>(\"notes\")"),
-    e(G, "assertEqual", "actual, expected", "테스트: `equals`로 비교한 결과.", "", "assertEqual(1 + 1, 2)"),
-    e(G, "assertTrue", "condition", "테스트: 조건이 참인지.", "", "assertTrue(1 < 2)"),
-    e(G, "decreases", "measure", "재귀 함수 본문의 첫 문장으로만 쓴다: 자기 호출마다 1 이상 줄고 호출하는 자리에서 0 이상인 정수(`int` 매개변수·`.length`·정수의 `+`·`-`·상수배). 검증기가 줄어드는 인자를 스스로 찾지 못할 때 적는 표기이고 증명이 아니다(못 보이면 E405). 실행 때는 아무것도 하지 않는다. 쓰는 곳: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`", "TS에는 없다(Dafny의 `decreases`).", ""),
+    e(G, "some", "value", "An `Option` with a value.", "`Option<T>` instead of `null`/`undefined`.", "some(1)"),
+    e(G, "none", "", "An `Option` without a value. Write the type on the variable or give it as a type argument.", "Instead of `null`/`undefined`.", "none<int>()"),
+    e(G, "ok", "value", "A successful `Result`.", "`Result<T, E>` instead of `throw`.", "ok<int, string>(1)"),
+    e(G, "err", "error", "A failed `Result`. The error is usually a union of string literals.", "Instead of `throw`.", "err<int, string>(\"NOT_FOUND\")"),
+    e(G, "unwrapOr", "o, fallback", "The value of a `some`, or `fallback` for `none`.", "Like `o ?? fallback`.", "unwrapOr(toInt(\"12\"), 0)"),
+    e(G, "equals", "a, b", "Structural comparison (records, arrays and Maps by content).", "`===` is only for primitive values.", "equals([1, 2], [1, 2])"),
+    e(G, "range", "start, end", "The integers from `start` (inclusive) to `end` (exclusive), as an array.", "", "range(0, 3)"),
+    e(G, "toInt", "s", "Text of the form `-?digits` as an integer. `none` for other text or a value a TS number cannot hold exactly.", "Instead of `parseInt` (no NaN).", "toInt(\"-42\")"),
+    e(G, "toFloat", "n", "An integer as a float. `int` has no `-0`, so `toFloat(0 * -1)` is `0` (TS gives `-0`; the remaining difference, visible only through `1.0 / …` and `Math.atan2`).", "TS does not separate integers and floats.", "toFloat(3)"),
+    e(G, "floatToInt", "x", "A float with an integer value as an integer. `none` if it has a fraction or is out of range.", "", "floatToInt(3.0)"),
+    e(G, "intDiv", "a, b", "Integer division rounding toward 0, the same value as TS `Math.trunc(a / b)` (also beyond 2^53). Division by zero stops the program.", "`int / int` does not exist.", "intDiv(7, 2)"),
+    e(G, "table", "name", "A database table name. Write `Table<T>` on the variable; `T` needs `id: string`.", "", "table<Note>(\"notes\")"),
+    e(G, "assertEqual", "actual, expected", "Test: the result of comparing with `equals`.", "", "assertEqual(1 + 1, 2)"),
+    e(G, "assertTrue", "condition", "Test: whether the condition is true.", "", "assertTrue(1 < 2)"),
+    e(G, "decreases", "measure", "Only as the first statement of a recursive function body: an integer that drops by at least 1 at every self-call and is at least 0 where the call is made (`int` parameters, `.length`, integer `+`, `-` and constant multiples). It is a note for when the checker cannot find the decreasing argument itself, not a proof (E405 if it cannot be shown). It does nothing at run time. Usage: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`", "Not in TS (Dafny's `decreases`).", ""),
     // ---- string
-    e(P(Str), "length", "int", "UTF-16 단위 수(`\"😀\".length`는 2). 위치(`slice`·`indexOf` …)와 같은 단위라 글을 자르고 찾을 때 쓴다. 사람이 보는 글자 수 제한(\"제목 1~200자\")에는 `str.len`.", "같음.", "\"😀\".length"),
-    e(M(Str), "at", "i", "`i`번째(음수는 뒤에서) UTF-16 단위.", "`undefined` 대신 `Option`.", "\"abc\".at(-1)"),
-    e(M(Str), "charAt", "i", "`i`번째 UTF-16 단위, 범위 밖은 `\"\"`.", UTF16, "\"abc\".charAt(1)"),
-    e(M(Str), "codePointAt", "i", "`i` 위치의 코드 포인트.", "`undefined` 대신 `Option`.", "\"abc\".codePointAt(0)"),
-    e(M(Str), "indexOf", "search", "처음 나오는 위치, 없으면 -1.", "시작 위치 인자 없음.", "\"banana\".indexOf(\"an\")"),
-    e(M(Str), "lastIndexOf", "search", "마지막으로 나오는 위치, 없으면 -1.", "시작 위치 인자 없음.", "\"banana\".lastIndexOf(\"an\")"),
-    e(M(Str), "includes", "search", "들어 있는지.", "시작 위치 인자 없음.", "\"banana\".includes(\"nan\")"),
-    e(M(Str), "startsWith", "prefix", "앞이 같은지.", "시작 위치 인자 없음.", "\"banana\".startsWith(\"ba\")"),
-    e(M(Str), "endsWith", "suffix", "뒤가 같은지.", "끝 위치 인자 없음.", "\"banana\".endsWith(\"na\")"),
-    e(M(Str), "slice", "start, end", "`start` 이상 `end` 미만(음수는 뒤에서).", UTF16, "\"héllo\".slice(1, 3)"),
-    e(M(Str), "substring", "start, end", "`slice`와 같되 음수는 0, 순서가 뒤바뀌면 바꿔 읽음.", UTF16, "\"héllo\".substring(3, 1)"),
-    e(M(Str), "padStart", "length, fill", "앞을 채워 길이를 맞춤(기본 공백).", "", "\"5\".padStart(3, \"0\")"),
-    e(M(Str), "padEnd", "length, fill", "뒤를 채워 길이를 맞춤(기본 공백).", "", "\"5\".padEnd(3, \"0\")"),
-    e(M(Str), "repeat", "count", "`count`번 이어 붙임. 음수면 실행 중 멈춤(RangeError).", "", "\"ab\".repeat(3)"),
-    e(M(Str), "concat", "parts", "이어 붙임.", "", "\"a\".concat(\"b\", \"c\")"),
-    e(M(Str), "trim", "", "앞뒤 공백(JS의 공백 정의) 제거.", "", "\"  a \".trim()"),
-    e(M(Str), "trimStart", "", "앞 공백 제거.", "", "\"  a \".trimStart()"),
-    e(M(Str), "trimEnd", "", "뒤 공백 제거.", "", "\"  a \".trimEnd()"),
-    e(M(Str), "toLowerCase", "", "소문자로(로케일 없음).", "", "\"ÀB\".toLowerCase()"),
-    e(M(Str), "toUpperCase", "", "대문자로(로케일 없음, `ß` → `SS`).", "", "\"straße\".toUpperCase()"),
-    e(M(Str), "split", "separator", "나누기. 구분자는 문자열이나 플래그 없는 정규식.", "개수 제한 인자 없음.", "\"a,b\".split(\",\")"),
-    e(M(Str), "replace", "pattern, replacement", "처음 하나만 바꿈. `$&` 등 치환 패턴은 JS와 같음.", "패턴은 문자열만(정규식 없음).", "\"a-b-c\".replace(\"-\", \"+\")"),
-    e(M(Str), "replaceAll", "pattern, replacement", "모두 바꿈.", "패턴은 문자열만.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
-    e(M(Str), "toString", "", "같은 글.", "", "\"a\".toString()"),
-    e(M(Regex), "test", "s", "글이 정규식과 맞는지. 정규식은 플래그 없는 리터럴(ECMAScript 문법).", "플래그 없음, `test`·`split`에만.", "/^[0-9]+$/.test(\"42\")"),
-    e(N("str"), "len", "s", "코드 포인트 수(`str.len(\"😀\")`는 1). 사람이 보는 글자 수 제한·검사에 쓴다. 합쳐 그리는 글자(국기·피부색 이모지)는 여러 개로 센다.", "`s.length`(UTF-16)와 다른 이름. TS의 `[...s].length`.", "str.len(\"😀\")"),
-    e(N("str"), "chars", "s", "코드 포인트 하나씩의 글 배열.", "`[...s]`에 해당.", "str.chars(\"héllo\")"),
-    e(N("str"), "compare", "a, b", "UTF-16 단위 순서 비교(-1·0·1): TS의 `a < b`·`toSorted()`와 같은 순서.", "문자열 `<` 대신(같은 결과).", "str.compare(\"a\", \"b\")"),
-    e(N("str"), "stripPrefix", "s, prefix", "앞이 `prefix`면 뗀 나머지.", "", "str.stripPrefix(\"/todos/7\", \"/todos/\")"),
-    e(N("str"), "stripSuffix", "s, suffix", "뒤가 `suffix`면 뗀 나머지.", "", "str.stripSuffix(\"a.txt\", \".txt\")"),
-    e(N("str"), "slice", "s, start, end", "코드 포인트 `start` 이상 `end` 미만(범위 밖은 잘라 맞춤).", "`s.slice`(UTF-16)와 다른 이름.", "str.slice(\"😀ab\", 1, 2)"),
-    e(N("str"), "toFloat", "s", "`-1.5`, `2e3` 꼴의 글을 실수로.", "`parseFloat` 대신.", "str.toFloat(\"2.5\")"),
-    e(N("str"), "fromInt", "n", "정수를 글로.", "", "str.fromInt(42)"),
-    e(N("str"), "fromFloat", "x", "실수를 글로(JS와 같은 모양).", "", "str.fromFloat(0.5)"),
+    e(P(Str), "length", "int", "The number of UTF-16 units (`\"😀\".length` is 2). The same unit as positions (`slice`, `indexOf` …), so use it to cut and search text. For limits on characters people see (\"title 1 to 200 characters\") use `str.len`.", "The same.", "\"😀\".length"),
+    e(M(Str), "at", "i", "The UTF-16 unit at `i` (negative counts from the end).", "`Option` instead of `undefined`.", "\"abc\".at(-1)"),
+    e(M(Str), "charAt", "i", "The UTF-16 unit at `i`; `\"\"` out of range.", UTF16, "\"abc\".charAt(1)"),
+    e(M(Str), "codePointAt", "i", "The code point at position `i`.", "`Option` instead of `undefined`.", "\"abc\".codePointAt(0)"),
+    e(M(Str), "indexOf", "search", "The first position, or -1.", "No start position argument.", "\"banana\".indexOf(\"an\")"),
+    e(M(Str), "lastIndexOf", "search", "The last position, or -1.", "No start position argument.", "\"banana\".lastIndexOf(\"an\")"),
+    e(M(Str), "includes", "search", "Whether it contains the text.", "No start position argument.", "\"banana\".includes(\"nan\")"),
+    e(M(Str), "startsWith", "prefix", "Whether it starts with the text.", "No start position argument.", "\"banana\".startsWith(\"ba\")"),
+    e(M(Str), "endsWith", "suffix", "Whether it ends with the text.", "No end position argument.", "\"banana\".endsWith(\"na\")"),
+    e(M(Str), "slice", "start, end", "From `start` (inclusive) to `end` (exclusive); negative counts from the end.", UTF16, "\"héllo\".slice(1, 3)"),
+    e(M(Str), "substring", "start, end", "Like `slice`, but negative is 0 and swapped bounds are swapped back.", UTF16, "\"héllo\".substring(3, 1)"),
+    e(M(Str), "padStart", "length, fill", "Pads the start to the length (default: spaces).", "", "\"5\".padStart(3, \"0\")"),
+    e(M(Str), "padEnd", "length, fill", "Pads the end to the length (default: spaces).", "", "\"5\".padEnd(3, \"0\")"),
+    e(M(Str), "repeat", "count", "Repeats `count` times. A negative count stops the program (RangeError).", "", "\"ab\".repeat(3)"),
+    e(M(Str), "concat", "parts", "Joins the texts.", "", "\"a\".concat(\"b\", \"c\")"),
+    e(M(Str), "trim", "", "Removes white space (as JS defines it) at both ends.", "", "\"  a \".trim()"),
+    e(M(Str), "trimStart", "", "Removes white space at the start.", "", "\"  a \".trimStart()"),
+    e(M(Str), "trimEnd", "", "Removes white space at the end.", "", "\"  a \".trimEnd()"),
+    e(M(Str), "toLowerCase", "", "To lower case (no locale).", "", "\"ÀB\".toLowerCase()"),
+    e(M(Str), "toUpperCase", "", "To upper case (no locale; `ß` becomes `SS`).", "", "\"straße\".toUpperCase()"),
+    e(M(Str), "split", "separator", "Splits the text. The separator is a string or a regular expression without flags.", "No limit argument.", "\"a,b\".split(\",\")"),
+    e(M(Str), "replace", "pattern, replacement", "Replaces the first match only. Replacement patterns such as `$&` work as in JS.", "The pattern is a string only (no regular expression).", "\"a-b-c\".replace(\"-\", \"+\")"),
+    e(M(Str), "replaceAll", "pattern, replacement", "Replaces every match.", "The pattern is a string only.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
+    e(M(Str), "toString", "", "The same text.", "", "\"a\".toString()"),
+    e(M(Regex), "test", "s", "Whether the text matches. Regular expressions are literals without flags (ECMAScript syntax).", "No flags; only in `test` and `split`.", "/^[0-9]+$/.test(\"42\")"),
+    e(N("str"), "len", "s", "The number of code points (`str.len(\"😀\")` is 1). Use it for limits and checks on characters people see. Characters drawn together (flags, skin tone emoji) count as several.", "A different name from `s.length` (UTF-16). TS `[...s].length`.", "str.len(\"😀\")"),
+    e(N("str"), "chars", "s", "An array of texts, one code point each.", "Like `[...s]`.", "str.chars(\"héllo\")"),
+    e(N("str"), "compare", "a, b", "Comparison in UTF-16 unit order (-1, 0, 1): the same order as TS `a < b` and `toSorted()`.", "Instead of string `<` (same result).", "str.compare(\"a\", \"b\")"),
+    e(N("str"), "stripPrefix", "s, prefix", "The rest after `prefix`, if the text starts with it.", "", "str.stripPrefix(\"/todos/7\", \"/todos/\")"),
+    e(N("str"), "stripSuffix", "s, suffix", "The rest before `suffix`, if the text ends with it.", "", "str.stripSuffix(\"a.txt\", \".txt\")"),
+    e(N("str"), "slice", "s, start, end", "From code point `start` (inclusive) to `end` (exclusive); out-of-range bounds are clamped.", "A different name from `s.slice` (UTF-16).", "str.slice(\"😀ab\", 1, 2)"),
+    e(N("str"), "toFloat", "s", "Text such as `-1.5` or `2e3` as a float.", "Instead of `parseFloat`.", "str.toFloat(\"2.5\")"),
+    e(N("str"), "fromInt", "n", "An integer as text.", "", "str.fromInt(42)"),
+    e(N("str"), "fromFloat", "x", "A float as text (the same form as JS).", "", "str.fromFloat(0.5)"),
     // ---- array
-    e(P(Arr), "length", "int", "길이.", "바꿀 수 없음.", "[1, 2].length"),
-    e(M(Arr), "at", "i", "`i`번째(음수는 뒤에서).", "`undefined` 대신 `Option`.", "[1, 2, 3].at(-1)"),
-    e(M(Arr), "map", "f", "각 값을 바꾼 새 배열. 콜백은 `(x, i)`.", "", "[1, 2].map((x, i) => x * i)"),
-    e(M(Arr), "filter", "f", "조건에 맞는 값만.", "", "[1, 2, 3].filter((x) => x > 1)"),
-    e(M(Arr), "some", "f", "하나라도 맞는지.", "", "[1, 2].some((x) => x > 1)"),
-    e(M(Arr), "every", "f", "모두 맞는지.", "", "[1, 2].every((x) => x > 0)"),
-    e(M(Arr), "find", "f", "처음 맞는 값.", "`undefined` 대신 `Option`.", "[1, 2, 3].find((x) => x > 1)"),
-    e(M(Arr), "findLast", "f", "마지막으로 맞는 값.", "`undefined` 대신 `Option`.", "[1, 2, 3].findLast((x) => x > 1)"),
-    e(M(Arr), "findIndex", "f", "처음 맞는 위치, 없으면 -1.", "", "[1, 2, 3].findIndex((x) => x > 1)"),
-    e(M(Arr), "findLastIndex", "f", "마지막으로 맞는 위치, 없으면 -1.", "", "[1, 2, 3].findLastIndex((x) => x > 1)"),
-    e(M(Arr), "reduce", "f, initial", "앞에서부터 모으기.", "처음값 필수.", "[1, 2, 3].reduce((acc, x) => acc + x, 0)"),
-    e(M(Arr), "reduceRight", "f, initial", "뒤에서부터 모으기.", "처음값 필수.", "[\"a\", \"b\"].reduceRight((acc, x) => acc + x, \"\")"),
-    e(M(Arr), "includes", "value", "들어 있는지(기본값 배열만).", "시작 위치 인자 없음.", "[1, 2].includes(2)"),
-    e(M(Arr), "indexOf", "value", "처음 위치, 없으면 -1(기본값 배열만).", "시작 위치 인자 없음.", "[1, 2, 1].indexOf(1)"),
-    e(M(Arr), "lastIndexOf", "value", "마지막 위치, 없으면 -1(기본값 배열만).", "시작 위치 인자 없음.", "[1, 2, 1].lastIndexOf(1)"),
-    e(M(Arr), "join", "separator", "이어 붙인 글(기본 `,`). `string[]`에만.", "수 배열은 먼저 `map`으로 글로.", "[\"a\", \"b\"].join(\"-\")"),
-    e(M(Arr), "slice", "start, end", "`start` 이상 `end` 미만의 새 배열(음수는 뒤에서).", "", "[1, 2, 3].slice(1)"),
-    e(M(Arr), "concat", "arrays", "이어 붙인 새 배열.", "배열 인자만.", "[1].concat([2], [3, 4])"),
-    e(M(ArrArr), "flat", "", "한 단계 펼친 새 배열(`T[][]`에만).", "깊이 인자 없음.", "[[1], [2, 3]].flat()"),
-    e(M(Arr), "flatMap", "f", "`map` 뒤 한 단계 펼침. `f`는 배열을 돌려줌.", "", "[1, 2].flatMap((x) => [x, x])"),
-    e(M(Arr), "toSorted", "compare", "정렬한 새 배열(안정 정렬). 비교 함수 없이는 `string[]`만(UTF-16 순서).", "`sort()`와 같되 원본 그대로(새 배열).", "[3, 1, 2].toSorted((a, b) => a - b)"),
-    e(M(Arr), "toReversed", "", "뒤집은 새 배열.", "`reverse()` 대신.", "[1, 2, 3].toReversed()"),
-    e(M(Arr), "toSpliced", "start, deleteCount, items", "`start`에서 `deleteCount`개를 빼고 `items`를 넣은 새 배열.", "`splice()` 대신.", "[1, 2, 3].toSpliced(1, 1, 9)"),
-    e(M(Arr), "with", "index, value", "`index` 칸만 바꾼 새 배열. 범위 밖이면 실행 중 멈춤(RangeError).", "원본은 그대로(`xs[i] = v`는 그 변수를 바꿈).", "[1, 2, 3].with(0, 9)"),
-    e(N("list"), "map", "xs, f", "`xs.map`의 이름공간 꼴(콜백 인자 하나).", "", "list.map([1, 2], (x) => x + 1)"),
-    e(N("list"), "filter", "xs, f", "`xs.filter`의 이름공간 꼴.", "", "list.filter([1, 2], (x) => x > 1)"),
-    e(N("list"), "fold", "xs, initial, f", "앞에서부터 모으기.", "", "list.fold([1, 2], 0, (acc, x) => acc + x)"),
-    e(N("list"), "get", "xs, i", "`i`번째 값(범위 밖은 `none`). `xs[i]`와 같음.", "", "list.get([1, 2], 5)"),
-    e(N("list"), "set", "xs, i, value", "`i` 칸을 바꾼 새 배열(범위 밖은 `none`).", "원본은 그대로, 범위 밖에서 멈추지 않음.", "list.set([1, 2], 0, 9)"),
+    e(P(Arr), "length", "int", "The length.", "Cannot be assigned.", "[1, 2].length"),
+    e(M(Arr), "at", "i", "The element at `i` (negative counts from the end).", "`Option` instead of `undefined`.", "[1, 2, 3].at(-1)"),
+    e(M(Arr), "map", "f", "A new array of changed values. The callback gets `(x, i)`.", "", "[1, 2].map((x, i) => x * i)"),
+    e(M(Arr), "filter", "f", "Only the values that match.", "", "[1, 2, 3].filter((x) => x > 1)"),
+    e(M(Arr), "some", "f", "Whether any value matches.", "", "[1, 2].some((x) => x > 1)"),
+    e(M(Arr), "every", "f", "Whether all values match.", "", "[1, 2].every((x) => x > 0)"),
+    e(M(Arr), "find", "f", "The first matching value.", "`Option` instead of `undefined`.", "[1, 2, 3].find((x) => x > 1)"),
+    e(M(Arr), "findLast", "f", "The last matching value.", "`Option` instead of `undefined`.", "[1, 2, 3].findLast((x) => x > 1)"),
+    e(M(Arr), "findIndex", "f", "The first matching position, or -1.", "", "[1, 2, 3].findIndex((x) => x > 1)"),
+    e(M(Arr), "findLastIndex", "f", "The last matching position, or -1.", "", "[1, 2, 3].findLastIndex((x) => x > 1)"),
+    e(M(Arr), "reduce", "f, initial", "Combines from the front.", "The initial value is required.", "[1, 2, 3].reduce((acc, x) => acc + x, 0)"),
+    e(M(Arr), "reduceRight", "f, initial", "Combines from the back.", "The initial value is required.", "[\"a\", \"b\"].reduceRight((acc, x) => acc + x, \"\")"),
+    e(M(Arr), "includes", "value", "Whether it contains the value (arrays of primitive values only).", "No start position argument.", "[1, 2].includes(2)"),
+    e(M(Arr), "indexOf", "value", "The first position, or -1 (arrays of primitive values only).", "No start position argument.", "[1, 2, 1].indexOf(1)"),
+    e(M(Arr), "lastIndexOf", "value", "The last position, or -1 (arrays of primitive values only).", "No start position argument.", "[1, 2, 1].lastIndexOf(1)"),
+    e(M(Arr), "join", "separator", "The values joined into text (default `,`). Only for `string[]`.", "Turn a number array into text with `map` first.", "[\"a\", \"b\"].join(\"-\")"),
+    e(M(Arr), "slice", "start, end", "A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end.", "", "[1, 2, 3].slice(1)"),
+    e(M(Arr), "concat", "arrays", "A new array with the arrays joined.", "Array arguments only.", "[1].concat([2], [3, 4])"),
+    e(M(ArrArr), "flat", "", "A new array flattened by one level (only for `T[][]`).", "No depth argument.", "[[1], [2, 3]].flat()"),
+    e(M(Arr), "flatMap", "f", "`map`, then flatten by one level. `f` returns an array.", "", "[1, 2].flatMap((x) => [x, x])"),
+    e(M(Arr), "toSorted", "compare", "A new sorted array (stable sort). Without a compare function only for `string[]` (UTF-16 order).", "Like `sort()`, but the original stays as it is (new array).", "[3, 1, 2].toSorted((a, b) => a - b)"),
+    e(M(Arr), "toReversed", "", "A new reversed array.", "Instead of `reverse()`.", "[1, 2, 3].toReversed()"),
+    e(M(Arr), "toSpliced", "start, deleteCount, items", "A new array with `deleteCount` elements removed at `start` and `items` inserted.", "Instead of `splice()`.", "[1, 2, 3].toSpliced(1, 1, 9)"),
+    e(M(Arr), "with", "index, value", "A new array with only the element at `index` changed. Out of range stops the program (RangeError).", "The original stays as it is (`xs[i] = v` changes that variable).", "[1, 2, 3].with(0, 9)"),
+    e(N("list"), "map", "xs, f", "The namespace form of `xs.map` (the callback takes one argument).", "", "list.map([1, 2], (x) => x + 1)"),
+    e(N("list"), "filter", "xs, f", "The namespace form of `xs.filter`.", "", "list.filter([1, 2], (x) => x > 1)"),
+    e(N("list"), "fold", "xs, initial, f", "Combines from the front.", "", "list.fold([1, 2], 0, (acc, x) => acc + x)"),
+    e(N("list"), "get", "xs, i", "The element at `i` (`none` out of range). The same as `xs[i]`.", "", "list.get([1, 2], 5)"),
+    e(N("list"), "set", "xs, i, value", "A new array with the element at `i` changed (`none` out of range).", "The original stays as it is; does not stop out of range.", "list.set([1, 2], 0, 9)"),
     // ---- map
-    e(P(Map), "size", "int", "항목 수.", "", "map.empty<string, int>().size"),
-    e(M(Map), "get", "key", "키의 값.", "`undefined` 대신 `Option`.", "map.set(map.empty<string, int>(), \"a\", 1).get(\"a\")"),
-    e(M(Map), "has", "key", "키가 있는지.", "", "map.empty<string, int>().has(\"a\")"),
-    e(N("map"), "empty", "", "빈 Map. 키는 `string`이나 `int`.", "`new Map<K, V>()`와 같음.", "map.empty<string, int>()"),
-    e(N("map"), "set", "m, key, value", "항목을 넣거나 바꾼 새 Map(넣은 순서 유지).", "원본은 그대로(바꾸려면 지역 변수에 문장 `m.set(k, v)`).", "map.set(map.empty<string, int>(), \"a\", 1)"),
-    e(N("map"), "get", "m, key", "키의 값.", "", "map.get(map.empty<string, int>(), \"a\")"),
-    e(N("map"), "keys", "m", "키 배열(넣은 순서).", "반복자 대신 배열.", "map.keys(map.empty<string, int>())"),
-    e(N("map"), "values", "m", "값 배열(넣은 순서).", "반복자 대신 배열.", "map.values(map.empty<string, int>())"),
-    e(N("map"), "map", "m, f", "값을 바꾼 새 Map.", "", "map.map(map.empty<string, int>(), (k, v) => v + 1)"),
-    e(N("map"), "filter", "m, f", "조건에 맞는 항목만(지우기도 이것으로).", "`m.delete` 대신.", "map.filter(map.empty<string, int>(), (k, v) => k !== \"a\")"),
-    e(N("map"), "fold", "m, initial, f", "넣은 순서로 모으기.", "", "map.fold(map.empty<string, int>(), 0, (acc, k, v) => acc + v)"),
+    e(P(Map), "size", "int", "The number of entries.", "", "map.empty<string, int>().size"),
+    e(M(Map), "get", "key", "The value of the key.", "`Option` instead of `undefined`.", "map.set(map.empty<string, int>(), \"a\", 1).get(\"a\")"),
+    e(M(Map), "has", "key", "Whether the key is present.", "", "map.empty<string, int>().has(\"a\")"),
+    e(N("map"), "empty", "", "An empty Map. Keys are `string` or `int`.", "The same as `new Map<K, V>()`.", "map.empty<string, int>()"),
+    e(N("map"), "set", "m, key, value", "A new Map with the entry added or changed (insertion order kept).", "The original stays as it is (to change a local variable use the statement `m.set(k, v)`).", "map.set(map.empty<string, int>(), \"a\", 1)"),
+    e(N("map"), "get", "m, key", "The value of the key.", "", "map.get(map.empty<string, int>(), \"a\")"),
+    e(N("map"), "keys", "m", "The keys as an array (insertion order).", "An array instead of an iterator.", "map.keys(map.empty<string, int>())"),
+    e(N("map"), "values", "m", "The values as an array (insertion order).", "An array instead of an iterator.", "map.values(map.empty<string, int>())"),
+    e(N("map"), "map", "m, f", "A new Map with changed values.", "", "map.map(map.empty<string, int>(), (k, v) => v + 1)"),
+    e(N("map"), "filter", "m, f", "Only the entries that match (also the way to delete).", "Instead of `m.delete`.", "map.filter(map.empty<string, int>(), (k, v) => k !== \"a\")"),
+    e(N("map"), "fold", "m, initial, f", "Combines in insertion order.", "", "map.fold(map.empty<string, int>(), 0, (acc, k, v) => acc + v)"),
     // ---- numbers
-    e(M(Int), "toString", "", "정수를 글로.", "진법 인자 없음.", "(42).toString()"),
-    e(M(Float), "toString", "", "실수를 글로(JS와 같은 모양).", "진법 인자 없음.", "(0.1 + 0.2).toString()"),
-    e(M(Float), "toFixed", "digits", "소수 `digits`자리 글(0~100, 정확한 10진 값으로 반올림).", "", "(1.005).toFixed(2)"),
-    e(N("Math"), "abs", "x", "절댓값. `int`면 `int`, `float`면 `float`.", "", "Math.abs(-3)"),
-    e(N("Math"), "sign", "x", "부호(-1·0·1). `int`면 `int`, `float`면 `float`.", "", "Math.sign(-3)"),
-    e(N("Math"), "min", "values", "가장 작은 값(1개 이상, 모두 `int`이거나 모두 `float`).", "인자 0개는 안 됨.", "Math.min(3, 1, 2)"),
-    e(N("Math"), "max", "values", "가장 큰 값(1개 이상).", "인자 0개는 안 됨.", "Math.max(3, 1, 2)"),
-    e(N("Math"), "pow", "x, y", "거듭제곱(JS의 NaN·무한대 규칙).", "", "Math.pow(2.0, 10.0)"),
-    e(N("Math"), "atan2", "y, x", "아크탄젠트(두 인자).", "", "Math.atan2(1.0, 1.0)"),
-    e(N("Math"), "hypot", "values", "제곱합의 제곱근.", "", "Math.hypot(3.0, 4.0)"),
-    e(N("Number"), "isInteger", "x", "정수값인 실수인지.", "", "Number.isInteger(2.0)"),
-    e(N("Number"), "isSafeInteger", "x", "±(2^53−1) 안의 정수값인지.", "", "Number.isSafeInteger(9007199254740991.0)"),
-    e(N("Number"), "isFinite", "x", "유한한지.", "", "Number.isFinite(1.0)"),
-    e(N("Number"), "isNaN", "x", "NaN인지.", "", "Number.isNaN(Number.NaN)"),
+    e(M(Int), "toString", "", "An integer as text.", "No radix argument.", "(42).toString()"),
+    e(M(Float), "toString", "", "A float as text (the same form as JS).", "No radix argument.", "(0.1 + 0.2).toString()"),
+    e(M(Float), "toFixed", "digits", "Text with `digits` decimal places (0 to 100, rounded from the exact decimal value).", "", "(1.005).toFixed(2)"),
+    e(N("Math"), "abs", "x", "The absolute value. `int` for `int`, `float` for `float`.", "", "Math.abs(-3)"),
+    e(N("Math"), "sign", "x", "The sign (-1, 0, 1). `int` for `int`, `float` for `float`.", "", "Math.sign(-3)"),
+    e(N("Math"), "min", "values", "The smallest value (one or more, all `int` or all `float`).", "Zero arguments are not allowed.", "Math.min(3, 1, 2)"),
+    e(N("Math"), "max", "values", "The largest value (one or more).", "Zero arguments are not allowed.", "Math.max(3, 1, 2)"),
+    e(N("Math"), "pow", "x, y", "Power (JS rules for NaN and infinity).", "", "Math.pow(2.0, 10.0)"),
+    e(N("Math"), "atan2", "y, x", "Arc tangent of two arguments.", "", "Math.atan2(1.0, 1.0)"),
+    e(N("Math"), "hypot", "values", "The square root of the sum of squares.", "", "Math.hypot(3.0, 4.0)"),
+    e(N("Number"), "isInteger", "x", "Whether the float has an integer value.", "", "Number.isInteger(2.0)"),
+    e(N("Number"), "isSafeInteger", "x", "Whether it is an integer value within ±(2^53−1).", "", "Number.isSafeInteger(9007199254740991.0)"),
+    e(N("Number"), "isFinite", "x", "Whether it is finite.", "", "Number.isFinite(1.0)"),
+    e(N("Number"), "isNaN", "x", "Whether it is NaN.", "", "Number.isNaN(Number.NaN)"),
     // ---- decimal
-    e(N("dec"), "parse", "s", "정확한 소수 글을 `decimal`로.", "TS에는 없음.", "dec.parse(\"19.99\")"),
-    e(N("dec"), "lit", "s", "리터럴 글로 만드는 `decimal`.", "TS에는 없음.", "dec.lit(\"1.50\")"),
-    e(N("dec"), "fromInt", "n", "정수를 `decimal`로.", "", "dec.fromInt(3)"),
-    e(N("dec"), "add", "a, b", "더하기.", "`+`는 쓰지 않는다.", "dec.add(dec.lit(\"0.1\"), dec.lit(\"0.2\"))"),
-    e(N("dec"), "sub", "a, b", "빼기.", "", "dec.sub(dec.lit(\"1\"), dec.lit(\"0.5\"))"),
-    e(N("dec"), "mul", "a, b", "곱하기.", "", "dec.mul(dec.lit(\"1.5\"), dec.fromInt(2))"),
-    e(N("dec"), "round", "d, places", "소수 `places`자리(0~38)로 반올림: 반은 0에서 먼 쪽(2.345 → 2.35, -2.345 → -2.35). 자리가 더 많으면 0을 붙인다. `dec.mul`은 자리가 더해지므로 곱셈을 되풀이할 때 쓴다(38자리를 넘으면 실행 중 멈춤).", "TS에는 decimal이 없다.", "dec.round(dec.mul(dec.lit(\"19.99\"), dec.lit(\"0.075\")), 2)"),
-    e(N("dec"), "cmp", "a, b", "비교(-1·0·1).", "`<`는 쓰지 않는다.", "dec.cmp(dec.lit(\"1\"), dec.lit(\"2\"))"),
-    e(N("dec"), "toString", "d", "글로(소수 자리 유지).", "", "dec.toString(dec.lit(\"1.50\"))"),
+    e(N("dec"), "parse", "s", "Exact decimal text as a `decimal`.", "Not in TS.", "dec.parse(\"19.99\")"),
+    e(N("dec"), "lit", "s", "A `decimal` from literal text.", "Not in TS.", "dec.lit(\"1.50\")"),
+    e(N("dec"), "fromInt", "n", "An integer as a `decimal`.", "", "dec.fromInt(3)"),
+    e(N("dec"), "add", "a, b", "Addition.", "`+` is not used.", "dec.add(dec.lit(\"0.1\"), dec.lit(\"0.2\"))"),
+    e(N("dec"), "sub", "a, b", "Subtraction.", "", "dec.sub(dec.lit(\"1\"), dec.lit(\"0.5\"))"),
+    e(N("dec"), "mul", "a, b", "Multiplication.", "", "dec.mul(dec.lit(\"1.5\"), dec.fromInt(2))"),
+    e(N("dec"), "round", "d, places", "Rounds to `places` decimal places (0 to 38): halves away from zero (2.345 → 2.35, -2.345 → -2.35). More places than `d` has pads with zeros. `dec.mul` adds the places of its factors, so use it when multiplying repeatedly (beyond 38 digits the program stops).", "TS has no decimal.", "dec.round(dec.mul(dec.lit(\"19.99\"), dec.lit(\"0.075\")), 2)"),
+    e(N("dec"), "cmp", "a, b", "Comparison (-1, 0, 1).", "`<` is not used.", "dec.cmp(dec.lit(\"1\"), dec.lit(\"2\"))"),
+    e(N("dec"), "toString", "d", "As text (decimal places kept).", "", "dec.toString(dec.lit(\"1.50\"))"),
     // ---- json
-    e(N("json"), "parse", "text", "JSON 글을 `Json` 값으로.", "`JSON.parse`의 예외 대신 `Result`.", "json.parse(\"[1, 2]\")"),
-    e(N("json"), "stringify", "value", "`Json` 값을 JSON 글로.", "`JSON.stringify` 대신.", "json.stringify(json.encode(1))"),
-    e(N("json"), "encode", "value", "아무 값(레코드·배열·Map…)을 `Json`으로. `decimal`은 문자열. 레코드 필드는 **이름 순**(`{ id, title, done }` → `{\"done\":…,\"id\":…,\"title\":…}`): 레코드 타입에는 필드 순서가 없어서(같은 필드면 같은 타입) 늘 같은 글이 나오게 정한 규칙이다. `Map`과 `json.parse`로 읽은 객체는 넣은 순서(JS와 같음).", "`JSON.stringify`는 객체를 만든 순서라 다르다 — 그래서 이름이 `json.encode`.", "json.encode({ id: \"a\", done: false })"),
-    e(N("json"), "decode", "text", "JSON 글을 타입 `T`의 값으로 읽고 검사(`json.decode<T>(text)`). 맞지 않으면 어디가 왜 틀렸는지(`$.items[2].title: expected a string, got a number`). 없는 `Option` 필드와 `null`은 없음, 모르는 필드는 무시, `decimal`은 문자열이나 수. 리터럴 타입(`\"home\" | \"work\"`)도 검사.", "`JSON.parse(text) as T`의 검사 없는 단언 대신.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
-    e(N("json"), "get", "value, key", "객체의 필드.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
+    e(N("json"), "parse", "text", "JSON text as a `Json` value.", "`Result` instead of the exception of `JSON.parse`.", "json.parse(\"[1, 2]\")"),
+    e(N("json"), "stringify", "value", "A `Json` value as JSON text.", "Instead of `JSON.stringify`.", "json.stringify(json.encode(1))"),
+    e(N("json"), "encode", "value", "Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{\"done\":…,\"id\":…,\"title\":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.parse` keep insertion order (as in JS).", "`JSON.stringify` uses the order the object was built in, so it differs; hence the name `json.encode`.", "json.encode({ id: \"a\", done: false })"),
+    e(N("json"), "decode", "text", "Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`\"home\" | \"work\"`) are checked too.", "Instead of the unchecked assertion `JSON.parse(text) as T`.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
+    e(N("json"), "get", "value, key", "A field of an object.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
     // ---- http
-    e(N("http"), "match", "req, method, pattern", "메서드가 같고 `:이름`이 아닌 조각이 모두 같으면 `:이름` 조각들을 필드로 하는 레코드(퍼센트 디코딩). 패턴은 문자열 리터럴이고 결과 타입은 패턴에서 나온다: `\"/todos/:id\"` → `Option<{ id: string }>`, 그래서 `m.value.id`. 서버 진입점은 `export function handle(req: HttpRequest, …능력): HttpResponse`.", "Express식 라우터 대신 함수 하나.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), headers: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
-    e(N("http"), "json", "status, value", "`Json` 값을 본문으로 하는 응답(`content-type: application/json`). 헤더를 더하려면 `{ ...res, headers: map.set(res.headers, \"location\", url) }`.", "웹 표준 `Response.json(value, { status })` 대신.", "http.json(201, json.encode({ id: \"n1\" }))"),
-    e(N("http"), "text", "status, text", "글 본문 응답(`content-type: text/plain; charset=utf-8`).", "`new Response(text, { status })` 대신.", "http.text(200, \"pong\")"),
-    e(N("http"), "empty", "status", "본문·헤더 없는 응답(`204 No Content` 등).", "`new Response(null, { status })` 대신.", "http.empty(204)"),
+    e(N("http"), "match", "req, method, pattern", "When the method is the same and every segment that is not `:name` is the same, a record with the `:name` segments as fields (percent-decoded). The pattern is a string literal and the result type comes from it: `\"/todos/:id\"` → `Option<{ id: string }>`, so `m.value.id`. The server entry point is `export function handle(req: HttpRequest, …capabilities): HttpResponse`.", "One function instead of an Express-style router.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), headers: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
+    e(N("http"), "json", "status, value", "A response with a `Json` value as the body (`content-type: application/json`). To add headers: `{ ...res, headers: map.set(res.headers, \"location\", url) }`.", "Instead of the web standard `Response.json(value, { status })`.", "http.json(201, json.encode({ id: \"n1\" }))"),
+    e(N("http"), "text", "status, text", "A response with a text body (`content-type: text/plain; charset=utf-8`).", "Instead of `new Response(text, { status })`.", "http.text(200, \"pong\")"),
+    e(N("http"), "empty", "status", "A response without body or headers (`204 No Content` and the like).", "Instead of `new Response(null, { status })`.", "http.empty(204)"),
     // ---- capabilities
-    e(C(Cap::Fs), "readText", "path", "작업 폴더 안 파일 읽기.", "전역 `fs` 대신 능력 매개변수.", "fs.readText(\"notes.txt\")"),
-    e(C(Cap::Fs), "writeText", "path, text", "파일 쓰기(폴더는 만듦). 쓴 글자 수.", "", "fs.writeText(\"out/a.txt\", \"hi\")"),
-    e(C(Cap::Fs), "listFiles", "dir", "아래 모든 파일의 `/` 구분 상대 경로(코드 포인트 순).", "", "fs.listFiles(\"docs\")"),
-    e(C(Cap::Db), "get", "table, id", "id로 행 하나.", "", "db.get(notes, \"n1\")"),
-    e(C(Cap::Db), "all", "table", "모든 행(id 순).", "", "db.all(notes)"),
-    e(C(Cap::Db), "insert", "table, row", "행 넣기. 같은 id가 있으면 `DUPLICATE_ID`.", "", "db.insert(notes, { id: \"n1\", text: \"hi\" })"),
-    e(C(Cap::Db), "update", "table, row", "행 바꾸기. 없으면 `NOT_FOUND`.", "", "db.update(notes, { id: \"n1\", text: \"bye\" })"),
-    e(C(Cap::Db), "delete", "table, id", "id로 행 하나 지우기. 지운 행, 없으면 `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
-    e(C(Cap::Db), "findBy", "table, field, value", "`field`가 `value`와 같은 행들(id 순). 필드 이름은 리터럴, 기본값 필드만, 값 타입은 검증기가 확인. SQL에는 묶은 매개변수로만 들어간다.", "", "db.findBy(notes, \"text\", \"hi\")"),
-    e(C(Cap::Rand), "uuid", "", "무작위 UUID v4.", "`crypto.randomUUID()` 대신 능력.", "rand.uuid()"),
-    e(C(Cap::Rand), "uuidV7", "clock", "시각이 앞에 오는 UUID 버전 7(RFC 9562). 나중에 만든 것이 글 순서로도 뒤라, DB 행을 id 순으로 읽으면 만든 순서(같은 밀리초 안에서도 차례를 지킴).", "`crypto.randomUUID()`(v4, 전역) 대신 능력; 시각은 받은 `clock`에서.", "rand.uuidV7(clock)"),
-    e(C(Cap::Log), "info", "message", "stderr에 한 줄 `info: message`. 문장으로 쓴다(돌려주는 0은 쓰지 않음).", "전역 `console.info` 대신 능력.", "log.info(\"started\")"),
-    e(C(Cap::Log), "warn", "message", "stderr에 한 줄 `warn: message`.", "`console.warn` 대신.", "log.warn(\"slow\")"),
-    e(C(Cap::Log), "error", "message", "stderr에 한 줄 `error: message`.", "`console.error` 대신.", "log.error(\"failed\")"),
-    e(C(Cap::Clock), "nowMs", "", "1970년부터의 밀리초.", "`Date.now()` 대신 능력.", "clock.nowMs()"),
-    e(C(Cap::Workers), "start", "f", "맨 위 함수 `f(msg: In, …능력): Out`를 자기 스레드에서 메시지마다 부르는 워커 `Worker<In, Out>`. `f`가 쓰는 능력은 여기에 함께 넘긴다. 메시지·답은 데이터 타입만(값을 복사해 넘기므로).", "`new Worker(\"file.js\")` 대신; 공유 메모리 없음.", "workers.start(square)"),
-    e(C(Cap::Workers), "postMessage", "worker, msg", "`msg`를 복사해 워커에 보내고 바로 돌아온다(값 0).", "웹 `worker.postMessage(msg)`와 같은 뜻(구조적 복제).", "workers.postMessage(w, 7)"),
-    e(C(Cap::Workers), "receive", "worker", "아직 받지 않은 가장 오래된 메시지의 답(보낸 순서). 기다릴 메시지가 없거나 워커가 멈췄으면 `err`.", "`onmessage` 콜백 대신 기다려 받기.", "workers.receive(w)"),
-    e(C(Cap::Net), "get", "url", "HTTP GET 하나(리다이렉트 따라감, 10초 제한). 404 등도 `ok`.", "`fetch` 대신 능력, 동기.", "net.get(\"https://example.com\")"),
+    e(C(Cap::Fs), "readText", "path", "Reads a file inside the working folder.", "A capability parameter instead of a global `fs`.", "fs.readText(\"notes.txt\")"),
+    e(C(Cap::Fs), "writeText", "path, text", "Writes a file (creates folders). The number of characters written.", "", "fs.writeText(\"out/a.txt\", \"hi\")"),
+    e(C(Cap::Fs), "listFiles", "dir", "The `/`-separated relative paths of all files below (code point order).", "", "fs.listFiles(\"docs\")"),
+    e(C(Cap::Db), "get", "table, id", "One row by id.", "", "db.get(notes, \"n1\")"),
+    e(C(Cap::Db), "all", "table", "All rows (id order).", "", "db.all(notes)"),
+    e(C(Cap::Db), "insert", "table, row", "Inserts a row. `DUPLICATE_ID` if the id exists.", "", "db.insert(notes, { id: \"n1\", text: \"hi\" })"),
+    e(C(Cap::Db), "update", "table, row", "Replaces a row. `NOT_FOUND` if it does not exist.", "", "db.update(notes, { id: \"n1\", text: \"bye\" })"),
+    e(C(Cap::Db), "delete", "table, id", "Deletes one row by id. The deleted row, or `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
+    e(C(Cap::Db), "findBy", "table, field, value", "The rows whose `field` equals `value` (id order). The field name is a literal, primitive fields only, and the checker verifies the value type. It reaches SQL only as a bound parameter.", "", "db.findBy(notes, \"text\", \"hi\")"),
+    e(C(Cap::Rand), "uuid", "", "A random UUID v4.", "A capability instead of `crypto.randomUUID()`.", "rand.uuid()"),
+    e(C(Cap::Rand), "uuidV7", "clock", "A UUID version 7 with the time first (RFC 9562). A later one also sorts later as text, so reading database rows in id order gives creation order (also within one millisecond).", "A capability instead of `crypto.randomUUID()` (v4, global); the time comes from the `clock` passed in.", "rand.uuidV7(clock)"),
+    e(C(Cap::Log), "info", "message", "One line `info: message` on stderr. Write it as a statement (the returned 0 is not used).", "A capability instead of the global `console.info`.", "log.info(\"started\")"),
+    e(C(Cap::Log), "warn", "message", "One line `warn: message` on stderr.", "Instead of `console.warn`.", "log.warn(\"slow\")"),
+    e(C(Cap::Log), "error", "message", "One line `error: message` on stderr.", "Instead of `console.error`.", "log.error(\"failed\")"),
+    e(C(Cap::Clock), "nowMs", "", "Milliseconds since 1970.", "A capability instead of `Date.now()`.", "clock.nowMs()"),
+    e(C(Cap::Workers), "start", "f", "A worker `Worker<In, Out>` that calls the top-level function `f(msg: In, …capabilities): Out` on its own thread for every message. Pass the capabilities `f` uses here too. Messages and replies are data types only (values are copied).", "Instead of `new Worker(\"file.js\")`; no shared memory.", "workers.start(square)"),
+    e(C(Cap::Workers), "postMessage", "worker, msg", "Sends a copy of `msg` to the worker and returns at once (value 0).", "The same meaning as the web `worker.postMessage(msg)` (structured clone).", "workers.postMessage(w, 7)"),
+    e(C(Cap::Workers), "receive", "worker", "The reply to the oldest message not yet received (in sending order). `err` if no message is waiting or the worker stopped.", "Waits for the reply instead of an `onmessage` callback.", "workers.receive(w)"),
+    e(C(Cap::Net), "get", "url", "One HTTP GET (follows redirects, 10 second limit). 404 and the like are also `ok`.", "A capability instead of `fetch`; synchronous.", "net.get(\"https://example.com\")"),
 ];
 
 /// One-line descriptions of `Math.f(x: float): float` (names from `stdlib::MATH_F1`).
 fn math_f1_doc(name: &str) -> &'static str {
     match name {
-        "floor" => "내림.",
-        "ceil" => "올림.",
-        "round" => "반올림(JS 규칙: `-2.5` → `-2`).",
-        "trunc" => "소수 버림.",
-        "fround" => "가장 가까운 32비트 실수.",
-        "sqrt" => "제곱근.",
-        "cbrt" => "세제곱근.",
-        "exp" => "e의 거듭제곱.",
+        "floor" => "Rounds down.",
+        "ceil" => "Rounds up.",
+        "round" => "Rounds (JS rule: `-2.5` → `-2`).",
+        "trunc" => "Drops the fraction.",
+        "fround" => "The nearest 32-bit float.",
+        "sqrt" => "Square root.",
+        "cbrt" => "Cube root.",
+        "exp" => "e to the power.",
         "expm1" => "`exp(x) - 1`.",
-        "log" => "자연로그.",
-        "log10" => "상용로그.",
+        "log" => "Natural logarithm.",
+        "log10" => "Base 10 logarithm.",
         "log1p" => "`log(1 + x)`.",
-        "log2" => "밑이 2인 로그.",
-        _ => "삼각·쌍곡 함수(끝자리는 근삿값, 명세가 허용).",
+        "log2" => "Base 2 logarithm.",
+        _ => "Trigonometric or hyperbolic function (last digits approximate, as the specification allows).",
     }
 }
 
@@ -265,21 +265,21 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
     match name {
         "Option" => (
             "{ kind: \"some\"; value: T } | { kind: \"none\" }",
-            "없을 수 있는 값. `if (o.kind === \"some\")` 안에서 `o.value`.",
+            "A value that may be missing. Inside `if (o.kind === \"some\")` read `o.value`.",
         ),
-        "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "실패할 수 있는 결과. 버리면 오류."),
-        "Table" => ("Table<T>", "DB 표(`table<T>(name)`). `T`에는 `id: string`이 필요."),
-        "Worker" => ("Worker<In, Out>", "워커(`workers.start`로만 생김): `In`을 받아 `Out`으로 답한다."),
-        "Json" => ("", "JSON 값."),
-        "Cli" => ("", "`main`이 받는 명령줄 인자와 `--이름 값` 플래그."),
-        "Exit" => ("", "`main`이 돌려주는 종료 코드와 출력."),
-        "Check" => ("", "`assertEqual`·`assertTrue`의 결과."),
-        "FsError" => ("", "`fs` 오류."),
-        "DbError" => ("", "`db` 오류."),
-        "NetError" => ("", "`net` 오류."),
-        "NetResponse" => ("", "`net.get`의 응답(본문은 UTF-8)."),
-        "HttpRequest" => ("", "HTTP 요청(`handle`의 인자). `headers`의 이름은 소문자, 같은 이름이 여럿이면 `, `로 이어 붙임."),
-        "HttpResponse" => ("", "HTTP 응답(`handle`의 결과): 웹 표준 `Response`처럼 `status`·`headers`·`body`(글). `http.json`·`http.text`·`http.empty`로 만든다."),
+        "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "A result that may fail. Discarding it is an error."),
+        "Table" => ("Table<T>", "A database table (`table<T>(name)`). `T` needs `id: string`."),
+        "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
+        "Json" => ("", "A JSON value."),
+        "Cli" => ("", "The command line arguments and `--name value` flags that `main` receives."),
+        "Exit" => ("", "The exit code and output that `main` returns."),
+        "Check" => ("", "The result of `assertEqual` and `assertTrue`."),
+        "FsError" => ("", "An `fs` error."),
+        "DbError" => ("", "A `db` error."),
+        "NetError" => ("", "A `net` error."),
+        "NetResponse" => ("", "The response of `net.get` (the body is UTF-8)."),
+        "HttpRequest" => ("", "An HTTP request (the argument of `handle`). Header names in `headers` are lower case; repeated names are joined with `, `."),
+        "HttpResponse" => ("", "An HTTP response (the result of `handle`): like the web standard `Response`, `status`, `headers` and a text `body`. Made with `http.json`, `http.text` and `http.empty`."),
         _ => ("", ""),
     }
 }
@@ -307,7 +307,7 @@ fn all_entries() -> Vec<Entry> {
         ),
     ] {
         for n in names {
-            out.push(e(K(ns), n, "", "상수.", "", ""));
+            out.push(e(K(ns), n, "", "Constant.", "", ""));
         }
     }
     out
@@ -371,15 +371,15 @@ pub fn signature(x: &Entry) -> Result<String, String> {
     match x.at {
         At::Prop(_) => return Ok(format!("{head}: {}", x.params)),
         At::Const(ns) => {
-            let t = stdlib::ns_const(ns, x.name).ok_or_else(|| format!("{head}: 없는 상수"))?;
+            let t = stdlib::ns_const(ns, x.name).ok_or_else(|| format!("{head}: unknown constant"))?;
             return Ok(format!("{head}: {}", t.show()));
         }
         _ => {}
     }
-    let sig = sig_of(x).ok_or_else(|| format!("{head}: 표준 함수 정의에 없습니다"))?;
+    let sig = sig_of(x).ok_or_else(|| format!("{head}: not in the standard function definitions"))?;
     let names: Vec<&str> = if x.params.is_empty() { Vec::new() } else { x.params.split(", ").collect() };
     if names.len() != sig.params.len() {
-        return Err(format!("{head}: 매개변수 이름 {}개, 정의는 {}개", names.len(), sig.params.len()));
+        return Err(format!("{head}: {} parameter names, but the definition has {}", names.len(), sig.params.len()));
     }
     let vars = var_names(x.at);
     let k = sig.params.len();
@@ -402,7 +402,7 @@ pub fn signature(x: &Entry) -> Result<String, String> {
     let generics = if sig.vars > 0 { format!("<{}>", vars[..sig.vars as usize].join(", ")) } else { String::new() };
     let ret = match head.as_str() {
         // the record comes from the pattern's `:name` segments
-        "http.match" => "Option<{ 이름: string, … }>".to_string(),
+        "http.match" => "Option<{ name: string, … }>".to_string(),
         _ => show(&sig.ret, vars),
     };
     Ok(format!("{head}{generics}({}): {ret}", ps.join(", ")))
@@ -419,19 +419,19 @@ pub fn example_program(example: &str) -> String {
 }
 
 pub const PAGES: &[(&str, &str, &str)] = &[
-    ("globals", "전역 함수", "import 없이 이름으로 부르는 함수."),
-    ("string", "문자열", "문자열 메서드(위치·길이는 TS와 같은 UTF-16 단위), 정규식, 코드 포인트 단위의 `str.*`."),
-    ("array", "배열", "배열 메서드와 `list.*`. 지역 변수에서는 문장 `xs.push(…)`·`unshift`·`pop()`·`shift()`·`splice`·`sort(cmp)`·`reverse()`·`xs[i] = v`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`)."),
-    ("map", "Map", "`Map<K, V>`(K는 `string`·`int`, 넣은 순서 유지)와 `map.*`. 지역 변수에서는 `new Map<K, V>()`·`new Map(m)`(복사)과 문장 `m.set(k, v)`·`m.delete(k)`·`m.clear()`도 쓴다(바뀌는 것은 그 변수 하나, `../builtins.md`)."),
-    ("number", "수", "`int`·`float` 메서드, `Math`, `Number`."),
-    ("decimal", "decimal", "정확한 소수 `decimal`과 `dec.*`."),
-    ("json", "JSON", "`Json` 값과 `json.*`."),
-    ("http", "HTTP", "HTTP 서버 진입점 `handle`과 `http.*`. `marmot run f.marmot.ts --port 8080 --db 파일`."),
-    ("capabilities", "능력", "부작용은 함수가 매개변수로 받은 능력 값으로만 한다(`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi`는 메서드가 없고 `declare function`으로 선언한 C 함수에 첫 인자로 넘긴다."),
-    ("types", "표준 타입", "import 없이 쓰는 타입."),
+    ("globals", "Global functions", "Functions called by name, without import."),
+    ("string", "Strings", "String methods (positions and lengths in UTF-16 units, as in TS), regular expressions, and `str.*` in code points."),
+    ("array", "Arrays", "Array methods and `list.*`. In local variables also the statements `xs.push(…)`, `unshift`, `pop()`, `shift()`, `splice`, `sort(cmp)`, `reverse()` and `xs[i] = v` (only that variable changes, `../builtins.md`)."),
+    ("map", "Map", "`Map<K, V>` (K is `string` or `int`, insertion order kept) and `map.*`. In local variables also `new Map<K, V>()`, `new Map(m)` (a copy) and the statements `m.set(k, v)`, `m.delete(k)` and `m.clear()` (only that variable changes, `../builtins.md`)."),
+    ("number", "Numbers", "`int` and `float` methods, `Math`, `Number`."),
+    ("decimal", "decimal", "Exact decimals `decimal` and `dec.*`."),
+    ("json", "JSON", "`Json` values and `json.*`."),
+    ("http", "HTTP", "The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`."),
+    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
+    ("types", "Standard types", "Types used without import."),
 ];
 
-const NOTE: &str = "> 이 파일은 `marmot doc`이 컴파일러의 표준 함수 정의(`crates/marmot/src/std.rs`, `reference.rs`)에서 만든다. 손으로 고치지 않는다.\n";
+const NOTE: &str = "> Generated by `marmot doc` from the compiler's standard function definitions (`crates/marmot/src/std.rs`, `reference.rs`). Do not edit by hand.\n";
 
 fn code_span(s: &str) -> String {
     if s.contains('`') {
@@ -476,18 +476,22 @@ pub fn pages() -> Result<Vec<(String, String)>, String> {
             };
             md.push_str(&format!("\n## {}{}\n\n```ts\n{sig}\n```\n\n{}\n", receiver(x.at), x.name, x.doc));
             if !x.ts.is_empty() {
-                md.push_str(&format!("\n- TS와 다른 점: {}\n", x.ts));
+                md.push_str(&format!("\n- Differs from TS: {}\n", x.ts));
             }
             if !x.example.is_empty() {
-                md.push_str(&format!("{}- 예: {}\n", if x.ts.is_empty() { "\n" } else { "" }, code_span(x.example)));
+                md.push_str(&format!(
+                    "{}- Example: {}\n",
+                    if x.ts.is_empty() { "\n" } else { "" },
+                    code_span(x.example)
+                ));
             }
         }
         out.push((format!("{page}.md"), md));
     }
-    let mut summary = format!("# 요약\n\n{NOTE}\n- [API 레퍼런스](README.md)\n");
+    let mut summary = format!("# Summary\n\n{NOTE}\n- [API reference](README.md)\n");
     let mut readme = format!(
-        "# API 레퍼런스\n\n{NOTE}\n표준 함수·메서드·능력·타입의 시그니처, 한 줄 설명, TS와 다른 점, 예. \
-         지원·금지·제외 상태와 대안은 [TS 내장 함수 표](../builtins.md), 언어 규칙은 [규칙 한 장 요약](../marmot-rules.md).\n\n"
+        "# API reference\n\n{NOTE}\nSignatures, one-line descriptions, differences from TS and examples of the standard functions, methods, capabilities and types. \
+         For supported, forbidden and excluded status and alternatives see the [TS built-ins table](../builtins.md) (Korean); for the language rules see the [one-page rules](../marmot-rules.md).\n\n"
     );
     for (page, title, intro) in PAGES {
         summary.push_str(&format!("  - [{title}]({page}.md)\n"));
