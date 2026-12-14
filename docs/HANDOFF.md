@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-13, 메모리·FFI 묶음과 줄어드는 재귀 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 0: 이름 바꾸기와 영어 진단 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,15 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 0: 이름 `mmx` → `marmot`, 영어 진단 (2026-12-15, 소유자 결정 2026-12-14)
+
+- 목표(08 맨 위): AI 에이전트가 쓰는 언어가 먼저, AI 소프트웨어를 만드는 언어가 다음. 자리는 "TypeScript를 위한 Mojo"(이벤트 루프·`Promise`·npm 없음).
+- 이름: 모든 `mmx`를 `marmot`으로(CLI, 크레이트, `marmot.json`·`marmot.lock`, `MARMOT_*`, 런타임 기호 `marmot_*`, VS Code 확장 — `*.marmot.ts`를 `files.associations`로 가져가 VS Code 내장 TS 검사가 오류를 내지 않게). 오류 코드 `MARMOT-E###`(번호 그대로).
+- 진단·CLI 출력·런타임 메시지를 영어로(약 1,100줄). `--format json`에 `end_line`·`end_column`, 고치기 `edit`에 `applicability`(`machine-applicable`/`changes-ts-behavior`)와 `note`를 더했다.
+- 문서: `docs/marmot-rules.md`·`docs/reference/`는 영어, 나머지(소유자가 읽음)는 한국어.
+- 아직 안 한 것: .vsix를 다시 만들지 않음(`editors/vscode`에서 `npm run package`), LSP 코드 액션(고치기를 편집기에서 적용)은 없음, 다른 OS CI는 보지 않음(Windows에서만 시험).
+- 추적하지 않는 `crates/marmot/src/loops.rs`(묶음 1의 `while` 검사기, 미완성)는 옮겨만 두었다 — `lib.rs`에 넣지 않았고 커밋하지 않았다.
 
 ## 끝난 묶음: 메모리·FFI 안전 시험 (2026-12-13, 커밋 `8c5a8d8`~`7a61c5f`)
 

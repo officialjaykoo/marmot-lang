@@ -4,6 +4,10 @@
 >
 > **소유자 결정 (owner decision 2026-12-13) — TS 뒷단 제거:** 흐름은 이제 하나다: **TS 문법(`.marmot.ts`, oxc) → Rust 컴파일러(검증) → 네이티브 실행 파일(Cranelift + 런타임 `marmot-rt`)**. TS 출력(1·2단계의 "오라클"), Bun, 옛 TS 구현(`src/`)을 지웠다(태그 `legacy-ts`). 지우기 직전의 출력을 golden 파일(`tests/native/`)로 저장해 동작 기준으로 삼는다. 이에 따라 TS와 결과를 맞추려고 두었던 제약을 풀었다: `int`는 진짜 64비트(Q6; 뒤에 사용자 지시 2026-12-13로 "값은 TS 수가 정확히 담는 것만"으로 좁힘 — 8장 *TS와 다르게 도는 마찰 줄이기*), 문자열 `.length` 허용(Q7). HTTP 서버 진입점 `handle`·`http.match`는 네이티브 HTTP 서버(`tiny_http` 후보)가 생길 때까지 뺀다(`MARMOT-E216`). 아래 본문에서 "TS 뒷단·오라클·Bun"을 말하는 곳은 그때의 계획 기록이며, 이 결정이 우선한다. 자세한 기록은 8장 *TS 뒷단 제거*.
 >
+> **소유자 결정 (2026-12-14) — 목표와 자리:** MarmotLang의 목표는 둘이다. (1) **AI 에이전트가 코드를 쓰는 언어**, (2) **AI 소프트웨어를 만드는 데 쓰는 언어**. 둘이 부딪치면 (1)이 이긴다. 자리는 **"TypeScript를 위한 Mojo"**다: 네이티브로 돌고, 실행 전에 검증하고, AI를 위해 만든다. Bun·Deno를 따라 만드는 것이 아니다 — 이벤트 루프·`Promise`·npm은 없다(TS 문법만 빌리고, 실행 모델은 동기 네이티브 실행 파일).
+>
+> **소유자 결정 (2026-12-14, 2026-12-15 반영) — 이름 `mmx` → `marmot`, 영어 진단:** `mmx`는 Intel MMX(SIMD 명령어)와 겹쳐서 모든 이름을 `marmot`으로 바꿨다: CLI `marmot`, 크레이트 `marmot`·`marmot-cli`·`marmot-rt`, `marmot.json`·`marmot.lock`, 환경 변수 `MARMOT_*`, 런타임 기호 `marmot_*`, VS Code 확장(언어 id `marmot`, 파일 `*.marmot.ts`). 오류 코드는 `MARMOT-E100`~`MARMOT-E405`(번호 그대로; 맨 `E100`은 pycodestyle·flake8 코드와 겹쳐서 앞에 이름을 붙임). 진단은 AI 에이전트가 읽으므로 **영어**로, tsc처럼 짧고 구체적으로 쓰고 고치는 법을 함께 준다. 모든 진단은 고정 코드·소스 범위(`--format json`의 `line`·`column`·`end_line`·`end_column`)를 갖고, 되는 곳은 기계가 적용할 수 있는 고치기(`edit`, `applicability`: `machine-applicable` 또는 `changes-ts-behavior`; rustc `--error-format=json`·rustfix를 본뜸)를 갖는다. 문서 언어: 에이전트가 읽는 `docs/marmot-rules.md`와 `docs/reference/`는 영어, 소유자가 읽는 `AGENTS.md`·이 문서·`docs/HANDOFF.md`·`README.md`·`docs/builtins.md`는 한국어 그대로. 이 문서의 옛 기록 안의 `mmx` 이름도 `marmot`으로 바꿔 적었다(옛 JSON IR 오류 코드 `MMX-E001`~`E015`와 지운 옛 파일 이름은 기록이라 그대로; `docs/archive/`는 손대지 않음).
+>
 > **번호:** 07은 06 문서(5.2절 R9)와 04 문서(4장 현재 상태)가 "VM 설계 문서"로 예약해 둔 번호라서 이 문서는 08을 쓴다. 3단계 Cranelift 네이티브 출력이 그 자리를 대신하므로 VM 설계 문서(07)는 쓰지 않는다(Q14 확정). 07 번호는 비워 둔다.
 >
 > **읽는 법:** 바뀌는 점은 "**기존 → 새**"로 적는다. "기존"은 v0.4 명세(00~06)와 지금 코드(`src/`)를 말한다.

@@ -2,6 +2,8 @@
 
 MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS처럼 쉽게 쓰고, Rust만큼 믿을 수 있고, Go 정도로 빠르다.
 
+- **목표 (소유자 결정 2026-12-14):** (1) AI 에이전트가 코드를 쓰는 언어, (2) AI 소프트웨어를 만드는 데 쓰는 언어. 부딪치면 (1)이 이긴다. 자리는 "TypeScript를 위한 Mojo"(네이티브·검증·AI용; Bun·Deno 복제 아님 — 이벤트 루프·`Promise`·npm 없음). 자세히는 08 맨 위.
+
 - **현재 상태 (2026-12-13):** 1단계 진행 중. 흐름은 하나다: **TS 문법(`.marmot.ts`, oxc로 읽음) → Rust 컴파일러(`marmot`, 검증기) → 네이티브 실행 파일(Cranelift + 런타임 `crates/marmot-rt`, Perceus 참조 카운트)**. `marmot check`·`fix`·`ir`·`build`·`run`·`test`가 여러 파일(import)·사용자 제네릭·표준 라이브러리·정규식·능력 `Fs`·`Rand`·`Clock`·`Net`·`Db`·`Log`·`Ffi`·`Workers`, 상속 없는 `class`, 공유 없는 워커를 다룬다. `marmot lsp`(표준 입출력 언어 서버)와 VS Code 확장(`editors/vscode`, 로컬 .vsix)이 있다. TS 출력(TS 뒷단)과 옛 TS 구현은 소유자 결정(2026-12-13)으로 지웠고(태그 `legacy-ts`), TS 때문에 두었던 제약을 풀었다: `int`는 64비트에 저장하되 값은 TS 수가 정확히 담는 것만(사용자 지시 2026-12-13), 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 네이티브(첫 실제 프로그램 `apps/todo-api`). 남은 일은 `docs/HANDOFF.md`와 `docs/spec/08-redesign.md` 8장에 있다.
 - **기준 문서:** `docs/spec/08-redesign.md` (설계, 결정 Q1~Q18과 소유자 결정). 언어 규칙 한 장 요약은 `docs/marmot-rules.md`. 옛 설계(JSON IR + TS 트랜스파일러, v0.4) 문서는 `docs/archive/`에 기록으로만 둔다.
 
@@ -30,7 +32,7 @@ MarmotLang은 **"AI가 짠 코드를 실행 전에 보장하는 언어"**다: TS
    - 분산 SAGA 보상 트랜잭션을 만들지 않는다. 셀프 호스팅은 보류다 (08 Q13).
 5. **Deterministic Code Generation (결정론):** 같은 입력은 바이트 단위로 같은 출력을 낸다(목적 파일, Marmot IR JSON 덤프, 진단). 생성물에 시각·난수·OS별 경로 구분자(`\`)를 넣지 않는다. 컴파일러가 정하는 모든 정렬은 유니코드 코드 포인트 순서다. 같은 입력으로 두 번 빌드하면 `git diff`가 0바이트여야 한다.
 6. **Financial / Precision Arithmetic:** `decimal` 값을 부동소수점(`float`)으로 바꾸지 않는다.
-7. **이름과 라이선스:** 저장소 `marmot-lang`, CLI `marmot`, 소스 확장자 **`.marmot.ts`**, 내부 표현 이름 `Marmot IR`(JSON 덤프 확장자 `.marmot.json`), MIT 라이선스. 새 언어의 오류 코드는 `MARMOT-E100`부터(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx). 옛 JSON IR의 `MMX-E001`~`E015`는 그 번호(E001~E015)를 다시 쓰지 않는다 (08 Q15).
+7. **이름과 라이선스:** 저장소 `marmot-lang`, CLI `marmot`, 소스 확장자 **`.marmot.ts`**, 내부 표현 이름 `Marmot IR`(JSON 덤프 확장자 `.marmot.json`), MIT 라이선스. 새 언어의 오류 코드는 `MARMOT-E100`부터(부분집합 E1xx, 타입 E2xx, 부작용 E3xx, 종료 E4xx). 옛 JSON IR의 `MMX-E001`~`E015`는 그 번호(E001~E015)를 다시 쓰지 않는다 (08 Q15). 이름은 소유자 결정(2026-12-14)으로 `mmx`에서 `marmot`으로 바꿨다: 크레이트 `marmot`·`marmot-cli`·`marmot-rt`, `marmot.json`·`marmot.lock`, 환경 변수 `MARMOT_*`, 런타임 기호 `marmot_*`. **진단·CLI 출력·런타임 메시지는 영어**(AI 에이전트가 읽음): 짧고 구체적으로, 고정 코드·소스 범위를 갖고, 되는 곳은 기계가 적용할 수 있는 고치기(`edit`)를 준다. 에이전트가 읽는 문서(`docs/marmot-rules.md`, `docs/reference/`)도 영어다.
 8. **No Unverified Completion Reports (검증 없는 완료 보고 금지):** 작업은 아래 검증 명령이 종료 코드 `0`으로 끝난 실제 출력이 있어야 완료다.
    - 검증 명령 = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` (서식, lint, 런타임 라이브러리까지 빌드, 테스트 — golden 비교 `crates/marmot-cli/tests/golden.rs` 포함). 완료 판정 명령은 이것 하나다.
    - 네이티브 출력이 golden과 다르거나 남은 힙 값이 있거나(`MARMOT_LEAK_CHECK=1`) 검사 모드(`MARMOT_RC_CHECK=1`)가 메모리 오류로 멈추면 **컴파일러 버그**다.

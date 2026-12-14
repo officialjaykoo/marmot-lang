@@ -8,8 +8,10 @@
 TS 문법 (.marmot.ts) ──► Rust 컴파일러 marmot (oxc 파서 → Marmot IR → 검증) ──► 네이티브 실행 파일 (Cranelift + 런타임)
 ```
 
-## 현재 상태 (2026-12-13)
+## 현재 상태 (2026-12-15)
 
+- **목표 (소유자 결정 2026-12-14):** AI 에이전트가 코드를 쓰는 언어, 그리고 AI 소프트웨어를 만드는 데 쓰는 언어(둘이 부딪치면 앞의 것). "TypeScript를 위한 Mojo": 네이티브, 검증, AI를 위해 — Bun·Deno 복제가 아니라 이벤트 루프·`Promise`·npm은 없다.
+- 이름은 `marmot`(옛 `mmx`, Intel MMX와 겹쳐 2026-12-15에 바꿈). 오류는 `MARMOT-E###` 코드와 영어 메시지, `--format json`은 범위와 기계가 적용할 수 있는 고치기를 준다.
 - 1단계 진행 중. `marmot check`·`ir`·`build`·`run`·`test`가 여러 파일(import), 사용자 제네릭, 상속 없는 `class`, 표준 라이브러리(TS 내장 함수 이름 그대로), 정규식, 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers`를 다룬다. `examples/`의 과제 6개가 판정 호출 golden을 모두 통과한다.
 - 기능 확장(소유자 결정 2026-12-13): C 함수 부르기(`declare function` + `ffi: Ffi`), git 기반 패키지(`marmot add`, `marmot.json`·`marmot.lock`), 상속 없는 `class`, 공유 없는 워커(`workers.start`·`postMessage`·`receive`, 값은 복사), HTTP 요청 동시 처리(요청마다 DB 트랜잭션 하나). 줄어드는 자기 재귀(`decreases`, 소유자 결정 2026-12-13).
 - **소유자 결정 2026-12-13:** TS 출력(TS 뒷단)·Bun·옛 TS 구현을 지웠다(태그 `legacy-ts`). `int`는 64비트에 저장하되 값은 TS 수가 정확히 담는 것만(그 밖은 컴파일 오류나 실행 중 멈춤 — TS와 조용히 다른 수는 없음), 문자열 `.length`는 TS와 같은 UTF-16 길이. HTTP 서버 진입점 `handle`·`http.match`는 `tiny_http`로 다시 들어왔다. 첫 실제 프로그램: [`apps/todo-api`](apps/todo-api/main.marmot.ts)(SQLite를 쓰는 할 일 REST API). Windows에서 curl로 한글을 보낼 때는 `-d '…'` 대신 UTF-8 파일(`--data-binary @body.json`)을 쓰거나 먼저 `chcp 65001` — 아니면 콘솔 코드 페이지로 보내져 서버가 400으로 거부한다(올바른 거부).

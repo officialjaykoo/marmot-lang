@@ -1,166 +1,167 @@
-# MarmotLang 규칙 한 장 요약
+# MarmotLang rules on one page
 
-TS 문법의 부분집합이다. TS처럼 쓰되 아래 규칙만 다르다. **여기에 없는 규칙은 검증기에도 없다.** 기준 설계: `docs/spec/08-redesign.md`.
+marmot is a subset of TypeScript syntax. Write it like TS; only the rules below differ. **A rule that is not here is not in the checker either.** Design reference: `docs/spec/08-redesign.md` (Korean).
 
-## 1. 파일·명령
+## 1. Files and commands
 
-- 소스는 `.marmot.ts` 파일. 다른 파일은 `import { a, B } from "./x.marmot.ts";`로 가져온다: 경로는 `./`·`../`로 시작하고 `.marmot.ts`로 끝나며, 이름 바꾸기(`as`)·default·`* as`는 없다. `export`한 맨 위 `type`·`function`·`const`만 가져올 수 있고, import는 한 방향으로만 흐른다(순환 금지). 표준 함수·타입은 import 없이 보인다.
-- 패키지: `marmot add <git 주소>@<태그> [--as 이름]`이 `marmot.json`(`dependencies`: 이름 → `{ git, tag }`)과 `marmot.lock`(커밋과 내용 해시 `sha256-…`)에 적고 캐시(`MARMOT_CACHE`, 기본 `~/.marmot/cache`)에 받는다. 가져오기는 `import { f } from "이름/폴더/파일.marmot.ts";`(이름은 소문자·숫자·`-`·`_`). 빌드할 때마다 캐시 내용을 잠금 해시와 맞춰 보고 다르면 멈춘다(`marmot fetch`가 다시 받음). 패키지 안의 `./`·`../`는 그 패키지 밖으로 못 나간다. 패키지의 `marmot.json`에 있는 의존성도 함께 잠근다. 저장소(registry)는 없다.
-- `marmot doc` API 레퍼런스(`docs/reference/`)를 표준 함수 정의에서 만든다. `marmot lsp` 언어 서버(표준 입출력; VS Code 확장 `editors/vscode`가 띄움): 검증기 오류·hover 타입·정의로 가기·완성.
-- `marmot check f.marmot.ts [--format json] [--effects]` 검증만 · `marmot fix f.marmot.ts…` 오류의 "고치기 (marmot fix)"(정확히 바꿀 글)를 그 파일에 적용하고 다시 검사(바뀐 곳 수를 알림; import한 파일은 고치지 않음): `==`→`===`, `var`→`let`(모듈 맨 위는 `const`), `T | null`→`Option<T>`, `a / b`(int)→`toFloat(a) / toFloat(b)`, int와 float 섞기→int 쪽을 `toFloat(…)`, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …`(본문에 `return`이 없고 인덱스를 받지 않을 때), `q.p.x = v`→`q.p = { ...q.p, x: v }`, 다른 곳과 같은 값을 바꾸는 변수의 처음 값→복사(`[...a]`·`{ ...p }`·`new Map(m)`), TS가 반올림하는 정수 리터럴→TS가 읽는 값, 문자열 `a < b`→`str.compare(a, b) < 0`. 바꾸기는 TS에서의 뜻을 바꾸지 않는 것만 내놓는다 · `marmot ir f.marmot.ts` Marmot IR 덤프 · `marmot build f.marmot.ts [--out 폴더]` 실행 파일(Cranelift, C 링커 필요 — 런타임 라이브러리는 `marmot` 옆에) · `marmot test [파일·폴더]` 테스트 · `marmot run f.marmot.ts [인자] [--이름 값]` 빌드 후 실행: `main`은 인자·플래그를 받고, `main`이 없으면 `marmot run f.marmot.ts 함수 '{"인자": 값}'`로 내보낸 함수 하나를 부른다.
-- 모듈 맨 위에는 `type`, `function`, `const`만 둔다. 함수는 매개변수·반환 타입을 꼭 적는다.
+- Sources are `.marmot.ts` files. Import from another file with `import { a, B } from "./x.marmot.ts";`: paths start with `./` or `../` and end in `.marmot.ts`; renaming (`as`), default and `* as` imports do not exist. Only exported top-level `type`, `function` and `const` can be imported, and imports flow in one direction (no cycles). Standard functions and types are visible without import.
+- Packages: `marmot add <git url>@<tag> [--as name]` records the package in `marmot.json` (`dependencies`: name → `{ git, tag }`) and `marmot.lock` (commit and content hash `sha256-…`) and downloads it to the cache (`MARMOT_CACHE`, default `~/.marmot/cache`). Import with `import { f } from "name/dir/file.marmot.ts";` (names use lowercase letters, digits, `-` and `_`). Every build checks the cache content against the lock hash and stops if it differs (`marmot fetch` downloads again). `./` and `../` inside a package cannot leave the package. Dependencies in a package's own `marmot.json` are locked too. There is no registry.
+- `marmot doc` generates the API reference (`docs/reference/`) from the standard function definitions. `marmot lsp` is the language server (standard input/output; started by the VS Code extension `editors/vscode`): checker errors, hover types, go to definition, completion.
+- `marmot check f.marmot.ts [--format json] [--effects]` checks only · `marmot fix f.marmot.ts…` applies the errors' "fix (marmot fix)" edits (exact replacement text) to the file and checks again (reports how many edits; imported files are not changed): `==`→`===`, `var`→`let` (`const` at module top level), `T | null`→`Option<T>`, `a / b` (int)→`toFloat(a) / toFloat(b)`, int mixed with float→`toFloat(…)` on the int side, `String(x)`→`` `${x}` ``, `xs.forEach((x) => …);`→`for (const x of xs) …` (when the body has no `return` and takes no index), `q.p.x = v`→`q.p = { ...q.p, x: v }`, the initial value of a variable that changes a shared value→a copy (`[...a]`, `{ ...p }`, `new Map(m)`), an integer literal TS would round→the value TS reads, string `a < b`→`str.compare(a, b) < 0`. Edits never change what the program means in TS, except the ones marked "this fix changes what the program does in TS" (they pick marmot's meaning; `marmot fix` names them) · `marmot ir f.marmot.ts` Marmot IR dump · `marmot build f.marmot.ts [--out dir]` executable (Cranelift; needs a C linker — the runtime library sits next to `marmot`) · `marmot test [files or dirs]` tests · `marmot run f.marmot.ts [args] [--name value]` builds, then runs: `main` gets the arguments and flags; without `main`, `marmot run f.marmot.ts function '{"arg": value}'` calls one exported function.
+- Diagnostics: every error has a stable code (`MARMOT-E…`, section 8), a source span, the message, and where possible "in TS" (what a TS author expects), "in marmot" (how it works here) and a fix. `--format json` prints `{ "ok", "diagnostics": [{ "code", "severity", "file", "line", "column", "end_line", "end_column", "message", "ts_habit"?, "hint"?, "fix"?, "edit"? }] }`; lines and columns are 1-based, columns count code points. `edit` is a machine-applicable replacement (`line`, `column`, `end_line`, `end_column`, `text`, `applicability`: `"machine-applicable"` or `"changes-ts-behavior"` with a `note`) — what `marmot fix` applies.
+- At module top level only `type`, `function`, `class` and `const`. Functions always declare parameter and return types.
 
-## 2. 타입
+## 2. Types
 
-`int`(정수, 64비트로 저장하되 TS 수(double)가 정확히 담는 값만 — 2^53까지는 모든 정수, 그 위는 `2 ** 60`처럼 double인 값; TS가 반올림할 결과가 나오면 실행 중 멈춤, 2^53 위는 TS처럼 찍힘(`1152921504606847000`)) · `float` · `decimal`(정확한 소수) · `boolean` · `string` · 문자열 리터럴 `"A"` · `T[]` · `Map<K, V>`(K는 string·int) · 레코드 `{ a: T; b: U }` · 유니온 `A | B` · `Option<T>` · `Result<T, E>` · `Json` · 능력 `Fs`·`Db`·`Net`·`Rand`·`Clock`·`Log`·`Ffi`·`Workers` · `Table<T>` · `Worker<In, Out>`.
+`int` (integer, stored in 64 bits but only values a TS number (double) holds exactly — every integer up to 2^53, above that only doubles such as `2 ** 60`; a result TS would round stops the program, and above 2^53 it prints as TS does (`1152921504606847000`)) · `float` · `decimal` (exact decimal) · `boolean` · `string` · string literal `"A"` · `T[]` · `Map<K, V>` (K is string or int) · record `{ a: T; b: U }` · union `A | B` · `Option<T>` · `Result<T, E>` · `Json` · capabilities `Fs`, `Db`, `Net`, `Rand`, `Clock`, `Log`, `Ffi`, `Workers` · `Table<T>` · `Worker<In, Out>`.
 
 - `Option<T> = { kind: "some"; value: T } | { kind: "none" }`, `Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }`.
 - `Json = { kind: "null" } | { kind: "bool"; value: boolean } | { kind: "number"; value: float } | { kind: "string"; value: string } | { kind: "array"; items: Json[] } | { kind: "object"; fields: Map<string, Json> }`.
-- 문자열 리터럴과 그 유니온(`type Mode = "on" | "off"`)은 `string`이다: 문자열 메서드와 `.length`를 그대로 쓴다.
-- 판별 유니온은 `kind` 같은 문자열 리터럴 필드로 나눈다. `if (x.kind === "some")`, `switch (x.kind)` 안에서 `x`가 그 갈래로 좁혀진다. 필드 경로도 좁혀진다: `if (r.value.kind === "string") r.value.value`, `w.box.mode === "on"` (뿌리가 `const`·매개변수·반복 변수일 때; 값은 바뀌지 않으므로 TS의 경로 좁히기와 같다).
-- 타입을 알 수 없는 빈 값(`[]`, `none()`, `map.empty()`)은 변수에 타입을 적거나 타입 인자를 준다: `const xs: string[] = [];`, `map.empty<string, int>()`.
-- 제네릭: 맨 위 `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. 타입 매개변수에는 제약(`extends`)·기본값이 없고, 함수 안에서 `T`는 속을 모르는 값이다(넘기기·담기·`equals`만). 호출할 때 타입은 추론하거나 `first<int>(xs)`로 준다. `json.encode`·`json.decode`·`table`에는 `T`가 든 타입을 쓸 수 없다.
+- String literals and their unions (`type Mode = "on" | "off"`) are `string`: string methods and `.length` work on them.
+- Discriminated unions are split by a string literal field such as `kind`. Inside `if (x.kind === "some")` and `switch (x.kind)`, `x` is narrowed to that case. Field paths narrow too: `if (r.value.kind === "string") r.value.value`, `w.box.mode === "on"` (when the root is a `const`, a parameter or a loop variable; values do not change, so this is the same as TS path narrowing).
+- An empty value whose type cannot be inferred (`[]`, `none()`, `map.empty()`) gets a type on the variable or a type argument: `const xs: string[] = [];`, `map.empty<string, int>()`.
+- Generics: top-level `type Box<T> = { value: T }`, `function first<T>(xs: T[]): Option<T>`. Type parameters have no constraints (`extends`) or defaults, and inside the function `T` is opaque (pass it, store it, `equals`). At a call the type is inferred or given: `first<int>(xs)`. `json.encode`, `json.decode` and `table` do not take types that contain `T`.
 
-### 2.1 class (상속 없음)
+### 2.1 class (no inheritance)
 
 ```ts
-class Counter implements Sized {          // implements: 필드가 그 레코드 타입과 정확히 같아야 함
-  readonly label: string = "n";           // 필드는 타입을 적고, 모두 읽기 전용
-  constructor(readonly count: int) {}     // readonly·public 매개변수는 필드
-  inc(): Counter { return new Counter(this.count + 1); }   // 고친 값은 새 인스턴스
+class Counter implements Sized {          // implements: the fields must equal that record type exactly
+  readonly label: string = "n";           // fields have types and are all read-only
+  constructor(readonly count: int) {}     // readonly and public parameters are fields
+  inc(): Counter { return new Counter(this.count + 1); }   // a changed value is a new instance
 }
 ```
 
-- 필드는 레코드 타입 `Counter`가 되고, 메서드는 `this`를 첫 인자로 받는 보통 함수다(부를 곳이 컴파일 때 정해짐 — 부작용·재귀 검사 그대로). 제네릭 class(`class Stack<T>`)와 제네릭 메서드도 된다.
-- class 타입의 값은 `new`로만 만든다: 레코드 리터럴·같은 모양의 레코드는 class 타입에 넣을 수 없다(TS에서 그 객체엔 메서드가 없음). `json.decode<Counter>`도 안 된다. 반대로 class 값은 필드가 정확히 같은 레코드 타입 자리에 넣을 수 있다(`json.encode`는 필드만).
-- 생성자: 필드 초깃값 → `readonly` 매개변수 → 본문 순서. 본문 맨 위 단계의 `this.필드 = 값;`이 필드를 한 번 정하고, 정한 뒤에는 `this.필드`로 읽는다. 모든 필드를 정해야 한다.
-- 메서드 안에서 `this.필드 = …`는 E106. 상속 대신 다른 class를 필드로 두거나(합성) class들의 판별 유니온(`type Mark = Dot | Line`, `kind` 필드)을 쓴다 — 좁힌 뒤에도 메서드를 부를 수 있다.
+- The fields become the record type `Counter`; methods are plain functions taking `this` as the first argument (the callee is known at compile time, so effect and recursion checks work as usual). Generic classes (`class Stack<T>`) and generic methods work too.
+- Values of a class type are made only with `new`: a record literal or a record of the same shape cannot go where the class type is expected (in TS that object has no methods). `json.decode<Counter>` is not allowed either. The other way round, a class value can go where a record type with exactly the same fields is expected (`json.encode` sees only the fields).
+- Constructor order: field initializers → `readonly` parameters → body. `this.field = value;` at the top level of the body sets a field once; after that, read it as `this.field`. Every field must be set.
+- `this.field = …` inside a method is E106. Instead of inheritance, hold another class as a field (composition) or use a discriminated union of classes (`type Mark = Dot | Line`, with a `kind` field) — methods can still be called after narrowing.
 
-## 3. TS와 다른 점
+## 3. Differences from TS
 
-| TS에선 | 여기선 |
+| In TS | In marmot |
 |---|---|
-| `any`, `unknown`, `number` | 정확한 타입, `int`·`float`·`decimal` |
-| `null`, `undefined`, `?.`, `??`, `a?: T` | `Option<T>`, `unwrapOr(o, 기본값)` |
-| `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`, 부른 쪽이 `r.kind` 확인 |
-| `interface`, `extends`(상속), `enum`, 레코드에 `new` | `type` 레코드·리터럴 유니온 + 함수. `class`는 상속 없이(2.1절) |
-| `==`, `!=` | `===`, `!==` (기본값끼리만). 레코드·배열·Map은 `equals(a, b)` |
-| 바꾸기(`arr.push(x)`, `o.f = x`, `m.set(k, v)` …)가 같은 값을 붙잡은 다른 변수도 바꿈 | 지역 변수에서 TS처럼 쓴다(아래 *값 바꾸기*). 바뀌는 것은 그 변수 하나이고, 검사기는 TS와 결과가 같은 곳에서만 받는다. 매개변수·반복 변수·모듈 값·`class` 값은 못 바꾼다(복사: `const ys = [...xs];`). `fill`·`copyWithin`은 없다 |
-| `s[i]` | `s.at(i)`(Option)·`s.charAt(i)`. 위치·길이는 TS와 같은 UTF-16 단위(`s.length`, `s.slice(a, b)`). 코드 포인트로 셀 때는 다른 이름 `str.len(s)`·`str.chars(s)`·`str.slice(s, a, b)`. 고르는 법: 자르고 찾을 때는 `.length`, 사람이 보는 글자 수 제한("1~200자")은 `str.len` |
+| `any`, `unknown`, `number` | exact types: `int`, `float`, `decimal` |
+| `null`, `undefined`, `?.`, `??`, `a?: T` | `Option<T>`, `unwrapOr(o, fallback)` |
+| `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`; the caller checks `r.kind` |
+| `interface`, `extends` (inheritance), `enum`, `new` for records | `type` records and literal unions plus functions. `class` without inheritance (section 2.1) |
+| `==`, `!=` | `===`, `!==` (primitive values only). Records, arrays and Maps: `equals(a, b)` |
+| changes (`arr.push(x)`, `o.f = x`, `m.set(k, v)` …) also change other variables holding the same value | Write them as in TS on local variables (*changing values* below). Only that variable changes, and the checker accepts it only where the result equals TS. Parameters, loop variables, module values and `class` values cannot be changed (copy: `const ys = [...xs];`). `fill` and `copyWithin` do not exist |
+| `s[i]` | `s.at(i)` (Option), `s.charAt(i)`. Positions and lengths are UTF-16 units as in TS (`s.length`, `s.slice(a, b)`). To count code points use the different names `str.len(s)`, `str.chars(s)`, `str.slice(s, a, b)`. Which to pick: `.length` to cut and search, `str.len` for limits on characters people see ("1 to 200 characters") |
 | `arr[i]` → `T \| undefined` | `arr[i]` → `Option<T>`, `m.get(k)` → `Option<V>` |
-| `"a" + 1`, `if (str)`, `+s` | 템플릿 `` `a${n}` ``, 조건은 `boolean`만, `toInt(s)` |
-| `a < b` (문자열) | `str.compare(a, b) < 0` (TS의 `<`·`toSorted()`와 같은 UTF-16 순서; `marmot fix`가 바꿈) |
+| `"a" + 1`, `if (str)`, `+s` | template `` `a${n}` ``, conditions are `boolean` only, `toInt(s)` |
+| `a < b` (strings) | `str.compare(a, b) < 0` (the same UTF-16 order as TS `<` and `toSorted()`; `marmot fix` rewrites it) |
 | `int / int`, `int + float` | `intDiv(a, b)`, `toFloat(n)` |
-| `decimal + decimal` | `dec.add(a, b)` 등 |
-| `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, 템플릿·`x.toString()`, `Map<K, boolean>`, `map.keys(m)` (전체 표: `docs/builtins.md`) |
-| `console`, `process`, `fetch`, `Date.now`, `Math.random` | 능력 매개변수 (5절) |
-| `async`/`await`, `Promise` | 없음. I/O는 동기처럼 |
-| `while`, `do`, `for...in` | `for (const x of 배열·Map·range(a, b))`, `for (let i = a; i < b; i++)` |
-| 끝을 보일 수 없는 재귀, 서로 부르는 재귀 | 인자 하나가 매번 줄어드는 자기 재귀 (아래) |
-| 화살표 함수를 변수에 담기, 함수 안 함수 | 화살표 함수는 표준 함수의 인자로만, 함수는 맨 위에 |
-| `case`가 아래로 흘러감, 닫힌 유니온에 `default` | 각 `case`는 `return`·`break`로 끝남, 닫힌 유니온엔 `default` 금지, 열린 `string`엔 `default` 필수 |
-| `T extends U`, 기본 타입 인자, 제네릭 화살표 함수, `as`, `!`, 튜플, `&` | 없음 (단순 제네릭만) |
-| 정규식 `/x/g` | 플래그 없는 정규식, `re.test(s)`·`s.split(re)`에만 |
+| `decimal + decimal` | `dec.add(a, b)` and the like |
+| `parseInt`, `parseFloat`, `JSON.parse`/`stringify`, `String(x)`, `Set`, `Object.keys` | `toInt`, `str.toFloat`, `json.parse`/`json.stringify`, a template or `x.toString()`, `Map<K, boolean>`, `map.keys(m)` (full table: `docs/builtins.md`, Korean) |
+| `console`, `process`, `fetch`, `Date.now`, `Math.random` | capability parameters (section 5) |
+| `async`/`await`, `Promise` | none. I/O is written synchronously |
+| `while`, `do`, `for...in` | `for (const x of array, Map or range(a, b))`, `for (let i = a; i < b; i++)` |
+| recursion not shown to end, mutual recursion | self-recursion where one argument gets smaller every time (below) |
+| arrow functions in variables, functions inside functions | arrow functions only as arguments of standard functions; functions at top level |
+| `case` falling through, `default` on a closed union | every `case` ends with `return` or `break`; no `default` on a closed union; `default` required on an open `string` |
+| `T extends U`, default type arguments, generic arrow functions, `as`, `!`, tuples, `&` | none (plain generics only) |
+| regular expression `/x/g` | regular expressions without flags, only in `re.test(s)` and `s.split(re)` |
 
-- 지역 `let`은 다시 묶을 수 있다(`x = x + 1`, `x += 1`, `x++`). `const`·매개변수·반복 변수는 안 된다. 화살표 함수 안에서는 그 안에서 선언한 `let`만 다시 묶는다(바깥 변수는 E210: 모으기는 `reduce`·`for...of`).
-- **값 바꾸기 (Swift식 값 의미):** 지역 변수(`const`도)는 문장으로 바꿀 수 있다: 배열 `xs.push(…)`·`unshift(…)`·`pop()`·`shift()`·`splice(…)`·`sort(cmp)`·`reverse()`, `xs[i] = v`(`i`가 길이와 같으면 끝에 붙임, 범위 밖은 실행 중 멈춤 — TS는 구멍을 만듦), 레코드 `p.f = v`·`p.f += v`·`p.f++`(한 단계만; `q.p.x = …`는 E106, `q = { ...q, p: { ...q.p, x: … } }`), Map `new Map<K, V>()`·`new Map(m)`(복사)·`m.set(k, v)`·`m.delete(k)`·`m.clear()`. `const x = xs.pop();`·`xs.shift()`는 `Option<T>`. 바꾸는 메서드는 문장으로만 쓴다(값으로 쓰면 E106: `toSorted` 등). 바뀌는 것은 그 변수 하나다: 값을 하나만 붙잡고 있으면 제자리에서, 아니면 복사해서 고친다(Perceus). TS에서는 같은 값을 붙잡은 다른 이름도 함께 바뀌므로, 검사기는 그런 일이 없을 때만 받는다(E217): 바꾸는 변수의 처음 값은 새 값이어야 하고(리터럴, `[...a]`·`{ ...o }`, `map`·`filter`·`slice`·`concat`·`toSorted` 등 새 배열을 주는 메서드, 표준 함수, 언제나 새 값을 돌려주는 함수 — 모든 `return`이 이런 값이거나 그런 값만 담는 지역 변수), 다른 곳(변수·레코드·배열·함수 인자·반환 화살표 함수, 그 값을 담을 수 있는 타입의 값을 돌려주는 `some`·`ok`·`unwrapOr` 등 표준 함수와 사용자 함수의 결과, `[xs].filter(…)`처럼 리터럴 안에 넣은 뒤의 메서드 결과)에 담은 뒤에는 바꿀 수 없고(반복문 안에서 담기와 바꾸기가 함께 있어도 E217), `for (… of xs)` 안이나 반복 범위가 읽는 값을 본문에서 바꾸면 E403, 화살표 함수 안에서 바깥 변수를 바꾸면 E210.
-- `Result`를 돌려주는 호출의 결과를 버리면 오류다.
-- 함수의 모든 경로가 `return` 해야 한다.
-- **재귀:** 함수는 자기 자신을 부를 수 있다. 단, 모든 자기 호출에서 같은 측정값이 줄어들어야 한다(E405). 검사기가 스스로 찾는 것: (1) 매개변수의 일부 — 필드, `switch`·`if`로 좁힌 유니온의 필드, `Option`의 `.value`, `for...of`나 배열 메서드(`map`·`filter`·`reduce` …)의 화살표 함수가 받는 원소(값은 바뀌지 않고 순환이 없으니 일부는 언제나 더 작다); (2) 정수 측정값 — `int` 매개변수 `n`, `xs.length`, `hi - i`처럼 한계에서 뺀 값: 호출하는 자리에서 0 이상이고(앞의 조건 `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`로 보임) 호출 뒤 1 이상 작아야 한다. 인자로 `n - 1`, `i + 1`, `xs.slice(1)`·`slice(0, -1)`·`substring(1)`(길이를 확인한 뒤), `intDiv(n, 2)`(`n >= 1`일 때), `a % b`(`b >= 1`일 때), `const mid = lo + intDiv(hi - lo, 2)`를 이해한다. 스스로 못 찾으면 본문 첫 문장에 `decreases(식);`을 적는다(Dafny의 `decreases`; 식은 `int` 매개변수·`.length`·정수의 `+`, `-`, 상수배; 증명은 적지 않는다): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases`는 실행 때 아무것도 하지 않는다. 오류는 줄지 않는 인자를 이름으로 알려 준다. 서로 부르는 재귀(`a → b → a`)와 자기를 워커로 시작하기는 없다(E401). 깊은 재귀는 큰 스택(256 MiB)에서 돈다; 그보다 깊으면 Windows에서 `marmot: stack overflow (recursion too deep)`, 종료 코드 101.
+- A local `let` can be rebound (`x = x + 1`, `x += 1`, `x++`). `const`, parameters and loop variables cannot. Inside an arrow function only a `let` declared in it can be rebound (outer variables: E210; collect with `reduce` or `for...of`).
+- **Changing values (Swift-style value semantics):** a local variable (`const` too) can be changed by statements: arrays `xs.push(…)`, `unshift(…)`, `pop()`, `shift()`, `splice(…)`, `sort(cmp)`, `reverse()`, `xs[i] = v` (`i` equal to the length appends; out of range stops the program — TS would make a hole), records `p.f = v`, `p.f += v`, `p.f++` (one level only; `q.p.x = …` is E106, write `q = { ...q, p: { ...q.p, x: … } }`), Maps `new Map<K, V>()`, `new Map(m)` (a copy), `m.set(k, v)`, `m.delete(k)`, `m.clear()`. `const x = xs.pop();` and `xs.shift()` give `Option<T>`. Changing methods are statements only (as a value: E106; use `toSorted` and the like). Only that variable changes: if the value has one holder it is changed in place, otherwise copied first (Perceus). In TS other names holding the same value change too, so the checker accepts a change only when no such name exists (E217): the variable's initial value must be new (a literal, `[...a]`, `{ ...o }`, a method returning a new array such as `map`, `filter`, `slice`, `concat` or `toSorted`, a standard function, or a function that always returns a new value — every `return` is such a value or a local variable holding only such values), and it cannot be changed after it was stored elsewhere (a variable, record, array, function argument, a returned arrow function, the result of `some`, `ok`, `unwrapOr` and other standard or user functions whose result type can hold it, the result of a method after putting it in a literal such as `[xs].filter(…)`; storing and changing in the same loop is E217 too). Changing a value inside `for (… of xs)` over it, or a value the loop range reads, is E403; changing an outer variable inside an arrow function is E210.
+- Discarding the result of a call that returns `Result` is an error.
+- Every path of a function must `return`.
+- **Recursion:** a function may call itself, but the same measure must decrease at every self-call (E405). The checker finds by itself: (1) a part of a parameter — a field, a field of a union narrowed by `switch` or `if`, `.value` of an `Option`, the element an arrow function of `for...of` or an array method (`map`, `filter`, `reduce` …) receives (values never change and have no cycles, so a part is always smaller); (2) an integer measure — an `int` parameter `n`, `xs.length`, or a bound minus a value such as `hi - i`: at least 0 where the call is made (shown by earlier conditions `if (n <= 0) return …;`, `n > 0 ? … : …`, `&&`, `||`, `s === ""`, `xs.length === 0`) and at least 1 smaller after the call. As arguments it understands `n - 1`, `i + 1`, `xs.slice(1)`, `slice(0, -1)`, `substring(1)` (after a length check), `intDiv(n, 2)` (when `n >= 1`), `a % b` (when `b >= 1`) and `const mid = lo + intDiv(hi - lo, 2)`. If it cannot find the measure, write `decreases(measure);` as the first statement of the body (Dafny's `decreases`; the measure uses `int` parameters, `.length`, integer `+`, `-` and constant multiples; no proofs): `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`. `decreases` does nothing at run time. Errors name the argument that does not decrease. Mutual recursion (`a → b → a`) and starting oneself as a worker do not exist (E401). Deep recursion runs on a large stack (256 MiB); deeper than that, Windows prints `marmot: stack overflow (recursion too deep)` and exits with code 101.
 
-## 4. 표준 함수 (인자 순서 그대로)
+## 4. Standard functions (argument order as written)
 
-- 전역: `decreases(측정식)`(재귀 함수 본문의 첫 문장, 3절), `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]`(a 이상 b 미만), `toInt(s): Option<int>`(`-?숫자`만, TS 수가 정확히 담지 못하면 `none`), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int`(TS `Math.trunc(a / b)`와 같은 값), `table(name): Table<T>`(변수에 `Table<T>` 적기, T에 `id: string` 필요).
-- `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int`(-1·0·1, UTF-16 순서), `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)`(코드 포인트 a 이상 b 미만, 범위 밖은 잘라 맞춤), `str.toFloat(s): Option<float>`(`-1.5`, `2e3` 꼴만), `str.fromInt(n)`, `str.fromFloat(x)`.
-- TS 내장 함수는 **같은 이름이면 같은 동작**(ECMAScript 명세)이다. 지원·금지·제외 전체 표는 `docs/builtins.md`. JS에서 RangeError인 경우(`repeat(-1)`, 범위 밖 `with`, `toFixed(101)`)는 실행 중 멈춘다(종료 코드 101).
-- 문자열 메서드(위치는 UTF-16 단위): `length`, `at(i): Option<string>`, `charAt(i)`, `codePointAt(i): Option<int>`, `indexOf(s)`, `lastIndexOf(s)`, `includes(s)`, `startsWith(s)`, `endsWith(s)`, `slice(a, b?)`, `substring(a, b?)`, `padStart(n, s?)`, `padEnd(n, s?)`, `repeat(n)`, `concat(...s)`, `trim()`, `trimStart()`, `trimEnd()`, `toLowerCase()`, `toUpperCase()`, `split(구분자 또는 정규식)`, `replace(a, b)`(첫 번째만, `$&` 등 치환 패턴은 JS와 같음), `replaceAll(a, b)`, `toString()`. 서로게이트 반쪽만 잘라 낸 글자는 U+FFFD가 된다(JS와 유일하게 다른 점). 단, `split("")`·`replaceAll("", t)`·정규식 `split`이 U+FFFF 너머 글자(이모지 등)를 반으로 가르면 실행 중 멈춘다(종료 코드 101; 글자 단위는 `str.chars(s)`). 정규식은 플래그 없는 JS처럼 UTF-16 단위로 맞춘다(`/^.$/.test("😀")`는 거짓).
-- 수: `n.toString()`, `x.toString()`, `x.toFixed(d)`(0~100). `Math.abs`·`sign`·`min`·`max`(int끼리는 int, float끼리는 float), `Math.floor`·`ceil`·`round`·`trunc`·`sqrt`·`cbrt`·`exp`·`expm1`·`log`·`log10`·`log1p`·`log2`·`sin`·`cos`·`tan`·`asin`·`acos`·`atan`·`sinh`·`cosh`·`tanh`·`asinh`·`acosh`·`atanh`·`fround`(float → float), `Math.pow`·`atan2`(float 둘), `Math.hypot(...float)`, 상수 `Math.PI`·`E`·`LN2`·`LN10`·`LOG2E`·`LOG10E`·`SQRT2`·`SQRT1_2`. `Number.isInteger`·`isSafeInteger`·`isFinite`·`isNaN`(float), 상수 `Number.MAX_SAFE_INTEGER`·`MIN_SAFE_INTEGER`(int), `EPSILON`·`MAX_VALUE`·`MIN_VALUE`·`POSITIVE_INFINITY`·`NEGATIVE_INFINITY`·`NaN`(float). `Math.random`은 `rand` 능력으로(E300).
-- 정규식: `/^\d+$/.test(s)`.
-- 배열을 바꾸는 문장 `push`·`unshift`·`pop`·`shift`·`splice`·`sort`·`reverse`, `xs[i] = v`는 3절 *값 바꾸기*. 값을 주는 것: `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `find(...)`·`findLast(...)`: `Option<T>`, `findIndex(...)`·`findLastIndex(...)`(없으면 -1), `reduce((acc, x, i) => acc, 처음값)`·`reduceRight(...)`(처음값 필수), `includes(x)`·`indexOf(x)`·`lastIndexOf(x)`(기본값 배열), `at(i): Option<T>`, `join(sep?)`(string[]), `slice(a?, b?)`, `concat(...배열)`, `flat()`(T[][] 한 단계), `flatMap((x, i) => U[])`, `toSorted((a, b) => int)`(비교 함수 없이는 string[]만, UTF-16 순서), `toReversed()`, `toSpliced(시작, 개수?, ...넣을 값)`, `with(i, x)`.
-- 리스트(불변 배열): `list.map(xs, (x) => y)`, `list.filter(xs, (x) => boolean)`, `list.fold(xs, 처음값, (acc, x) => acc)`, `list.get(xs, i): Option<T>`, `list.set(xs, i, x): Option<T[]>`(새 배열, 범위 밖은 `none()`).
-- Map: `new Map<K, V>()`, `new Map(m)`(복사), `m.get(k): Option<V>`, `m.has(k)`, `m.size`, 문장으로 `m.set(k, v)`·`m.delete(k)`·`m.clear()`(3절), `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, 처음값, (acc, k, v) => acc)` (모두 넣은 순서).
-- 이름공간 이름(`str`·`list`·`map`·`dec`·`json`·`http`·`Math`·`Number`)은 함수 이름으로 써도 된다. `list.map(...)`은 언제나 표준 함수다. 지역 변수는 이름공간을 가린다.
-- decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")`(리터럴만), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int`(-1·0·1), `dec.round(d, places)`(소수 `places`자리 0~38, 반은 0에서 먼 쪽; `dec.mul`은 소수 자리가 더해져 되풀이하면 38자리를 넘어 멈추므로 곱한 뒤 반올림), `dec.toString(d)`(소수 자리 유지).
-- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(값): Json`(레코드 필드는 이름 순 — 레코드 타입에는 순서가 없음; `Map`·`json.parse`의 객체는 넣은 순서, decimal은 문자열, Json의 number는 `float`이라 ±2^53을 넘는 `int`는 가장 가까운 float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>`(타입 `T`대로 읽고 검사: 리터럴 타입까지, `int` 자리에 TS가 정확히 담지 못하는 수는 오류, 오류는 `$.items[2].title: expected a string, got a number`처럼 자리를 말함; 없는 `Option` 필드·`null`은 없음, 모르는 필드는 무시, `T`는 데이터 타입만).
-- HTTP: `http.match(req, "GET", "/todos/:id"): Option<{ id: string }>`(메서드와 `:이름` 아닌 조각이 같으면 `:이름` 조각들의 레코드, 퍼센트 디코딩; 패턴은 문자열 리터럴이고 필드는 패턴에서 나옴), `http.json(status, v)`·`http.text(status, s)`·`http.empty(status)`: `HttpResponse`.
-- 테스트: `assertEqual(실제, 기대): Check`(`equals`로 비교), `assertTrue(조건): Check`. `Check = { ok: boolean; message: string; at: string }`.
+- Globals: `decreases(measure)` (first statement of a recursive function body, section 3), `some(v)`, `none()`, `ok(v)`, `err(e)`, `unwrapOr(o, d)`, `equals(a, b)`, `range(a, b): int[]` (from a inclusive to b exclusive), `toInt(s): Option<int>` (only `-?digits`; `none` if a TS number cannot hold it exactly), `toFloat(n: int): float`, `floatToInt(x): Option<int>`, `intDiv(a, b): int` (the same value as TS `Math.trunc(a / b)`), `table(name): Table<T>` (write `Table<T>` on the variable; T needs `id: string`).
+- `str.len(s)`, `str.chars(s): string[]`, `str.compare(a, b): int` (-1, 0, 1, UTF-16 order), `str.stripPrefix(s, p): Option<string>`, `str.stripSuffix(s, p): Option<string>`, `str.slice(s, a, b)` (code points from a inclusive to b exclusive, clamped), `str.toFloat(s): Option<float>` (only forms like `-1.5`, `2e3`), `str.fromInt(n)`, `str.fromFloat(x)`.
+- TS built-ins with **the same name behave the same** (ECMAScript specification). The full table of supported, forbidden and excluded built-ins is `docs/builtins.md` (Korean). Cases that are a RangeError in JS (`repeat(-1)`, `with` out of range, `toFixed(101)`) stop the program (exit code 101).
+- String methods (positions in UTF-16 units): `length`, `at(i): Option<string>`, `charAt(i)`, `codePointAt(i): Option<int>`, `indexOf(s)`, `lastIndexOf(s)`, `includes(s)`, `startsWith(s)`, `endsWith(s)`, `slice(a, b?)`, `substring(a, b?)`, `padStart(n, s?)`, `padEnd(n, s?)`, `repeat(n)`, `concat(...s)`, `trim()`, `trimStart()`, `trimEnd()`, `toLowerCase()`, `toUpperCase()`, `split(separator or regular expression)`, `replace(a, b)` (first match only; replacement patterns such as `$&` as in JS), `replaceAll(a, b)`, `toString()`. A character cut to half a surrogate pair becomes U+FFFD (the only difference from JS). But `split("")`, `replaceAll("", t)` and a regular expression `split` that would cut a character beyond U+FFFF (emoji and the like) in half stop the program (exit code 101; for whole characters use `str.chars(s)`). Regular expressions match UTF-16 units like JS without flags (`/^.$/.test("😀")` is false).
+- Numbers: `n.toString()`, `x.toString()`, `x.toFixed(d)` (0 to 100). `Math.abs`, `sign`, `min`, `max` (int with int gives int, float with float gives float), `Math.floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `expm1`, `log`, `log10`, `log1p`, `log2`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `fround` (float → float), `Math.pow`, `atan2` (two floats), `Math.hypot(...float)`, constants `Math.PI`, `E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`, `SQRT1_2`. `Number.isInteger`, `isSafeInteger`, `isFinite`, `isNaN` (float), constants `Number.MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER` (int), `EPSILON`, `MAX_VALUE`, `MIN_VALUE`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY`, `NaN` (float). `Math.random` is the `rand` capability (E300).
+- Regular expressions: `/^\d+$/.test(s)`.
+- Array-changing statements `push`, `unshift`, `pop`, `shift`, `splice`, `sort`, `reverse` and `xs[i] = v`: section 3 *changing values*. Value-returning: `.length`, `map((x, i) => ...)`, `filter(...)`, `some(...)`, `every(...)`, `find(...)` and `findLast(...)`: `Option<T>`, `findIndex(...)` and `findLastIndex(...)` (-1 if none), `reduce((acc, x, i) => acc, initial)` and `reduceRight(...)` (initial value required), `includes(x)`, `indexOf(x)`, `lastIndexOf(x)` (arrays of primitive values), `at(i): Option<T>`, `join(sep?)` (string[]), `slice(a?, b?)`, `concat(...arrays)`, `flat()` (T[][], one level), `flatMap((x, i) => U[])`, `toSorted((a, b) => int)` (without a compare function string[] only, UTF-16 order), `toReversed()`, `toSpliced(start, count?, ...items)`, `with(i, x)`.
+- Lists (arrays as values): `list.map(xs, (x) => y)`, `list.filter(xs, (x) => boolean)`, `list.fold(xs, initial, (acc, x) => acc)`, `list.get(xs, i): Option<T>`, `list.set(xs, i, x): Option<T[]>` (a new array, `none()` out of range).
+- Map: `new Map<K, V>()`, `new Map(m)` (a copy), `m.get(k): Option<V>`, `m.has(k)`, `m.size`, the statements `m.set(k, v)`, `m.delete(k)`, `m.clear()` (section 3), `map.empty()`, `map.get(m, k): Option<V>`, `map.set(m, k, v): Map`, `map.keys(m): K[]`, `map.values(m): V[]`, `map.map(m, (k, v) => u)`, `map.filter(m, (k, v) => boolean)`, `map.fold(m, initial, (acc, k, v) => acc)` (all in insertion order).
+- Namespace names (`str`, `list`, `map`, `dec`, `json`, `http`, `Math`, `Number`) may also be used as function names. `list.map(...)` is always the standard function. A local variable shadows a namespace.
+- decimal: `dec.parse(s): Option<decimal>`, `dec.lit("1.50")` (literals only), `dec.fromInt(n)`, `dec.add(a, b)`, `dec.sub(a, b)`, `dec.mul(a, b)`, `dec.cmp(a, b): int` (-1, 0, 1), `dec.round(d, places)` (`places` decimal places, 0 to 38, halves away from zero; `dec.mul` adds decimal places, so repeated multiplication passes 38 digits and stops — round after multiplying), `dec.toString(d)` (decimal places kept).
+- JSON: `json.parse(text): Result<Json, string>`, `json.stringify(v: Json): string`, `json.encode(value): Json` (record fields in name order — record types have no field order; objects from `Map` and `json.parse` in insertion order; decimal as a string; a Json number is a `float`, so an `int` beyond ±2^53 becomes the nearest float), `json.get(v, key): Option<Json>`, `json.decode<T>(text): Result<T, string>` (reads and checks by type `T`, literal types included; a number in an `int` place that TS cannot hold exactly is an error; errors name the place, e.g. `$.items[2].title: expected a string, got a number`; a missing `Option` field and `null` are `none`; unknown fields are ignored; `T` is a data type only).
+- HTTP: `http.match(req, "GET", "/todos/:id"): Option<{ id: string }>` (when the method and the segments that are not `:name` match, a record of the `:name` segments, percent-decoded; the pattern is a string literal and the fields come from it), `http.json(status, v)`, `http.text(status, s)`, `http.empty(status)`: `HttpResponse`.
+- Tests: `assertEqual(actual, expected): Check` (compared with `equals`), `assertTrue(condition): Check`. `Check = { ok: boolean; message: string; at: string }`.
 
-## 5. 능력 (부작용은 이것으로만)
+## 5. Capabilities (the only way to side effects)
 
-함수가 능력 값을 매개변수로 받아야 그 일을 할 수 있다. 능력은 레코드·배열·`const`·`let`에 담거나 돌려줄 수 없다.
+A function can do a side effect only if it receives the capability value as a parameter. Capabilities cannot be stored in records, arrays, `const` or `let`, or returned.
 
-- `fs: Fs` (작업 폴더 기준, 절대 경로·`..`는 `OUTSIDE_ROOT`): `fs.readText(path): Result<string, FsError>`, `fs.writeText(path, text): Result<int, FsError>`(쓴 글자 수), `fs.listFiles(dir): Result<string[], FsError>`(아래 모든 파일, `/` 구분 상대 경로, 코드 포인트 순). `FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"`.
-- `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]`(id 순), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`, `db.delete(t, id): Result<T, DbError>`(지운 행), `db.findBy(t, "필드", 값): T[]`(필드 이름은 리터럴, int·float·boolean·string 필드, 값 타입이 맞아야 함; id 순). `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
-- `rand: Rand`: `rand.uuid(): string`(v4)·`rand.uuidV7(clock): string`(시각 순으로 정렬되는 v7) · `clock: Clock`: `clock.nowMs(): int` · `log: Log`: `log.info(s)`·`log.warn(s)`·`log.error(s)`(stderr에 `info: s` 한 줄; 문장으로 씀, 값 0).
-- `net: Net`: `net.get(url): Result<NetResponse, NetError>`(HTTP GET 하나, 리다이렉트 따라감, 10초 제한). `NetResponse = { status: int; body: string }`(404 등도 `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"`(http·https만).
-- `ffi: Ffi`: C 함수 부르기. `declare function strlen(ffi: Ffi, s: string): int;`(맨 위, 본문 없음)는 C 기호 `strlen`이다. 첫 매개변수는 `ffi: Ffi`(C 호출은 부작용; C에는 넘기지 않음), 나머지와 반환은 `int`(int64_t)·`float`(double)·`boolean`(bool)·`string`(UTF-8 `const char*`: 넘길 때 복사해 호출이 끝나면 풀므로 C가 붙잡아 두면 안 됨, 글 안의 NUL에서 잘림; 받을 때 복사하고 C 쪽 메모리는 C가 관리, NULL은 `""`, UTF-8이 아닌 바이트는 U+FFFD)만(E303). `boolean` 결과는 0이 아니면 `true`. 부를 때 `strlen(ffi, s)`. C 라이브러리는 `marmot build --link 이름 [--link-dir 폴더]`(`marmot run`은 파일 앞에). C 쪽의 잘못(메모리 오류 등)과 C 타입이 다른 선언은 검증기가 막지 못한다: `int`는 64비트라 C의 `int`·Windows `long`(32비트)을 돌려주는 함수를 그대로 선언하면 -5가 4294967291로 읽힌다 — `int64_t`로 바꿔 주는 C 함수를 거친다. 가변 인자 함수(`printf`)는 선언할 수 없다.
-- `workers: Workers`: 공유 없는 메시지 주고받기(웹 Worker의 `postMessage`처럼 값은 복사). `workers.start(f, …능력): Worker<In, Out>` — `f`는 맨 위 함수 `f(msg: In, …능력): Out`(제네릭 아님)의 이름이고, `f`가 쓰는 능력은 start에 함께 넘긴다. 워커는 자기 스레드·자기 힙에서 메시지마다 `f`를 한 번 부른다. `workers.postMessage(w, msg)`는 `msg`를 복사해 보내고 바로 돌아온다(값 0). `workers.receive(w): Result<Out, string>`은 아직 받지 않은 가장 오래된 메시지의 답을 기다린다(한 워커의 답은 보낸 순서). 기다릴 메시지가 없으면 바로 `err`(그래서 영원히 기다리지 않음), `f`가 멈추면(넘침·0으로 나누기 …) 그 워커만 멈추고 그 뒤 답은 `err("worker crashed: …")`. `In`·`Out`은 데이터 타입만(능력·워커·class·표는 안 됨 — 웹의 구조적 복제에서 class 인스턴스가 메서드를 잃는 것과 같은 이유). `Worker` 값은 `start`로만 생긴다. 워커끼리 메모리를 함께 쓰지 않는다. `db`는 바깥 자원이라 모두가 같은 DB를 쓰며 호출 하나하나는 잠금으로 차례대로다. 프로그램이 끝나면 남은 메시지를 마저 처리하고 끝난다.
+- `fs: Fs` (relative to the working folder; absolute paths and `..` give `OUTSIDE_ROOT`): `fs.readText(path): Result<string, FsError>`, `fs.writeText(path, text): Result<int, FsError>` (characters written), `fs.listFiles(dir): Result<string[], FsError>` (all files below, `/`-separated relative paths, code point order). `FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"`.
+- `db: Db`: `db.get(t, id): Option<T>`, `db.all(t): T[]` (id order), `db.insert(t, row): Result<T, DbError>`, `db.update(t, row): Result<T, DbError>`, `db.delete(t, id): Result<T, DbError>` (the deleted row), `db.findBy(t, "field", value): T[]` (the field name is a literal; int, float, boolean or string fields; the value type must match; id order). `DbError = "DUPLICATE_ID" | "NOT_FOUND"`.
+- `rand: Rand`: `rand.uuid(): string` (v4), `rand.uuidV7(clock): string` (v7, sorts by time) · `clock: Clock`: `clock.nowMs(): int` · `log: Log`: `log.info(s)`, `log.warn(s)`, `log.error(s)` (one line `info: s` on stderr; written as a statement, value 0).
+- `net: Net`: `net.get(url): Result<NetResponse, NetError>` (one HTTP GET, follows redirects, 10 second limit). `NetResponse = { status: int; body: string }` (404 and the like are also `ok`), `NetError = "INVALID_URL" | "NETWORK_ERROR" | "TIMEOUT"` (http and https only).
+- `ffi: Ffi`: calling C. `declare function strlen(ffi: Ffi, s: string): int;` (top level, no body) is the C symbol `strlen`. The first parameter is `ffi: Ffi` (calling C is a side effect; it is not passed to C); the other parameters and the result are only `int` (int64_t), `float` (double), `boolean` (bool) and `string` (UTF-8 `const char*`: copied when passed and freed after the call, so C must not keep it; cut at a NUL inside the text; copied when received, the C side's memory stays C's; NULL becomes `""`; bytes that are not UTF-8 become U+FFFD) (E303). A `boolean` result is `true` when not 0. Call it as `strlen(ffi, s)`. Link C libraries with `marmot build --link name [--link-dir dir]` (for `marmot run`, before the file). The checker cannot catch mistakes on the C side (memory errors) or declarations whose C types differ: `int` is 64-bit, so declaring a function that returns C `int` or Windows `long` (32-bit) directly reads -5 as 4294967291 — go through a C function that returns `int64_t`. Variadic functions (`printf`) cannot be declared.
+- `workers: Workers`: message passing without sharing (values are copied, like `postMessage` of web workers). `workers.start(f, …capabilities): Worker<In, Out>` — `f` names a top-level function `f(msg: In, …capabilities): Out` (not generic); pass the capabilities `f` uses to start as well. A worker calls `f` once per message on its own thread with its own heap. `workers.postMessage(w, msg)` sends a copy of `msg` and returns at once (value 0). `workers.receive(w): Result<Out, string>` waits for the reply to the oldest message not yet received (replies of one worker come in sending order). With no message waiting it returns `err` at once (so it never waits forever); if `f` stops (overflow, division by zero …) only that worker stops and later replies are `err("worker crashed: …")`. `In` and `Out` are data types only (no capabilities, workers, classes or tables — for the same reason class instances lose their methods in the web's structured clone). `Worker` values come only from `start`. Workers share no memory. `db` is an outside resource, so all use the same database, and each call is serialized by a lock. When the program ends, remaining messages are processed first.
 
-## 6. 진입점
+## 6. Entry points
 
-- 함수: `export function name(...): Result<T, E>` — 실패 코드는 `E`(문자열 리터럴 유니온). `main`이 없는 파일에서 `marmot run f.marmot.ts name '{"인자": 값}'`: 인자는 이름으로 받은 JSON 객체(`decimal`은 문자열이나 수, `Option`은 `null`이나 값), 결과는 한 줄 `{"ok":true,"value":…}` 또는 `{"ok":false,"code":"E"}`(종료 코드 1).
-- CLI: `export function main(cli: Cli, fs: Fs): Exit` (능력은 필요한 것만; `db: Db`는 `--db` 파일, 없으면 메모리) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
-- HTTP 서버: `export function handle(req: HttpRequest, db: Db): HttpResponse` (능력은 필요한 것만) — `HttpRequest = { method: string; path: string; query: Map<string, string>; headers: Map<string, string>; body: string }`(헤더 이름은 소문자), `HttpResponse = { status: int; headers: Map<string, string>; body: string }`(웹 표준 `Response`의 이름; 그대로 보냄). 응답은 `http.json(status, v: Json)`·`http.text(status, s)`·`http.empty(status)`로 만들고, 헤더는 `{ ...res, headers: map.set(res.headers, "location", url) }`. 상태가 100~599 밖이거나 헤더 이름·값이 잘못되면(줄바꿈 등) 보내지 않고 500. `marmot run f.marmot.ts --port 8080 --db 파일`(`--port 0`은 빈 포트, `--host` 기본 127.0.0.1), 첫 줄에 `listening on http://…`. 요청 여럿을 함께 처리한다(`--threads n`, 기본은 CPU 수를 2~16으로 자름; 스레드마다 자기 힙, 프로그램 쪽은 그대로 순차 코드). 한 요청의 `db` 일은 트랜잭션 하나다: 처음 `db`를 부를 때 DB 잠금을 잡고 요청이 끝날 때 확정하므로 `get` 뒤 `update`가 다른 요청에 덮어써지지 않는다(DB를 쓰는 요청끼리는 차례대로, 안 쓰는 요청만 함께 돈다). 한 요청이 멈추면(오버플로·0으로 나누기 등) 그 요청만 500이고 그 요청의 DB 변경은 되돌리며 이유는 stderr에 남고, 서버는 계속 받는다. 워커의 메시지 하나도 같은 단위다. `workers.receive`로 기다릴 때는 그때까지를 확정하고 잠금을 놓는다(워커가 DB를 쓸 수 있게).
+- Function: `export function name(...): Result<T, E>` — failure codes are `E` (a union of string literals). In a file without `main`, `marmot run f.marmot.ts name '{"arg": value}'`: arguments come as a JSON object by name (`decimal` as a string or a number, `Option` as `null` or a value); the result is one line `{"ok":true,"value":…}` or `{"ok":false,"code":"E"}` (exit code 1).
+- CLI: `export function main(cli: Cli, fs: Fs): Exit` (only the capabilities you need; `db: Db` is the `--db` file, in memory without it) — `Cli = { args: string[]; flags: Map<string, string> }`, `Exit = { code: int; stdout: string; stderr: string }`.
+- HTTP server: `export function handle(req: HttpRequest, db: Db): HttpResponse` (only the capabilities you need) — `HttpRequest = { method: string; path: string; query: Map<string, string>; headers: Map<string, string>; body: string }` (header names in lower case), `HttpResponse = { status: int; headers: Map<string, string>; body: string }` (the names of the web standard `Response`; sent as is). Build responses with `http.json(status, v: Json)`, `http.text(status, s)` and `http.empty(status)`; add headers with `{ ...res, headers: map.set(res.headers, "location", url) }`. A status outside 100 to 599 or a bad header name or value (line breaks and the like) is not sent; the response is 500. `marmot run f.marmot.ts --port 8080 --db file` (`--port 0` picks a free port, `--host` defaults to 127.0.0.1) prints `listening on http://…` first. Several requests are handled at once (`--threads n`, default the number of CPUs clamped to 2 to 16; each thread has its own heap, the program stays sequential code). The `db` work of one request is one transaction: the first `db` call takes the database lock and the end of the request commits, so a `get` followed by an `update` is never overwritten by another request (requests that use the database run one after another; only requests that do not use it run together). If a request stops (overflow, division by zero and the like), only that request gets 500, its database changes are rolled back, the reason goes to stderr, and the server keeps serving. One worker message is the same unit. Waiting in `workers.receive` commits what was done so far and releases the lock (so the worker can use the database).
 
-- 값 하나: `export function main(): int`(또는 `boolean`) — 매개변수 없이 값을 계산해 한 줄로 찍는다.
-- 실행 중 멈춤(int 넘침, 0으로 나누기, `decimal`이 i128 범위를 넘음)은 stderr에 `marmot: <이유>`를 쓰고 종료 코드 101로 끝난다.
-- 테스트: `*.test.marmot.ts` 파일의 `test`로 시작하는 맨 위 함수 `function testName(): Check[]`(매개변수 없음, 또는 `db: Db` 하나 — 테스트마다 새 메모리 DB). `marmot test`가 찾아 실행하고, 실패한 Check마다 그 줄 위치를 보여 준다. 실행 중 멈춤(int 넘침 등)도 실패다.
+- One value: `export function main(): int` (or `boolean`) — computes a value without parameters and prints it on one line.
+- Stopping at run time (int overflow, division by zero, a `decimal` beyond the i128 range) writes `marmot: <reason>` to stderr and exits with code 101.
+- Tests: top-level functions whose names start with `test` in `*.test.marmot.ts` files, `function testName(): Check[]` (no parameters, or a single `db: Db` — a fresh in-memory database per test). `marmot test` finds and runs them and shows the line of every failed Check. Stopping at run time (int overflow and the like) is a failure too.
 
-## 7. 보장하는 것 / 하지 않는 것
+## 7. What is guaranteed and what is not
 
-- 보장: 타입이 맞음, null·undefined 없음, 처리 안 한 `Result` 없음, 빠진 `switch` 갈래 없음, 부작용은 시그니처의 능력으로만, 모든 함수가 끝남(`while` 없음, `for`는 범위가 정해짐, 재귀는 매번 줄어드는 인자가 있을 때만, 서로 부르는 재귀 없음).
-- 보장 안 함 (실행 중 멈춤): `int` 결과를 TS가 반올림할 때(2^53 위; `for`의 `i++`·`range`가 만드는 값도) 또는 64비트를 넘을 때, 0으로 나누기·나머지(`intDiv`, `%`), 메모리 부족, 스택보다 깊은 재귀, 요구사항과 다른 논리. "끝남"은 언젠가 끝난다는 뜻이지 빨리 끝난다는 뜻은 아니다(`fib(90)`처럼 지수 시간인 재귀도 받는다).
-- TS와 다른 남은 한 곳: `int`에는 `-0`이 없다. `toFloat(0 * -1)`은 `0`이라 `1.0 / toFloat(0 * -1)`은 `Infinity`(TS `-Infinity`), `Math.atan2(0.0, toFloat(0 * -1))`은 `0`(TS `π`)처럼 실수의 0 부호에서만 보인다.
+- Guaranteed: types match, no null or undefined, no unhandled `Result`, no missing `switch` case, side effects only through the capabilities in the signature, every function ends (no `while`, `for` has a fixed range, recursion only with an argument that gets smaller every time, no mutual recursion).
+- Not guaranteed (the program stops at run time): an `int` result TS would round (beyond 2^53; also values made by `i++` in `for` and by `range`) or beyond 64 bits, division or remainder by zero (`intDiv`, `%`), running out of memory, recursion deeper than the stack, logic that differs from the requirements. "Ends" means it ends eventually, not quickly (exponential recursion such as `fib(90)` is accepted).
+- The one remaining difference from TS: `int` has no `-0`. `toFloat(0 * -1)` is `0`, so `1.0 / toFloat(0 * -1)` is `Infinity` (TS `-Infinity`) and `Math.atan2(0.0, toFloat(0 * -1))` is `0` (TS `π`); it shows only in the sign of a float zero.
 
-## 8. 오류 코드
+## 8. Error codes
 
-| 코드 | 뜻 |
+| Code | Meaning |
 |---|---|
-| MARMOT-E100 | `any`·`unknown`·`never`·`object` 타입 없음 |
-| MARMOT-E101 | `null`·`undefined`·`?.`·`??`·선택 속성·선택 매개변수 없음 |
-| MARMOT-E102 | `throw`·`try` 없음 |
-| MARMOT-E103 | `interface` 없음, class 밖의 `this`·`new` 없음 (`new`는 이 프로그램의 class에만) |
-| MARMOT-E104 | `==`·`!=` 없음 |
-| MARMOT-E105 | `number` 타입 없음 |
-| MARMOT-E106 | 값을 고칠 수 없음 (매개변수·반복 변수·모듈 값·`class` 값 바꾸기, 두 단계 필드 대입, 바꾸는 메서드를 값으로 쓰기, `xs[i] += …`, `fill`, 모듈 전역 `let`) |
-| MARMOT-E107 | 문자열 `s[i]` 없음 (`s.at(i)`·`s.charAt(i)`) |
-| MARMOT-E108 | TS 전역 함수(`parseInt`, `JSON`, `String`, `Object` ...) 없음, `Math`·`Number`는 이름공간으로만 |
-| MARMOT-E109 | `async`·`await`·`Promise`·generator 없음 |
-| MARMOT-E110 | 지원하지 않는 타입 문법(`enum`, `as`, `!`, 튜플, `&`, 조건부·매핑 타입 ...) |
-| MARMOT-E111 | `import`·`export default`·`export { }` 없음 |
-| MARMOT-E112 | `var` 없음 |
-| MARMOT-E113 | 함수 값 제한(화살표 함수는 호출 인자로만, 함수 안 함수·기본값·나머지 매개변수 없음) |
-| MARMOT-E114 | 그 밖의 지원하지 않는 문법(구조 분해, 비트 연산, `typeof`, `in`, 쉼표 ...) |
-| MARMOT-E115 | 정규식 제한(플래그 없음, `test`·`split`에만) |
-| MARMOT-E116 | 타입 매개변수 제약·기본값, 제네릭 화살표 함수 없음 |
-| MARMOT-E117 | 순환 import |
-| MARMOT-E118 | 가져올 파일·이름이 없거나 export되지 않음 |
-| MARMOT-E119 | class 제한: `extends`·`abstract`·`static`·`private`/`protected`·`#필드`·`get`/`set`·`override`·class 식 없음, 필드는 모두 정하고 생성자 맨 위 단계에서 한 번씩(`this`를 값으로 쓰기·`return` 없음), 필드 초깃값은 생성자 매개변수를 못 봄 |
-| MARMOT-E199 | TS 문법 오류 |
-| MARMOT-E200 | 없는 이름 |
-| MARMOT-E201 | 타입이 맞지 않음 |
-| MARMOT-E202 | `int`·`float` 섞기, `int / int` |
-| MARMOT-E203 | `decimal`에 연산자 사용 |
-| MARMOT-E204 | 암묵적 형변환(문자열 + 다른 값, 조건이 `boolean`이 아님, 문자열 `<`) |
-| MARMOT-E205 | 없는 필드·메서드·표준 함수 |
-| MARMOT-E206 | `Option`·`Result`를 열지 않고 `.value`·`.error` 사용 |
-| MARMOT-E207 | `Result`를 버림 |
-| MARMOT-E208 | `switch` 갈래 문제(빠짐, 흘러 내려감, 겹침, `default` 규칙) |
-| MARMOT-E209 | 레코드·배열·Map에 `===` 사용 |
-| MARMOT-E210 | 다시 묶을 수 없는 이름(`const`·매개변수, 화살표 함수 밖의 변수) |
-| MARMOT-E211 | 타입을 알 수 없음(타입을 적으세요) |
-| MARMOT-E212 | 인자 개수 |
-| MARMOT-E213 | 잘못된 리터럴 (TS가 반올림하는 큰 `int` 포함) |
-| MARMOT-E214 | 같은 이름 두 번, 예약된 이름 |
-| MARMOT-E215 | 진입 함수(`main`·`handle`·테스트 함수) 모양 |
-| MARMOT-E217 | 바꾼 값을 다른 곳도 붙잡음 (TS에선 함께 바뀜): 처음 값이 새 값이 아니거나, 다른 곳에 담은 뒤에 바꿈 |
-| MARMOT-E300 | 전역 I/O(`console`, `process`, `fetch`, `Date` ...) 없음 |
-| MARMOT-E301 | 능력 값 유출(담기·돌려주기·다시 묶기) |
-| MARMOT-E302 | 능력 타입은 함수 매개변수에만 |
-| MARMOT-E303 | C 함수 선언(`declare function`): 첫 매개변수 `ffi: Ffi`, 값은 int·float·boolean·string만 |
-| MARMOT-E400 | `while`·`do` 없음 |
-| MARMOT-E401 | 상호 재귀(서로 부르는 재귀) 없음 |
-| MARMOT-E402 | `for` 형태 제한 |
-| MARMOT-E403 | 반복 변수·반복 범위·`for...of`가 도는 값을 본문에서 바꿈 |
-| MARMOT-E404 | 모든 경로가 `return` 하지 않음 |
-| MARMOT-E405 | 재귀 호출에서 줄어드는 인자를 보이지 못함, `decreases(…)`가 첫 문장이 아니거나 읽을 수 없음 |
+| MARMOT-E100 | no `any`, `unknown`, `never` or `object` type |
+| MARMOT-E101 | no `null`, `undefined`, `?.`, `??`, optional properties or optional parameters |
+| MARMOT-E102 | no `throw` or `try` |
+| MARMOT-E103 | no `interface`; no `this` or `new` outside classes (`new` only for the classes of this program) |
+| MARMOT-E104 | no `==` or `!=` |
+| MARMOT-E105 | no `number` type |
+| MARMOT-E106 | value cannot be changed here (changing parameters, loop variables, module values or `class` values, assigning a field two levels down, using a changing method as a value, `xs[i] += …`, `fill`, module-level `let`) |
+| MARMOT-E107 | no string indexing `s[i]` (`s.at(i)`, `s.charAt(i)`) |
+| MARMOT-E108 | no TS global functions (`parseInt`, `JSON`, `String`, `Object` ...); `Math` and `Number` only as namespaces |
+| MARMOT-E109 | no `async`, `await`, `Promise` or generators |
+| MARMOT-E110 | unsupported type syntax (`enum`, `as`, `!`, tuples, `&`, conditional and mapped types ...) |
+| MARMOT-E111 | restricted `import` and `export` forms (no `export default`, `export { }` ...) |
+| MARMOT-E112 | no `var` |
+| MARMOT-E113 | restricted function values (arrow functions only as call arguments; no functions inside functions, default or rest parameters) |
+| MARMOT-E114 | other unsupported syntax (destructuring, bit operators, `typeof`, `in`, the comma operator ...) |
+| MARMOT-E115 | restricted regular expressions (no flags; only in `test` and `split`) |
+| MARMOT-E116 | no type parameter constraints or defaults, no generic arrow functions |
+| MARMOT-E117 | circular import |
+| MARMOT-E118 | imported file or name not found or not exported |
+| MARMOT-E119 | class restrictions: no `extends`, `abstract`, `static`, `private`/`protected`, `#fields`, `get`/`set`, `override` or class expressions; every field set once at the top level of the constructor (no `this` as a value, no `return`); field initializers cannot see constructor parameters |
+| MARMOT-E199 | TS syntax error |
+| MARMOT-E200 | unknown name |
+| MARMOT-E201 | type mismatch |
+| MARMOT-E202 | `int` and `float` mixed, `int / int` |
+| MARMOT-E203 | operator on `decimal` |
+| MARMOT-E204 | implicit conversion (string + another value, a condition that is not `boolean`, string `<`) |
+| MARMOT-E205 | unknown field, method or standard function |
+| MARMOT-E206 | `.value` or `.error` of an `Option` or `Result` used without checking `kind` |
+| MARMOT-E207 | `Result` discarded |
+| MARMOT-E208 | `switch` case problem (missing, falling through, duplicate, `default` rules) |
+| MARMOT-E209 | `===` on records, arrays or Maps |
+| MARMOT-E210 | name cannot be reassigned (`const`, parameters, variables outside the arrow function) |
+| MARMOT-E211 | type cannot be inferred (write the type) |
+| MARMOT-E212 | wrong number of arguments |
+| MARMOT-E213 | invalid literal (including a large `int` that TS would round) |
+| MARMOT-E214 | duplicate or reserved name |
+| MARMOT-E215 | shape of an entry function (`main`, `handle`, test functions) |
+| MARMOT-E217 | changed value is also held elsewhere (TS would change both): the initial value is not new, or it is changed after being stored elsewhere |
+| MARMOT-E300 | no global I/O (`console`, `process`, `fetch`, `Date` ...) |
+| MARMOT-E301 | capability value escapes (stored, returned, rebound) |
+| MARMOT-E302 | capability types only as function parameter types |
+| MARMOT-E303 | C function declaration (`declare function`): first parameter `ffi: Ffi`; values only int, float, boolean and string |
+| MARMOT-E400 | no `while` or `do` |
+| MARMOT-E401 | no mutual recursion |
+| MARMOT-E402 | restricted `for` form |
+| MARMOT-E403 | the loop variable, the loop range, or the value `for...of` iterates over is changed in the body |
+| MARMOT-E404 | not all paths `return` |
+| MARMOT-E405 | recursive call without a decreasing argument; `decreases(…)` not the first statement or unreadable |
