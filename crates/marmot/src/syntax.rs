@@ -1256,12 +1256,16 @@ impl<'s> Lower<'s> {
                     .hint("Loop over a Map with for (const [k, v] of m) and over an array with for (const x of items).")
                     .fix("for (const key of map.keys(m)) { ... }"),
             ),
-            Statement::WhileStatement(_) | Statement::DoWhileStatement(_) => self.err(
-                Diagnostic::new("MARMOT-E400", span, "`while` and `do...while` do not exist (every loop must end)")
-                    .ts("Loops until the condition is false.")
-                    .hint("Loops are for...of or for (let i = a; i < b; i++), whose end is fixed.")
-                    .fix("for (const i of range(0, n)) { ... }"),
-            ),
+            Statement::WhileStatement(w) => {
+                let cond = self.expr(&w.test);
+                let body = self.body(&w.body);
+                push(out, StmtKind::While { cond, body, do_while: false });
+            }
+            Statement::DoWhileStatement(w) => {
+                let body = self.body(&w.body);
+                let cond = self.expr(&w.test);
+                push(out, StmtKind::While { cond, body, do_while: true });
+            }
             Statement::ReturnStatement(r) => match &r.argument {
                 Some(e) => {
                     let e = self.expr(e);
@@ -2334,7 +2338,9 @@ fn stmt_returns(s: &Stmt) -> bool {
         StmtKind::Switch { cases, default, .. } => {
             cases.iter().flat_map(|c| c.body.iter()).any(stmt_returns) || default.iter().flatten().any(stmt_returns)
         }
-        StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } => body.iter().any(stmt_returns),
+        StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+            body.iter().any(stmt_returns)
+        }
         _ => false,
     }
 }
@@ -2398,7 +2404,6 @@ export function f(lines: Line[], s: State): Result<int, "EMPTY"> {
             ("function f<T extends string>(x: T): T { return x; }", "MARMOT-E116"),
             ("function f(: int {", "MARMOT-E199"),
             ("function f(): int { console.log(1); return 1; }", "MARMOT-E300"),
-            ("function f(): int { while (true) {} return 1; }", "MARMOT-E400"),
             ("function f(): int { for (let i = 0; i < 3; i += 2) {} return 1; }", "MARMOT-E402"),
         ];
         for (src, want) in cases {

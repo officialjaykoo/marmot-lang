@@ -42,8 +42,18 @@ impl Program {
     pub fn qualify(&self, module: usize, name: &str) -> String {
         format!("{}{QUAL}{name}", self.files[module].id)
     }
+    /// Diagnostics that stop `check` and `build` (warnings do not).
     pub fn error_count(&self) -> usize {
-        self.diags.iter().map(|d| d.len()).sum()
+        self.diags.iter().flatten().filter(|d| !d.warning).count()
+    }
+    pub fn warning_count(&self) -> usize {
+        self.diags.iter().flatten().filter(|d| d.warning).count()
+    }
+    /// `--strict`: every warning becomes an error.
+    pub fn make_strict(&mut self) {
+        for d in self.diags.iter_mut().flatten() {
+            d.warning = false;
+        }
     }
 }
 
@@ -401,6 +411,10 @@ impl Rewriter<'_> {
                 StmtKind::ForRange { start, end, body, .. } => {
                     self.expr(start);
                     self.expr(end);
+                    self.block(body);
+                }
+                StmtKind::While { cond, body, .. } => {
+                    self.expr(cond);
                     self.block(body);
                 }
                 StmtKind::Break | StmtKind::Continue => {}

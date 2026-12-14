@@ -44,6 +44,9 @@ pub struct Facts {
 pub struct Checker {
     /// (module index, diagnostic)
     pub diags: Vec<(usize, Diagnostic)>,
+    /// (module index, loop span, note): why each `while`/`do…while` shown to end ends (for
+    /// the language server's hover).
+    pub loop_notes: Vec<(usize, Span, String)>,
     cur: usize,
     local_fns: HashSet<String>,
     /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
@@ -198,6 +201,7 @@ impl Checker {
     pub fn new() -> Self {
         Checker {
             diags: Vec::new(),
+            loop_notes: Vec::new(),
             cur: 0,
             local_fns: HashSet::new(),
             worker_starts: HashSet::new(),
@@ -1179,6 +1183,27 @@ impl Checker {
                 self.check_block(body);
                 self.pop();
                 (false, vec![])
+            }
+            StmtKind::While { cond, body, do_while } => {
+                let do_while = *do_while;
+                if do_while {
+                    // the body runs first; the condition sees only names from before the loop (TS too)
+                    self.check_block(body);
+                    self.expect_cond(cond);
+                } else {
+                    self.expect_cond(cond);
+                    let (t_n, _) = self.cond_narrow(cond);
+                    self.narrow_frame(&t_n);
+                    self.check_block(body);
+                    self.pop();
+                }
+                match crate::loops::check(cond, body, do_while, span) {
+                    crate::loops::Verdict::Ends(note) => self.loop_notes.push((self.cur, span, note)),
+                    crate::loops::Verdict::NotShown(d) => self.err(d),
+                }
+                // `while (true)` without a `break` of its own never runs on to what follows
+                let endless = matches!(cond.kind, ExprKind::Bool(true)) && !crate::flow::has_top_break(body);
+                (endless, vec![])
             }
             StmtKind::Return(e) => {
                 match self.ret_stack.last().cloned() {
@@ -3146,7 +3171,9 @@ pub fn assigned_names(b: &Block) -> BTreeSet<String> {
                         walk(d, out);
                     }
                 }
-                StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } => walk(body, out),
+                StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                    walk(body, out)
+                }
                 _ => {}
             }
         }

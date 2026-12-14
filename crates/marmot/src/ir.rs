@@ -311,6 +311,13 @@ pub enum StmtKind {
         end: Expr,
         body: Block,
     },
+    /// `while (cond) body`, or `do body while (cond)` when `do_while`. The body's first
+    /// statement may be `decreases(measure);` (a note for the termination check, `loops.rs`).
+    While {
+        cond: Expr,
+        body: Block,
+        do_while: bool,
+    },
     Return(Expr),
     Break,
     Continue,
@@ -574,6 +581,10 @@ fn stmt_json(s: &Stmt) -> Json {
         StmtKind::ForRange { var, start, end, body } => {
             o.str("stmt", "for_range").str("var", var);
             o.put("start", expr_json(start)).put("end", expr_json(end)).put("body", block_json(body));
+        }
+        StmtKind::While { cond, body, do_while } => {
+            o.str("stmt", if *do_while { "do_while" } else { "while" });
+            o.put("cond", expr_json(cond)).put("body", block_json(body));
         }
         StmtKind::Return(e) => {
             o.str("stmt", "return").put("value", expr_json(e));

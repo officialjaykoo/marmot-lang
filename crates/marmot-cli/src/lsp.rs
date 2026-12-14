@@ -272,6 +272,17 @@ impl State {
         let a = self.last.get(uri)?;
         let entry = &a.prog.files[a.prog.entry];
         let off = to_offset(&entry.src, pos);
+        // on the `while` / `do` keyword: why the loop ends (or that it is not shown)
+        for (m, span, note) in &a.checker.loop_notes {
+            let rest = entry.src.get(span.start as usize..).unwrap_or("");
+            let kw = if rest.starts_with("while") { 5 } else { 2 };
+            if *m == a.prog.entry && span.start <= off && off < span.start + kw {
+                return Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: note.clone() }),
+                    range: Some(range(&entry.src, span.start, span.start + kw)),
+                });
+            }
+        }
         let module = &a.prog.modules[a.prog.entry];
         let e = smallest_expr(module_exprs(module), off)?;
         let mut text = format!("```ts\n{}\n```", e.ty.show());
@@ -552,7 +563,7 @@ fn lsp_diag(src: &str, d: &marmot::diag::Diagnostic) -> Diagnostic {
     }
     Diagnostic {
         range: range(src, d.span.start, d.span.end.max(d.span.start)),
-        severity: Some(DiagnosticSeverity::ERROR),
+        severity: Some(if d.warning { DiagnosticSeverity::WARNING } else { DiagnosticSeverity::ERROR }),
         code: Some(NumberOrString::String(d.code.to_string())),
         source: Some("marmot".into()),
         message: msg,
@@ -622,6 +633,10 @@ fn block_exprs<'a>(b: &'a Block, out: &mut Vec<&'a Expr>) {
             StmtKind::ForRange { start, end, body, .. } => {
                 expr_tree(start, out);
                 expr_tree(end, out);
+                block_exprs(body, out);
+            }
+            StmtKind::While { cond, body, .. } => {
+                expr_tree(cond, out);
                 block_exprs(body, out);
             }
             StmtKind::Break | StmtKind::Continue => {}
@@ -707,6 +722,7 @@ fn for_lets(b: &Block, f: &mut LetVisit) {
                 f(var, sp, Some(&Ty::Int));
                 for_lets(body, f);
             }
+            StmtKind::While { body, .. } => for_lets(body, f),
             _ => {}
         }
     }

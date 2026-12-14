@@ -312,6 +312,100 @@ fn decreasing_recursion() {
     }
 }
 
+/// `while` and `do…while` run as in TS. A loop the checker shows to end is clean; one it
+/// cannot show is a warning (E400, the program still builds), never an error.
+#[test]
+fn loops_end_or_warn() {
+    let ended = [
+        "function f(n: int): int { let i = 0; while (i < n) { i++; } return i; }",
+        "function f(xs: int[]): int { let i = 0; let s = 0; while (i < xs.length) { s += unwrapOr(xs.at(i), 0); i += 1; } return s; }",
+        "function f(n: int): int { let k = n; let c = 0; do { c++; k--; } while (k > 0); return c; }",
+        "function f(n: int): int { let x = n; let d = 0; while (x > 0) { x = intDiv(x, 10); d++; } return d; }",
+        "function f(n: int): int { let i = 0; while (i < n) { i++; if (i === 3) { continue; } } return i; }",
+        "function f(n: int): int { let i = n; while (i >= 0 && i < 100) { i = i - 2; } return i; }",
+        // a worklist: pop shortens the array while it is not empty
+        "function f(xs: int[]): int { const w = [...xs]; let s = 0; while (w.length > 0) { const t = w.pop(); s += unwrapOr(t, 0); } return s; }",
+        "function f(s: string): int { let t = s; let n = 0; while (t.length > 0) { t = t.slice(1); n++; } return n; }",
+        // binary search: the range shrinks on both sides
+        "function f(xs: int[], v: int): int { let lo = 0; let hi = xs.length; while (lo < hi) { const mid = lo + intDiv(hi - lo, 2); const x = unwrapOr(xs.at(mid), 0); if (x === v) { return mid; } if (x < v) { lo = mid + 1; } else { hi = mid; } } return -1; }",
+        "function f(xs: int[], v: int): int { let lo = 0; let hi = xs.length - 1; while (lo <= hi) { const mid = lo + intDiv(hi - lo, 2); const x = unwrapOr(xs.at(mid), 0); if (x < v) { lo = mid + 1; } else { hi = mid - 1; } } return lo; }",
+        // a written measure, and one in a do...while
+        "function f(n: int): int { let i = 0; let j = 0; while (i < n && j < n) { decreases(2 * n - i - j); if (i < j) { i++; } else { j++; } } return i + j; }",
+        "function f(n: int): int { let i = 0; do { decreases(n - i); i++; } while (i < n); return i; }",
+        // while (true): leaves by break or return, or runs until the program stops
+        "function f(n: int): int { let i = 0; while (true) { if (i >= n) { break; } i++; } return i; }",
+        "function f(n: int): int { let i = 0; while (true) { i++; if (i > n) { return i; } } }",
+        "function f(log: Log): int { while (true) { log.info(\"tick\"); } }",
+        // a nested loop that does not touch the measure
+        "function f(n: int): int { let i = 0; let s = 0; while (i < n) { let j = 0; while (j < i) { j++; s++; } i++; } return s; }",
+        "function f(): int { while (false) { } return 0; }",
+    ];
+    for src in ended {
+        assert_clean(&with_prelude(src));
+    }
+    // (source, words the warning must contain)
+    let warned: &[(&str, &[&str])] = &[
+        ("function f(n: int): int { let x = n; while (x !== 1) { x = x % 2 === 0 ? intDiv(x, 2) : 3 * x + 1; } return x; }", &["no `<`"]),
+        ("function f(n: int): int { let i = 0; while (i < n) { i--; } return i; }", &["`n - i` may not have decreased"]),
+        ("function f(n: int, b: boolean): int { let i = 0; while (i < n) { if (b) { continue; } i++; } return i; }", &["where `continue`"]),
+        ("function f(n: int): int { let i = 0; while (i < n) { i = g(i); } return i; }\nfunction g(x: int): int { return x + 1; }", &["cannot follow how `i`"]),
+        ("function f(n: int): int { let i = 0; while (i < n) { for (const k of range(0, 2)) { i = i + k; } } return i; }", &["cannot follow how `i`"]),
+        ("function f(xs: int[]): int { const w = [...xs]; while (w.length > 0) { w.push(1); w.pop(); } return 0; }", &["`w.length` may not have decreased"]),
+        ("function f(xs: int[]): int { let w = [...xs]; while (w.length > 0) { w.sort((a, b) => a - b); w = w.filter((x) => x > 1); } return 0; }", &["length of `w`"]),
+        ("function f(n: int): int { let i = 0; while (i < n) { decreases(i); i++; } return i; }", &["`i` is at least 0"]),
+    ];
+    for (src, words) in warned {
+        let diags = marmot::check_source("t.marmot.ts", &with_prelude(src)).diags;
+        let Some(d) = diags.iter().find(|d| d.code == "MARMOT-E400") else {
+            panic!("no MARMOT-E400 for {src}: {diags:?}")
+        };
+        assert!(d.warning, "E400 must be a warning: {src}");
+        assert!(diags.iter().all(|d| d.warning), "only warnings expected for {src}: {diags:?}");
+        for w in *words {
+            assert!(d.message.contains(w), "message for {src} lacks {w}: {}", d.message);
+        }
+    }
+    // a measure that cannot be read is an error (the note itself is wrong)
+    let bad =
+        "function f(xs: int[]): int { let i = 0; while (i < 3) { decreases(unwrapOr(xs.at(0), 0)); i++; } return i; }";
+    let diags = marmot::check_source("t.marmot.ts", &with_prelude(bad)).diags;
+    assert!(diags.iter().any(|d| d.code == "MARMOT-E400" && !d.warning), "{diags:?}");
+    // a `decreases` later in a loop body is in the wrong place
+    assert_code(
+        &with_prelude("function f(n: int): int { let i = 0; while (i < n) { i++; decreases(n - i); } return i; }"),
+        "MARMOT-E405",
+    );
+}
+
+/// Recursion not shown to end is a warning; recursion where every path calls itself again
+/// can never end and is an error.
+#[test]
+fn recursion_warning_or_error() {
+    let severity = |src: &str| {
+        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        let d = diags.iter().find(|d| d.code == "MARMOT-E405").unwrap_or_else(|| panic!("no E405 for {src}"));
+        (d.warning, d.message.clone())
+    };
+    for src in [
+        "function f(n: int): int { return n === 0 ? 0 : f(n - 1); }",
+        "function f(n: int): int { if (n > 10) { return 0; } return f(n + 1); }",
+        "function f(xs: int[]): int { return xs.map((x) => f([x])).length; }",
+        "function f(n: int): int { let s = 0; for (const i of range(0, n)) { s += f(i); } return s; }",
+    ] {
+        assert!(severity(src).0, "want a warning: {src}");
+    }
+    for src in [
+        "function f(n: int): int { return f(n - 1); }",
+        "function f(n: int): int { const m = f(n + 1); if (m > 0) { return m; } return 0; }",
+        "function f(n: int): int { if (n > 0) { return f(n - 1) + 1; } return f(n + 1); }",
+        "class A { n(): int { return this.n(); } }",
+    ] {
+        let (warning, msg) = severity(src);
+        assert!(!warning, "want an error: {src}");
+        assert!(msg.contains("can never return"), "{msg}");
+    }
+}
+
 /// TS's changes in place are allowed on local values (Swift-style value semantics) where TS
 /// would give the same results: nothing else can hold the value (E217), and no loop depends on
 /// it while it changes (E403).

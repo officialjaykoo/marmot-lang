@@ -168,6 +168,24 @@ fn language_server_checks_hovers_jumps_and_completes() {
     let labels: Vec<&str> = items.as_array().into_iter().flatten().filter_map(|i| i["label"].as_str()).collect();
     assert!(labels.contains(&"len"), "{labels:?}");
 
+    // loops: one shown to end (hover on `while` says why), one only warned about
+    let loops = "export function g(n: int): int {\n  let i = 0;\n  while (i < n) {\n    i++;\n  }\n  let x = n;\n  while (x !== 1) {\n    x = x - 2;\n  }\n  return i + x;\n}\n";
+    c.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 5 }, "contentChanges": [{ "text": loops }] }),
+    );
+    let d = c.diagnostics(&uri);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0]["code"], "MARMOT-E400");
+    assert_eq!(d[0]["severity"], 2, "a warning: {d:?}");
+    assert_eq!(d[0]["range"]["start"], json!({ "line": 6, "character": 2 }));
+    let h = c.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 4 } }),
+    );
+    let text = h["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(text.contains("ends: `n - i`"), "{h}");
+
     let _ = c.request("shutdown", Value::Null);
     c.notify("exit", Value::Null);
     let status = child.wait().expect("exit");

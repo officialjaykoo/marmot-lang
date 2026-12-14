@@ -794,6 +794,24 @@ impl FnGen<'_, '_, '_> {
                 self.pinned.pop();
                 Ok(false)
             }
+            StmtKind::While { cond, body, do_while } => {
+                // `head`: live at the test; `lb`: live where the body starts
+                let head = loop_head(&[], Some(cond), body, after, &j);
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let cond_after: Set = lb.union(after).cloned().collect();
+                let mut test = |f: &mut Self| -> R<Value> {
+                    f.set_ctx(&[cond], &cond_after);
+                    Ok(f.expr(cond)?.0)
+                };
+                if *do_while {
+                    self.drop_dead(&lb);
+                    self.run_do(body, after, &head, &lb, &mut test)?;
+                } else {
+                    self.drop_dead(&head);
+                    self.run_loop(body, after, &head, &lb, None, &mut test, &mut |_| Ok(()), &mut |_| Ok(()))?;
+                }
+                Ok(false)
+            }
             StmtKind::Switch { on, cases, default } => self.switch(s, on, cases, default.as_ref(), after),
             StmtKind::Return(e) => {
                 self.set_ctx(&[e], &Set::new());
@@ -895,6 +913,65 @@ impl FnGen<'_, '_, '_> {
         self.b.switch_to_block(exit);
         self.b.seal_block(exit);
         self.held = held_hdr.intersection(after).cloned().collect();
+        Ok(())
+    }
+
+    /// `do body while (test)`: the body first, the test at the latch (where `continue` goes).
+    /// The body is entered from before the loop and from a passed test, both owning exactly
+    /// what is live in `lb`.
+    fn run_do(
+        &mut self,
+        body: &[Stmt],
+        after: &Set,
+        head: &Set,
+        lb: &Set,
+        test: &mut dyn FnMut(&mut Self) -> R<Value>,
+    ) -> R<()> {
+        let (body_b, latch, again, exit_hdr, exit) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
+        self.b.ins().jump(body_b, &[]);
+        let held_body = self.held.clone();
+        self.b.switch_to_block(body_b);
+        self.jumps.push(Jump::Loop {
+            latch,
+            exit,
+            head: head.clone(),
+            after: after.clone(),
+            pinned: self.pinned.len(),
+        });
+        let done = self.block(body, head)?;
+        self.jumps.pop();
+        if !done {
+            self.b.ins().jump(latch, &[]);
+        }
+        self.b.switch_to_block(latch);
+        self.b.seal_block(latch);
+        let c = test(self)?;
+        self.b.ins().brif(c, again, &[], exit_hdr, &[]);
+        let held_hdr = self.held.clone();
+
+        self.b.switch_to_block(again);
+        self.b.seal_block(again);
+        self.drop_dead(lb);
+        if self.held != held_body {
+            return Err("do…while: owned values differ on the way back (compiler bug)".into());
+        }
+        self.b.ins().jump(body_b, &[]);
+        self.b.seal_block(body_b);
+
+        self.held = held_hdr;
+        self.b.switch_to_block(exit_hdr);
+        self.b.seal_block(exit_hdr);
+        self.drop_dead(after);
+        self.b.ins().jump(exit, &[]);
+        self.b.switch_to_block(exit);
+        self.b.seal_block(exit);
+        self.held = self.held.intersection(after).cloned().collect();
         Ok(())
     }
 

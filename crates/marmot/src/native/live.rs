@@ -82,6 +82,11 @@ impl Renamer {
                 self.block(body);
                 self.scopes.pop();
             }
+            StmtKind::While { cond, body, .. } => {
+                // the body's names are its own: a `do…while` condition cannot see them
+                self.block(body);
+                self.expr(cond);
+            }
             StmtKind::Switch { on, cases, default } => {
                 self.expr(on);
                 for c in cases {
@@ -228,6 +233,10 @@ fn block_uses(b: &Block, out: &mut Set) {
                 uses(iter, out);
                 block_uses(body, out);
             }
+            StmtKind::While { cond, body, .. } => {
+                uses(cond, out);
+                block_uses(body, out);
+            }
             StmtKind::Switch { on, cases, default } => {
                 uses(on, out);
                 cases.iter().for_each(|c| block_uses(&c.body, out));
@@ -278,6 +287,15 @@ fn live_stmt(s: &Stmt, after: &Set, j: &Jumps) -> Set {
             let mut l = loop_head(&pat_names(pat), None, body, after, j);
             uses(iter, &mut l);
             l
+        }
+        StmtKind::While { cond, body, do_while } => {
+            // live at the test; a `do…while` enters at the body
+            let head = loop_head(&[], Some(cond), body, after, j);
+            if *do_while {
+                live_block(body, &head, &loop_jumps(after, &head))
+            } else {
+                head
+            }
         }
         StmtKind::Switch { on, cases, default } => {
             let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone() };

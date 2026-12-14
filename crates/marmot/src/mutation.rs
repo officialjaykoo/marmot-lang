@@ -115,7 +115,9 @@ fn returns_fresh(f: &FnDef, fresh_fns: &BTreeSet<String>) -> bool {
                         walk(d, values, rets, ff);
                     }
                 }
-                StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } => walk(body, values, rets, ff),
+                StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                    walk(body, values, rets, ff)
+                }
                 _ => {}
             }
         }
@@ -239,6 +241,10 @@ fn visit_blocks(k: &StmtKind, f: &mut dyn FnMut(&Block)) {
         StmtKind::ForRange { start, end, body, .. } => {
             lambdas(start, f);
             lambdas(end, f);
+            f(body);
+        }
+        StmtKind::While { cond, body, .. } => {
+            lambdas(cond, f);
             f(body);
         }
         StmtKind::Let { value, .. }
@@ -384,6 +390,12 @@ impl Walk<'_> {
                         self.read(&x, span, ReadKind::Bound(from, self.seq));
                     }
                 }
+                // the condition runs again every round (in TS too, so a change in the body
+                // agrees): it only reads
+                StmtKind::While { cond, body, .. } => self.in_loop(|w| {
+                    w.expr(cond, false);
+                    w.block(body);
+                }),
                 StmtKind::Return(e) => {
                     let holds = self.ret_holds;
                     self.expr(e, holds);

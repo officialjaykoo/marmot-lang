@@ -30,7 +30,15 @@
 - 진단·CLI 출력·런타임 메시지를 영어로(약 1,100줄). `--format json`에 `end_line`·`end_column`, 고치기 `edit`에 `applicability`(`machine-applicable`/`changes-ts-behavior`)와 `note`를 더했다.
 - 문서: `docs/marmot-rules.md`·`docs/reference/`는 영어, 나머지(소유자가 읽음)는 한국어.
 - 아직 안 한 것: .vsix를 다시 만들지 않음(`editors/vscode`에서 `npm run package`), LSP 코드 액션(고치기를 편집기에서 적용)은 없음, 다른 OS CI는 보지 않음(Windows에서만 시험).
-- 추적하지 않는 `crates/marmot/src/loops.rs`(묶음 1의 `while` 검사기, 미완성)는 옮겨만 두었다 — `lib.rs`에 넣지 않았고 커밋하지 않았다.
+- 추적하지 않던 `crates/marmot/src/loops.rs`(`while` 검사기 초안)는 묶음 1에서 완성했다.
+
+## 끝난 묶음 1: `while`·`do...while`과 경고 (2026-12-15, 소유자 결정 2026-12-14)
+
+자세한 기록은 08 8장 *반복문 `while`과 경고*, 규칙은 `docs/marmot-rules.md` 3절 *Loops*·*Warnings and `--strict`*. 요약:
+- `while`·`do...while`·`while (true)`를 TS와 똑같이 돌린다(네이티브 `run_loop`·`run_do`, 누수 0·검사 모드 통과).
+- 끝남 검사 `loops.rs`: 조건에서 측정값을 추측하거나 `decreases(식);`(반복문 본문 첫 문장), 몸통 한 바퀴를 갈래마다 기호로 따라감. 보이면 LSP hover, 못 보이면 경고 E400. `while (true)`는 경고 없음.
+- 진단에 경고 등급(`Diagnostic.warning`): 글·JSON(`severity`)·LSP·종료 코드(경고는 실패 아님)·`--strict`. E405도 경고, 기저 경우 없는 재귀만 오류.
+- 남은 일: 측정값 추론 넓히기(사전식 `decreases(a, b)`, `?:` 값 따라가기, `Map` 크기), LSP 코드 액션으로 `decreases` 넣기, `--strict`를 `marmot.json` 설정으로, 다른 OS CI 확인, .vsix 다시 만들기.
 
 ## 끝난 묶음: 메모리·FFI 안전 시험 (2026-12-13, 커밋 `8c5a8d8`~`7a61c5f`)
 
@@ -65,7 +73,7 @@
 ## 끝난 묶음: 검토에서 찾은 버그 넷과 README (사용자 지시 2026-12-13 "4가지와 readme")
 
 넓은 레코드(필드 65개 이상, 커밋 `fb8a8b4`), UTF-16 단위의 `split("")`·`replaceAll("")`·정규식과 가르기 멈춤, `str.compare`를 UTF-16 순서로(문자열 `<` 바꾸기가 정확해짐), `dec.round`, README의 "기본 불변" 문구. 자세한 것은 08 8장 *검토에서 찾은 버그 넷과 README*.
-- 다음으로 제안된 것 중 `while`(Dafny식 `decreases`)·AI 작성 7과제 다시 재기는 아직 하지 않음(사용자 확인 전).
+- 다음으로 제안된 것 중 AI 작성 7과제 다시 재기는 아직 하지 않음(사용자 확인 전). `while`은 묶음 1에서 넣었다.
 
 ## 끝난 묶음: 검토 지적 해결 (사용자 지시 2026-12-14 "검토 지적 만 해결")
 

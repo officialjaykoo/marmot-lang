@@ -6,6 +6,8 @@ pub mod diag;
 pub mod flow;
 pub mod ir;
 pub mod json;
+pub mod linear;
+pub mod loops;
 pub mod mutation;
 pub mod native;
 pub mod program;
@@ -37,9 +39,10 @@ pub fn check_program(entry: &str, read: &dyn Fn(&str) -> Result<String, String>)
         diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
         // an edit is exact only for code the checker understood: none over another error that
         // has no edit (e.g. a `return;` the lowering dropped inside a `forEach` body), except
-        // the errors the edit resolves
+        // the errors the edit resolves. Warnings (a loop not shown to end) say nothing about
+        // whether the code was understood.
         let unfixed: Vec<(diag::Span, &str)> =
-            diags.iter().filter(|d| d.edit.is_none()).map(|d| (d.span, d.code)).collect();
+            diags.iter().filter(|d| d.edit.is_none() && !d.warning).map(|d| (d.span, d.code)).collect();
         for d in diags.iter_mut() {
             let over = |e: &diag::Edit| {
                 unfixed

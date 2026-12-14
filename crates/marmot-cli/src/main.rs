@@ -7,13 +7,16 @@ mod lsp;
 mod packages;
 
 const USAGE: &str = "usage:
-  marmot check <file.marmot.ts> [--format text|json] [--effects]   check only (fast)
-  marmot fix <file.marmot.ts>...                                     apply the errors' 'fix (marmot fix)' edits to the files, then check again
+  marmot check <file.marmot.ts> [--format text|json] [--effects] [--strict]   check only (fast)
+  marmot fix [--strict] <file.marmot.ts>...                          apply the errors' 'fix (marmot fix)' edits to the files, then check again
   marmot ir <file.marmot.ts>                                         Marmot IR JSON dump
-  marmot build <file.marmot.ts> [--out dir] [--link name] [--link-dir dir]  executable (default dir: .marmot-out/<name>; --link: C library)
-  marmot run [--link name] [--link-dir dir] <file.marmot.ts> [args...] [--name value...]  build, then run (everything after the file goes to the program)
+  marmot build <file.marmot.ts> [--out dir] [--link name] [--link-dir dir] [--strict]  executable (default dir: .marmot-out/<name>; --link: C library)
+  marmot run [--link name] [--link-dir dir] [--strict] <file.marmot.ts> [args...] [--name value...]  build, then run (everything after the file goes to the program)
   marmot run <file.marmot.ts> <function> '<JSON arguments>'            (without main) run one exported function
-  marmot test [files or dirs...]                                     run the test functions of *.test.marmot.ts (default: current dir)
+  marmot test [--strict] [files or dirs...]                          run the test functions of *.test.marmot.ts (default: current dir)
+
+Warnings (a loop or recursion the checker cannot show to end) are reported but do not stop
+check, build, run or test; --strict makes them errors.
   marmot doc [--out dir]                                             generate the API reference (default: docs/reference)
   marmot add <git url>@<tag> [--as name]                             add a package (marmot.json, marmot.lock)
   marmot fetch                                                       download the packages in marmot.lock (checks the content hash)
@@ -86,8 +89,8 @@ fn display_path(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-/// Loads and checks `path` with everything it imports.
-fn load(path: &str) -> Result<marmot::program::Program, u8> {
+/// Loads and checks `path` with everything it imports; `strict`: warnings become errors.
+fn load(path: &str, strict: bool) -> Result<marmot::program::Program, u8> {
     if !path.ends_with(".marmot.ts") {
         eprintln!("source files must end in .marmot.ts: {path}");
         return Err(2);
@@ -99,23 +102,45 @@ fn load(path: &str) -> Result<marmot::program::Program, u8> {
             return Err(2);
         }
     };
-    marmot::check_program(&display_path(path), &|p: &str| packages::read(&packages, p)).map_err(|e| {
-        eprintln!("cannot read file: {path}: {e}");
-        2
-    })
+    let mut prog =
+        marmot::check_program(&display_path(path), &|p: &str| packages::read(&packages, p)).map_err(|e| {
+            eprintln!("cannot read file: {path}: {e}");
+            2
+        })?;
+    if strict {
+        prog.make_strict();
+    }
+    Ok(prog)
 }
 
-/// Prints every file's diagnostics (text) to stderr or stdout; returns the error count.
-fn report(prog: &marmot::program::Program, to_stderr: bool) -> usize {
+/// Every file's diagnostics as text.
+fn diag_text(prog: &marmot::program::Program) -> String {
     let mut text = String::new();
     for (f, diags) in prog.files.iter().zip(prog.diags.iter()) {
         if !diags.is_empty() {
             text.push_str(&marmot::diag::render_text(&f.path, &f.src, diags));
         }
     }
-    let n = prog.error_count();
-    if n > 0 {
-        text.push_str(&format!("{}: {n} error{}\n", prog.files[prog.entry].path, if n == 1 { "" } else { "s" }));
+    text
+}
+
+/// "2 errors, 1 warning".
+fn counts(errors: usize, warnings: usize) -> String {
+    let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    match (errors, warnings) {
+        (e, 0) => plural(e, "error"),
+        (0, w) => plural(w, "warning"),
+        (e, w) => format!("{}, {}", plural(e, "error"), plural(w, "warning")),
+    }
+}
+
+/// Prints every file's diagnostics (text) to stderr or stdout; returns the error count
+/// (warnings are printed but not counted).
+fn report(prog: &marmot::program::Program, to_stderr: bool) -> usize {
+    let mut text = diag_text(prog);
+    let (n, w) = (prog.error_count(), prog.warning_count());
+    if n + w > 0 {
+        text.push_str(&format!("{}: {}\n", prog.files[prog.entry].path, counts(n, w)));
     }
     if to_stderr {
         eprint!("{text}");
@@ -132,10 +157,13 @@ struct Opts {
     out: Option<String>,
     /// Linker arguments for C libraries: `--link name` → `-lname`, `--link-dir d` → `-Ld`.
     link: Vec<String>,
+    /// Warnings become errors.
+    strict: bool,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, u8> {
-    let mut o = Opts { files: Vec::new(), format_json: false, effects: false, out: None, link: Vec::new() };
+    let mut o =
+        Opts { files: Vec::new(), format_json: false, effects: false, out: None, link: Vec::new(), strict: false };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -151,6 +179,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, u8> {
                 }
             }
             "--effects" => o.effects = true,
+            "--strict" => o.strict = true,
             "--out" => {
                 i += 1;
                 match args.get(i) {
@@ -195,7 +224,7 @@ fn cmd_check(args: &[String]) -> u8 {
     let mut failed = false;
     let mut reports = Vec::new();
     for f in &opts.files {
-        let prog = match load(f) {
+        let prog = match load(f, opts.strict) {
             Ok(p) => p,
             Err(c) => return c,
         };
@@ -205,7 +234,13 @@ fn cmd_check(args: &[String]) -> u8 {
                 reports.push(marmot::diag::to_json(&file.path, &file.src, diags));
             }
         } else if prog.error_count() == 0 {
-            println!("{}: no errors", prog.files[prog.entry].path);
+            let w = prog.warning_count();
+            if w > 0 {
+                print!("{}", diag_text(&prog));
+                println!("{}: no errors ({})", prog.files[prog.entry].path, counts(0, w));
+            } else {
+                println!("{}: no errors", prog.files[prog.entry].path);
+            }
             if opts.effects {
                 let many = prog.modules.len() > 1;
                 for (file, module) in prog.files.iter().zip(prog.modules.iter()) {
@@ -230,16 +265,18 @@ fn cmd_check(args: &[String]) -> u8 {
 /// after each round (an edit can uncover the next one, or overlap another), then reports what is
 /// left. Only the named files change, never the files they import.
 fn cmd_fix(args: &[String]) -> u8 {
-    if args.is_empty() || args.iter().any(|a| a.starts_with("--")) {
+    let strict = args.iter().any(|a| a == "--strict");
+    let files: Vec<&String> = args.iter().filter(|a| *a != "--strict").collect();
+    if files.is_empty() || files.iter().any(|a| a.starts_with("--")) {
         eprint!("{USAGE}");
         return 2;
     }
     let mut failed = false;
-    for f in args {
+    for f in files {
         let mut total = 0;
         // each round applies at least one edit; the bound only stops an edit that keeps coming back
         for _ in 0..20 {
-            let prog = match load(f) {
+            let prog = match load(f, strict) {
                 Ok(p) => p,
                 Err(c) => return c,
             };
@@ -257,13 +294,16 @@ fn cmd_fix(args: &[String]) -> u8 {
             }
             total += n;
         }
-        let prog = match load(f) {
+        let prog = match load(f, strict) {
             Ok(p) => p,
             Err(c) => return c,
         };
         let path = &prog.files[prog.entry].path;
         if prog.error_count() == 0 {
             println!("{path}: applied {total} edit{}, no errors", if total == 1 { "" } else { "s" });
+            if prog.warning_count() > 0 {
+                report(&prog, false);
+            }
         } else {
             println!(
                 "{path}: applied {total} edit{}; fix the remaining errors by hand",
@@ -281,7 +321,7 @@ fn cmd_ir(args: &[String]) -> u8 {
         Ok(o) => o,
         Err(c) => return c,
     };
-    let prog = match load(&opts.files[0]) {
+    let prog = match load(&opts.files[0], opts.strict) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -300,8 +340,8 @@ fn stem(path: &str) -> String {
 }
 
 /// Loads, checks and builds `file` into `out_dir`; returns the executable's path.
-fn build_file(file: &str, out_dir: &Path, link: &[String]) -> Result<PathBuf, u8> {
-    let prog = load(file)?;
+fn build_file(file: &str, out_dir: &Path, link: &[String], strict: bool) -> Result<PathBuf, u8> {
+    let prog = load(file, strict)?;
     if report(&prog, true) > 0 {
         return Err(1);
     }
@@ -392,7 +432,7 @@ fn cmd_build(args: &[String]) -> u8 {
     };
     let f = &opts.files[0];
     let out = opts.out.clone().unwrap_or_else(|| format!(".marmot-out/{}", stem(f)));
-    match build_file(f, Path::new(&out), &opts.link) {
+    match build_file(f, Path::new(&out), &opts.link, opts.strict) {
         Ok(exe) => {
             println!("{}", display_path(&exe.to_string_lossy()));
             0
@@ -412,8 +452,14 @@ fn cmd_run(args: &[String]) -> u8 {
     // `--link`/`--link-dir` before the file are for the linker; everything after the file is the
     // program's
     let mut link = Vec::new();
+    let mut strict = false;
     let mut i = 0;
-    while let Some(flag @ ("--link" | "--link-dir")) = args.get(i).map(String::as_str) {
+    while let Some(flag @ ("--link" | "--link-dir" | "--strict")) = args.get(i).map(String::as_str) {
+        if flag == "--strict" {
+            strict = true;
+            i += 1;
+            continue;
+        }
         let Some(v) = args.get(i + 1) else {
             eprintln!("{flag} needs a name");
             return 2;
@@ -425,7 +471,7 @@ fn cmd_run(args: &[String]) -> u8 {
         eprint!("{USAGE}");
         return 2;
     };
-    let exe = match build_file(file, &scratch("marmot-run", file), &link) {
+    let exe = match build_file(file, &scratch("marmot-run", file), &link, strict) {
         Ok(e) => e,
         Err(c) => return c,
     };
@@ -479,7 +525,9 @@ fn unescape_line(s: &str) -> String {
 }
 
 fn cmd_test(args: &[String]) -> u8 {
-    let roots: Vec<String> = if args.is_empty() { vec![".".to_string()] } else { args.to_vec() };
+    let strict = args.iter().any(|a| a == "--strict");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--strict").cloned().collect();
+    let roots: Vec<String> = if args.is_empty() { vec![".".to_string()] } else { args };
     let mut files = Vec::new();
     for r in &roots {
         if r.starts_with("--") {
@@ -502,7 +550,7 @@ fn cmd_test(args: &[String]) -> u8 {
     let (mut passed, mut failed, mut broken) = (0, 0, 0);
     for (k, file) in files.iter().enumerate() {
         println!("{file}");
-        let prog = match load(file) {
+        let prog = match load(file, strict) {
             Ok(p) => p,
             Err(c) => return c,
         };

@@ -15,10 +15,10 @@
 //! Anything not understood counts as not shown (the safe side): the author adds a condition
 //! or a `decreases(…)` measure.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use crate::diag::{Diagnostic, Span};
-use crate::ir::{ArrElem, BinOp, Block, Expr, ExprKind, FnDef, LambdaBody, RecField, StmtKind, Ty, UnOp};
+use crate::ir::{ArrElem, BinOp, Block, Expr, ExprKind, FnDef, LambdaBody, RecField, Stmt, StmtKind, Ty, UnOp};
 
 /// A value the linear measures speak of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,45 +33,7 @@ enum Atom {
 }
 
 /// `c + Σ k·atom`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Lin {
-    c: i64,
-    terms: BTreeMap<Atom, i64>,
-}
-
-impl Lin {
-    fn konst(c: i64) -> Self {
-        Lin { c, terms: BTreeMap::new() }
-    }
-
-    fn atom(a: Atom) -> Self {
-        Lin { c: 0, terms: BTreeMap::from([(a, 1)]) }
-    }
-
-    fn add(&self, o: &Lin, sign: i64) -> Option<Lin> {
-        let mut r = self.clone();
-        r.c = r.c.checked_add(o.c.checked_mul(sign)?)?;
-        for (a, k) in &o.terms {
-            let e = r.terms.entry(a.clone()).or_insert(0);
-            *e = e.checked_add(k.checked_mul(sign)?)?;
-        }
-        r.terms.retain(|_, k| *k != 0);
-        Some(r)
-    }
-
-    fn scale(&self, s: i64) -> Option<Lin> {
-        let mut r = Lin::konst(self.c.checked_mul(s)?);
-        for (a, k) in &self.terms {
-            r.terms.insert(a.clone(), k.checked_mul(s)?);
-        }
-        r.terms.retain(|_, k| *k != 0);
-        Some(r)
-    }
-
-    fn as_const(&self) -> Option<i64> {
-        self.terms.is_empty().then_some(self.c)
-    }
-}
+type Lin = crate::linear::Lin<Atom>;
 
 /// What a local name stands for.
 #[derive(Clone)]
@@ -138,17 +100,49 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
     walk_block(&mut cx, &f.body, &[], &mut env);
     for span in cx.written.iter().filter(|s| Some(**s) != first) {
         out.push(
-            Diagnostic::new("MARMOT-E405", *span, "decreases(…) may only be the first statement of a function body")
-                .hint("Write one measure per function, as the statement right after `{`.")
-                .fix("function f(lo: int, hi: int): int {\n  decreases(hi - lo);\n  …\n}"),
+            Diagnostic::new(
+                "MARMOT-E405",
+                *span,
+                "decreases(…) may only be the first statement of a function or loop body",
+            )
+            .hint("Write one measure per function or loop, as the statement right after `{`.")
+            .fix("function f(lo: int, hi: int): int {\n  decreases(hi - lo);\n  …\n}"),
         );
     }
     if cx.calls.is_empty() || !out.is_empty() {
         return out;
     }
+    let fails = unshown(&cx, written);
+    if fails.is_empty() {
+        return out;
+    }
+    // Not shown is a warning (the checker may miss a measure), unless no path can return
+    // without calling the function again: then it never ends, whatever the measure.
+    if always_recurses(&f.body, me) {
+        let first = &fails[0];
+        out.push(
+            Diagnostic::new(
+                "MARMOT-E405",
+                first.span,
+                format!("every path through `{}` calls it again, so it can never return ({})", f.name, first.message),
+            )
+            .ts("TS accepts recursion that never ends (stack overflow).")
+            .hint("Add a path that returns without calling the function again (a base case), checked before the recursive call.")
+            .fix("if (n <= 0) { return 0; }"),
+        );
+    } else {
+        out.extend(fails.into_iter().map(Diagnostic::warn));
+    }
+    out
+}
+
+/// The self-calls no measure is shown for (empty when one measure fits them all).
+fn unshown(cx: &Ctx, written: Option<(Lin, String)>) -> Vec<Diagnostic> {
+    let f = cx.f;
+    let mut out = Vec::new();
     if let Some((m, shown)) = written {
         for c in &cx.calls {
-            if let Err(why) = linear_ok(&cx, &m, c) {
+            if let Err(why) = linear_ok(cx, &m, c) {
                 out.push(
                     Diagnostic::new(
                         "MARMOT-E405",
@@ -167,22 +161,22 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
     }
     // one measure for every self-call
     for i in 0..f.params.len() {
-        if cx.calls.iter().all(|c| structural(&cx, i, c)) {
+        if cx.calls.iter().all(|c| structural(cx, i, c)) {
             return out;
         }
     }
-    let cands = candidates(&cx);
-    if cands.iter().any(|m| cx.calls.iter().all(|c| linear_ok(&cx, m, c).is_ok())) {
+    let cands = candidates(cx);
+    if cands.iter().any(|m| cx.calls.iter().all(|c| linear_ok(cx, m, c).is_ok())) {
         return out;
     }
     // the first call no measure fits, else: calls disagree
     let fits = |c: &Call| {
-        (0..f.params.len()).any(|i| structural(&cx, i, c)) || cands.iter().any(|m| linear_ok(&cx, m, c).is_ok())
+        (0..f.params.len()).any(|i| structural(cx, i, c)) || cands.iter().any(|m| linear_ok(cx, m, c).is_ok())
     };
     match cx.calls.iter().find(|c| !fits(c)) {
         Some(c) => {
             let reasons: Vec<String> =
-                f.params.iter().enumerate().map(|(i, p)| format!("`{}`: {}", p.name, why_not(&cx, i, c))).collect();
+                f.params.iter().enumerate().map(|(i, p)| format!("`{}`: {}", p.name, why_not(cx, i, c))).collect();
             out.push(
                 Diagnostic::new(
                     "MARMOT-E405",
@@ -213,9 +207,98 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
     out
 }
 
+// ---------- recursion that can never end ----------
+
+/// No path through the body returns without first calling `me` (outside arrow functions,
+/// and only where the call surely runs: not behind `&&`, `||`, `?:` or inside a loop body).
+fn always_recurses(body: &Block, me: &str) -> bool {
+    !returns_plain(body, false, me)
+}
+
+/// Whether some path through `b`, entered with `called` (a self-call surely made already),
+/// returns or runs off the end without a self-call. Paths that leave by `break`/`continue`
+/// count as returning plainly (the safe side).
+fn returns_plain(b: &[Stmt], mut called: bool, me: &str) -> bool {
+    for s in b {
+        match &s.kind {
+            StmtKind::Let { value: e, .. } | StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) => {
+                called |= calls(e, me);
+            }
+            StmtKind::Return(e) => return !(called || calls(e, me)),
+            StmtKind::Break | StmtKind::Continue => return !called,
+            StmtKind::If { cond, then, els } => {
+                called |= calls(cond, me);
+                let t = returns_plain(then, called, me);
+                let e = match els {
+                    Some(e) => returns_plain(e, called, me),
+                    None => false,
+                };
+                if t || e {
+                    return true;
+                }
+                // both sides fall through only after a self-call, or leave
+                called |=
+                    falls_after_call(then, called, me) && els.as_ref().is_some_and(|e| falls_after_call(e, called, me));
+            }
+            StmtKind::Switch { on, cases, default } => {
+                called |= calls(on, me);
+                let bodies = cases.iter().map(|c| &c.body).chain(default);
+                if bodies.into_iter().any(|x| returns_plain(x, called, me)) {
+                    return true;
+                }
+            }
+            StmtKind::ForOf { iter: e, body, .. } | StmtKind::While { cond: e, body, .. } => {
+                called |= calls(e, me);
+                if returns_plain(body, called, me) {
+                    return true;
+                }
+            }
+            StmtKind::ForRange { start, end, body, .. } => {
+                called |= calls(start, me) || calls(end, me);
+                if returns_plain(body, called, me) {
+                    return true;
+                }
+            }
+        }
+    }
+    !called
+}
+
+/// The block surely calls `me` if it runs to its end.
+fn falls_after_call(b: &[Stmt], called: bool, me: &str) -> bool {
+    called
+        || b.iter().any(|s| match &s.kind {
+            StmtKind::Let { value: e, .. } | StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) => calls(e, me),
+            _ => false,
+        })
+}
+
+/// `e` surely calls `me` when evaluated.
+fn calls(e: &Expr, me: &str) -> bool {
+    let all = |xs: &[Expr]| xs.iter().any(|x| calls(x, me));
+    match &e.kind {
+        ExprKind::Call { name, args, .. } => name == me || all(args),
+        ExprKind::StdCall { args, .. } => all(args),
+        ExprKind::Method { recv, args, .. } => calls(recv, me) || all(args),
+        ExprKind::Binary(BinOp::And | BinOp::Or, a, _) | ExprKind::Cond(a, _, _) => calls(a, me),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => calls(a, me) || calls(b, me),
+        ExprKind::Unary(_, x) | ExprKind::Field(x, _) => calls(x, me),
+        ExprKind::Template { exprs, .. } => all(exprs),
+        ExprKind::Record(fs) => fs.iter().any(|f| match f {
+            RecField::Field(_, x) | RecField::Spread(x) => calls(x, me),
+        }),
+        ExprKind::Array(items) => items.iter().any(|i| match i {
+            ArrElem::Item(x) | ArrElem::Spread(x) => calls(x, me),
+        }),
+        ExprKind::Lambda { .. } => false,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => false,
+        ExprKind::Regex { .. } | ExprKind::Var(_) => false,
+    }
+}
+
 // ---------- walking the body ----------
 
-fn walk_block(cx: &mut Ctx, b: &Block, facts: &[Lin], env: &mut HashMap<String, Local>) {
+fn walk_block(cx: &mut Ctx, b: &[Stmt], facts: &[Lin], env: &mut HashMap<String, Local>) {
     let mut facts = facts.to_vec();
     let mark = env.clone();
     for s in b {
@@ -280,6 +363,15 @@ fn walk_block(cx: &mut Ctx, b: &Block, facts: &[Lin], env: &mut HashMap<String, 
                 let mut inner = env.clone();
                 inner.insert(var.clone(), Local { part: None, lin: None });
                 walk_block(cx, body, &facts, &mut inner);
+            }
+            StmtKind::While { cond, body, do_while } => {
+                walk_expr(cx, cond, &facts, env);
+                // the loop's own `decreases(…)` (its first statement) is checked by `loops.rs`
+                let skip = usize::from(crate::loops::written(body).is_some());
+                // `cond` speaks only of parameters and constants here, which the body cannot
+                // change: it holds whenever a `while` body runs
+                let yes = if *do_while { Vec::new() } else { cond_facts(cx, env, cond, true) };
+                walk_block(cx, &body[skip..], &[facts.clone(), yes].concat(), &mut env.clone());
             }
             StmtKind::Return(e) | StmtKind::Expr(e) => walk_expr(cx, e, &facts, env),
             StmtKind::Break | StmtKind::Continue => {}
@@ -568,16 +660,9 @@ fn only_len(l: &Lin) -> bool {
     l.c == 0 && l.terms.len() == 1 && l.terms.iter().all(|(a, k)| matches!(a, Atom::Len(_)) && *k == 1)
 }
 
-/// `l >= 0` follows from the facts: `l` minus nothing, one fact or the sum of two facts is a
-/// constant ≥ 0 plus lengths with positive coefficients (lengths are never negative).
+/// `l >= 0` follows from the facts (lengths are never negative).
 fn provable(l: &Lin, facts: &[Lin]) -> bool {
-    let nonneg = |d: &Lin| d.c >= 0 && d.terms.iter().all(|(a, k)| matches!(a, Atom::Len(_)) && *k > 0);
-    let minus = |d: &Lin, f: &Lin| d.add(f, -1);
-    nonneg(l)
-        || facts.iter().enumerate().any(|(i, f)| {
-            minus(l, f)
-                .is_some_and(|d| nonneg(&d) || facts[i..].iter().any(|g| minus(&d, g).is_some_and(|e| nonneg(&e))))
-        })
+    crate::linear::provable(l, facts, &|a| matches!(a, Atom::Len(_)))
 }
 
 // ---------- the measures ----------
@@ -720,41 +805,21 @@ fn why_not(cx: &Ctx, i: usize, c: &Call) -> String {
 
 // ---------- text for messages ----------
 
-fn show_lin(l: &Lin) -> String {
-    let mut s = String::new();
-    for (a, k) in &l.terms {
-        let name = match a {
-            Atom::Param(n) => n.clone(),
-            Atom::Len(n) => format!("{n}.length"),
-            Atom::Div(_, t) => t.clone(),
-        };
-        let (sign, k) = if *k < 0 { ("-", -k) } else { ("+", *k) };
-        if s.is_empty() {
-            s = if sign == "-" { format!("-{}", term(k, &name)) } else { term(k, &name) };
-        } else {
-            s = format!("{s} {sign} {}", term(k, &name));
-        }
-    }
-    match (s.is_empty(), l.c) {
-        (true, c) => c.to_string(),
-        (false, 0) => s,
-        (false, c) if c < 0 => format!("{s} - {}", -c),
-        (false, c) => format!("{s} + {c}"),
+fn atom_name(a: &Atom) -> String {
+    match a {
+        Atom::Param(n) => n.clone(),
+        Atom::Len(n) => format!("{n}.length"),
+        Atom::Div(_, t) => t.clone(),
     }
 }
 
-fn term(k: i64, name: &str) -> String {
-    if k == 1 {
-        name.to_string()
-    } else {
-        format!("{k} * {name}")
-    }
+fn show_lin(l: &Lin) -> String {
+    l.show(&atom_name)
 }
 
 /// `l >= 0` as the reader would write it (`n >= 1`).
 fn show_fact(l: &Lin) -> String {
-    let rest = Lin { c: 0, terms: l.terms.clone() };
-    format!("{} >= {}", show_lin(&rest), -l.c)
+    l.show_fact(&atom_name)
 }
 
 fn call_text(f: &FnDef, c: &Call) -> String {

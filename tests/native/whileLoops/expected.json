@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "10 0\n0,3,7,1\n+.+. +.! \n11 13|31 33\n30,20,10\n3 -1 -1\n...ab abc 2\n111\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

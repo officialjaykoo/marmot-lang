@@ -159,6 +159,6 @@ Test: whether the condition is true.
 decreases(measure: int): int
 ```
 
-Only as the first statement of a recursive function body: an integer that drops by at least 1 at every self-call and is at least 0 where the call is made (`int` parameters, `.length`, integer `+`, `-` and constant multiples). It is a note for when the checker cannot find the decreasing argument itself, not a proof (E405 if it cannot be shown). It does nothing at run time. Usage: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`
+Only as the first statement of a recursive function body or of a `while`/`do…while` body: an integer that drops by at least 1 at every self-call (every round of the loop) and is at least 0 where the call is made (while the loop condition holds). Built from `int` parameters or local variables, `.length`, integer `+`, `-` and constant multiples. It is a note for when the checker cannot find the decreasing value itself, not a proof (warning E405 or E400 if it cannot be shown). It does nothing at run time. Usage: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`, `while (i < n && j < n) { decreases(2 * n - i - j); … }`
 
 - Differs from TS: Not in TS (Dafny's `decreases`).

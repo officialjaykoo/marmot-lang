@@ -51,12 +51,12 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E302", "capability type in the wrong place"),
     ("MARMOT-E303", "C function declaration (declare function) shape"),
     // E4xx: termination
-    ("MARMOT-E400", "no while or do"),
+    ("MARMOT-E400", "loop not shown to end (warning)"),
     ("MARMOT-E401", "no mutual recursion"),
     ("MARMOT-E402", "restricted for loop form"),
     ("MARMOT-E403", "loop variable or range changed"),
     ("MARMOT-E404", "not all paths return"),
-    ("MARMOT-E405", "recursive call without a decreasing argument"),
+    ("MARMOT-E405", "recursion not shown to end (warning; an error when no path ends)"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
@@ -84,6 +84,9 @@ pub struct Diagnostic {
     pub fix: Option<String>,
     /// The exact replacement `marmot fix` applies (shown instead of `fix`).
     pub edit: Option<Edit>,
+    /// A warning: a rule the author would have to prove (termination) that the checker could
+    /// not show. It does not stop `check` or `build`; `--strict` makes it an error.
+    pub warning: bool,
 }
 
 /// A piece of replacement text: literal text, or the source text of a span (so an edit can
@@ -191,7 +194,28 @@ pub fn apply_edits(src: &str, diags: &[Diagnostic]) -> (String, usize) {
 impl Diagnostic {
     pub fn new(code: &'static str, span: Span, message: impl Into<String>) -> Self {
         debug_assert!(CODES.iter().any(|(c, _)| *c == code), "unknown code {code}");
-        Diagnostic { code, span, message: message.into(), ts_habit: None, hint: None, fix: None, edit: None }
+        Diagnostic {
+            code,
+            span,
+            message: message.into(),
+            ts_habit: None,
+            hint: None,
+            fix: None,
+            edit: None,
+            warning: false,
+        }
+    }
+    /// Makes this a warning (see [`Diagnostic::warning`]).
+    pub fn warn(mut self) -> Self {
+        self.warning = true;
+        self
+    }
+    pub fn severity(&self) -> &'static str {
+        if self.warning {
+            "WARNING"
+        } else {
+            "ERROR"
+        }
     }
     pub fn ts(mut self, s: impl Into<String>) -> Self {
         self.ts_habit = Some(s.into());
@@ -256,7 +280,8 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         let text = idx.line_text(line);
         let width = line.to_string().len();
         let pad = " ".repeat(width);
-        out.push_str(&format!("error[{}]: {}\n", d.code, d.message));
+        let kind = if d.warning { "warning" } else { "error" };
+        out.push_str(&format!("{kind}[{}]: {}\n", d.code, d.message));
         out.push_str(&format!("{pad}--> {file}:{line}:{col}\n"));
         out.push_str(&format!("{pad} |\n"));
         out.push_str(&format!("{line} | {text}\n"));
@@ -305,7 +330,7 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
             let (end_line, end_column) = idx.pos(d.span.end.max(d.span.start));
             let mut o = JsonObj::new();
             o.str("code", d.code);
-            o.str("severity", "ERROR");
+            o.str("severity", d.severity());
             o.str("file", file);
             o.int("line", line as i64);
             o.int("column", column as i64);
@@ -337,7 +362,7 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
         })
         .collect();
     let mut o = JsonObj::new();
-    o.bool("ok", diags.is_empty());
+    o.bool("ok", diags.iter().all(|d| d.warning));
     o.put("diagnostics", Json::Arr(items));
     o.build()
 }
