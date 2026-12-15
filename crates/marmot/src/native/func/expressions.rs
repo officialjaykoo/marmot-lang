@@ -250,8 +250,7 @@ impl FnGen<'_, '_, '_> {
             return Ok((self.alloc_rec(&layout, &vals), t));
         }
         self.held.remove(name);
-        let one = self.rt("marmot_unique", &[p]);
-        let unique = self.b.ins().icmp_imm_s(IntCC::NotEqual, one, 0);
+        let unique = self.unique_inline(p);
         let (reuse, copy, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
         self.b.ins().brif(unique, reuse, &[], copy, &[]);

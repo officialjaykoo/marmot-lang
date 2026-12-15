@@ -73,11 +73,13 @@ pub(crate) fn alloc_rec(heap: &[bool], shape: i64) -> V {
 /// mask words after the fields (the compiler stores them; see `wide_mask_words`).
 #[no_mangle]
 pub extern "C" fn marmot_alloc(n: i64, mask: i64, shape: i64) -> V {
-    let mut words = vec![0i64; REC_HEADER + n as usize + wide_mask_words(n as usize)];
+    let len = REC_HEADER + n as usize + wide_mask_words(n as usize);
+    // one allocation: `repeat_n` has an exact length, so `Rc<[i64]>` is built in place
+    let mut rc: Rc<[i64]> = std::iter::repeat_n(0i64, len).collect();
+    let words = Rc::get_mut(&mut rc).unwrap_or_else(|| memory_error("a new record is shared"));
     words[0] = T_REC | (n << 8);
     words[1] = mask;
     words[2] = shape;
-    let rc: Rc<[i64]> = Rc::from(words);
     live_add(1);
     Rc::into_raw(rc) as *const i64 as V
 }

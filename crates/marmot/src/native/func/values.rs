@@ -23,12 +23,59 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
+    /// One more reference to heap value `v`, inline: the `Rc` strong count (two words before the
+    /// value) goes up by one. Immortal values (literals) are left alone; a value freed in check
+    /// mode (tag `POISON`) goes to the runtime, which reports it.
     pub(crate) fn dup(&mut self, v: Value) {
+        let tag = self.load(v, 0);
+        let imm = self.b.ins().band_imm_s(tag, IMMORTAL);
+        let (mortal, check, inc, done) =
+            (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(imm, done, &[], mortal, &[]);
+        self.b.switch_to_block(mortal);
+        self.b.seal_block(mortal);
+        let low = self.b.ins().band_imm_s(tag, 0xff);
+        let poisoned = self.b.ins().icmp_imm_s(IntCC::Equal, low, POISON);
+        self.b.ins().brif(poisoned, check, &[], inc, &[]);
+        self.b.set_cold_block(check);
+        self.b.switch_to_block(check);
+        self.b.seal_block(check);
         self.rt("marmot_dup", &[v]);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(inc);
+        self.b.seal_block(inc);
+        let n = self.load(v, RC_STRONG);
+        let n = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(MemFlagsData::trusted(), n, v, RC_STRONG * 8);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
     }
 
+    /// One reference to heap value `v` less, inline while others remain; the last one (which
+    /// frees it, or poisons it in check mode) goes to the runtime.
     pub(crate) fn drop_val(&mut self, v: Value) {
+        let tag = self.load(v, 0);
+        let imm = self.b.ins().band_imm_s(tag, IMMORTAL);
+        let (mortal, dec, last, done) =
+            (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(imm, done, &[], mortal, &[]);
+        self.b.switch_to_block(mortal);
+        self.b.seal_block(mortal);
+        let n = self.load(v, RC_STRONG);
+        let shared = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 1);
+        self.b.ins().brif(shared, dec, &[], last, &[]);
+        self.b.switch_to_block(dec);
+        self.b.seal_block(dec);
+        let n = self.b.ins().iadd_imm_s(n, -1);
+        self.b.ins().store(MemFlagsData::trusted(), n, v, RC_STRONG * 8);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(last);
+        self.b.seal_block(last);
         self.rt("marmot_drop", &[v]);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
     }
 
     pub(crate) fn data_addr(&mut self, id: DataId) -> Value {
@@ -273,8 +320,7 @@ impl FnGen<'_, '_, '_> {
         let NTy::Rec(old_layout) = self.res(&self.vars[&name].1) else { unreachable!() };
         self.held.remove(&name);
         let p = self.b.use_var(self.vars[&name].0);
-        let one = self.rt("marmot_unique", &[p]);
-        let unique = self.b.ins().icmp_imm_s(IntCC::NotEqual, one, 0);
+        let unique = self.unique_inline(p);
         let (reuse, fresh, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
         self.b.ins().brif(unique, reuse, &[], fresh, &[]);

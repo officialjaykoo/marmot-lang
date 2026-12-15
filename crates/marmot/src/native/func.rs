@@ -17,6 +17,7 @@ use crate::program::NameKind;
 use crate::std as stdlib;
 
 mod arrays;
+use arrays::{IMMORTAL, POISON, RC_STRONG};
 mod calls;
 mod expressions;
 mod lambdas;

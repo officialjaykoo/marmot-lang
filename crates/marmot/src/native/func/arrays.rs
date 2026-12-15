@@ -16,7 +16,11 @@ const ARR_LEN: i32 = 3;
 const ARR_CAP: i32 = 4;
 /// The `Rc` strong count, two words before the value (`RcInner` is `repr(C)`: strong, weak,
 /// value); the runtime test `rc_layout_matches_the_compiler` checks it.
-const RC_STRONG: i32 = -2;
+pub(crate) const RC_STRONG: i32 = -2;
+/// Tag bit of an immortal value, and the tag of a value freed in check mode (the runtime's
+/// `IMMORTAL` and `POISON`).
+pub(crate) const IMMORTAL: i64 = 1 << 16;
+pub(crate) const POISON: i64 = 0xad;
 
 impl FnGen<'_, '_, '_> {
     pub(crate) fn arr_len(&mut self, p: Value) -> Value {
