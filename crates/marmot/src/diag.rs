@@ -336,8 +336,9 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         }
         if let (Some(e), Some(f)) = (&d.edit, &d.edit.as_ref().and_then(|e| e.other_file.as_ref())) {
             let summary = d.fix.as_deref().unwrap_or("rewrite it");
-            out.push_str(&format!("{pad} = fix (marmot fix): {}: {summary}\n", f.path));
-            let _ = e;
+            // the summary names the file (`add "read": ["data"] to "permissions" in marmot.json`)
+            let _ = (e, f);
+            out.push_str(&format!("{pad} = fix (marmot fix): {summary}\n"));
         } else if let Some(e) = &d.edit {
             let old = src.get(e.span.start as usize..e.span.end as usize).unwrap_or("");
             let new = e.text(src);

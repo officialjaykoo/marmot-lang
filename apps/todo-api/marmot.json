@@ -1,0 +1,8 @@
+{
+  "name": "todo-api",
+  "permissions": {
+    "clock": true,
+    "db": true,
+    "rand": true
+  }
+}

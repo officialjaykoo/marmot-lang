@@ -107,7 +107,7 @@ fn marmot_fix_adds_missing_permissions_to_marmot_json() {
         "{out}"
     );
     assert!(out.contains("error[MARMOT-E304]: `main` reads the clock"), "{out}");
-    assert!(out.contains("marmot.json: add \"read\": [\"data\"] to \"permissions\" in"), "{out}");
+    assert!(out.contains("= fix (marmot fix): add \"read\": [\"data\"] to \"permissions\" in"), "{out}");
     // the JSON form names the file the edit is for
     let (_, json) = marmot(&["check", "--format", "json", &path]);
     assert!(json.contains("\"file\": \"") && json.contains("marmot.json\""), "{json}");
