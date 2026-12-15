@@ -138,7 +138,9 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 ## 남은 일 (다음 세션)
 
 1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차: `numeric`(Go의 약 35배, 원인 미확인 — `Option` 박싱·경계 검사 의심, 프로파일 먼저), `recursion`·`counting`·`strings`(할당 많음 → mimalloc 시험 후보, 아직 안 바꿈).
-2. **다음 단계 — 큰 파일 쪼개기(순수 이동):** `check.rs`(약 5,600줄), `marmot-rt/src/lib.rs`(약 5,400줄), `syntax.rs`(약 3,700줄), `native/func.rs`(약 2,800줄). 각각 기능별 파일로, 파일당 약 1000줄 이하가 되게. 동작을 바꾸지 말고 코드를 옮기기만 한다(검증 명령이 지켜 준다).
+2. ~~큰 파일 쪼개기~~ — **끝(2026-12-15, 순수 이동)**: 줄을 옮기고 `mod`/`use`/`pub(crate)`만 더했다(바뀐 줄은 `pub(crate)`와 rustfmt가 긴 시그니처를 접은 것뿐, 검증 명령·golden·Node 대조 그대로 통과). 주의: 시험 이름이 `rt_tests::tests::…`로 바뀌어 `stops("rt_tests::tests::…")` 문자열도 맞췄다. 파일 지도는 아래 "파일 지도".
+2b. **다음 단계 — 작은 TS 호환 세션, 그다음 AI 7과제 시험:** (a) `JSON.stringify`를 Node와 똑같이(지금은 키 순서가 달라 E108), (b) `for` 반복문의 `<=`·`i--`·`i += k` 모양, (c) `arr[i]`를 `??` 없이 쓸 수 있게 하되 TS와 결과가 같게(범위 밖이면 `undefined`가 되는 TS 결과를 지키는 방법을 08에서 먼저 정할 것). 문서(08·`docs/marmot-rules.md`·`docs/ts-syntax.md`)와 `tests/diff/`를 같은 변경에서 고친다. 끝나면 AI 7과제 시험.
+   - **1000줄 가까운/넘는 다른 파일:** `crates/marmot/src/decreases.rs` 1012줄, `crates/marmot/src/native/mod.rs` 995줄(이번에 안 건드림), 시험 `crates/marmot/tests/check_errors.rs` 909줄. 나머지는 모두 900줄 아래.
 3. 내장 함수 남은 것: 2^53 이상 수의 `toString(radix)`, `Number(x)`의 문자열 아닌 인자, `Object.keys` 같은 전역 도우미, 날짜, `flat(Infinity)`. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
 4. 서로 부르는 재귀 넓히기(함수마다 다른 자리·사전식 측정), 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드), LSP 코드 액션으로 `marmot fix`의 고치기를 편집기에서 적용.
 5. 아래 "남은 일 (순서)"의 2~6(다른 OS CI 확인, 크로스 컴파일 등).
@@ -155,6 +157,30 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 4. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산.
 5. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.
 6. 미룬 것: 링커(lld)를 `marmot`와 함께 배포, `decimal`의 i128 넘는 값.
+
+## 파일 지도 (큰 파일 쪼개기 뒤, 2026-12-15)
+
+규칙: 부모 파일(`x.rs`)이 타입·공통 도우미와 `mod` 선언을 갖고, 자식(`x/*.rs`)은 `use super::*;`로 받는다. 큰 `impl`은 자식마다 `impl … {` 블록으로 나뉘어 있다.
+
+- `crates/marmot-rt/src/` (C 기호 이름은 그대로)
+  - `lib.rs` 값 표현(태그·`StrObj`/`ArrObj`/`MapObj`/`DecObj`)과 전역 상태, `mod` 선언
+  - `memory.rs` 참조 세기·할당·검사 모드 · `records.rs` 패닉, 런타임이 만드는 `Option`/`Result`/`Json` 레코드, 예외
+  - `strings.rs` 문자열과 UTF-16 위치 메서드 · `number.rs` `Number`·`Math`·`parseInt`/`parseFloat`·수 글자 바꾸기 · `decimal.rs` 정확한 10진수
+  - `collections.rs` 배열과 맵 · `json.rs` 타입 설명(`equals`, `json.encode`)과 JSON · `regex.rs` 정규식
+  - `capabilities.rs` 능력 값, C 함수(`Ffi`), 네트워크(`net.get`) · `db.rs` SQLite `Db`
+  - `entry.rs` 함수·시험 진입점, 출력, `main` · `http.rs` HTTP 서버 `handle` · `workers.rs` 워커
+  - `rt_tests.rs` 단위 시험(Miri 가능)
+- `crates/marmot/src/syntax.rs` oxc 파싱 진입(`parse_and_lower`), `Lower` 구조체와 공통 도우미, 끝에 `block_exits`와 시험
+  - `syntax/toplevel.rs` 최상위·`import`·`decl`·`enum` · `syntax/classes.rs` `class` 낮추기 · `syntax/functions.rs` 함수·화살표·매개변수·람다·`function` 식
+  - `syntax/types.rs` TS 타입 → `Ty` · `syntax/statements.rs` 문장, 대입·구조 분해·`for`·`switch`·`try` · `syntax/expressions.rs` 식, `?.` 사슬, 수 리터럴, 호출
+- `crates/marmot/src/check.rs` 검증기 타입(`Checker`·`Facts`·`FnSig`), 생성·강제 변환(`coerce`), 타입 도우미
+  - `check/types.rs` 타입 풀기·부분 타입(`sub`)·타입 검증·범위 · `check/program.rs` `check_program`, 재귀 검사 호출, `check_fn` · `check/statements.rs` 문장 검사, `for` 낮추기, `check_stmt`
+  - `check/narrowing.rs` `switch` 검사와 좁히기·조건 · `check/expressions.rs` `infer`/`expect`/`infer_inner`/`join` · `check/operators.rs` 필드·레코드 리터럴·이항 연산
+  - `check/calls.rs` 호출·워커 시작·시그니처 적용·단일화 · `check/lambdas.rs` 람다·함수 값·eta 확장 · `check/call_checks.rs` `find` 검사·`route_type`·`instance_of`·일반 데이터 검사 · `check/helpers.rs` 자유 함수(`for_each_child`, `free_vars`, 오류 도우미)
+- `crates/marmot/src/native/func.rs` 함수 하나의 코드 생성: 진입(`compile`), `FnGen`, 점프/핸들러, `rec_masks`
+  - `native/func/values.rs` 런타임 호출·소유권·패닉·레코드 · `native/func/statements.rs` 문장·예외·반복·`switch` · `native/func/expressions.rs` 식·템플릿·레코드·배열·이항
+  - `native/func/calls.rs` 호출·워커·메서드·표준 함수 · `native/func/lambdas.rs` 인라인 람다와 고차 배열 함수(`map`/`find`/`reduce` …)
+- 그대로: `native/mod.rs`(`Gen`, 타입 배치), `native/live.rs`(살아 있는 변수 분석)
 
 ## 알아 둘 것
 
