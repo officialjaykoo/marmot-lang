@@ -78,7 +78,7 @@ pub(crate) fn parse_d(b: &[u8], i: &mut usize) -> D {
 }
 
 thread_local! {
-    pub(crate) static DESCS: std::cell::RefCell<HashMap<V, std::rc::Rc<Descs>>> = std::cell::RefCell::new(HashMap::new());
+    pub(crate) static DESCS: std::cell::RefCell<HashMap<V, std::rc::Rc<Descs>>> = std::cell::RefCell::new(HashMap::default());
 }
 
 pub(crate) fn descs(ptr: V, len: i64) -> std::rc::Rc<Descs> {

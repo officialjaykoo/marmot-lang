@@ -66,7 +66,7 @@ pub(crate) fn record(fields: &[(&str, V, bool)]) -> V {
 }
 
 thread_local! {
-    pub(crate) static LITS: std::cell::RefCell<HashMap<&'static str, V>> = std::cell::RefCell::new(HashMap::new());
+    pub(crate) static LITS: std::cell::RefCell<HashMap<&'static str, V>> = std::cell::RefCell::new(HashMap::default());
 }
 
 /// An immortal string for a runtime literal.

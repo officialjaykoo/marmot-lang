@@ -10,7 +10,8 @@
 //! they hold the only reference.
 #![allow(dead_code, clippy::missing_safety_doc)]
 
-use std::collections::HashMap;
+/// Hash map with foldhash (a fast hasher; per-process random seed) instead of SipHash.
+pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::RandomState>;
 use std::io::Write;
 use std::mem::ManuallyDrop;
 use std::rc::Rc;

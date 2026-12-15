@@ -765,7 +765,7 @@ pub(crate) fn poison(p: V) {
                 if o.heap == 1 {
                     vals.into_iter().for_each(|x| marmot_drop(x));
                 }
-                (o.ints, o.strs) = (HashMap::new(), HashMap::new());
+                (o.ints, o.strs) = (HashMap::default(), HashMap::default());
                 o.tag = POISON;
             }),
             T_TA => contents(p as *const TaObj, |o| o.poison()),

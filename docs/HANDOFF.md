@@ -23,6 +23,15 @@
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
+## 끝난 일: 검증된 크레이트 도입 (2026-12-16, 사용자 지시)
+
+런타임(`marmot-rt`)에서 직접 짠 코드를 크레이트로 바꿈. 관련 시험(`marmot-rt` 단위, `golden`, `node_diff`, 새 `tests/diff/string-search-numbers`)만 로컬에서 돌렸고 전체는 CI.
+- **ryu-js**: `js_num`(Number.prototype.toString)의 직접 짠 자릿수 + `even_tie`/`trim_zeros`를 `ryu_js::Buffer::format_finite`로 대체(ECMAScript 명세 알고리즘).
+- **memchr**: `includes`·`indexOf`·`lastIndexOf`·문자열 `split`을 `memmem`으로; `utf16_len`은 ASCII면 바이트 길이.
+- **foldhash**: `Map`의 `ints`/`strs` 색인과 런타임 내부 `HashMap`들을 `foldhash::fast::RandomState`로(순서는 `keys` Vec이 정하므로 출력 결정성 그대로).
+- **건너뜀**: `regress`(이미 사용 중), `hashbrown`(표준 `HashMap`이 이미 hashbrown이라 이득 없음; 해서만 foldhash 붙임), `gemm`(묶음 5).
+- 눈에 띄는 속도 변화는 없음(5개 perf 프로그램은 잡음 안). 알려진 병목: `Map.delete`가 O(n)(`values_mut`로 뒤 색인을 당김) — 묶음 5 후보.
+
 ## 끝난 묶음 4: 성능 기초 (2026-12-16, 사용자 지시)
 
 기록과 고른 이유는 08 8장 *성능 기초*, 규칙은 `docs/rules/04-standard-functions.md`(타입 배열·`simd`)·`05-capabilities.md`(`ffi`), 표는 `docs/builtins/typed-arrays.md`·`docs/builtins/simd.md`, 숫자는 `tests/perf/README.md` *Batch 4*. Windows에서만 시험(관련 시험만; 전체는 CI). 커밋 `22cad3b`(mimalloc), `f40370c`(배열 인라인·`none` 하나), `e49cf54`(참조 세기 인라인·레코드 할당 한 번), `d0bfe1f`(구간 분석으로 넘침 검사 없앰), `9d91ab1`(타입 배열·simd·FFI).

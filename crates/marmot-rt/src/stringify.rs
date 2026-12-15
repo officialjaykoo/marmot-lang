@@ -96,7 +96,7 @@ fn parse(b: &[u8], i: &mut usize) -> J {
 }
 
 thread_local! {
-    static DESCS: std::cell::RefCell<HashMap<V, std::rc::Rc<J>>> = std::cell::RefCell::new(HashMap::new());
+    static DESCS: std::cell::RefCell<HashMap<V, std::rc::Rc<J>>> = std::cell::RefCell::new(HashMap::default());
 }
 
 fn desc(ptr: V, len: i64) -> std::rc::Rc<J> {

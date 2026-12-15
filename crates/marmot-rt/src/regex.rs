@@ -3,7 +3,7 @@ use super::*;
 // ---------- regular expressions (ECMAScript, `regress`) ----------
 
 thread_local! {
-    pub(crate) static REGEXES: std::cell::RefCell<HashMap<V, std::rc::Rc<regress::Regex>>> = std::cell::RefCell::new(HashMap::new());
+    pub(crate) static REGEXES: std::cell::RefCell<HashMap<V, std::rc::Rc<regress::Regex>>> = std::cell::RefCell::new(HashMap::default());
 }
 
 /// The pattern as JS reads it without the `u` flag: a character past U+FFFF is two UTF-16 units,

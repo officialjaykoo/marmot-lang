@@ -326,8 +326,8 @@ pub extern "C" fn marmot_map_new(skeys: i64, heap: i64) -> V {
         heap,
         keys: Vec::new(),
         vals: Vec::new(),
-        ints: HashMap::new(),
-        strs: HashMap::new(),
+        ints: HashMap::default(),
+        strs: HashMap::default(),
     })
 }
 

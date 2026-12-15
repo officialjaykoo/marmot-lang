@@ -99,80 +99,8 @@ pub(crate) fn js_num(x: f64) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
-    let e = format!("{:e}", x.abs());
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let mut exp: i32 = exp.parse().unwrap_or(0);
-    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
-    // Rust and JS both give the shortest digits that read back as `x`; when two such are equally
-    // close (`x` lies exactly halfway, possible only from 16 digits on), JS takes the even one
-    if digits.len() >= 16 {
-        if let Some((d, e2)) = even_tie(x.abs(), digits.len()) {
-            (digits, exp) = (d, e2);
-        }
-    }
-    let k = digits.len() as i32;
-    let n = exp + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let e = n - 1;
-        let sign = if e >= 0 { '+' } else { '-' };
-        if k == 1 {
-            format!("{digits}e{sign}{}", e.abs())
-        } else {
-            format!("{}.{}e{sign}{}", &digits[..1], &digits[1..], e.abs())
-        }
-    };
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
-}
-
-/// When `x` (positive) lies exactly halfway between two `k`-digit decimals, the even one (digits,
-/// exponent of the first digit); `None` otherwise. Exact: a halfway `x` has k + 1 significant
-/// digits, which 61 correctly rounded digits show exactly.
-pub(crate) fn even_tie(x: f64, k: usize) -> Option<(String, i32)> {
-    let e = format!("{x:.60e}");
-    let (mant, exp) = e.split_once('e')?;
-    let exp: i32 = exp.parse().ok()?;
-    let all: Vec<u8> = mant.bytes().filter(|c| *c != b'.').collect();
-    if all.get(k) != Some(&b'5') || all[k + 1..].iter().any(|c| *c != b'0') {
-        return None;
-    }
-    let mut low = all[..k].to_vec();
-    if (low[k - 1] - b'0').is_multiple_of(2) {
-        return Some((String::from_utf8(low).ok()?, exp));
-    }
-    // the upper neighbour: add one to the last digit, carrying
-    let mut i = k;
-    loop {
-        if i == 0 {
-            low.insert(0, b'1');
-            low.pop();
-            return Some((trim_zeros(low), exp + 1));
-        }
-        i -= 1;
-        if low[i] == b'9' {
-            low[i] = b'0';
-        } else {
-            low[i] += 1;
-            break;
-        }
-    }
-    Some((trim_zeros(low), exp))
-}
-
-pub(crate) fn trim_zeros(mut d: Vec<u8>) -> String {
-    while d.len() > 1 && d.last() == Some(&b'0') {
-        d.pop();
-    }
-    String::from_utf8(d).unwrap_or_default()
+    // ryu-js: the ECMAScript Number::toString algorithm (shortest digits, ties to even)
+    ryu_js::Buffer::new().format_finite(x).to_string()
 }
 
 /// JS `String.prototype.trim` whitespace: WhiteSpace and LineTerminator.
@@ -237,7 +165,7 @@ pub extern "C" fn marmot_str_ends(a: V, b: V, end: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_str_includes(a: V, b: V, pos: i64) -> i64 {
     let x = s(a);
-    i64::from(x[byte_of_u16(x, pos).0..].contains(s(b)))
+    i64::from(memchr::memmem::find(x[byte_of_u16(x, pos).0..].as_bytes(), s(b).as_bytes()).is_some())
 }
 
 pub(crate) fn str_array(items: Vec<String>) -> V {
@@ -254,7 +182,15 @@ pub extern "C" fn marmot_str_split(a: V, sep: V) -> V {
         cut_pair_check(x, "s.split(\"\")");
         return str_array(x.chars().map(String::from).collect());
     }
-    str_array(x.split(p).map(String::from).collect())
+    // memmem: a vectorised substring search (the empty separator was handled above)
+    let (hay, finder) = (x.as_bytes(), memchr::memmem::Finder::new(p.as_bytes()));
+    let (mut parts, mut from) = (Vec::new(), 0);
+    for at in finder.find_iter(hay) {
+        parts.push(x[from..at].to_string());
+        from = at + p.len();
+    }
+    parts.push(x[from..].to_string());
+    str_array(parts)
 }
 
 /// JS `replaceAll(string, string)`, including the `$$`, `$&`, `` $` ``, `$'` replacement patterns.
@@ -477,6 +413,9 @@ pub extern "C" fn marmot_str_code_point_at(a: V, i: i64) -> V {
 }
 
 pub(crate) fn utf16_len(x: &str) -> i64 {
+    if x.is_ascii() {
+        return x.len() as i64;
+    }
     x.encode_utf16().count() as i64
 }
 
@@ -488,7 +427,7 @@ pub extern "C" fn marmot_str_index_of(a: V, b: V, from: i64) -> i64 {
         return from.clamp(0, utf16_len(x));
     }
     let at = byte_of_u16(x, from).0;
-    x[at..].find(s(b)).map_or(-1, |p| utf16_len(&x[..at + p]))
+    memchr::memmem::find(x[at..].as_bytes(), s(b).as_bytes()).map_or(-1, |p| utf16_len(&x[..at + p]))
 }
 
 #[no_mangle]
@@ -500,7 +439,7 @@ pub extern "C" fn marmot_str_last_index_of(a: V, b: V, from: i64) -> i64 {
     // the last match that starts at or before `from` (a position inside a pair counts as before)
     let (at, whole) = byte_of_u16(x, from);
     let limit = if whole { at } else { at - x[..at].chars().next_back().map_or(0, char::len_utf8) };
-    x.rmatch_indices(s(b)).map(|(p, _)| p).find(|p| *p <= limit).map_or(-1, |p| utf16_len(&x[..p]))
+    memchr::memmem::rfind_iter(x.as_bytes(), s(b).as_bytes()).find(|p| *p <= limit).map_or(-1, |p| utf16_len(&x[..p]))
 }
 
 #[no_mangle]
