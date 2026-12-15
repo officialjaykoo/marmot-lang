@@ -57,6 +57,10 @@ pub enum NTy {
     Fn(usize),
     /// A typed array (the runtime's `TaObj`, see `func/arrays.rs`).
     Typed(crate::ir::TaKind),
+    /// `T | null` / `Option<T>` of a heap value `T` that is not itself optional, in the nullable
+    /// layout: the value itself, or the one immortal `marmot_none_rec` record when missing (no
+    /// `{ kind, value }` record per present value). Other optional values stay the union of records.
+    Opt(Rc<NTy>),
 }
 
 impl NTy {
@@ -148,6 +152,18 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
 /// Compiles the program's entry and everything it reaches into an object file whose
 /// `marmot_main(argc, argv)` runs the program and returns its exit code.
 pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
+    // The nullable layout of `Option` first; a program that needs the record layout (it reads
+    // `.kind` or `.value` of an optional value, or nests optional types) is built again with it.
+    match build_object_with(prog, tests, true) {
+        // (an error while the layout was refused may come from the refusal itself: build again)
+        Err(_) => build_object_with(prog, tests, false),
+        r => r,
+    }
+}
+
+const FALLBACK: &str = "nullable layout not usable";
+
+fn build_object_with(prog: &Program, tests: bool, nullable: bool) -> Result<Vec<u8>, String> {
     let mut lifted = crate::closures::lift(prog);
     let throws = crate::errors::analyze(&lifted);
     crate::errors::normalize(&mut lifted, &throws)
@@ -166,6 +182,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
     let builder = ObjectBuilder::new(isa, "marmot_program", default_libcall_names()).map_err(|e| e.to_string())?;
     let mut g = Gen::new(prog, ObjectModule::new(builder));
     g.throws = throws;
+    g.nullable = nullable;
 
     let entry = prog.entry;
     let own: Vec<&FnDef> = prog.modules[entry]
@@ -185,6 +202,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
             targets.push(Target { name: f.name.clone(), id, args: f.params.iter().map(|_| None).collect(), ret: None });
         }
         g.drain()?;
+        g.check_fallback()?;
         return g.finish_dispatch(targets);
     }
     let q = prog.qualify(entry, "main");
@@ -199,6 +217,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         };
         let main_id = g.instance(&q, &[], entry, main.span)?;
         g.drain()?;
+        g.check_fallback()?;
         g.entry_wrapper(main_id, kind, main.params.len())?;
         let product = g.module.finish();
         return product.emit().map_err(|e| e.to_string());
@@ -208,6 +227,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
     if let Some((_, h)) = g.fns.get(&qh).copied().filter(|(_, h)| h.exported) {
         let id = g.instance(&qh, &[], entry, h.span)?;
         g.drain()?;
+        g.check_fallback()?;
         g.server_wrapper(id, h.params.len())?;
         return g.module.finish().emit().map_err(|e| e.to_string());
     }
@@ -235,6 +255,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         ));
     }
     g.drain()?;
+    g.check_fallback()?;
     g.finish_dispatch(targets)
 }
 
@@ -286,6 +307,13 @@ pub struct Gen<'p> {
     pending_trampolines: Vec<(FuncId, FuncId, Vec<bool>, usize)>,
     /// What can throw: calls to these are followed by a check.
     pub throws: crate::errors::Throws,
+    /// Use the nullable layout for `Option` of a heap value (see `NTy::Opt`).
+    nullable: bool,
+    /// The runtime's `marmot_none_rec` (declared on first use).
+    none_data: Option<DataId>,
+    /// Set when the program does something the nullable layout cannot do (reads `.kind` or
+    /// `.value` of an optional value, nests optional types): it is built again without it.
+    pub fallback: std::cell::Cell<bool>,
 }
 
 impl<'p> Gen<'p> {
@@ -324,6 +352,9 @@ impl<'p> Gen<'p> {
             trampolines: BTreeMap::new(),
             pending_trampolines: Vec::new(),
             throws: crate::errors::Throws::default(),
+            nullable: false,
+            none_data: None,
+            fallback: std::cell::Cell::new(false),
         }
     }
 
@@ -371,6 +402,10 @@ impl<'p> Gen<'p> {
                 let mut out = Vec::new();
                 for v in vs {
                     match self.nty_in(v, stack)? {
+                        NTy::Opt(_) => {
+                            self.fallback.set(true);
+                            return None;
+                        }
                         NTy::Union(inner) => out.extend(inner.iter().cloned()),
                         x if x.heap() => out.push(x),
                         _ => return None,
@@ -383,8 +418,9 @@ impl<'p> Gen<'p> {
                 }
             }
             Ty::Option(x) | Ty::Null(x) => {
+                let nested = self.ty_optional(x);
                 let x = self.nty_in(x, stack)?;
-                NTy::Union(Rc::new(vec![rec(vec![("kind", NTy::Str), ("value", x)]), rec(vec![("kind", NTy::Str)])]))
+                self.opt_nty(x, nested)
             }
             Ty::Result(a, b) => {
                 let a = self.nty_in(a, stack)?;
@@ -402,6 +438,64 @@ impl<'p> Gen<'p> {
             Ty::Never => NTy::Int,
             _ => return None,
         })
+    }
+
+    /// Whether `t` is itself `T | null` / `Option<T>` (through aliases): optional types nested in
+    /// each other cannot share one missing value.
+    fn ty_optional(&self, t: &Ty) -> bool {
+        let mut cur = t.clone();
+        for _ in 0..16 {
+            match &cur {
+                Ty::Option(_) | Ty::Null(_) => return true,
+                Ty::Named(n) => match self.alias_body(n, &[]) {
+                    Some(b) => cur = b,
+                    None => return false,
+                },
+                Ty::App(n, args) => match self.alias_body(n, args) {
+                    Some(b) => cur = b,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether `t` is an optional value (or its `some` / `none` variants) seen as the record
+    /// `{ kind, value }`: reading `.kind` or `.value` of it needs the record layout.
+    fn ty_option_view(&self, t: &Ty) -> bool {
+        let mut cur = t.clone();
+        for _ in 0..16 {
+            let is_variant = |t: &Ty| matches!(t, Ty::Record(fs) if fs.iter().any(|(n, x)| n == "kind" && matches!(x, Ty::StrLit(l) if l == "some" || l == "none")));
+            match &cur {
+                Ty::Option(_) | Ty::Null(_) => return true,
+                x if is_variant(x) => return true,
+                Ty::Union(vs) => return vs.iter().any(is_variant),
+                Ty::Named(n) => match self.alias_body(n, &[]) {
+                    Some(b) => cur = b,
+                    None => return false,
+                },
+                Ty::App(n, args) => match self.alias_body(n, args) {
+                    Some(b) => cur = b,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The native type of an optional value of type `x`: nullable layout for a heap value that is
+    /// not optional itself, else the union of the `some` and `none` records.
+    fn opt_nty(&self, x: NTy, nested: bool) -> NTy {
+        if self.nullable {
+            if nested {
+                self.fallback.set(true);
+            } else if x.heap() {
+                return NTy::Opt(Rc::new(x));
+            }
+        }
+        NTy::Union(Rc::new(vec![rec(vec![("kind", NTy::Str), ("value", x)]), rec(vec![("kind", NTy::Str)])]))
     }
 
     fn alias(&self, n: &str, args: &[Ty], stack: &mut Vec<String>) -> Option<NTy> {
@@ -518,7 +612,12 @@ impl<'p> Gen<'p> {
                 LitDesc::Union(out)
             }
             Ty::Option(x) | Ty::Null(x) => {
+                let nested = self.ty_optional(x);
+                let heap = self.nty(x).is_some_and(|n| n.heap());
                 let x = self.lit_desc(x, refs, stack)?.render();
+                if self.nullable && heap && !nested {
+                    return Some(LitDesc::Desc(format!("n{x}")));
+                }
                 LitDesc::Union(vec![
                     tagged(vec![("kind", lit("some")), ("value", x)]),
                     tagged(vec![("kind", lit("none"))]),
@@ -589,6 +688,10 @@ impl<'p> Gen<'p> {
                     self.desc_in(x, out, refs);
                 }
             }
+            NTy::Opt(x) => {
+                out.push('n');
+                self.desc_in(x, out, refs);
+            }
             NTy::Union(vs) => {
                 out.push_str(&format!("u{}:", vs.len()));
                 for v in vs.iter() {
@@ -655,6 +758,33 @@ impl<'p> Gen<'p> {
     }
 
     /// A runtime function (all arguments and results are 64-bit words).
+    /// The runtime's one missing value of the nullable `Option` layout (`marmot_none_rec`).
+    fn none_data(&mut self) -> DataId {
+        if let Some(id) = self.none_data {
+            return id;
+        }
+        let id = self.module.declare_data("marmot_none_rec", Linkage::Import, false, false).expect("runtime data");
+        self.none_data = Some(id);
+        id
+    }
+
+    fn check_fallback(&self) -> Result<(), String> {
+        if self.fallback.get() {
+            Err(FALLBACK.to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// First thing a program's `marmot_main` does.
+    fn prologue(&mut self, b: &mut FunctionBuilder) {
+        if self.nullable {
+            let id = self.rt_fn("marmot_set_nullable_opt", 0, false);
+            let r = self.module.declare_func_in_func(id, b.func);
+            b.ins().call(r, &[]);
+        }
+    }
+
     fn rt_fn(&mut self, name: &'static str, params: usize, ret: bool) -> FuncId {
         if let Some(id) = self.rt.get(name) {
             return *id;
@@ -837,6 +967,7 @@ impl<'p> Gen<'p> {
             b.append_block_params_for_function_params(blk);
             b.switch_to_block(blk);
             b.seal_block(blk);
+            self.prologue(&mut b);
             let bytes = |g: &mut Self, b: &mut FunctionBuilder, text: &str| {
                 let data = g.blob(text);
                 let gv = g.module.declare_data_in_func(data, b.func);
@@ -943,6 +1074,7 @@ impl<'p> Gen<'p> {
             b.append_block_params_for_function_params(blk);
             b.switch_to_block(blk);
             b.seal_block(blk);
+            self.prologue(&mut b);
             let h = self.module.declare_func_in_func(hid, b.func);
             let addr = b.ins().func_addr(I64, h);
             let s = self.module.declare_func_in_func(serve, b.func);
@@ -976,6 +1108,7 @@ impl<'p> Gen<'p> {
             b.append_block_params_for_function_params(blk);
             b.switch_to_block(blk);
             b.seal_block(blk);
+            self.prologue(&mut b);
             let (argc, argv) = (b.block_params(blk)[0], b.block_params(blk)[1]);
             let main_ref = self.module.declare_func_in_func(main, b.func);
             let print_ref = self.module.declare_func_in_func(print, b.func);

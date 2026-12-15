@@ -323,22 +323,22 @@ pub(crate) fn take_requests(server: &tiny_http::Server, handle: extern "C" fn(V)
 pub extern "C" fn marmot_http_match(req: V, method: V, pattern: V) -> V {
     // HttpRequest = { body, headers, method, path, query } in field order.
     if s(field(req, 2)) != s(method) {
-        return none();
+        return none_h();
     }
     let got: Vec<&str> = s(field(req, 3)).split('/').collect();
     let want: Vec<&str> = s(pattern).split('/').collect();
     if got.len() != want.len() {
-        return none();
+        return none_h();
     }
     let mut params: Vec<(&str, String)> = Vec::new();
     for (w, g) in want.iter().zip(&got) {
         if let Some(name) = w.strip_prefix(':') {
             match percent_encoding::percent_decode_str(g).decode_utf8() {
                 Ok(v) if !g.is_empty() => params.push((name, v.into_owned())),
-                _ => return none(),
+                _ => return none_h(),
             }
         } else if w != g {
-            return none();
+            return none_h();
         }
     }
     params.sort_by(|a, b| a.0.cmp(b.0));

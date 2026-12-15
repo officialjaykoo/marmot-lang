@@ -102,6 +102,15 @@ pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
             let pairs = fs.iter().enumerate().map(|(i, (n, ft))| (n.clone(), json_text(field(v, i), ft, ds))).collect();
             object(pairs, out);
         }
+        D::Opt(x) => {
+            if v == none_addr() {
+                out.push_str("{\"kind\":\"none\"}");
+            } else {
+                out.push_str("{\"kind\":\"some\",\"value\":");
+                write_json(v, x, ds, out);
+                out.push('}');
+            }
+        }
         D::Union(vs) => write_json(v, variant(vs, v, ds), ds, out),
         D::Ref(_) => panic_msg("cannot convert to JSON"),
     }

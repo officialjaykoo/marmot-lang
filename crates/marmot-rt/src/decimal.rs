@@ -55,7 +55,7 @@ pub(crate) fn dec_text(p: V) -> String {
 pub extern "C" fn marmot_dec_parse(a: V) -> V {
     match parse_dec(s(a)) {
         Some((u, sc)) => some(new_dec(u, sc), true),
-        None => none(),
+        None => none_h(),
     }
 }
 

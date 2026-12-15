@@ -147,7 +147,7 @@ pub extern "C" fn marmot_db_get(_db: V, t: V, id: V, ptr: V, len: i64) -> V {
     });
     match data {
         Some(d) => some(decode_row(name, &d, &ds), heap(&ds.main, &ds)),
-        None => none(),
+        None => none_of(heap(&ds.main, &ds)),
     }
 }
 
@@ -443,6 +443,24 @@ pub(crate) fn decode_at(
             }
             Ok(p)
         }
+        D::Opt(e) => {
+            // `{ kind: "none" }` / `{ kind: "some", value }`; lenient: `null` and the bare value too
+            let tagged = v.as_object().and_then(|o| match (o.get("kind").and_then(|k| k.as_str()), o.len()) {
+                (Some("none"), 1) => Some(None),
+                (Some("some"), 2) => o.get("value").map(Some),
+                _ => None,
+            });
+            let inner = match tagged {
+                Some(inner) => inner,
+                None if lenient && v.is_null() => None,
+                None if lenient => Some(v),
+                None => return Err(expected("an object with kind \"some\" or \"none\"")),
+            };
+            match inner {
+                None => Ok(none_addr()),
+                Some(x) => decode_at(x, e, ds, lenient, path),
+            }
+        }
         D::Union(vs) => {
             if lenient {
                 if let Some(e) = option_value(vs, ds) {
@@ -458,7 +476,7 @@ pub(crate) fn decode_at(
                     };
                     return match inner {
                         None => Ok(none()),
-                        Some(x) => decode_at(x, e, ds, true, path).map(|y| some(y, heap(e, ds))),
+                        Some(x) => decode_at(x, e, ds, true, path).map(|y| some_rec(y, heap(e, ds))),
                     };
                 }
             }

@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "true false false true\n{\"kind\":\"some\",\"value\":{\"next\":{\"kind\":\"some\",\"value\":{\"next\":{\"kind\":\"some\",\"value\":{\"next\":{\"kind\":\"none\"},\"note\":{\"kind\":\"none\"},\"title\":\"c1\"}},\"note\":{\"kind\":\"some\",\"value\":\"n2\"},\"title\":\"c2\"}},\"note\":{\"kind\":\"none\"},\"title\":\"c3\"}}\ntrue\n{\"kind\":\"some\",\"value\":{\"next\":{\"kind\":\"none\"},\"note\":{\"kind\":\"some\",\"value\":\"y\"},\"title\":\"x\"}}\n{\"kind\":\"none\"}\nc3 true -,-,-\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

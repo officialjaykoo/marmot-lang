@@ -2,7 +2,8 @@ use super::*;
 
 // ---------- type descriptions (equals, json.encode) ----------
 // i int, b boolean, f float, s string, l<len>:<text> string literal (json.decode only), d decimal, aT array, mKV Map,
-// r<n>: then n × <len>:<name>T record (sorted), u<n>: then n variants, R<k>: named type k.
+// r<n>: then n × <len>:<name>T record (sorted), u<n>: then n variants, nT Option of a heap value T in the
+// nullable layout (the value itself, or the one `marmot_none_rec`), R<k>: named type k.
 // The whole description is `T` followed by `|T` for each named type.
 
 #[derive(Clone)]
@@ -18,6 +19,8 @@ pub(crate) enum D {
     Map(Box<D>, Box<D>),
     Rec(Vec<(String, D)>, i64),
     Union(Vec<D>),
+    /// An `Option` of a heap value in the nullable layout.
+    Opt(Box<D>),
     Ref(usize),
 }
 
@@ -69,6 +72,7 @@ pub(crate) fn parse_d(b: &[u8], i: &mut usize) -> D {
             let sh = shape(&names);
             D::Rec(fs, sh)
         }
+        b'n' => D::Opt(Box::new(parse_d(b, i))),
         b'u' => {
             let n = parse_num(b, i);
             D::Union((0..n).map(|_| parse_d(b, i)).collect())
@@ -142,6 +146,10 @@ pub(crate) fn eq(a: V, b: V, t: &D, ds: &Descs) -> bool {
                 })
         }
         D::Rec(fs, _) => fs.iter().enumerate().all(|(i, (_, ft))| eq(field(a, i), field(b, i), ft, ds)),
+        D::Opt(x) => {
+            let (na, nb) = (a == none_addr(), b == none_addr());
+            na == nb && (na || eq(a, b, x, ds))
+        }
         D::Union(vs) => {
             if tag(a) != tag(b) || (tag(a) == T_REC && rec_shape(a) != rec_shape(b)) {
                 return false;
@@ -225,6 +233,14 @@ pub(crate) fn encode(v: V, t: &D, ds: &Descs) -> V {
         }
         D::Rec(fs, _) => {
             j_obj(fs.iter().enumerate().map(|(i, (n, ft))| (n.clone(), encode(field(v, i), ft, ds))).collect())
+        }
+        D::Opt(x) => {
+            // the same JSON as the record form: `{ kind: "none" }` / `{ kind: "some", value }`
+            if v == none_addr() {
+                j_obj(vec![("kind".to_string(), j_str(lit("none")))])
+            } else {
+                j_obj(vec![("kind".to_string(), j_str(lit("some"))), ("value".to_string(), encode(v, x, ds))])
+            }
         }
         D::Union(vs) => encode(v, variant(vs, v, ds), ds),
         D::Ref(_) => panic_msg("cannot convert to JSON"),
@@ -327,6 +343,6 @@ pub extern "C" fn marmot_json_get(j: V, key: V) -> V {
     if j_kind(j) == "object" {
         marmot_map_get(field(j, 0), key)
     } else {
-        none()
+        none_h()
     }
 }

@@ -142,9 +142,36 @@ fn is_some_variant(v: V) -> bool {
     rec_shape(v) == SOME.with(|s| *s)
 }
 
+/// Whether an optional value of inner type `x` is the nullable layout (the value itself or
+/// `marmot_none_rec`; the compiler uses it for every optional heap value) and not the record.
+fn bare(x: &J) -> bool {
+    nullable() && !matches!(x, J::Int | J::Float | J::Bool)
+}
+
+/// Whether optional value `v` (inner type `x`) holds a value.
+fn present(v: V, x: &J) -> bool {
+    if bare(x) {
+        v != none_addr()
+    } else {
+        is_some_variant(v)
+    }
+}
+
+/// The value inside optional value `v` that holds one.
+fn inner(v: V, x: &J) -> V {
+    if bare(x) {
+        v
+    } else {
+        field(v, 1)
+    }
+}
+
 /// Whether `v` is `undefined` (nothing is written for it in an object, `null` in an array).
 fn undefined(v: V, t: &J) -> bool {
-    matches!(t, J::Opt(_)) && !is_some_variant(v)
+    match t {
+        J::Opt(x) => !present(v, x),
+        _ => false,
+    }
 }
 
 fn write(v: V, t: &J, o: &mut Out, depth: usize) {
@@ -158,16 +185,9 @@ fn write(v: V, t: &J, o: &mut Out, depth: usize) {
         J::Str => quote_json(s(v), &mut o.text),
         J::Dec => quote_json(&dec_text(v), &mut o.text),
         J::Json => write_json(v, o, depth),
-        J::Opt(x) => {
-            if is_some_variant(v) {
-                write(field(v, 1), x, o, depth);
-            } else {
-                o.text.push_str("null");
-            }
-        }
-        J::Null(x) => {
-            if is_some_variant(v) {
-                write(field(v, 1), x, o, depth);
+        J::Opt(x) | J::Null(x) => {
+            if present(v, x) {
+                write(inner(v, x), x, o, depth);
             } else {
                 o.text.push_str("null");
             }

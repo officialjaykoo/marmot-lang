@@ -374,7 +374,7 @@ pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
     if k >= 0 && (k as usize) < u.len() {
         some(u.piece(k as usize, k as usize + 1), true)
     } else {
-        none()
+        none_h()
     }
 }
 

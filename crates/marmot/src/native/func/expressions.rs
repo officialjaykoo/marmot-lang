@@ -36,6 +36,9 @@ impl FnGen<'_, '_, '_> {
                 Ok((self.b.inst_results(call)[0], t))
             }
             ExprKind::Field(base, f) => {
+                if self.g.nullable && (f == "kind" || f == "value") && self.g.ty_option_view(&base.ty) {
+                    self.g.fallback.set(true);
+                }
                 let t = self.ty_of(e)?;
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {

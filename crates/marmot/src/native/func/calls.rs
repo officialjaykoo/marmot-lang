@@ -39,20 +39,28 @@ impl FnGen<'_, '_, '_> {
             }
             ("some" | "ok", [x]) | ("err", [x]) => {
                 let (v, vt) = self.expr(x)?;
-                Ok((self.variant(name, Some((v, vt))), t?))
+                let t = t?;
+                if name == "some" && matches!(self.res(&t), NTy::Opt(_)) {
+                    // the nullable layout: a present value is the value itself
+                    return Ok((v, t));
+                }
+                Ok((self.variant(name, Some((v, vt))), t))
             }
-            ("none", []) => Ok((self.variant("none", None), t?)),
+            ("none", []) => {
+                let t = t?;
+                Ok((self.none_val(&t), t))
+            }
             ("unwrapOr", [o, d]) => {
                 let t = t?;
-                let (p, _, owned) = self.borrow(o)?;
+                let (p, ot, owned) = self.borrow(o)?;
                 let (dv, _) = self.expr(d)?;
-                let is_some = self.is_value_variant(p);
+                let is_some = self.is_some_of(p, &ot);
                 let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
                 self.b.append_block_param(mb, I64);
                 self.b.ins().brif(is_some, sb, &[], nb, &[]);
                 self.b.switch_to_block(sb);
                 self.b.seal_block(sb);
-                let v = self.load(p, HEADER + 1);
+                let v = if matches!(self.res(&ot), NTy::Opt(_)) { p } else { self.load(p, HEADER + 1) };
                 if t.heap() {
                     self.dup(v);
                     self.drop_val(dv);
@@ -452,6 +460,7 @@ impl FnGen<'_, '_, '_> {
             let missing = if matches!(flag.kind, ExprKind::Bool(true)) { "null" } else { "undefined" };
             let (p, xt, owned) = self.borrow(x)?;
             let inner = match self.res(&xt) {
+                NTy::Opt(x) => Some((*x).clone()),
                 NTy::Union(vs) => vs.iter().find_map(|v| match self.res(v) {
                     NTy::Rec(fs) => fs.iter().find(|(n, _)| n == "value").map(|(_, t)| t.clone()),
                     _ => None,
@@ -467,12 +476,12 @@ impl FnGen<'_, '_, '_> {
                 _ => return Err(self.err(x.span, "this template value")),
             };
             let sb = self.rt("marmot_sb_new", &[]);
-            let is_some = self.is_value_variant(p);
+            let is_some = self.is_some_of(p, &xt);
             let (some_b, none_b, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
             self.b.ins().brif(is_some, some_b, &[], none_b, &[]);
             self.b.switch_to_block(some_b);
             self.b.seal_block(some_b);
-            let v = self.load(p, HEADER + 1);
+            let v = if matches!(self.res(&xt), NTy::Opt(_)) { p } else { self.load(p, HEADER + 1) };
             self.rt(f, &[sb, v]);
             self.b.ins().jump(join, &[]);
             self.b.switch_to_block(none_b);
@@ -495,7 +504,7 @@ impl FnGen<'_, '_, '_> {
                 self.drop_val(old);
             }
             self.release(p, owned);
-            return Ok((self.variant("none", None), t));
+            return Ok((self.none_val(&t), t));
         }
         if let ("str.parseInt", [text, rest @ ..]) = (name, args) {
             // the radix is a double; NaN (as `undefined` converts) when the program gave none
@@ -692,7 +701,7 @@ impl FnGen<'_, '_, '_> {
                 self.release(p, owned);
                 Ok((r, t))
             }
-            ("#nil.null" | "#nil.undefined", []) => Ok((self.variant("none", None), t)),
+            ("#nil.null" | "#nil.undefined", []) => Ok((self.none_val(&t), t)),
             // `xs[i]` tested for `undefined` at once: a bounds check, no `Option` record
             ("#nil.is" | "#nil.isUndefined", [x]) if self.index_parts(x).is_some() => {
                 let (xs, i) = self.index_parts(x).expect("index");
@@ -743,13 +752,20 @@ impl FnGen<'_, '_, '_> {
                 Ok((v, t))
             }
             ("#nil.is" | "#nil.isNull" | "#nil.isUndefined", [x]) => {
-                let (p, _, owned) = self.borrow(x)?;
-                let v = self.is_value_variant(p);
+                let (p, xt, owned) = self.borrow(x)?;
+                let v = self.is_some_of(p, &xt);
                 self.release(p, owned);
                 Ok((v, t))
             }
             ("#nil.value", [x]) => {
-                let (p, _, owned) = self.borrow(x)?;
+                let (p, xt, owned) = self.borrow(x)?;
+                if matches!(self.res(&xt), NTy::Opt(_)) {
+                    // the value is the optional value itself
+                    if !owned {
+                        self.dup(p);
+                    }
+                    return Ok((p, t));
+                }
                 let v = self.load(p, HEADER + 1);
                 if t.heap() {
                     self.dup(v);
@@ -760,8 +776,8 @@ impl FnGen<'_, '_, '_> {
             ("#nil.or", [a, lam]) => {
                 // `a ?? b`: the value in a, else b (evaluated only then)
                 let (p, at, owned) = self.borrow(a)?;
-                let keep = self.res(&at) == self.res(&t);
-                let is_some = self.is_value_variant(p);
+                let keep = self.res(&at) == self.res(&t) || matches!(self.res(&at), NTy::Opt(_));
+                let is_some = self.is_some_of(p, &at);
                 let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
                 self.b.append_block_param(mb, I64);
                 self.b.ins().brif(is_some, sb, &[], nb, &[]);
@@ -786,7 +802,7 @@ impl FnGen<'_, '_, '_> {
             }
             ("#nil.chain", [a, lam]) => {
                 // `a?.rest`: rest on the value in a, else undefined
-                let (p, _, owned) = self.borrow(a)?;
+                let (p, at, owned) = self.borrow(a)?;
                 let ExprKind::Lambda { params, ret: Some(ret), .. } = &lam.kind else {
                     return Err(self.err(e.span, "this `?.`"));
                 };
@@ -794,14 +810,14 @@ impl FnGen<'_, '_, '_> {
                 let (Some(pt), Some(body)) = (pt, self.ty(ret)) else {
                     return Err(self.err(e.span, "this `?.`"));
                 };
-                let flat = self.res(&body) == self.res(&t);
-                let is_some = self.is_value_variant(p);
+                let flat = self.res(&body) == self.res(&t) || matches!(self.res(&t), NTy::Opt(_));
+                let is_some = self.is_some_of(p, &at);
                 let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
                 self.b.append_block_param(mb, I64);
                 self.b.ins().brif(is_some, sb, &[], nb, &[]);
                 self.b.switch_to_block(sb);
                 self.b.seal_block(sb);
-                let v = self.load(p, HEADER + 1);
+                let v = if matches!(self.res(&at), NTy::Opt(_)) { p } else { self.load(p, HEADER + 1) };
                 self.cond_depth += 1;
                 let r = self.lambda(lam, &[(v, pt)])?;
                 self.cond_depth -= 1;
@@ -809,7 +825,7 @@ impl FnGen<'_, '_, '_> {
                 self.b.ins().jump(mb, &[r.into()]);
                 self.b.switch_to_block(nb);
                 self.b.seal_block(nb);
-                let none = self.variant("none", None);
+                let none = self.none_val(&t);
                 self.b.ins().jump(mb, &[none.into()]);
                 self.b.switch_to_block(mb);
                 self.b.seal_block(mb);

@@ -249,11 +249,11 @@ pub extern "C" fn marmot_cli_exit(e: V) -> i64 {
 pub extern "C" fn marmot_env_get(_e: V, name: V) -> V {
     let n = s(name);
     if n.is_empty() || n.contains(['=', '\0']) {
-        return none();
+        return none_h();
     }
     match std::env::var(n) {
         Ok(v) => some(new_str(v), true),
-        Err(_) => none(),
+        Err(_) => none_h(),
     }
 }
 

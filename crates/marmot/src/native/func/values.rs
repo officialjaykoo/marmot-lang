@@ -357,6 +357,35 @@ impl FnGen<'_, '_, '_> {
         self.b.block_params(done)[0]
     }
 
+    /// The address of the runtime's one missing value of the nullable `Option` layout (the
+    /// value of its `marmot_none_rec` symbol is 16 bytes in: after the `Rc` counts).
+    pub(crate) fn none_addr(&mut self) -> Value {
+        let id = self.g.none_data();
+        let gv = self.g.module.declare_data_in_func(id, self.b.func);
+        let base = self.b.ins().symbol_value(I64, gv);
+        self.b.ins().iadd_imm_s(base, 16)
+    }
+
+    /// `undefined` / `null` / `none()` of optional type `t`.
+    pub(crate) fn none_val(&mut self, t: &NTy) -> Value {
+        if matches!(self.res(t), NTy::Opt(_)) {
+            self.none_addr()
+        } else {
+            self.variant("none", None)
+        }
+    }
+
+    /// `1` when optional value `p` of type `t` holds a value.
+    pub(crate) fn is_some_of(&mut self, p: Value, t: &NTy) -> Value {
+        if matches!(self.res(t), NTy::Opt(_)) {
+            let none = self.none_addr();
+            let c = self.b.ins().icmp(IntCC::NotEqual, p, none);
+            self.bool_of(c)
+        } else {
+            self.is_value_variant(p)
+        }
+    }
+
     /// `{ kind: tag, value: v }` / `{ kind: tag }` / `{ error: v, kind: "err" }`.
     pub(crate) fn variant(&mut self, tag: &str, v: Option<(Value, NTy)>) -> Value {
         if v.is_none() && tag == "none" {

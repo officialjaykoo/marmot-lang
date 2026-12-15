@@ -89,8 +89,71 @@ pub(crate) fn is_immortal(p: V) -> bool {
     unsafe { *(p as *const i64) & IMMORTAL != 0 }
 }
 
+/// `some(v)` of an `Option` whose value is a heap value is the value itself when the program
+/// was compiled with the nullable layout (`marmot_set_nullable_opt`): the missing case is the
+/// one `MARMOT_NONE_REC` record. Otherwise (and for a value that is not a heap value) it is the
+/// record `{ kind: "some", value }`.
 pub(crate) fn some(v: V, heap: bool) -> V {
+    if heap && nullable() {
+        v
+    } else {
+        some_rec(v, heap)
+    }
+}
+
+/// Always the record `{ kind: "some", value }`.
+pub(crate) fn some_rec(v: V, heap: bool) -> V {
     record(&[("kind", lit("some"), true), ("value", v, heap)])
+}
+
+static NULLABLE_OPT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn nullable() -> bool {
+    NULLABLE_OPT.load(Ordering::Relaxed)
+}
+
+/// Called first by a program built with the nullable `Option` layout (08 chapter 5).
+#[no_mangle]
+pub extern "C" fn marmot_set_nullable_opt() {
+    NULLABLE_OPT.store(true, Ordering::Relaxed);
+}
+
+/// The missing value of a nullable-layout `Option`: one immortal empty record for the whole
+/// process, laid out as an `Rc<[i64]>` (strong count, weak count, then the three header words)
+/// so every reference-counting path can look at it; `dup` and `drop` skip it. Compiled code
+/// compares with its address (`marmot_none_rec` + 16 bytes).
+#[repr(C)]
+pub struct NoneRec {
+    strong: i64,
+    weak: i64,
+    value: [i64; 3],
+}
+
+#[no_mangle]
+pub static marmot_none_rec: NoneRec = NoneRec { strong: 1 << 40, weak: 1, value: [T_REC | IMMORTAL, 0, 0] };
+
+pub(crate) fn none_addr() -> V {
+    marmot_none_rec.value.as_ptr() as V
+}
+
+/// `none` of an `Option` of a heap value: the nullable layout's missing value, else the
+/// record `none()`.
+pub(crate) fn none_h() -> V {
+    if nullable() {
+        none_addr()
+    } else {
+        none()
+    }
+}
+
+/// `none_h()` when `heap`, else the record `none()` (an `Option` of a value that is not a
+/// heap value is always the record).
+pub(crate) fn none_of(heap: bool) -> V {
+    if heap {
+        none_h()
+    } else {
+        none()
+    }
 }
 
 thread_local! {

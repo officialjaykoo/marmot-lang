@@ -153,11 +153,7 @@ impl FnGen<'_, '_, '_> {
             _ => return None,
         };
         // the read is `Option<element>` (an element that is itself optional stays a record)
-        let some = |fs: Vec<(String, NTy)>| NTy::Rec(Rc::new(fs));
-        let opt = NTy::Union(Rc::new(vec![
-            some(vec![("kind".into(), NTy::Str), ("value".into(), (*et).clone())]),
-            some(vec![("kind".into(), NTy::Str)]),
-        ]));
+        let opt = self.g.opt_nty((*et).clone(), false);
         let flat = !matches!(self.res(&et), NTy::Union(_));
         (flat && self.ty_of(x).ok().is_some_and(|t| self.res(&t) == opt)).then_some((&**a, &**i))
     }

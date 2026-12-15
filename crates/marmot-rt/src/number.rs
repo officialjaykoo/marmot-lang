@@ -388,7 +388,7 @@ pub extern "C" fn marmot_str_compare(a: V, b: V) -> i64 {
 pub extern "C" fn marmot_str_strip_prefix(a: V, p: V) -> V {
     match s(a).strip_prefix(s(p)) {
         Some(r) => some(new_str(r.to_string()), true),
-        None => none(),
+        None => none_h(),
     }
 }
 
@@ -396,7 +396,7 @@ pub extern "C" fn marmot_str_strip_prefix(a: V, p: V) -> V {
 pub extern "C" fn marmot_str_strip_suffix(a: V, p: V) -> V {
     match s(a).strip_suffix(s(p)) {
         Some(r) => some(new_str(r.to_string()), true),
-        None => none(),
+        None => none_h(),
     }
 }
 

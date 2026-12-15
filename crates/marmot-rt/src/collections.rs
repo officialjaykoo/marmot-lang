@@ -116,7 +116,7 @@ pub extern "C" fn marmot_arr_at(a: V, i: i64) -> V {
     let o = arr(a);
     match o.v.get(i as usize) {
         Some(x) if i >= 0 => some(dup_if(o.heap == 1, *x), o.heap == 1),
-        _ => none(),
+        _ => none_of(o.heap == 1),
     }
 }
 
@@ -130,7 +130,7 @@ pub extern "C" fn marmot_arr_set(a: V, i: i64, x: V) -> V {
             marmot_drop(x);
         }
         marmot_drop(a);
-        return none();
+        return none_h();
     }
     let a = unique_arr(a);
     let old = std::mem::replace(&mut arr_mut(a).v[i as usize], x);
@@ -424,7 +424,7 @@ pub extern "C" fn marmot_map_get(m: V, k: V) -> V {
     let o = map(m);
     match map_find(o, k) {
         Some(i) => some(dup_if(o.heap == 1, o.vals[i]), o.heap == 1),
-        None => none(),
+        None => none_of(o.heap == 1),
     }
 }
 

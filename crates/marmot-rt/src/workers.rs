@@ -29,6 +29,10 @@ pub(crate) fn to_plain(v: V, heap: bool) -> Plain {
     if !heap {
         return Plain::Raw(v);
     }
+    if v == none_addr() {
+        // the nullable `Option`'s missing value is one record for the whole process
+        return Plain::Raw(v);
+    }
     match tag(v) {
         T_STR => Plain::Str(s(v).to_string()),
         T_DEC => Plain::Dec(d(v).units, d(v).scale),
