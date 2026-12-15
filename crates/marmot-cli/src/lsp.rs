@@ -609,7 +609,16 @@ fn block_exprs<'a>(b: &'a Block, out: &mut Vec<&'a Expr>) {
     for s in b {
         match &s.kind {
             StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => expr_tree(value, out),
-            StmtKind::Return(e) | StmtKind::Expr(e) => expr_tree(e, out),
+            StmtKind::Return(e) | StmtKind::Expr(e) | StmtKind::Throw(e) => expr_tree(e, out),
+            StmtKind::Try { body, catch, finally } => {
+                block_exprs(body, out);
+                if let Some(c) = catch {
+                    block_exprs(&c.body, out);
+                }
+                if let Some(f) = finally {
+                    block_exprs(f, out);
+                }
+            }
             StmtKind::If { cond, then, els } => {
                 expr_tree(cond, out);
                 block_exprs(then, out);
@@ -681,6 +690,11 @@ fn expr_tree<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
             LambdaBody::Expr(x) => expr_tree(x, out),
             LambdaBody::Block(b) => block_exprs(b, out),
         },
+        ExprKind::FnValue { lambda, .. } => expr_tree(lambda, out),
+        ExprKind::Apply { callee, args } => {
+            expr_tree(callee, out);
+            args.iter().for_each(|x| expr_tree(x, out));
+        }
         _ => {}
     }
 }
@@ -723,6 +737,16 @@ fn for_lets(b: &Block, f: &mut LetVisit) {
                 for_lets(body, f);
             }
             StmtKind::While { body, .. } => for_lets(body, f),
+            StmtKind::Try { body, catch, finally } => {
+                for_lets(body, f);
+                if let Some(c) = catch {
+                    f(&c.name, sp, None);
+                    for_lets(&c.body, f);
+                }
+                if let Some(x) = finally {
+                    for_lets(x, f);
+                }
+            }
             _ => {}
         }
     }

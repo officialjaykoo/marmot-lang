@@ -1,0 +1,19 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "1\nnf b missing b NotFound\nstart,sum 3,finally\nstart,caught Error: negative,finally\nNotFound missing z true true\n[] Error\ntrue true true\nbuild failed: too big 3\nn0:0:n1|n1:10:n2\n30 0\npick too big 3\ntrue\nboth too big 7\n10,bad3,20,bad5\n10\nwrapped too big 4\na,b,fin\na,fin,outer Bad\n4 E(too big 4)\ncounted too big 3\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "x"
+      ],
+      "stdout": "",
+      "stderr": "marmot: uncaught exception: Bad: uncaught one\n",
+      "code": 1
+    }
+  ]
+}

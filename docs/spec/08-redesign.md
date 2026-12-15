@@ -699,6 +699,15 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 시험: Node 대조 도구 `tests/diff/`(TS 프로그램 7개)와 `crates/marmot-cli/tests/node_diff.rs` — 같은 파일을 Node(`--experimental-transform-types`)와 marmot(보통·`MARMOT_LEAK_CHECK=1`·`MARMOT_RC_CHECK=1`)로 돌려 출력이 같아야 한다. Node에 TS 지원이 없으면 건너뜀. 2b·2c도 같은 도구에 파일을 더한다. 그 밖에 `check_errors.rs`, `syntax.rs` 단위 시험, `tests/fix`(12개 고치기).
 - 남긴 것: 클로저·함수 식(2b), 예외·`extends Error`(2b), 남은 내장 함수·서로 부르는 재귀(2c), 숫자 `switch`, 반복문 몸통에서 값을 넣은 `let`의 좁히기, 배열의 구조적 타입(`B[]`를 `A[]` 자리에), `enum`의 거꾸로 찾기(`Level[0]`), `xs[i]`의 타입을 `T | undefined`가 아닌 `T`로 보기.
 
+*클로저와 예외 (사용자 지시 2026-12-15, 묶음 2b)* — Windows에서만 시험. 새 크레이트 없음.
+- 클로저: 화살표 함수·함수 식·안쪽 `function`이 바깥 변수를 붙잡고, 값으로 넘기고 돌려받고 레코드 필드에 담을 수 있다. 함수 타입 `(a: T) => R`. **붙잡기는 값 복사**다. TS는 변수 자체를 붙잡으므로, 붙잡은 뒤 그 변수를 바꾸면(대입·`push`·`p.f = v` …) 결과가 달라질 수 있어 **E218**로 거부한다(붙잡기 전에 바꾸는 것은 괜찮음). 그래서 복사와 TS의 결과가 늘 같다. 함수를 담는 재귀 타입은 E406(참조 세기로 고리가 생기지 않게), 함수 값을 `json.encode`에 넘기면 E201.
+- 구현: 검사기가 값 자리의 람다를 `FnValue{lambda, captures}`로 바꾸고, 네이티브 앞 단계(`closures::lift`)가 람다를 맨 위 함수 `바깥@n`으로 끌어올려 붙잡은 값은 레코드 `[#code, #c0000…]`에 담는다. 부르기는 간접 호출(`Apply`). 붙잡지 않는 안쪽 `function`은 예전처럼 `바깥$이름` 함수. 표준 고차 함수에 넘긴 이름(`xs.map(f)`)은 TS처럼 인자를 다 넘기도록 `(e0, e1) => f(e0)` 꼴로 감싼다.
+- 예외: `throw`·`try`/`catch`/`finally`·`class X extends Error`·`instanceof`·`new Error(msg)`·`e.message`·`e.name`. 던질 수 있는 값은 `Error`와 그 하위 클래스뿐(문자열 등을 던지면 E201 — Node는 아무 값이나 던지지만 받는 쪽 타입을 정할 수 없어서). `catch (e)`의 `e`는 `Error`, `instanceof`로 좁힌다. `catch (e: unknown)` 같은 표시는 E110(고치기: 지움). 오류 클래스는 메서드 없이 필드와 생성자(`super(...)`로 시작)만(E119). 표준 모듈 `<std>`에 `Error` 클래스가 있고, 예외를 쓰는 프로그램에만 붙는다. 오류 클래스 값은 레코드 + 숨은 필드 `#class`(클래스 이름), 클래스 타입은 하위 클래스들의 합.
+- 런타임: 스레드마다 예외 칸 하나(`marmot_throw`, `marmot_exc_pending`, `marmot_exc_take`). 던질 수 있는 함수(고정점 분석)를 부른 뒤마다 칸을 보고, 있으면 쥔 값을 놓고 `catch` 블록으로 가거나 함수에서 0을 돌려준다. 이를 위해 호출 전에 식을 ANF로 풀어(`errors::normalize`) 계산 순서를 TS와 같게 둔다. 되감기 라이브러리(풀기 표·`setjmp`)는 쓰지 않음 — Cranelift와 Perceus의 참조 세기 정리를 그대로 쓰는 가장 단순한 길. 잡히지 않은 예외는 stderr `marmot: uncaught exception: Name: message`, 종료 코드 1(Node도 1). 시험은 FAIL, 서버는 500과 DB 되돌림, 워커는 오류.
+- `finally`는 `catch (#finally) { C; throw #finally; }` + 뒤의 `C`로 풀어 쓴다. `finally`가 있는 `try` 밖으로 나가는 `return`·`break`·`continue`는 E102(2c 후보). 던질 수 있는 콜백을 인라인으로 도는 표준 함수(`map`·`filter`·`??` 오른쪽 …)에 넘기면 E102.
+- 시험: `tests/diff/`의 `closures`·`exceptions`·`exceptions-flow`·`uncaught`(Node와 출력·종료 코드 비교, 누수·검사 모드), golden `tests/native/closures`·`tests/native/exceptions`, `check_errors.rs`의 `closures_capture_like_ts`·`exceptions_are_errors`.
+- 남긴 것(2c): 던지는 콜백을 받는 표준 함수, `finally`를 건너뛰는 `return`·`break`, 오류 클래스의 메서드·`toString`·`stack`·`cause`, 던질 수 있는 조건의 `do...while`, 붙잡기 없는 `const` 클로저의 직접 호출 최적화, 이름 붙은 함수 식, 남은 내장 함수·서로 부르는 재귀.
+
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
 - 7장 후보 중 하나를 골라 작은 실제 프로그램을 만든다. 같은 기능을 TS(또는 Go)+테스트로도 만든다.

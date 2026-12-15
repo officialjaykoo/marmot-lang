@@ -496,6 +496,13 @@ impl Checker {
     fn variants_kept(&self, t: &Ty) -> Vec<(Ty, Ty)> {
         if let Ty::Named(c) | Ty::App(c, _) = t {
             if self.classes.contains(c) {
+                // an error class: the record types of it and the classes below it
+                if let Some(body @ (Ty::Union(_) | Ty::Named(_))) = self.types.get(c) {
+                    return match body {
+                        Ty::Union(items) => items.iter().flat_map(|i| self.variants_kept(i)).collect(),
+                        other => self.variants_kept(other),
+                    };
+                }
                 return vec![(t.clone(), self.resolve(t))];
             }
         }
@@ -541,6 +548,10 @@ impl Checker {
         // object lacks the methods.
         if let Ty::Named(y) | Ty::App(y, _) = b {
             if self.classes.contains(y) {
+                // an error class is the union of its own record type and those below it
+                if let Some(body @ (Ty::Union(_) | Ty::Named(_))) = self.types.get(y) {
+                    return self.sub_d(a, body, d);
+                }
                 return false;
             }
         }
@@ -592,8 +603,9 @@ impl Checker {
                 f1.len() == f2.len()
                     && f1.iter().zip(f2.iter()).all(|((n1, t1), (n2, t2))| n1 == n2 && self.sub_d(t1, t2, d))
             }
+            // the same number of parameters: a closure is called with exactly its own
             (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
-                p1.len() <= p2.len()
+                p1.len() == p2.len()
                     && p1.iter().zip(p2.iter()).all(|(x, y)| self.sub_d(y, x, d))
                     && self.sub_d(r1, r2, d)
             }
@@ -684,8 +696,23 @@ impl Checker {
             }
             Ty::Union(items) => {
                 for t in items.clone() {
+                    if matches!(self.resolve(&t), Ty::Fn(..)) {
+                        self.err(
+                            Diagnostic::new("MARMOT-E113", span, "a union cannot hold a function type")
+                                .ts("typeof x === \"function\" tells a function apart.")
+                                .hint("Only `T | undefined` (an optional function) holds a function: wrap the other cases in records with a kind field.")
+                                .fix("{ kind: \"fn\"; run: (x: int) => int } | { kind: \"value\"; value: int }"),
+                        );
+                    }
                     self.validate_ty(&t, span, false);
                 }
+            }
+            // a function may take capabilities (its caller passes them, so they stay visible)
+            Ty::Fn(ps, r) => {
+                for p in ps.clone() {
+                    self.validate_ty(&p, span, true);
+                }
+                self.validate_ty(&r.clone(), span, false);
             }
             _ => {}
         }
@@ -850,6 +877,15 @@ impl Checker {
                 if let Item::Type(t) = it {
                     let ty = t.ty.clone();
                     self.validate_ty(&ty, t.span, false);
+                    let me = q(m, &t.name);
+                    if self.fn_reaches(&ty, &me, &mut BTreeSet::new(), false) {
+                        self.err(
+                            Diagnostic::new("MARMOT-E406", t.span, format!("the recursive type `{}` holds a function that takes or returns it", t.name))
+                                .ts("A function may receive the value that holds it.")
+                                .hint("A function value applied to itself could run forever, unseen by the termination checks. Keep functions out of recursive types; pass them as separate parameters.")
+                                .fix(format!("type {} = {{ ... }}  without the function field, and a parameter f: (x: {}) => R", t.name, t.name)),
+                        );
+                    }
                     for (i, span) in t.class.iter().flat_map(|c| c.implements.iter()) {
                         self.validate_ty(i, *span, false);
                         let me = if t.params.is_empty() {
@@ -991,7 +1027,12 @@ impl Checker {
             for d in crate::mutation::check(f, &|t| self.resolve(t), &fresh) {
                 found.push((*m, d));
             }
+            for d in crate::closures::capture_changes(f) {
+                found.push((*m, d));
+            }
         }
+        let throws = crate::errors::analyze(p);
+        found.extend(crate::errors::inline_throws(p, &throws));
         for (m, d) in found {
             self.cur = m;
             self.err(d);
@@ -1110,9 +1151,6 @@ impl Checker {
         self.push();
         for p in &f.params {
             self.validate_ty(&p.ty, p.span, true);
-            if matches!(p.ty, Ty::Fn(..)) {
-                self.err(Diagnostic::new("MARMOT-E113", p.span, "functions cannot be parameters"));
-            }
             self.declare(&p.name, p.ty.clone(), VarKind::Param, p.span);
         }
         let ret = f.ret.clone();
@@ -1295,6 +1333,19 @@ impl Checker {
         match &mut s.kind {
             StmtKind::Let { name, rebindable, ty, value } => {
                 let name = name.clone();
+                // `const f = (n: int): int => … f(n - 1) …`: f is known inside (fully typed)
+                let self_ty = match (&value.kind, &ty, *rebindable) {
+                    (_, Some(t @ Ty::Fn(..)), false) => Some(t.clone()),
+                    (ExprKind::Lambda { params, ret: Some(r), .. }, None, false)
+                        if params.iter().all(|p| p.ty.is_some()) =>
+                    {
+                        Some(Ty::fun(params.iter().filter_map(|p| p.ty.clone()).collect(), r.clone()))
+                    }
+                    _ => None,
+                };
+                if let Some(t) = &self_ty {
+                    self.declare(&name, t.clone(), VarKind::Const, span);
+                }
                 let final_ty = match ty.clone() {
                     Some(t) => {
                         self.validate_ty(&t, span, false);
@@ -1314,7 +1365,15 @@ impl Checker {
                 }
                 let written = ty.is_some();
                 *ty = Some(final_ty.clone());
+                if self_ty.is_some() {
+                    self.self_closure(&name, value);
+                }
                 let kind = if *rebindable { VarKind::Let } else { VarKind::Const };
+                if self_ty.is_some() {
+                    if let Some(sc) = self.scopes.last_mut() {
+                        sc.remove(&name);
+                    }
+                }
                 self.declare(&name, final_ty, kind, span);
                 if !written {
                     if let Some(v) = self.scopes.last_mut().and_then(|sc| sc.get_mut(&name)) {
@@ -1573,9 +1632,50 @@ impl Checker {
                 (true, vec![])
             }
             StmtKind::Break | StmtKind::Continue => (true, vec![]),
+            StmtKind::Throw(e) => {
+                let t = self.infer(e, None);
+                let err = crate::errors::error_ty();
+                if t != Ty::Unknown && (!self.sub(&t, &err)) {
+                    self.err(
+                        Diagnostic::new("MARMOT-E201", e.span, format!("only errors can be thrown (got {})", t.show()))
+                            .ts("Any value can be thrown.")
+                            .hint("Throw an Error or an instance of a class that extends Error, so catch always gets an Error.")
+                            .fix("throw new Error(\"message\");"),
+                    );
+                }
+                (true, vec![])
+            }
+            StmtKind::Try { body, catch, finally } => {
+                self.push();
+                let body_exits = self.check_block(body);
+                self.pop();
+                let catch_exits = match catch {
+                    Some(c) => {
+                        self.push();
+                        self.declare(&c.name.clone(), crate::errors::error_ty(), VarKind::Const, c.span);
+                        let x = self.check_block(&mut c.body);
+                        self.pop();
+                        x
+                    }
+                    None => true,
+                };
+                let fin_exits = match finally {
+                    Some(f) => {
+                        self.push();
+                        let x = self.check_block(f);
+                        self.pop();
+                        x
+                    }
+                    None => false,
+                };
+                ((body_exits && catch_exits) || fin_exits, vec![])
+            }
             StmtKind::Expr(e) => {
                 let t = self.infer(e, None);
-                if !matches!(e.kind, ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::StdCall { .. }) {
+                if !matches!(
+                    e.kind,
+                    ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::StdCall { .. } | ExprKind::Apply { .. }
+                ) {
                     self.err(
                         Diagnostic::new("MARMOT-E114", span, "expression value is unused")
                             .hint("Statements are declarations, assignments, calls and control flow.")
@@ -1891,6 +1991,20 @@ impl Checker {
             ExprKind::Unary(UnOp::Not, x) => {
                 let (a, b) = self.cond_narrow(x);
                 (b, a)
+            }
+            ExprKind::StdCall { name, args, targs }
+                if name == crate::syntax::INSTANCEOF && args.len() == 1 && targs.len() == 1 =>
+            {
+                let labels = self.class_labels(&targs[0]);
+                match ref_path(&args[0]) {
+                    Some((root, mut path)) => {
+                        path.push(crate::errors::CLASS_FIELD.into());
+                        let yes = self.narrow_by_labels(&root, &path, &labels, true);
+                        let no = self.narrow_by_labels(&root, &path, &labels, false);
+                        (yes, no)
+                    }
+                    None => (vec![], vec![]),
+                }
             }
             ExprKind::StdCall { name, args, .. }
                 if matches!(name.as_str(), "#nil.is" | "#nil.isNull" | "#nil.isUndefined") && args.len() == 1 =>
@@ -2321,6 +2435,8 @@ impl Checker {
                             || matches!(name.as_str(), "null" | "this" | "new")
                         {
                             Ty::Unknown
+                        } else if self.fns.contains_key(&name) {
+                            self.fn_as_value(e, want_r.as_ref())
                         } else if self.local_fns.contains(&name) || stdlib::global_fn(&name).is_some() {
                             self.err(
                                 Diagnostic::new(
@@ -2584,14 +2700,15 @@ impl Checker {
                     }
                 }
             }
-            ExprKind::Lambda { .. } => {
-                self.err(
-                    Diagnostic::new("MARMOT-E113", span, "arrow functions may only be arguments of standard functions")
-                        .hint("Pass them to map, filter, some, every or toSorted.")
-                        .fix("items.map((x) => x.id)"),
-                );
-                Ty::Unknown
+            ExprKind::Lambda { .. } => self.value_lambda(e, want_r.as_ref()),
+            // checked again (a receiver checked once more as an argument …): from the lambda
+            ExprKind::FnValue { lambda, .. } => {
+                let l = (**lambda).clone();
+                *e = l;
+                self.value_lambda(e, want_r.as_ref())
             }
+            ExprKind::Closure { .. } => e.ty.clone(),
+            ExprKind::Apply { .. } => self.apply_fn(e),
             ExprKind::StdCall { name, .. } if name.starts_with("#nil.") => self.nil_call(e, want),
             // `Dir.Up` (the rewriter made it `#enum("Up")` of type `Dir`)
             ExprKind::StdCall { name, args, targs } if name == "#enum" => {
@@ -3130,6 +3247,18 @@ impl Checker {
                 }
             }
         }
+        // `f(x)` on a local function value
+        if let ExprKind::Call { name, args, targs } = &mut e.kind {
+            if !name.contains(QUAL) && self.lookup(name).is_some() {
+                if !targs.is_empty() {
+                    self.err(Diagnostic::new("MARMOT-E212", span, "a function value takes no type arguments"));
+                }
+                let callee = Expr::new(ExprKind::Var(name.clone()), span);
+                let args = std::mem::take(args);
+                e.kind = ExprKind::Apply { callee: Box::new(callee), args };
+                return self.apply_fn(e);
+            }
+        }
         match &mut e.kind {
             ExprKind::Call { name, args, targs } => {
                 let name = name.clone();
@@ -3153,7 +3282,7 @@ impl Checker {
                             rest: false,
                         };
                         let explicit = targs.clone();
-                        let t = self.apply_sig(local_name(&name), &sig, args, want, span, &explicit);
+                        let t = self.apply_sig_in(local_name(&name), &sig, args, want, span, &explicit, true);
                         *targs = self.last_subst.iter().map(|x| x.clone().unwrap_or(Ty::Unknown)).collect();
                         return t;
                     }
@@ -3234,6 +3363,12 @@ impl Checker {
                 }
                 Ty::Unknown
             }
+            ExprKind::StdCall { name, args, targs }
+                if name == crate::syntax::INSTANCEOF && args.len() == 1 && targs.len() == 1 =>
+            {
+                let class = targs[0].clone();
+                self.instance_of(&mut args[0], &class, span)
+            }
             ExprKind::StdCall { name, args, targs } => {
                 let name = name.clone();
                 let (ns, f) = name.split_once('.').unwrap_or(("", ""));
@@ -3300,6 +3435,18 @@ impl Checker {
                         self.infer(a, None);
                     }
                     return Ty::Unknown;
+                }
+                // `r.f(x)` where field `f` holds a function
+                if let Ty::Record(fs) = &r {
+                    if fs.iter().any(|(n, t)| *n == name && matches!(self.resolve(t), Ty::Fn(..))) {
+                        let recv = std::mem::replace(recv, Box::new(Expr::new(ExprKind::Int(0), span)));
+                        let rspan = recv.span;
+                        let callee = Expr::new(ExprKind::Field(recv, name), Span::new(rspan.start, span.end));
+                        let args = std::mem::take(args);
+                        e.kind = ExprKind::Apply { callee: Box::new(callee), args };
+                        self.diags.truncate(before);
+                        return self.apply_fn(e);
+                    }
                 }
                 if r == Ty::Cap(Cap::Workers) && name == "start" {
                     return self.worker_start(args, span);
@@ -3392,7 +3539,8 @@ impl Checker {
                     }
                     return t;
                 }
-                for a in args.iter_mut() {
+                // an arrow function given to a missing method is not checked on its own
+                for a in args.iter_mut().filter(|a| !matches!(a.kind, ExprKind::Lambda { .. })) {
                     self.infer(a, None);
                 }
                 if let Some((code, hint, fix)) = stdlib::missing_method_advice(&r, &name) {
@@ -3510,6 +3658,22 @@ impl Checker {
         span: Span,
         explicit: &[Ty],
     ) -> Ty {
+        self.apply_sig_in(name, sig, args, want, span, explicit, false)
+    }
+
+    /// `user`: a generic function of the program, which takes function values (closures);
+    /// a standard function runs its arrow function arguments in place.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_sig_in(
+        &mut self,
+        name: &str,
+        sig: &Sig,
+        args: &mut [Expr],
+        want: Option<&Ty>,
+        span: Span,
+        explicit: &[Ty],
+        user: bool,
+    ) -> Ty {
         let to_integer = std::mem::replace(&mut self.to_integer, false);
         let mut s: Vec<Option<Ty>> = vec![None; sig.vars as usize];
         if !explicit.is_empty() {
@@ -3553,6 +3717,16 @@ impl Checker {
                 self.bind_from(&sig.ret, w, &mut s, 0);
             }
         }
+        // `xs.map(f)`: `(x, i) => f(x)` (TS passes every argument; f reads its own)
+        if !user {
+            for (a, p) in args.iter_mut().zip(sig.params.iter()) {
+                if let Ty::Fn(ps, _) = p {
+                    if !matches!(a.kind, ExprKind::Lambda { .. }) {
+                        self.eta_expand(a, ps.len(), name);
+                    }
+                }
+            }
+        }
         // non-lambda args first
         for (a, p) in args.iter_mut().zip(sig.params.iter()) {
             if matches!(a.kind, ExprKind::Lambda { .. }) {
@@ -3586,6 +3760,19 @@ impl Checker {
                     a.span,
                     format!("argument type mismatch in {name}: expected {}, got {}", subst(p, &s).show(), t.show()),
                 ));
+            }
+        }
+        // `mapAll([1, 2], (x: number) => …)`: the written parameter types count (T is number)
+        if user {
+            for (a, p) in args.iter().zip(sig.params.iter()) {
+                let (ExprKind::Lambda { params, .. }, Ty::Fn(ps, _)) = (&a.kind, p) else { continue };
+                for (lp, pt) in params.iter().zip(ps.iter()) {
+                    if let Some(t) = &lp.ty {
+                        if contains_var(pt) {
+                            self.unify(pt, t, &mut s);
+                        }
+                    }
+                }
             }
         }
         // lambdas; again when an `int` type argument became `number` while checking them (the
@@ -3628,6 +3815,17 @@ impl Checker {
             self.restore(snap);
             for (i, a) in &saved {
                 args[*i] = a.clone();
+            }
+        }
+        // a generic function of the program gets function values
+        if user {
+            for (a, p) in args.iter_mut().zip(sig.params.iter()) {
+                if matches!(a.kind, ExprKind::Lambda { .. }) {
+                    let pf = subst(p, &s);
+                    if !contains_var(&pf) {
+                        self.fn_value_of_checked(a, &pf);
+                    }
+                }
             }
         }
         // arguments checked as `int` where the type argument became `number`
@@ -3848,6 +4046,298 @@ impl Checker {
         Ty::fun(ptys, out_ret)
     }
 
+    /// An arrow function used as a value (a closure). Its parameter types come from the
+    /// expected function type or are written; they must be those types exactly (a closure is
+    /// called with the values as they are). It captures the enclosing locals it reads.
+    fn value_lambda(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
+        let span = e.span;
+        let want = want.map(|w| match self.resolve(w) {
+            Ty::Option(x) | Ty::Null(x) => self.resolve(&x),
+            other => other,
+        });
+        let ExprKind::Lambda { params, ret, .. } = &mut e.kind else { return Ty::Unknown };
+        let (ps, r, given) = match want {
+            Some(Ty::Fn(ps, r)) => {
+                // `(x) => …` where `(x, i) => …` is expected: the rest are not read (TS too)
+                for (k, p) in ps.iter().enumerate().skip(params.len()) {
+                    params.push(LambdaParam { name: format!("#unused{k}"), ty: Some(p.clone()), span });
+                }
+                (ps, *r, true)
+            }
+            _ => {
+                let mut ps = Vec::new();
+                let mut missing = Vec::new();
+                for p in params.iter() {
+                    match &p.ty {
+                        Some(t) => ps.push(t.clone()),
+                        None => {
+                            missing.push((p.name.clone(), p.span));
+                            ps.push(Ty::Unknown);
+                        }
+                    }
+                }
+                for (n, at) in missing {
+                    self.err(
+                        Diagnostic::new("MARMOT-E211", at, format!("parameter `{n}` of this arrow function has no type"))
+                            .ts("A missing parameter type is any.")
+                            .hint("An arrow function used as a value needs the types of its parameters, unless the place it goes to has a function type.")
+                            .fix(format!("({n}: int) => …")),
+                    );
+                }
+                (ps, Ty::Var(0), false)
+            }
+        };
+        let written_ret = ret.clone();
+        // the body runs when the function is called, not where it is written
+        let const_init = std::mem::replace(&mut self.in_const_init, false);
+        let t = self.lambda(e, &ps, &r);
+        self.in_const_init = const_init;
+        let Ty::Fn(got_ps, got_r) = &t else { return Ty::Unknown };
+        if given {
+            for ((p, want_p), got) in params_of(e).iter().zip(ps.iter()).zip(got_ps.iter()) {
+                if !(self.sub(want_p, got) && self.sub(got, want_p)) {
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E201",
+                            p.1,
+                            format!("parameter `{}` is {} here, written {}", p.0, want_p.show(), got.show()),
+                        )
+                        .ts("A parameter may have a wider type than the caller passes.")
+                        .hint("A function value takes exactly the parameter types of the function type it is used as.")
+                        .fix(format!("({}: {}) => …", p.0, want_p.show())),
+                    );
+                }
+            }
+            if written_ret.is_some() && !(self.sub(got_r, &r) && self.sub(&r, got_r)) {
+                self.err(Diagnostic::new(
+                    "MARMOT-E201",
+                    span,
+                    format!("this arrow function returns {}, where {} is expected", got_r.show(), r.show()),
+                ));
+            }
+        }
+        let t = if given { Ty::fun(ps.clone(), r.clone()) } else { t };
+        self.wrap_fn_value(e, t)
+    }
+
+    /// An arrow function argument of a generic function of the program, checked with the
+    /// parameter type `want` (all known): made a function value of exactly that type.
+    fn fn_value_of_checked(&mut self, e: &mut Expr, want: &Ty) {
+        let Ty::Fn(ps, _) = self.resolve(want) else { return };
+        let span = e.span;
+        let ExprKind::Lambda { params, .. } = &mut e.kind else { return };
+        for (k, p) in ps.iter().enumerate().skip(params.len()) {
+            params.push(LambdaParam { name: format!("#unused{k}"), ty: Some(p.clone()), span });
+        }
+        for (p, want_p) in params.iter().zip(ps.iter()) {
+            let got = p.ty.clone().unwrap_or(Ty::Unknown);
+            if !(self.sub(want_p, &got) && self.sub(&got, want_p)) {
+                self.err(
+                    Diagnostic::new(
+                        "MARMOT-E201",
+                        p.span,
+                        format!("parameter `{}` is {} here, written {}", p.name, want_p.show(), got.show()),
+                    )
+                    .ts("A parameter may have a wider type than the caller passes.")
+                    .hint("A function value takes exactly the parameter types of the function type it is used as.")
+                    .fix(format!("({}: {}) => …", p.name, want_p.show())),
+                );
+            }
+        }
+        self.wrap_fn_value(e, want.clone());
+    }
+
+    /// A function argument of a standard function that is not written as an arrow function
+    /// (`xs.map(f)`, `xs.map(o.f)`): `(a0, a1) => f(a0)`, so it runs in place like one.
+    fn eta_expand(&mut self, a: &mut Expr, n: usize, name: &str) {
+        let span = a.span;
+        let (call, k) = match &a.kind {
+            ExprKind::Var(f) if self.lookup(f).is_none() && self.fns.contains_key(f) => {
+                let Some(sig) = self.fns.get(f) else { return };
+                if !sig.tparams.is_empty() || self.is_method(f) || f.ends_with(".new") {
+                    return; // refused as a value (E116)
+                }
+                (ExprKind::Call { name: f.clone(), args: Vec::new(), targs: Vec::new() }, sig.params.len())
+            }
+            _ => {
+                let tt = self.trial_type(a);
+                let Ty::Fn(ps, _) = self.resolve(&tt) else { return };
+                if !is_path(a) {
+                    self.err(
+                        Diagnostic::new("MARMOT-E113", span, format!("store this function value in a const before passing it to {name}"))
+                            .ts("The expression is evaluated once, before the call.")
+                            .hint("Here a function argument runs in place, so the expression would be evaluated for each element.")
+                            .fix("const f = ...;  xs.map(f)"),
+                    );
+                    return;
+                }
+                (ExprKind::Apply { callee: Box::new(a.clone()), args: Vec::new() }, ps.len())
+            }
+        };
+        if k > n {
+            self.err(arity(span, &format!("the function given to {name}"), n, k));
+            return;
+        }
+        let params: Vec<LambdaParam> = (0..n).map(|i| LambdaParam { name: format!("#e{i}"), ty: None, span }).collect();
+        let fwd: Vec<Expr> = params.iter().take(k).map(|p| Expr::new(ExprKind::Var(p.name.clone()), span)).collect();
+        let call = match call {
+            ExprKind::Call { name, targs, .. } => ExprKind::Call { name, args: fwd, targs },
+            ExprKind::Apply { callee, .. } => ExprKind::Apply { callee, args: fwd },
+            other => other,
+        };
+        a.kind = ExprKind::Lambda { params, ret: None, body: LambdaBody::Expr(Box::new(Expr::new(call, span))) };
+    }
+
+    /// Makes the checked arrow function `e` (of type `t`) a function value: it captures the
+    /// enclosing locals it reads, by value.
+    fn wrap_fn_value(&mut self, e: &mut Expr, t: Ty) -> Ty {
+        let span = e.span;
+        // the enclosing locals it reads
+        let mut captures = Vec::new();
+        for n in crate::closures::free_vars(e) {
+            let Some(v) = self.lookup(&n) else { continue };
+            if v.kind == VarKind::Global {
+                continue;
+            }
+            if matches!(v.ty, Ty::Cap(_)) {
+                self.err(
+                    Diagnostic::new("MARMOT-E301", span, format!("a function value cannot capture the capability `{n}`"))
+                        .ts("A closure may use any variable around it.")
+                        .hint("Capabilities are passed as parameters, so the signature shows the side effects: take it as a parameter of the function type.")
+                        .fix(format!("({n}: {}, …) => …", v.ty.show())),
+                );
+                continue;
+            }
+            captures.push((n, v.ty.clone()));
+        }
+        e.ty = t.clone();
+        let lambda = std::mem::replace(e, Expr::new(ExprKind::Bool(false), span));
+        *e = Expr {
+            kind: ExprKind::FnValue { lambda: Box::new(lambda), captures, self_name: None },
+            span,
+            ty: t.clone(),
+        };
+        t
+    }
+
+    /// A top-level function used as a value: `(a0, …) => f(a0, …)`.
+    fn fn_as_value(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
+        let span = e.span;
+        let ExprKind::Var(name) = &e.kind else { return Ty::Unknown };
+        let name = name.clone();
+        let Some(sig) = self.fns.get(&name).cloned() else { return Ty::Unknown };
+        if !sig.tparams.is_empty() || self.is_method(&name) || name.ends_with(".new") {
+            let shown = local_name(&name);
+            self.err(
+                Diagnostic::new(
+                    "MARMOT-E116",
+                    span,
+                    format!("the generic function `{shown}` cannot be used as a value"),
+                )
+                .ts("A generic function value keeps its type parameters.")
+                .hint("Wrap it in an arrow function with the types it is used with.")
+                .fix(format!("(x: int) => {shown}(x)")),
+            );
+            return Ty::Unknown;
+        }
+        let params: Vec<LambdaParam> = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, t)| LambdaParam { name: format!("#a{i}"), ty: Some(t.clone()), span })
+            .collect();
+        let args = params.iter().map(|p| Expr::new(ExprKind::Var(p.name.clone()), span)).collect();
+        let call = Expr::new(ExprKind::Call { name, args, targs: Vec::new() }, span);
+        e.kind = ExprKind::Lambda { params, ret: Some(sig.ret.clone()), body: LambdaBody::Expr(Box::new(call)) };
+        self.value_lambda(e, want)
+    }
+
+    /// `f(args)` on a function value.
+    fn apply_fn(&mut self, e: &mut Expr) -> Ty {
+        let span = e.span;
+        let ExprKind::Apply { callee, args } = &mut e.kind else { return Ty::Unknown };
+        let ct = self.infer(callee, None);
+        match self.resolve(&ct) {
+            Ty::Fn(ps, r) => {
+                if ps.len() != args.len() {
+                    self.err(arity(span, "the function value", ps.len(), args.len()));
+                }
+                for (a, p) in args.iter_mut().zip(ps.iter()) {
+                    if matches!(p, Ty::Cap(_)) {
+                        if let ExprKind::Var(_) = a.kind {
+                            self.allowed_cap = Some(a.span);
+                        }
+                    }
+                    self.expect(a, p);
+                    self.allowed_cap = None;
+                }
+                for a in args.iter_mut().skip(ps.len()) {
+                    self.infer(a, None);
+                }
+                *r
+            }
+            Ty::Option(_) | Ty::Null(_) => {
+                for a in args.iter_mut() {
+                    self.infer(a, None);
+                }
+                self.err(
+                    Diagnostic::new("MARMOT-E206", callee.span, "this function may be undefined")
+                        .ts("Calling undefined throws a TypeError.")
+                        .hint("Check it first; f?.() does not exist in marmot.")
+                        .fix("if (f !== undefined) { f(x); }"),
+                );
+                Ty::Unknown
+            }
+            Ty::Unknown => {
+                for a in args.iter_mut() {
+                    self.infer(a, None);
+                }
+                Ty::Unknown
+            }
+            other => {
+                for a in args.iter_mut() {
+                    self.infer(a, None);
+                }
+                self.err(Diagnostic::new("MARMOT-E113", callee.span, format!("{} is not a function", other.show())));
+                Ty::Unknown
+            }
+        }
+    }
+
+    /// After `const name = (…) => …` whose body names itself: the closure calls itself
+    /// directly (not a capture), and that recursion must end like a function's (E405).
+    fn self_closure(&mut self, name: &str, value: &mut Expr) {
+        let ExprKind::FnValue { lambda, captures, self_name } = &mut value.kind else { return };
+        let before = captures.len();
+        captures.retain(|(n, _)| n != name);
+        if captures.len() == before {
+            return;
+        }
+        *self_name = Some(name.to_string());
+        let ExprKind::Lambda { params, ret, body } = &lambda.kind else { return };
+        let mut fbody = match body {
+            LambdaBody::Block(b) => b.clone(),
+            LambdaBody::Expr(x) => vec![Stmt { kind: StmtKind::Return((**x).clone()), span: x.span }],
+        };
+        crate::closures::calls_to_self(&mut fbody, name, name);
+        let def = FnDef {
+            name: name.to_string(),
+            tparams: Vec::new(),
+            exported: false,
+            params: params
+                .iter()
+                .map(|p| Param { name: p.name.clone(), ty: p.ty.clone().unwrap_or(Ty::Unknown), span: p.span })
+                .collect(),
+            ret: ret.clone().unwrap_or(Ty::Unknown),
+            body: fbody,
+            external: false,
+            span: lambda.span,
+        };
+        for d in crate::decreases::check(&def, name) {
+            self.err(d);
+        }
+    }
+
     /// `db.findBy(t, "field", value)`: a literal name of a primitive field of the row type, and a
     /// value of that field's type.
     fn check_find_by(&mut self, table: &Expr, field: &Expr, value: &Expr) {
@@ -3918,6 +4408,98 @@ impl Checker {
         Ty::opt(Ty::Record(names.into_iter().map(|n| (n, Ty::Str)).collect()))
     }
 
+    /// The `#class` values of the error class type `class` and the classes below it.
+    fn class_labels(&self, class: &Ty) -> Vec<String> {
+        let r = self.resolve(class);
+        let mut out: Vec<String> = self
+            .variants(&r)
+            .iter()
+            .filter_map(|v| match v {
+                Ty::Record(fs) => fs.iter().find(|(n, _)| n == crate::errors::CLASS_FIELD).and_then(|(_, t)| match t {
+                    Ty::StrLit(s) => Some(s.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// `x instanceof C`: `x` is an error and `C` an error class.
+    fn instance_of(&mut self, x: &mut Expr, class: &Ty, span: Span) -> Ty {
+        let t = self.infer(x, None);
+        self.validate_ty(class, span, false);
+        if self.class_labels(class).is_empty() {
+            self.err(
+                Diagnostic::new("MARMOT-E114", span, format!("instanceof takes an error class (got {})", class.show()))
+                    .ts("Checks the class of a value at run time.")
+                    .hint("Values other than errors have known types; split a union by its kind field.")
+                    .fix("if (shape.kind === \"circle\") { ... }"),
+            );
+        } else if t != Ty::Unknown && !self.sub(&t, &crate::errors::error_ty()) {
+            self.err(
+                Diagnostic::new("MARMOT-E114", x.span, format!("instanceof works only on errors (got {})", t.show()))
+                    .hint("Values other than errors have known types; split a union by its kind field.")
+                    .fix("if (shape.kind === \"circle\") { ... }"),
+            );
+        }
+        Ty::Bool
+    }
+
+    /// Does `t` reach the type `me` inside a function type (`in_fn`: already inside one)?
+    fn fn_reaches(&self, t: &Ty, me: &str, seen: &mut BTreeSet<String>, in_fn: bool) -> bool {
+        match t {
+            Ty::Named(n) | Ty::App(n, _) => {
+                if n == me && in_fn {
+                    return true;
+                }
+                let key = format!("{}{}", t.show(), in_fn);
+                if !seen.insert(key) {
+                    return false;
+                }
+                if let Ty::App(_, xs) = t {
+                    if xs.iter().any(|x| self.fn_reaches(x, me, seen, in_fn)) {
+                        return true;
+                    }
+                }
+                match self.resolve(t) {
+                    Ty::Named(_) | Ty::App(..) | Ty::Unknown => false,
+                    body => self.fn_reaches(&body, me, seen, in_fn),
+                }
+            }
+            Ty::Fn(ps, r) => ps.iter().chain(std::iter::once(&**r)).any(|x| self.fn_reaches(x, me, seen, true)),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.fn_reaches(x, me, seen, in_fn),
+            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) => {
+                self.fn_reaches(a, me, seen, in_fn) || self.fn_reaches(b, me, seen, in_fn)
+            }
+            Ty::Record(fs) => fs.iter().any(|(_, x)| self.fn_reaches(x, me, seen, in_fn)),
+            Ty::Union(xs) => xs.iter().any(|x| self.fn_reaches(x, me, seen, in_fn)),
+            _ => false,
+        }
+    }
+
+    /// Does a value of type `t` hold a function value?
+    fn holds_fn(&self, t: &Ty, seen: &mut BTreeSet<String>) -> bool {
+        match t {
+            Ty::Fn(..) => true,
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.holds_fn(x, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.holds_fn(a, seen) || self.holds_fn(b, seen),
+            Ty::Record(fs) => fs.iter().any(|(_, x)| self.holds_fn(x, seen)),
+            Ty::Union(xs) => xs.iter().any(|x| self.holds_fn(x, seen)),
+            Ty::Named(_) | Ty::App(..) => {
+                if !seen.insert(t.show()) {
+                    return false;
+                }
+                match self.resolve(t) {
+                    Ty::Named(_) | Ty::App(..) => false,
+                    body => self.holds_fn(&body, seen),
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// A type `json.decode` can read: data only, with no type parameter left.
     fn plain_data(&self, t: &Ty, seen: &mut Vec<String>) -> bool {
         match t {
@@ -3955,6 +4537,14 @@ impl Checker {
                 }
             }
             "json.encode" => {
+                if args.first().is_some_and(|a| self.holds_fn(&a.ty, &mut BTreeSet::new())) {
+                    self.err(
+                        Diagnostic::new("MARMOT-E201", span, format!("{name} cannot take a function value"))
+                            .ts("JSON.stringify leaves functions out.")
+                            .hint("Encode only the data fields.")
+                            .fix("json.encode({ name: x.name })"),
+                    );
+                }
                 if args.first().is_some_and(|a| contains_param(&a.ty)) {
                     self.err(
                         Diagnostic::new(
@@ -4081,6 +4671,18 @@ impl CodeHint for Diagnostic {
     }
 }
 
+/// (name, span) of each parameter of a lambda.
+fn params_of(e: &Expr) -> Vec<(String, Span)> {
+    let lam = match &e.kind {
+        ExprKind::FnValue { lambda, .. } => lambda,
+        _ => e,
+    };
+    match &lam.kind {
+        ExprKind::Lambda { params, .. } => params.iter().map(|p| (p.name.clone(), p.span)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn kind_name(k: VarKind) -> &'static str {
     match k {
         VarKind::Const => "const",
@@ -4098,6 +4700,15 @@ fn unknown_name(span: Span, name: &str) -> Diagnostic {
         _ => "This name is not declared. The standard functions are listed in docs/marmot-rules.md section 4.",
     };
     Diagnostic::new("MARMOT-E200", span, format!("unknown name: {name}")).hint(hint)
+}
+
+/// A variable or a field of one (`f`, `o.f`, `o.a.f`): reading it twice gives the same value.
+fn is_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(_) => true,
+        ExprKind::Field(x, _) => is_path(x),
+        _ => false,
+    }
 }
 
 fn arity(span: Span, name: &str, want: usize, got: usize) -> Diagnostic {
@@ -4222,6 +4833,12 @@ pub fn for_each_child(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 f(x);
             }
         }
+        ExprKind::Apply { callee, args } => {
+            f(callee);
+            args.iter_mut().for_each(f);
+        }
+        ExprKind::FnValue { lambda, .. } => f(lambda),
+        ExprKind::Closure { captures, .. } => captures.iter_mut().for_each(f),
     }
 }
 
@@ -4242,7 +4859,19 @@ fn annotate_lets(b: &mut Block, widened: &[(Span, Ty)]) {
                 }
                 expr(value, widened);
             }
-            StmtKind::Assign { value, .. } | StmtKind::Return(value) | StmtKind::Expr(value) => expr(value, widened),
+            StmtKind::Assign { value, .. }
+            | StmtKind::Return(value)
+            | StmtKind::Expr(value)
+            | StmtKind::Throw(value) => expr(value, widened),
+            StmtKind::Try { body, catch, finally } => {
+                annotate_lets(body, widened);
+                if let Some(c) = catch {
+                    annotate_lets(&mut c.body, widened);
+                }
+                if let Some(f) = finally {
+                    annotate_lets(f, widened);
+                }
+            }
             StmtKind::If { then, els, .. } => {
                 annotate_lets(then, widened);
                 if let Some(e) = els {
@@ -4292,6 +4921,15 @@ pub fn assigned_names(b: &Block) -> BTreeSet<String> {
                 StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
                     walk(body, out)
                 }
+                StmtKind::Try { body, catch, finally } => {
+                    walk(body, out);
+                    if let Some(c) = catch {
+                        walk(&c.body, out);
+                    }
+                    if let Some(f) = finally {
+                        walk(f, out);
+                    }
+                }
                 _ => {}
             }
         }
@@ -4327,6 +4965,12 @@ pub fn free_vars(e: &Expr, out: &mut BTreeSet<String>) {
         ExprKind::Array(items) => items.iter().for_each(|i| match i {
             ArrElem::Item(x) | ArrElem::Spread(x) => free_vars(x, out),
         }),
+        ExprKind::Apply { callee, args } => {
+            free_vars(callee, out);
+            args.iter().for_each(|a| free_vars(a, out));
+        }
+        ExprKind::FnValue { captures, .. } => out.extend(captures.iter().map(|(n, _)| n.clone())),
+        ExprKind::Closure { captures, .. } => captures.iter().for_each(|a| free_vars(a, out)),
         _ => {}
     }
 }

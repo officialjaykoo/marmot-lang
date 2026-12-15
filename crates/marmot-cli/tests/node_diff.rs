@@ -56,7 +56,9 @@ fn programs_print_what_node_prints() {
         let name = f.file_name().unwrap_or_default().to_string_lossy().to_string();
         let plain = marmot(f, None);
         let out = String::from_utf8_lossy(&plain.stdout).to_string();
-        if !plain.status.success() && out.is_empty() {
+        // an exception nothing catches: no output and exit code 1 in both
+        let uncaught = String::from_utf8_lossy(&plain.stderr).contains("marmot: uncaught exception");
+        if !plain.status.success() && out.is_empty() && !uncaught {
             failures.push(format!("{name}: marmot failed:\n{}", String::from_utf8_lossy(&plain.stderr)));
             continue;
         }
@@ -75,7 +77,7 @@ fn programs_print_what_node_prints() {
         }
         let Some(n) = node(f) else { continue };
         let want = String::from_utf8_lossy(&n.stdout).to_string();
-        if !n.status.success() && want.is_empty() {
+        if !n.status.success() && want.is_empty() && !uncaught {
             failures.push(format!("{name}: node failed:\n{}", String::from_utf8_lossy(&n.stderr)));
             continue;
         }

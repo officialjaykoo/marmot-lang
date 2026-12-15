@@ -194,7 +194,7 @@ export function total(items: Item[], coupon: Option<string>): Result<decimal, Er
         ("Option<string>", "string | null | undefined", "MARMOT-E101"),
         ("let sum = dec.fromInt(0);", "const sum = dec.fromInt(0);", "MARMOT-E210"),
         ("for (const it of items) {", "for (const it in items) {", "MARMOT-E402"),
-        ("return err(\"BAD_QTY\");", "throw new Error(\"BAD_QTY\");", "MARMOT-E102"),
+        ("return err(\"BAD_QTY\");", "throw \"BAD_QTY\";", "MARMOT-E201"),
         ("items.length === 0", "items.length == 0", "MARMOT-E104"),
     ];
     for (from, to, code) in seeds {
@@ -809,4 +809,44 @@ fn exact_edits_keep_the_ts_meaning() {
         assert!(!diags.is_empty(), "{src}");
         assert!(diags.iter().all(|d| d.edit.is_none()), "edit for {src}: {diags:?}");
     }
+}
+
+#[test]
+fn closures_capture_like_ts() {
+    assert_clean(
+        "function add(n: int): (x: int) => int { return (x: int): int => x + n; }\n\
+         function use(xs: int[], k: int): int[] { const f = add(k); function g(x: int): int { return f(x) * k; } return xs.map(g); }",
+    );
+    // a captured variable changed afterwards: TS would see the change
+    assert_code("function f(): int { let x = 1; const g = (): int => x; x = 2; return g(); }", "MARMOT-E218");
+    assert_code(
+        "function f(): int[] { let t = 0; const fs: (() => int)[] = []; for (const k of [1, 2]) { fs.push((): int => t + k); t += k; } return fs.map((g) => g()); }",
+        "MARMOT-E218",
+    );
+    assert_code("function f(fs: Fs): () => string { return (): string => fs.read(\"x\"); }", "MARMOT-E301");
+    assert_code("function f(g: () => int, h: () => int): boolean { return g === h; }", "MARMOT-E209");
+    assert_code("function f(x: int | (() => int)): int { return 1; }", "MARMOT-E113");
+    assert_code("type R = { f: (r: R) => int };", "MARMOT-E406");
+    assert_code("function f(g: () => int): string { return json.encode({ g }); }", "MARMOT-E201");
+    assert_code("function f(): int { const g = (x) => x; return 1; }", "MARMOT-E211");
+}
+
+#[test]
+fn exceptions_are_errors() {
+    assert_clean(
+        "class Bad extends Error { code: int; constructor(code: int) { super(\"bad\"); this.name = \"Bad\"; this.code = code; } }\n\
+         function f(n: int): int { if (n < 0) { throw new Bad(n); } return n; }\n\
+         function g(n: int): int { try { return f(n); } catch (e) { if (e instanceof Bad) { return e.code; } throw e; } }",
+    );
+    assert_code("function f(): int { throw \"x\"; }", "MARMOT-E201");
+    assert_code("function f(n: int): boolean { return n instanceof Error; }", "MARMOT-E114");
+    assert_code("class A {} class B extends A {}", "MARMOT-E119");
+    assert_code("class B extends Error { constructor() { this.name = \"B\"; super(\"x\"); } }", "MARMOT-E119");
+    assert_code("function f(): int { for (const x of [1]) { try { break; } finally { } } return 1; }", "MARMOT-E102");
+    // an arrow function given to a standard function runs inside it: it cannot throw
+    assert_code(
+        "function f(n: int): int { if (n < 0) { throw new Error(\"neg\"); } return n; }\n\
+         function g(xs: int[]): int[] { return xs.map((x) => f(x)); }",
+        "MARMOT-E102",
+    );
 }

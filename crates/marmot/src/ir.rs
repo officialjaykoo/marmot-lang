@@ -246,6 +246,11 @@ pub struct TypeDef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassInfo {
     pub implements: Vec<(Ty, Span)>,
+    /// `class X extends P`: P (`Error` or a class extending it). The constructor starts with
+    /// `const #super = #super(…)` (`#super.default` when it has no constructor), and its
+    /// result record lists only X's own fields and the parent fields it sets; `errors::prepare`
+    /// completes it.
+    pub parent: Option<(Ty, Span)>,
 }
 
 /// Name of a class's constructor function and methods: `Point.new`, `Point.norm`.
@@ -356,6 +361,22 @@ pub enum StmtKind {
     Break,
     Continue,
     Expr(Expr),
+    /// `throw value;` (an `Error` value; see `errors.rs`).
+    Throw(Expr),
+    /// `try { body } catch (name) { handler } finally { last }` (at least one of the two).
+    Try {
+        body: Block,
+        catch: Option<CatchClause>,
+        finally: Option<Block>,
+    },
+}
+
+/// `catch (name) { body }`; `catch { … }` binds a hidden name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatchClause {
+    pub name: String,
+    pub body: Block,
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,6 +492,26 @@ pub enum ExprKind {
         params: Vec<LambdaParam>,
         ret: Option<Ty>,
         body: LambdaBody,
+    },
+    /// A call of a function value: `f(x)` on a local, `r.f(x)` on a field, `g()(x)`.
+    Apply {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// An arrow function used as a value (a closure), made by the checker from a `Lambda`:
+    /// `captures` are the enclosing function's locals it reads (with their types there);
+    /// `self_name` is the `const` it is bound to when its body calls itself.
+    FnValue {
+        lambda: Box<Expr>,
+        captures: Vec<(String, Ty)>,
+        self_name: Option<String>,
+    },
+    /// After `closures::lift`: the closure of top-level function `func` (its first parameters
+    /// are the captured values, evaluated here) with the enclosing function's type parameters.
+    Closure {
+        func: String,
+        captures: Vec<Expr>,
+        targs: Vec<Ty>,
     },
 }
 
@@ -632,6 +673,18 @@ fn stmt_json(s: &Stmt) -> Json {
         StmtKind::Expr(e) => {
             o.str("stmt", "expr").put("value", expr_json(e));
         }
+        StmtKind::Throw(e) => {
+            o.str("stmt", "throw").put("value", expr_json(e));
+        }
+        StmtKind::Try { body, catch, finally } => {
+            o.str("stmt", "try").put("body", block_json(body));
+            if let Some(c) = catch {
+                o.str("catch_name", &c.name).put("catch", block_json(&c.body));
+            }
+            if let Some(f) = finally {
+                o.put("finally", block_json(f));
+            }
+        }
     }
     o.put("span", span_json(s.span));
     o.build()
@@ -740,6 +793,18 @@ fn expr_json(e: &Expr) -> Json {
                 LambdaBody::Expr(b) => o.put("body", expr_json(b)),
                 LambdaBody::Block(b) => o.put("body", block_json(b)),
             };
+        }
+        ExprKind::Apply { callee, args } => {
+            o.str("expr", "apply").put("callee", expr_json(callee));
+            o.put("args", Json::Arr(args.iter().map(expr_json).collect()));
+        }
+        ExprKind::FnValue { lambda, captures, .. } => {
+            o.str("expr", "fn_value").put("lambda", expr_json(lambda));
+            o.put("captures", Json::Arr(captures.iter().map(|(n, _)| Json::Str(n.clone())).collect()));
+        }
+        ExprKind::Closure { func, captures, .. } => {
+            o.str("expr", "closure").str("func", func);
+            o.put("captures", Json::Arr(captures.iter().map(expr_json).collect()));
         }
     }
     o.put("ty", ty_json(&e.ty));

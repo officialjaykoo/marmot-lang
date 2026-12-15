@@ -224,8 +224,18 @@ fn returns_plain(b: &[Stmt], mut called: bool, me: &str) -> bool {
             StmtKind::Let { value: e, .. } | StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) => {
                 called |= calls(e, me);
             }
-            StmtKind::Return(e) => return !(called || calls(e, me)),
+            // a `throw` ends the function without returning: like a `return`, a way out
+            StmtKind::Return(e) | StmtKind::Throw(e) => return !(called || calls(e, me)),
             StmtKind::Break | StmtKind::Continue => return !called,
+            // a call in `body` may throw to `catch` before any self-call: the safe side
+            StmtKind::Try { body, catch, finally } => {
+                if returns_plain(body, called, me)
+                    || catch.as_ref().is_some_and(|c| returns_plain(&c.body, called, me))
+                    || finally.as_ref().is_some_and(|f| returns_plain(f, called, me))
+                {
+                    return true;
+                }
+            }
             StmtKind::If { cond, then, els } => {
                 called |= calls(cond, me);
                 let t = returns_plain(then, called, me);
@@ -290,7 +300,9 @@ fn calls(e: &Expr, me: &str) -> bool {
         ExprKind::Array(items) => items.iter().any(|i| match i {
             ArrElem::Item(x) | ArrElem::Spread(x) => calls(x, me),
         }),
-        ExprKind::Lambda { .. } => false,
+        ExprKind::Lambda { .. } | ExprKind::FnValue { .. } => false,
+        ExprKind::Apply { callee, args } => calls(callee, me) || all(args),
+        ExprKind::Closure { captures, .. } => all(captures),
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => false,
         ExprKind::Regex { .. } | ExprKind::Var(_) => false,
     }
@@ -373,7 +385,18 @@ fn walk_block(cx: &mut Ctx, b: &[Stmt], facts: &[Lin], env: &mut HashMap<String,
                 let yes = if *do_while { Vec::new() } else { cond_facts(cx, env, cond, true) };
                 walk_block(cx, &body[skip..], &[facts.clone(), yes].concat(), &mut env.clone());
             }
-            StmtKind::Return(e) | StmtKind::Expr(e) => walk_expr(cx, e, &facts, env),
+            StmtKind::Return(e) | StmtKind::Expr(e) | StmtKind::Throw(e) => walk_expr(cx, e, &facts, env),
+            StmtKind::Try { body, catch, finally } => {
+                walk_block(cx, body, &facts, &mut env.clone());
+                if let Some(c) = catch {
+                    let mut inner = env.clone();
+                    inner.insert(c.name.clone(), Local { part: None, lin: None });
+                    walk_block(cx, &c.body, &facts, &mut inner);
+                }
+                if let Some(f) = finally {
+                    walk_block(cx, f, &facts, &mut env.clone());
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }
@@ -383,7 +406,7 @@ fn walk_block(cx: &mut Ctx, b: &[Stmt], facts: &[Lin], env: &mut HashMap<String,
 /// The block always leaves the function (ends in `return`, or an `if` whose two sides do).
 fn exits(b: &Block) -> bool {
     match b.last().map(|s| &s.kind) {
-        Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::Return(_) | StmtKind::Throw(_)) => true,
         Some(StmtKind::If { then, els: Some(e), .. }) => exits(then) && exits(e),
         Some(StmtKind::Switch { cases, default, .. }) => {
             cases.iter().all(|c| exits(&c.body)) && default.as_ref().is_none_or(exits)
@@ -488,6 +511,17 @@ fn walk_expr(cx: &mut Ctx, e: &Expr, facts: &[Lin], env: &HashMap<String, Local>
         ExprKind::Array(items) => items.iter().for_each(|i| match i {
             ArrElem::Item(x) | ArrElem::Spread(x) => walk_expr(cx, x, facts, env),
         }),
+        ExprKind::Apply { callee, args } => {
+            walk_expr(cx, callee, facts, env);
+            args.iter().for_each(|x| walk_expr(cx, x, facts, env));
+        }
+        // a closure's body is a function of its own: its `decreases(…)` is not this one's
+        ExprKind::FnValue { lambda, .. } => {
+            let mark = cx.written.len();
+            walk_expr(cx, lambda, facts, env);
+            cx.written.truncate(mark);
+        }
+        ExprKind::Closure { captures, .. } => captures.iter().for_each(|x| walk_expr(cx, x, facts, env)),
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
         ExprKind::Regex { .. } | ExprKind::Var(_) => {}
     }

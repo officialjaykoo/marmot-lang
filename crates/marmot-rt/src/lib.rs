@@ -2422,6 +2422,9 @@ pub extern "C" fn marmot_cli(_argc: i64, _argv: i64) -> V {
 /// Writes an `Exit` record's output, drops it, and returns its code.
 #[no_mangle]
 pub extern "C" fn marmot_cli_exit(e: V) -> i64 {
+    if let Some(code) = uncaught_exit() {
+        return code;
+    }
     // Exit = { code, stderr, stdout } in field order.
     let code = field(e, 0);
     print!("{}", s(field(e, 2)));
@@ -3227,6 +3230,9 @@ fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
 /// its JSON). Consumes `v`; returns the exit code.
 #[no_mangle]
 pub extern "C" fn marmot_entry_result(v: V, ptr: V, len: i64, is_result: i64) -> i64 {
+    if let Some(code) = uncaught_exit() {
+        return code;
+    }
     let ds = descs(ptr, len);
     let mut code = 0;
     let line = match deref(&ds.main, &ds) {
@@ -3303,6 +3309,11 @@ fn check(ok: bool, message: String, at: V) -> V {
 pub extern "C" fn marmot_test_report(checks: V) -> i64 {
     let name = std::env::args().nth(1).unwrap_or_default();
     let one_line = |x: &str| x.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n");
+    if let Some(t) = take_uncaught() {
+        println!("FAIL\t{name}");
+        println!("AT\t-\t{}", one_line(&format!("uncaught exception: {t}")));
+        return 1;
+    }
     let bad: Vec<V> = arr(checks).v.iter().copied().filter(|c| field(*c, 2) == 0).collect();
     let code = if bad.is_empty() {
         println!("PASS\t{name}");
@@ -3316,6 +3327,61 @@ pub extern "C" fn marmot_test_report(checks: V) -> i64 {
     };
     marmot_drop(checks);
     code
+}
+
+// ---------- exceptions ----------
+
+thread_local! {
+    /// The exception being thrown on this thread (0: none): compiled code checks after each
+    /// call that can throw and leaves its frames itself, freeing what they own.
+    static EXC: std::cell::Cell<V> = const { std::cell::Cell::new(0) };
+    /// Its `name: message`, for the report when nothing catches it.
+    static EXC_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// `throw v` (owned; `name` and `message` are its fields, borrowed).
+#[no_mangle]
+pub extern "C" fn marmot_throw(v: V, name: V, message: V) {
+    let (n, m) = (s(name), s(message));
+    // Error.prototype.toString
+    let text = if n.is_empty() {
+        m.to_string()
+    } else if m.is_empty() {
+        n.to_string()
+    } else {
+        format!("{n}: {m}")
+    };
+    EXC_TEXT.with(|t| *t.borrow_mut() = text);
+    EXC.with(|c| c.set(v));
+}
+
+#[no_mangle]
+pub extern "C" fn marmot_exc_pending() -> i64 {
+    EXC.with(|c| i64::from(c.get() != 0))
+}
+
+/// The exception, for `catch` (owned).
+#[no_mangle]
+pub extern "C" fn marmot_exc_take() -> V {
+    EXC.with(|c| c.replace(0))
+}
+
+/// The text of an exception that left the entry function (freed here), if one did.
+fn take_uncaught() -> Option<String> {
+    let v = marmot_exc_take();
+    if v == 0 {
+        return None;
+    }
+    marmot_drop(v);
+    Some(EXC_TEXT.with(|t| std::mem::take(&mut *t.borrow_mut())))
+}
+
+/// An exception left the entry function: reported on stderr, and the exit code is 1 (Node's).
+fn uncaught_exit() -> Option<i64> {
+    let t = take_uncaught()?;
+    let _ = std::io::stdout().flush();
+    eprintln!("marmot: uncaught exception: {t}");
+    Some(1)
 }
 
 // ---------- printing and entry ----------
@@ -3632,12 +3698,26 @@ fn spawn_worker(handle: extern "C" fn(V) -> V) -> std::sync::mpsc::Sender<(Job, 
             ]);
             unit_begin();
             let res = handle(req);
-            let parts = response_parts(res);
-            marmot_drop(res);
+            // an exception that left `handle`: 500, and nothing changes in the database
+            let thrown = take_uncaught();
+            let parts = match &thrown {
+                Some(t) => Err(format!("uncaught exception: {t}")),
+                None => {
+                    let p = response_parts(res);
+                    marmot_drop(res);
+                    p
+                }
+            };
             leak_check(before, &what);
-            let parts = match unit_end() {
-                Ok(()) => parts,
-                Err(m) => Err(m),
+            let parts = match thrown {
+                Some(_) => {
+                    let _ = unit_release(false, false);
+                    parts
+                }
+                None => match unit_end() {
+                    Ok(()) => parts,
+                    Err(m) => Err(m),
+                },
             };
             CRASH.with(|c| *c.borrow_mut() = None);
             let _ = reply.send(Ok(parts));
@@ -3907,6 +3987,11 @@ pub extern "C" fn marmot_worker_start(entry: i64, out_heap: i64) -> i64 {
             let before = here_live();
             unit_begin();
             let answer = f(from_plain(msg));
+            if let Some(t) = take_uncaught() {
+                let _ = unit_release(false, false);
+                let _ = atx.send(Err(format!("uncaught exception: {t}")));
+                break;
+            }
             let p = to_plain(answer, out_heap == 1);
             if out_heap == 1 {
                 marmot_drop(answer);

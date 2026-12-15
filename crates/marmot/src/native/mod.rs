@@ -52,6 +52,9 @@ pub enum NTy {
     Map(Rc<NTy>, Rc<NTy>),
     /// A named alias met again inside itself (`Json`), with its type arguments.
     Ref(String, Vec<Ty>),
+    /// A function value of this many parameters: a closure block `[#code, captured…]` (a record
+    /// whose first field is the address of its trampoline, see `Gen::trampoline`).
+    Fn(usize),
 }
 
 impl NTy {
@@ -143,6 +146,11 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
 /// Compiles the program's entry and everything it reaches into an object file whose
 /// `marmot_main(argc, argv)` runs the program and returns its exit code.
 pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
+    let mut lifted = crate::closures::lift(prog);
+    let throws = crate::errors::analyze(&lifted);
+    crate::errors::normalize(&mut lifted, &throws)
+        .map_err(|w| format!("native code generation does not support {w} yet"))?;
+    let prog = &lifted;
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
     // Linux and macOS link position-independent executables (PIE): the object must be PIC.
@@ -155,6 +163,7 @@ pub fn build_object(prog: &Program, tests: bool) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     let builder = ObjectBuilder::new(isa, "marmot_program", default_libcall_names()).map_err(|e| e.to_string())?;
     let mut g = Gen::new(prog, ObjectModule::new(builder));
+    g.throws = throws;
 
     let entry = prog.entry;
     let own: Vec<&FnDef> = prog.modules[entry]
@@ -269,6 +278,12 @@ pub struct Gen<'p> {
     /// the wrappers still to define.
     wrappers: BTreeMap<FuncId, FuncId>,
     pending_wrappers: Vec<(FuncId, FuncId, usize)>,
+    /// Closure trampolines: (function instance, heap mask of the captured values, parameter
+    /// count) → trampoline, and those still to define.
+    trampolines: BTreeMap<(FuncId, Vec<bool>, usize), FuncId>,
+    pending_trampolines: Vec<(FuncId, FuncId, Vec<bool>, usize)>,
+    /// What can throw: calls to these are followed by a check.
+    pub throws: crate::errors::Throws,
 }
 
 impl<'p> Gen<'p> {
@@ -304,6 +319,9 @@ impl<'p> Gen<'p> {
             blobs: BTreeMap::new(),
             wrappers: BTreeMap::new(),
             pending_wrappers: Vec::new(),
+            trampolines: BTreeMap::new(),
+            pending_trampolines: Vec::new(),
+            throws: crate::errors::Throws::default(),
         }
     }
 
@@ -376,6 +394,7 @@ impl<'p> Gen<'p> {
             }
             Ty::Named(n) => self.alias(n, &[], stack)?,
             Ty::App(n, args) => self.alias(n, args, stack)?,
+            Ty::Fn(ps, _) => NTy::Fn(ps.len()),
             _ => return None,
         })
     }
@@ -546,7 +565,8 @@ impl<'p> Gen<'p> {
             NTy::Float => out.push('f'),
             NTy::Str => out.push('s'),
             NTy::Dec => out.push('d'),
-            NTy::Cap(_) => out.push('i'),
+            // (function values are never compared, encoded or copied: the checker refuses it)
+            NTy::Cap(_) | NTy::Fn(_) => out.push('i'),
             NTy::Arr(e) => {
                 out.push('a');
                 self.desc_in(e, out, refs);
@@ -688,6 +708,63 @@ impl<'p> Gen<'p> {
         for (wid, handler, nparams) in std::mem::take(&mut self.pending_wrappers) {
             self.define_worker_wrapper(wid, handler, nparams)?;
         }
+        for (tid, target, heap, nparams) in std::mem::take(&mut self.pending_trampolines) {
+            self.define_trampoline(tid, target, &heap, nparams)?;
+        }
+        Ok(())
+    }
+
+    /// The code a closure points to: `fn(closure, args…)` calling `target(captured…, args…)`;
+    /// the captured values are read from the closure (the caller keeps it) and duplicated,
+    /// since a callee owns its parameters.
+    fn trampoline(&mut self, target: FuncId, heap: &[bool], nparams: usize) -> Result<FuncId, String> {
+        let key = (target, heap.to_vec(), nparams);
+        if let Some(t) = self.trampolines.get(&key) {
+            return Ok(*t);
+        }
+        let sig = self.signature(1 + nparams);
+        let name = format!("marmot_t{}", self.trampolines.len());
+        let id = self.module.declare_function(&name, Linkage::Local, &sig).map_err(|e| e.to_string())?;
+        self.trampolines.insert(key, id);
+        self.pending_trampolines.push((id, target, heap.to_vec(), nparams));
+        Ok(id)
+    }
+
+    fn define_trampoline(&mut self, id: FuncId, target: FuncId, heap: &[bool], nparams: usize) -> Result<(), String> {
+        let frontend = self.module.isa().frontend_config();
+        let dup = self.rt_fn("marmot_dup", 1, false);
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = self.signature(1 + nparams);
+        let mut fctx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+            let blk = b.create_block();
+            b.append_block_params_for_function_params(blk);
+            b.switch_to_block(blk);
+            b.seal_block(blk);
+            let params = b.block_params(blk).to_vec();
+            let env = params[0];
+            let dup_ref = self.module.declare_func_in_func(dup, b.func);
+            let mut args = Vec::new();
+            for (i, h) in heap.iter().enumerate() {
+                // fields after the header words and `#code`
+                let v = b.ins().load(I64, cranelift_codegen::ir::MemFlagsData::trusted(), env, (4 + i as i32) * 8);
+                if *h {
+                    b.ins().call(dup_ref, &[v]);
+                }
+                args.push(v);
+            }
+            args.extend_from_slice(&params[1..]);
+            let f = self.module.declare_func_in_func(target, b.func);
+            let c = b.ins().call(f, &args);
+            let res = b.inst_results(c)[0];
+            b.ins().return_(&[res]);
+            b.finalize(frontend);
+        }
+        self.module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))?;
+        self.module.clear_context(&mut ctx);
         Ok(())
     }
 

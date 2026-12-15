@@ -5,12 +5,13 @@
 //! checker and backends see one namespace: same-named types in two files stay distinct, and the
 //! call graph (recursion, E401) crosses file boundaries.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::diag::{Diagnostic, Span};
 use crate::ir::*;
 use crate::syntax;
 
+#[derive(Clone)]
 pub struct SourceFile {
     /// Path relative to the program root (common folder of all files), `/`-separated.
     pub id: String,
@@ -19,6 +20,7 @@ pub struct SourceFile {
     pub src: String,
 }
 
+#[derive(Clone)]
 pub struct Program {
     pub files: Vec<SourceFile>,
     pub modules: Vec<Module>,
@@ -229,7 +231,19 @@ pub fn load(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Resul
         })
         .collect();
     let mut prog = Program { files, modules: l.modules, diags: l.diags, order: l.order, entry: 0, imports: Vec::new() };
+    // the built-in `Error`, declared first
+    if crate::errors::needed(&prog) {
+        prog.files.push(SourceFile {
+            id: crate::errors::STD_ID.into(),
+            path: format!("<{}>", crate::errors::STD_ID),
+            src: String::new(),
+        });
+        prog.modules.push(crate::errors::std_module());
+        prog.diags.push(Vec::new());
+        prog.order.insert(0, prog.modules.len() - 1);
+    }
     link(&mut prog, &l.targets);
+    crate::errors::prepare(&mut prog);
     Ok(prog)
 }
 
@@ -316,7 +330,16 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
                 NameKind::Const => {}
             }
         }
-        let mut rw = Rewriter { types: &map, fns: &fns };
+        // built-in names, unless the file declares or imports its own
+        if let Some(sm) = p.files.iter().position(|f| f.id == crate::errors::STD_ID) {
+            if sm != m {
+                let e = crate::errors::ERROR;
+                map.entry(e.to_string()).or_insert_with(|| p.qualify(sm, e));
+                let new = member_name(e, "new");
+                fns.entry(new.clone()).or_insert_with(|| p.qualify(sm, &new));
+            }
+        }
+        let mut rw = Rewriter { types: &map, fns: &fns, locals: BTreeSet::new() };
         rw.module(&mut p.modules[m]);
     }
 }
@@ -325,6 +348,9 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
 struct Rewriter<'a> {
     types: &'a HashMap<String, String>,
     fns: &'a HashMap<String, String>,
+    /// Names bound anywhere in the function being rewritten: they hide functions of the same
+    /// name (a local function value `f` is called as `f(x)` too).
+    locals: BTreeSet<String>,
 }
 
 impl Rewriter<'_> {
@@ -361,7 +387,7 @@ impl Rewriter<'_> {
             match it {
                 Item::Type(t) => {
                     self.ty(&mut t.ty);
-                    for (i, _) in t.class.iter_mut().flat_map(|c| c.implements.iter_mut()) {
+                    for (i, _) in t.class.iter_mut().flat_map(|c| c.implements.iter_mut().chain(c.parent.iter_mut())) {
                         self.ty(i);
                     }
                     for (i, _) in t.extends.iter_mut() {
@@ -371,7 +397,10 @@ impl Rewriter<'_> {
                 Item::Fn(f) => {
                     f.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
                     self.ty(&mut f.ret);
+                    self.locals = f.params.iter().map(|p| p.name.clone()).collect();
+                    crate::closures::bound_names(&f.body, &mut self.locals);
                     self.block(&mut f.body);
+                    self.locals.clear();
                 }
                 Item::Const(c) => {
                     if let Some(t) = &mut c.ty {
@@ -392,7 +421,19 @@ impl Rewriter<'_> {
                     }
                     self.expr(value);
                 }
-                StmtKind::Assign { value, .. } | StmtKind::Return(value) | StmtKind::Expr(value) => self.expr(value),
+                StmtKind::Assign { value, .. }
+                | StmtKind::Return(value)
+                | StmtKind::Expr(value)
+                | StmtKind::Throw(value) => self.expr(value),
+                StmtKind::Try { body, catch, finally } => {
+                    self.block(body);
+                    if let Some(c) = catch {
+                        self.block(&mut c.body);
+                    }
+                    if let Some(f) = finally {
+                        self.block(f);
+                    }
+                }
                 StmtKind::If { cond, then, els } => {
                     self.expr(cond);
                     self.block(then);
@@ -438,7 +479,9 @@ impl Rewriter<'_> {
     fn expr(&mut self, e: &mut Expr) {
         match &mut e.kind {
             ExprKind::Call { name, args, targs } => {
-                if let Some(q) = self.fns.get(name.as_str()) {
+                if self.locals.contains(name.as_str()) {
+                    // a local function value: `f(x)`
+                } else if let Some(q) = self.fns.get(name.as_str()) {
                     *name = q.clone();
                 } else if let Some((class, member)) = name.split_once('.') {
                     // `new P(…)` → `P.new`: P is a type name (own or imported)
@@ -512,12 +555,24 @@ impl Rewriter<'_> {
                     LambdaBody::Block(b) => self.block(b),
                 }
             }
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Str(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Regex { .. }
-            | ExprKind::Var(_) => {}
+            ExprKind::Apply { callee, args } => {
+                self.expr(callee);
+                args.iter_mut().for_each(|a| self.expr(a));
+            }
+            ExprKind::FnValue { lambda, .. } => self.expr(lambda),
+            ExprKind::Closure { captures, targs, .. } => {
+                targs.iter_mut().for_each(|t| self.ty(t));
+                captures.iter_mut().for_each(|a| self.expr(a));
+            }
+            // a function used as a value
+            ExprKind::Var(n) => {
+                if !self.locals.contains(n.as_str()) {
+                    if let Some(q) = self.fns.get(n.as_str()) {
+                        *n = q.clone();
+                    }
+                }
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Regex { .. } => {}
         }
     }
 }

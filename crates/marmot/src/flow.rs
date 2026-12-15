@@ -8,6 +8,11 @@ pub fn has_top_break(b: &Block) -> bool {
     b.iter().any(|s| match &s.kind {
         StmtKind::Break => true,
         StmtKind::If { then, els, .. } => has_top_break(then) || els.as_ref().is_some_and(has_top_break),
+        StmtKind::Try { body, catch, finally } => {
+            has_top_break(body)
+                || catch.as_ref().is_some_and(|c| has_top_break(&c.body))
+                || finally.as_ref().is_some_and(has_top_break)
+        }
         _ => false,
     })
 }
@@ -23,7 +28,7 @@ pub fn loop_can_leave(body: &Block) -> bool {
 fn leaves(b: &Block, own_break: bool) -> bool {
     for s in b {
         match &s.kind {
-            StmtKind::Return(_) => return true,
+            StmtKind::Return(_) | StmtKind::Throw(_) => return true,
             StmtKind::Break => return own_break,
             StmtKind::Continue => return false,
             StmtKind::If { then, els, .. } => {
@@ -44,6 +49,14 @@ fn leaves(b: &Block, own_break: bool) -> bool {
                     return true;
                 }
             }
+            StmtKind::Try { body, catch, finally } => {
+                if leaves(body, own_break)
+                    || catch.as_ref().is_some_and(|c| leaves(&c.body, own_break))
+                    || finally.as_ref().is_some_and(|f| leaves(f, own_break))
+                {
+                    return true;
+                }
+            }
             StmtKind::Let { .. } | StmtKind::Assign { .. } | StmtKind::Expr(_) => {}
         }
     }
@@ -53,7 +66,7 @@ fn leaves(b: &Block, own_break: bool) -> bool {
 /// The block always ends in `break`, `continue` or `return` (so nothing after it runs).
 fn jumps(b: &Block) -> bool {
     match b.last().map(|s| &s.kind) {
-        Some(StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue) => true,
+        Some(StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Throw(_)) => true,
         Some(StmtKind::If { then, els: Some(e), .. }) => jumps(then) && jumps(e),
         _ => false,
     }

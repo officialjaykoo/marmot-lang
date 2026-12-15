@@ -34,6 +34,7 @@ const P_SWITCH: i64 = 4;
 
 /// Runtime functions that return nothing.
 const VOID: &[&str] = &[
+    "marmot_throw",
     "marmot_dup",
     "marmot_drop",
     "marmot_panic",
@@ -161,6 +162,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             vars: BTreeMap::new(),
             held: Set::new(),
             pinned: Vec::new(),
+            handlers: Vec::new(),
             frefs: BTreeMap::new(),
             panics: Vec::new(),
             occ: BTreeMap::new(),
@@ -194,8 +196,30 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
 }
 
 enum Jump {
-    Loop { latch: CBlock, exit: CBlock, head: Set, after: Set, pinned: usize },
-    Switch { end: CBlock, after: Set },
+    Loop {
+        latch: CBlock,
+        exit: CBlock,
+        head: Set,
+        after: Set,
+        pinned: usize,
+    },
+    Switch {
+        end: CBlock,
+        after: Set,
+    },
+    /// Inside a `try` body: what is live where its `catch` starts.
+    Try {
+        live: Set,
+    },
+}
+
+/// Where an exception thrown here goes: a `catch` block of this function.
+struct Handler {
+    block: CBlock,
+    /// Live where the `catch` starts (owned locals not in it are dropped on the way).
+    live: Set,
+    /// `pinned` entries made inside the `try`, dropped on the way.
+    pinned: usize,
 }
 
 struct FnGen<'g, 'p, 'b> {
@@ -208,6 +232,8 @@ struct FnGen<'g, 'p, 'b> {
     held: Set,
     /// Collections a `for...of` iterates, owned until the loop ends.
     pinned: Vec<Value>,
+    /// The enclosing `try` statements with a `catch`, innermost last.
+    handlers: Vec<Handler>,
     frefs: BTreeMap<FuncId, FuncRef>,
     panics: Vec<(CBlock, i64)>,
     /// Mentions of each local not yet evaluated in the current statement, and what is live after it.
@@ -621,9 +647,88 @@ impl FnGen<'_, '_, '_> {
                         j.brk = Some(after.clone());
                     }
                 }
+                Jump::Try { live } => {
+                    if j.exc.is_none() {
+                        j.exc = Some(live.clone());
+                    }
+                }
             }
         }
         j
+    }
+
+    // ---------- exceptions ----------
+
+    /// An exception is pending: free what this function owns and go to the innermost `catch`,
+    /// or return (a value nobody reads) to the caller, which checks again.
+    fn unwind(&mut self) {
+        let held = self.held.clone();
+        match self.handlers.last() {
+            Some(h) => {
+                let (blk, live, pinned) = (h.block, h.live.clone(), h.pinned);
+                self.drop_dead(&live);
+                self.drop_pinned_from(pinned);
+                self.b.ins().jump(blk, &[]);
+            }
+            None => {
+                self.drop_dead(&Set::new());
+                self.drop_pinned_from(0);
+                let zero = self.b.ins().iconst(I64, 0);
+                self.b.ins().return_(&[zero]);
+            }
+        }
+        self.held = held;
+    }
+
+    /// After a call that can throw: unwind when it did.
+    fn check_exc(&mut self) {
+        let pending = self.rt("marmot_exc_pending", &[]);
+        let (unw, cont) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(pending, unw, &[], cont, &[]);
+        self.b.switch_to_block(unw);
+        self.b.seal_block(unw);
+        self.unwind();
+        self.b.switch_to_block(cont);
+        self.b.seal_block(cont);
+    }
+
+    /// `try { body } catch (e) { … }` (`finally` was made a `catch` that throws again).
+    fn try_stmt(&mut self, body: &Block, c: &crate::ir::CatchClause, after: &Set) -> R<bool> {
+        let j = self.jumps();
+        let live = super::live::catch_live(c, after, &j);
+        let cb = self.b.create_block();
+        let mb = self.b.create_block();
+        let held0 = self.held.clone();
+        self.handlers.push(Handler { block: cb, live: live.clone(), pinned: self.pinned.len() });
+        self.jumps.push(Jump::Try { live: live.clone() });
+        let body_done = self.block(body, after);
+        self.jumps.pop();
+        self.handlers.pop();
+        let body_done = body_done?;
+        if !body_done {
+            self.b.ins().jump(mb, &[]);
+        }
+        // the exception: every throw in the body dropped what is not live here
+        self.b.switch_to_block(cb);
+        self.b.seal_block(cb);
+        self.held = held0.intersection(&live).cloned().collect();
+        let v = self.rt("marmot_exc_take", &[]);
+        let et = self.ty(&crate::errors::error_ty()).ok_or_else(|| self.err(c.span, "the type Error"))?;
+        self.bind(&c.name, v, et, true);
+        let lc = live_block(&c.body, after, &self.jumps());
+        self.drop_dead(&lc);
+        let catch_done = self.block(&c.body, after)?;
+        if !catch_done {
+            self.b.ins().jump(mb, &[]);
+        }
+        self.held = held0.intersection(after).cloned().collect();
+        self.b.switch_to_block(mb);
+        self.b.seal_block(mb);
+        let done = body_done && catch_done;
+        if done {
+            self.b.ins().trap(TrapCode::unwrap_user(1));
+        }
+        Ok(done)
     }
 
     /// Compiles a block; `true` when it always ends in `return`/`break`/`continue`.
@@ -687,6 +792,9 @@ impl FnGen<'_, '_, '_> {
                 self.b.ins().brif(c, tb, &[], eb, &[]);
                 let held0 = self.held.clone();
                 let mut done = true;
+                // what the branches that go on own at their end (a variable both set, as
+                // `errors::normalize` makes, is owned after the `if`)
+                let mut ends: Option<Set> = None;
                 for (blk, body, live) in [(tb, then, &lt), (eb, els, &le)] {
                     self.held = held0.clone();
                     self.b.switch_to_block(blk);
@@ -695,9 +803,15 @@ impl FnGen<'_, '_, '_> {
                     if !self.block(body, after)? {
                         self.b.ins().jump(mb, &[]);
                         done = false;
+                        ends = Some(match ends {
+                            None => self.held.clone(),
+                            Some(h) => h.intersection(&self.held).cloned().collect(),
+                        });
                     }
                 }
-                self.held = held0.intersection(after).cloned().collect();
+                let mut held: Set = held0.intersection(after).cloned().collect();
+                held.extend(ends.unwrap_or_default().into_iter().filter(|x| after.contains(x)));
+                self.held = held;
                 self.b.switch_to_block(mb);
                 self.b.seal_block(mb);
                 if done {
@@ -713,7 +827,7 @@ impl FnGen<'_, '_, '_> {
                 self.b.def_var(iv, sv);
                 self.vars.insert(var.clone(), (iv, NTy::Int));
                 self.drop_dead(&head);
-                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head, &j));
                 let end_after: Set = lb.union(after).cloned().collect();
                 self.run_loop(
                     body,
@@ -755,7 +869,7 @@ impl FnGen<'_, '_, '_> {
                 let iv = self.b.declare_var(I64);
                 let zero = self.b.ins().iconst(I64, 0);
                 self.b.def_var(iv, zero);
-                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head, &j));
                 let pat = pat.clone();
                 self.run_loop(
                     body,
@@ -797,7 +911,7 @@ impl FnGen<'_, '_, '_> {
             StmtKind::While { cond, body, do_while } => {
                 // `head`: live at the test; `lb`: live where the body starts
                 let head = loop_head(&[], Some(cond), body, after, &j);
-                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head));
+                let lb = live_block(body, &head, &super::live::loop_jumps(after, &head, &j));
                 let cond_after: Set = lb.union(after).cloned().collect();
                 let mut test = |f: &mut Self| -> R<Value> {
                     f.set_ctx(&[cond], &cond_after);
@@ -835,7 +949,7 @@ impl FnGen<'_, '_, '_> {
                         Some(if brk { (*exit, after.clone(), Some(*pinned)) } else { (*latch, head.clone(), None) })
                     }
                     Jump::Switch { end, after } if brk => Some((*end, after.clone(), None)),
-                    Jump::Switch { .. } => None,
+                    Jump::Switch { .. } | Jump::Try { .. } => None,
                 });
                 let Some((blk, live, pinned)) = target else {
                     return Err(self.err(s.span, "break or continue outside a loop"));
@@ -847,6 +961,17 @@ impl FnGen<'_, '_, '_> {
                 self.b.ins().jump(blk, &[]);
                 Ok(true)
             }
+            StmtKind::Throw(e) => {
+                self.set_ctx(&[e], &Set::new());
+                let (v, t) = self.expr(e)?;
+                let name = self.read_field(v, &t, "name", e.span)?;
+                let message = self.read_field(v, &t, "message", e.span)?;
+                self.rt("marmot_throw", &[v, name, message]);
+                self.unwind();
+                Ok(true)
+            }
+            StmtKind::Try { body, catch: Some(c), finally: None } => self.try_stmt(body, c, after),
+            StmtKind::Try { .. } => Err(self.err(s.span, "a try statement with finally (compiler bug)")),
             StmtKind::Expr(e) => {
                 self.set_ctx(&[e], after);
                 let (v, t) = self.expr(e)?;
@@ -984,7 +1109,7 @@ impl FnGen<'_, '_, '_> {
         after: &Set,
     ) -> R<bool> {
         let j = self.jumps();
-        let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone() };
+        let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone(), exc: j.exc.clone() };
         let lives: Vec<Set> = cases.iter().map(|c| live_block(&c.body, after, &inner)).collect();
         let ldef = default.map(|d| live_block(d, after, &inner));
         let mut all: Set = lives.iter().flatten().cloned().collect();
@@ -1165,8 +1290,52 @@ impl FnGen<'_, '_, '_> {
                 Ok((self.b.block_params(mb)[0], t))
             }
             ExprKind::Regex { .. } => Err(self.err(e.span, "a regular expression")),
-            ExprKind::Lambda { .. } => Err(self.err(e.span, "an arrow function used as a value")),
+            ExprKind::Lambda { .. } | ExprKind::FnValue { .. } => {
+                Err(self.err(e.span, "an arrow function used as a value"))
+            }
+            ExprKind::Closure { func, captures, targs } => self.closure(e, func, captures, targs),
+            ExprKind::Apply { callee, args } => self.apply(e, callee, args),
         }
+    }
+
+    /// A closure: a block `[#code, captured…]` whose code is the trampoline of `func` (its first
+    /// parameters are the captured values).
+    fn closure(&mut self, e: &Expr, func: &str, captures: &[Expr], targs: &[Ty]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let targs: Vec<Ty> = targs.iter().map(|x| subst_ty(x, &self.subst)).collect();
+        let id = self.g.instance(func, &targs, self.m, e.span)?;
+        let nparams = self.g.fns.get(func).map(|(_, f)| f.params.len()).unwrap_or(0) - captures.len();
+        let mut layout = vec![("#code".to_string(), NTy::Int)];
+        for (i, c) in captures.iter().enumerate() {
+            layout.push((format!("#c{i:04}"), self.ty_of(c)?));
+        }
+        let heap: Vec<bool> = layout[1..].iter().map(|(_, t)| t.heap()).collect();
+        let tramp = self.g.trampoline(id, &heap, nparams)?;
+        let refs: Vec<&Expr> = captures.iter().collect();
+        let mut vals = self.owned_args(&refs)?;
+        let fr = self.fref(tramp);
+        let code = self.b.ins().func_addr(I64, fr);
+        vals.insert(0, code);
+        Ok((self.alloc_rec(&layout, &vals), t))
+    }
+
+    /// `f(args)` on a function value: its code with the closure and the arguments.
+    fn apply(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> R<(Value, NTy)> {
+        let t = self.ty_of(e)?;
+        let (f, _, owned) = self.borrow(callee)?;
+        let refs: Vec<&Expr> = args.iter().collect();
+        let mut vals = self.owned_args(&refs)?;
+        let code = self.load(f, HEADER);
+        vals.insert(0, f);
+        let sig = self.g.signature(vals.len());
+        let sigref = self.b.import_signature(sig);
+        let call = self.b.ins().call_indirect(sigref, code, &vals);
+        let r = self.b.inst_results(call)[0];
+        self.release(f, owned);
+        if self.g.throws.closures {
+            self.check_exc();
+        }
+        Ok((r, t))
     }
 
     fn const_name(&self, x: &str) -> Option<String> {
@@ -1505,7 +1674,11 @@ impl FnGen<'_, '_, '_> {
             let vals = self.owned_args(&refs)?;
             let r = self.fref(id);
             let call = self.b.ins().call(r, &vals);
-            return Ok((self.b.inst_results(call)[0], t?));
+            let v = self.b.inst_results(call)[0];
+            if self.g.throws.fns.contains(name) {
+                self.check_exc();
+            }
+            return Ok((v, t?));
         }
         let int = |f: &mut Self, x: &Expr| -> R<Value> { Ok(f.expr(x)?.0) };
         match (name, args) {
@@ -1865,6 +2038,24 @@ impl FnGen<'_, '_, '_> {
 
     fn std_call(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
         let t = self.ty_of(e)?;
+        // a variable every branch of the next `if` sets (errors::normalize): an immortal
+        // placeholder, so dropping it is nothing
+        if name == crate::errors::UNINIT {
+            return Ok((self.str_lit(""), t));
+        }
+        if let (crate::syntax::INSTANCEOF, [x], ExprKind::StdCall { targs, .. }) = (name, args, &e.kind) {
+            let ids = crate::errors::class_ids(&targs[0], &|n| self.g.aliases.get(n).map(|a| a.1.clone()));
+            let (p, xt, owned) = self.borrow(x)?;
+            let cls = self.read_field(p, &xt, crate::errors::CLASS_FIELD, x.span)?;
+            let mut hit = self.b.ins().iconst(I64, 0);
+            for id in ids {
+                let lit = self.str_lit(&id);
+                let eq = self.rt("marmot_str_eq", &[cls, lit]);
+                hit = self.b.ins().bor(hit, eq);
+            }
+            self.release(p, owned);
+            return Ok((hit, t));
+        }
         let refs: Vec<&Expr> = args.iter().collect();
         let f = match name {
             "str.len" => Some("marmot_str_len"),

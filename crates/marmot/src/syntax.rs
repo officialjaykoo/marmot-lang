@@ -6,7 +6,7 @@ use oxc_ast::ast::{self as a, Statement};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diag::{Diagnostic, Edit, Span};
 use crate::ir::*;
@@ -207,6 +207,91 @@ fn nil(span: Span, name: &str, args: Vec<Expr>) -> Expr {
     Expr::new(ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }, span)
 }
 
+/// `x instanceof C` (the checker reads the class from the type argument).
+pub const INSTANCEOF: &str = "#instanceof";
+/// The constructor of an error class: `const #super = #super(…)` calls the parent's.
+pub const SUPER: &str = "#super";
+pub const SUPER_DEFAULT: &str = "#super.default";
+
+/// Where a function was declared inside a function (`#fn.decl("name")`): replaced by its
+/// closure, or removed when it was hoisted to module level.
+const FN_DECL: &str = "#fn.decl";
+
+fn place_nested(b: &mut Block, made: &BTreeMap<String, Stmt>) {
+    let mut out = Vec::with_capacity(b.len());
+    for mut s in std::mem::take(b) {
+        if let StmtKind::Expr(Expr { kind: ExprKind::StdCall { name, args, .. }, .. }) = &s.kind {
+            if name == FN_DECL {
+                if let Some(Expr { kind: ExprKind::Str(local), .. }) = args.first() {
+                    if let Some(def) = made.get(local) {
+                        out.push(def.clone());
+                    }
+                }
+                continue;
+            }
+        }
+        match &mut s.kind {
+            StmtKind::If { then, els, .. } => {
+                place_nested(then, made);
+                if let Some(e) = els {
+                    place_nested(e, made);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for c in cases.iter_mut() {
+                    place_nested(&mut c.body, made);
+                }
+                if let Some(d) = default {
+                    place_nested(d, made);
+                }
+            }
+            StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                place_nested(body, made)
+            }
+            StmtKind::Try { body, catch, finally } => {
+                place_nested(body, made);
+                if let Some(c) = catch {
+                    place_nested(&mut c.body, made);
+                }
+                if let Some(f) = finally {
+                    place_nested(f, made);
+                }
+            }
+            _ => {}
+        }
+        // inside arrow functions
+        let mut one = vec![s];
+        walk_exprs(&mut one, &mut |e| {
+            if let ExprKind::Lambda { body: LambdaBody::Block(lb), .. } = &mut e.kind {
+                place_nested(lb, made);
+            }
+        });
+        out.extend(one);
+    }
+    *b = out;
+}
+
+/// A `return`, or a `break`/`continue` of no loop (or `switch`) inside `b`.
+fn leaving_jump(b: &Block, in_loop: bool, in_switch: bool) -> Option<Span> {
+    b.iter().find_map(|s| match &s.kind {
+        StmtKind::Return(_) => Some(s.span),
+        StmtKind::Break if !in_loop && !in_switch => Some(s.span),
+        StmtKind::Continue if !in_loop => Some(s.span),
+        StmtKind::If { then, els, .. } => leaving_jump(then, in_loop, in_switch)
+            .or_else(|| els.as_ref().and_then(|e| leaving_jump(e, in_loop, in_switch))),
+        StmtKind::Switch { cases, default, .. } => {
+            cases.iter().map(|c| &c.body).chain(default.iter()).find_map(|b| leaving_jump(b, in_loop, true))
+        }
+        StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+            leaving_jump(body, true, in_switch)
+        }
+        StmtKind::Try { body, catch, finally } => leaving_jump(body, in_loop, in_switch)
+            .or_else(|| catch.as_ref().and_then(|c| leaving_jump(&c.body, in_loop, in_switch)))
+            .or_else(|| finally.as_ref().and_then(|f| leaving_jump(f, in_loop, in_switch))),
+        _ => None,
+    })
+}
+
 /// The type of a literal default value (`x = 10` is a number).
 fn default_ty(e: &a::Expression) -> Option<Ty> {
     match e {
@@ -240,7 +325,17 @@ fn walk_exprs(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
             StmtKind::Let { value, .. }
             | StmtKind::Assign { value, .. }
             | StmtKind::Return(value)
+            | StmtKind::Throw(value)
             | StmtKind::Expr(value) => expr(value, f),
+            StmtKind::Try { body, catch, finally } => {
+                walk_exprs(body, f);
+                if let Some(c) = catch {
+                    walk_exprs(&mut c.body, f);
+                }
+                if let Some(fin) = finally {
+                    walk_exprs(fin, f);
+                }
+            }
             StmtKind::If { cond, then, els } => {
                 expr(cond, f);
                 walk_exprs(then, f);
@@ -271,49 +366,6 @@ fn walk_exprs(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
                 walk_exprs(body, f);
             }
             StmtKind::Break | StmtKind::Continue => {}
-        }
-    }
-}
-
-/// Names declared in `b` (variables, loop variables), at any depth.
-fn block_locals(b: &Block, out: &mut BTreeSet<String>) {
-    for s in b {
-        match &s.kind {
-            StmtKind::Let { name, .. } => {
-                out.insert(name.clone());
-            }
-            StmtKind::If { then, els, .. } => {
-                block_locals(then, out);
-                if let Some(e) = els {
-                    block_locals(e, out);
-                }
-            }
-            StmtKind::Switch { cases, default, .. } => {
-                for c in cases {
-                    block_locals(&c.body, out);
-                }
-                if let Some(d) = default {
-                    block_locals(d, out);
-                }
-            }
-            StmtKind::ForOf { pat, body, .. } => {
-                match pat {
-                    ForPat::One(n) => {
-                        out.insert(n.clone());
-                    }
-                    ForPat::Pair(a, b) => {
-                        out.insert(a.clone());
-                        out.insert(b.clone());
-                    }
-                }
-                block_locals(body, out);
-            }
-            StmtKind::ForRange { var, body, .. } => {
-                out.insert(var.clone());
-                block_locals(body, out);
-            }
-            StmtKind::While { body, .. } => block_locals(body, out),
-            _ => {}
         }
     }
 }
@@ -655,9 +707,23 @@ impl<'s> Lower<'s> {
         };
         let name = id.name.as_str().to_string();
         self.check_binding_name(&name, sp(id.span));
-        if c.heritage.is_some() {
-            self.err(class_diag(span, "marmot is TS syntax but has no class inheritance (`extends`)"));
-        }
+        // `class X extends Error` / `extends OtherError`: an error class
+        let parent = match &c.heritage {
+            None => None,
+            Some(h) => {
+                let hspan = sp(h.expression.span());
+                if h.type_arguments.is_some() || c.type_parameters.is_some() {
+                    self.err(class_diag(span, "an error class has no type parameters"));
+                }
+                match &h.expression {
+                    a::Expression::Identifier(p) => Some((Ty::Named(p.name.as_str().to_string()), hspan)),
+                    _ => {
+                        self.err(class_diag(hspan, "a class extends only Error or a class that extends Error"));
+                        None
+                    }
+                }
+            }
+        };
         if c.r#abstract {
             self.err(class_diag(span, "abstract classes do not exist"));
         }
@@ -832,7 +898,7 @@ impl<'s> Lower<'s> {
             params: tparams.clone(),
             exported,
             ty: Ty::record(fields.iter().map(|(n, t, _, _)| (n.clone(), t.clone())).collect()),
-            class: Some(ClassInfo { implements }),
+            class: Some(ClassInfo { implements, parent: parent.clone() }),
             extends: Vec::new(),
             members: Vec::new(),
             span,
@@ -856,9 +922,47 @@ impl<'s> Lower<'s> {
                 assigned.push(f.clone());
             }
         }
+        let mut parent_sets: Vec<(String, Span)> = Vec::new();
+        let super_call = |name: &str, args: Vec<Expr>, at: Span| Stmt {
+            kind: StmtKind::Let {
+                name: SUPER.into(),
+                rebindable: false,
+                ty: None,
+                value: Expr::new(ExprKind::Call { name: name.into(), args, targs: Vec::new() }, at),
+            },
+            span: at,
+        };
+        if parent.is_some() && ctor.is_none() {
+            body.insert(0, super_call(SUPER_DEFAULT, Vec::new(), span));
+        }
         if let Some(f) = ctor {
             let saved = std::mem::replace(&mut self.this, This::Ctor { fields: field_names.clone(), assigned });
-            for st in f.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]) {
+            let stmts = f.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
+            let mut stmts = stmts.iter().peekable();
+            if parent.is_some() {
+                // `super(message)` first (TS: before `this` is used)
+                let first = stmts.peek().and_then(|st| match st {
+                    Statement::ExpressionStatement(es) => match &es.expression {
+                        a::Expression::CallExpression(call) if matches!(call.callee, a::Expression::Super(_)) => {
+                            Some((call, sp(st.span())))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                match first {
+                    Some((call, at)) => {
+                        let args = self.args(&call.arguments);
+                        body.insert(0, super_call(SUPER, args, at));
+                        stmts.next();
+                    }
+                    None => self.err(
+                        class_diag(sp(f.span), "the constructor of an error class starts with super(…)")
+                            .fix("constructor(message: string) { super(message); this.name = \"MyError\"; }"),
+                    ),
+                }
+            }
+            for st in stmts {
                 let sspan = sp(st.span());
                 if let Statement::ExpressionStatement(es) = st {
                     if let a::Expression::AssignmentExpression(asg) = &es.expression {
@@ -876,6 +980,19 @@ impl<'s> Lower<'s> {
                                         Diagnostic::new("MARMOT-E106", sspan, format!("field `{fname}` is set twice"))
                                             .hint("Set each field once in the constructor."),
                                     ),
+                                    // a field of the parent (`this.name = "MyError"`)
+                                    None if parent.is_some() => {
+                                        body.push(Stmt {
+                                            kind: StmtKind::Let {
+                                                name: format!("this.{fname}"),
+                                                rebindable: false,
+                                                ty: None,
+                                                value,
+                                            },
+                                            span: sspan,
+                                        });
+                                        parent_sets.push((fname, sspan));
+                                    }
                                     None => self.err(
                                         Diagnostic::new(
                                             "MARMOT-E201",
@@ -921,8 +1038,19 @@ impl<'s> Lower<'s> {
         }
         let rec = fields
             .iter()
-            .map(|(f, _, _, fspan)| RecField::Field(f.clone(), Expr::new(ExprKind::Var(format!("this.{f}")), *fspan)))
+            .map(|(f, _, _, fspan)| (f, fspan))
+            .chain(parent_sets.iter().map(|(f, s)| (f, s)))
+            .map(|(f, fspan)| RecField::Field(f.clone(), Expr::new(ExprKind::Var(format!("this.{f}")), *fspan)))
             .collect();
+        if parent.is_some() {
+            for (m, _, mspan) in &methods {
+                self.err(
+                    class_diag(*mspan, &format!("an error class has no methods (`{m}`)"))
+                        .hint("Write a function that takes the error.")
+                        .fix(format!("function {m}(e: {name}): … {{ … }}")),
+                );
+            }
+        }
         let end = Span::new(span.end.saturating_sub(1), span.end);
         body.push(Stmt { kind: StmtKind::Return(Expr::new(ExprKind::Record(rec), end)), span: end });
         let ctor_span = ctor.map(|f| sp(f.span)).unwrap_or(span);
@@ -1192,55 +1320,97 @@ impl<'s> Lower<'s> {
         self.hoisted.push(FnDef { name, exported: false, ..def });
     }
 
-    /// After lowering top-level function `def`: rename calls of the functions hoisted from it,
-    /// and refuse those that use its variables (a closure).
+    /// After lowering top-level function `def`: a function declared inside it that uses the
+    /// variables around it (or calls one that does) becomes `const name = (…): R => …` where it
+    /// is written (a closure); the others stay hoisted to module level as `outer$name`.
     fn finish_nested(&mut self, mut def: FnDef) -> FnDef {
         let nested = std::mem::take(&mut self.nested);
         if nested.is_empty() {
             return def;
         }
+        let mine = |h: &FnDef| nested.iter().any(|(_, n)| *n == h.name);
+        let local_of = |hoisted: &str| nested.iter().find(|(_, n)| n == hoisted).map(|(l, _)| l.clone());
+        // every name bound in this function, its nested functions and their arrow functions
+        let mut tree: BTreeSet<String> = def.params.iter().map(|p| p.name.clone()).collect();
+        crate::closures::bound_names(&def.body, &mut tree);
+        for h in self.hoisted.iter().filter(|h| mine(h)) {
+            tree.extend(h.params.iter().map(|p| p.name.clone()));
+            crate::closures::bound_names(&h.body, &mut tree);
+        }
+        let mut capturing: BTreeSet<String> = BTreeSet::new(); // local names
+        loop {
+            let mut changed = false;
+            for h in self.hoisted.iter_mut().filter(|h| mine(h)) {
+                let Some(local) = local_of(&h.name) else { continue };
+                if capturing.contains(&local) {
+                    continue;
+                }
+                let mut own: BTreeSet<String> = h.params.iter().map(|p| p.name.clone()).collect();
+                crate::closures::bound_names(&h.body, &mut own);
+                let mut used = BTreeSet::new();
+                walk_exprs(&mut h.body, &mut |e| match &e.kind {
+                    ExprKind::Var(n) | ExprKind::Call { name: n, .. } => {
+                        used.insert(n.clone());
+                    }
+                    _ => {}
+                });
+                if used.iter().any(|n| (tree.contains(n) && !own.contains(n)) || (capturing.contains(n) && *n != local))
+                {
+                    capturing.insert(local);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // the hoisted ones are called (and used as values) by their module-level name
+        let renames: Vec<(String, String)> = nested.iter().filter(|(l, _)| !capturing.contains(l)).cloned().collect();
         let rename = |b: &mut Block| {
-            walk_exprs(b, &mut |e| {
-                if let ExprKind::Call { name, .. } = &mut e.kind {
-                    if let Some((_, h)) = nested.iter().find(|(l, _)| l == name) {
+            walk_exprs(b, &mut |e| match &mut e.kind {
+                ExprKind::Call { name, .. } | ExprKind::Var(name) => {
+                    if let Some((_, h)) = renames.iter().find(|(l, _)| l == name) {
                         *name = h.clone();
                     }
                 }
+                _ => {}
             })
         };
         rename(&mut def.body);
-        let mut outer_names: BTreeSet<String> = def.params.iter().map(|p| p.name.clone()).collect();
-        block_locals(&def.body, &mut outer_names);
-        for h in self.hoisted.iter_mut() {
-            if !nested.iter().any(|(_, n)| *n == h.name) {
+        // innermost functions were hoisted first, so their closures exist before they are placed
+        let mut made: BTreeMap<String, Stmt> = BTreeMap::new();
+        let mut kept = Vec::new();
+        for mut h in std::mem::take(&mut self.hoisted) {
+            if !mine(&h) {
+                kept.push(h);
                 continue;
             }
             rename(&mut h.body);
-            let mut own: BTreeSet<String> = h.params.iter().map(|p| p.name.clone()).collect();
-            block_locals(&h.body, &mut own);
-            let mut used = BTreeSet::new();
-            walk_exprs(&mut h.body, &mut |e| {
-                if let ExprKind::Var(n) = &e.kind {
-                    used.insert(n.clone());
-                }
-            });
-            let captured: Vec<&String> =
-                used.iter().filter(|n| outer_names.contains(*n) && !own.contains(*n)).collect();
-            if let Some(first) = captured.first() {
-                let local = h.name.rsplit('$').next().unwrap_or(&h.name).to_string();
-                let list: Vec<String> = captured.iter().map(|n| format!("`{n}`")).collect();
-                self.diags.push(
-                    Diagnostic::new(
-                        "MARMOT-E113",
-                        h.span,
-                        format!("marmot is TS syntax but has no closures: `{local}` uses {} of `{}`", list.join(", "), def.name),
-                    )
-                    .ts("A function inside a function sees the outer function's variables.")
-                    .hint("A function inside a function may use only its own parameters and module-level names. Pass the value in.")
-                    .fix(format!("function {local}({first}: T, ...) {{ ... }}  and call {local}({first}, ...)")),
-                );
+            place_nested(&mut h.body, &made);
+            let local = local_of(&h.name).unwrap_or_default();
+            if !capturing.contains(&local) {
+                kept.push(h);
+                continue;
             }
+            let params = h
+                .params
+                .iter()
+                .map(|p| LambdaParam { name: p.name.clone(), ty: Some(p.ty.clone()), span: p.span })
+                .collect();
+            let lambda = Expr::new(
+                ExprKind::Lambda { params, ret: Some(h.ret.clone()), body: LambdaBody::Block(h.body) },
+                h.span,
+            );
+            if !h.tparams.is_empty() {
+                self.generics(h.span);
+            }
+            made.insert(
+                local.clone(),
+                Stmt { kind: StmtKind::Let { name: local, rebindable: false, ty: None, value: lambda }, span: h.span },
+            );
         }
+        self.hoisted = kept;
+        place_nested(&mut def.body, &made);
         def
     }
 
@@ -1431,14 +1601,43 @@ impl<'s> Lower<'s> {
                 };
                 self.named_ty(&name, args, span)
             }
-            a::TSType::TSFunctionType(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E113", span, "function types are not supported")
-                        .ts("Callbacks are taken as parameters.")
-                        .hint("Function values are only arrow functions passed to standard functions (map, filter, toSorted ...).")
-                        .fix("items.map((x) => x.id)"),
-                );
-                Ty::Unknown
+            // `(x: A, y: B) => R`
+            a::TSType::TSFunctionType(ft) => {
+                if ft.type_parameters.is_some() {
+                    self.generics(span);
+                }
+                if ft.params.rest.is_some() {
+                    self.err(
+                        Diagnostic::new("MARMOT-E113", span, "rest parameters (...args) are not supported")
+                            .hint("Take an array parameter.")
+                            .fix("(items: string[]) => void"),
+                    );
+                }
+                let mut ps = Vec::new();
+                for p in &ft.params.items {
+                    let pspan = sp(p.span);
+                    if p.optional {
+                        self.err(
+                            Diagnostic::new("MARMOT-E113", pspan, "optional parameters in a function type are not supported")
+                                .ts("A caller may leave the parameter out.")
+                                .hint("A function value is always called with all its arguments. Take `T | undefined` and pass undefined.")
+                                .fix("(x: T | undefined) => R"),
+                        );
+                    }
+                    match &p.type_annotation {
+                        Some(t) => ps.push(self.ty(&t.type_annotation)),
+                        None => {
+                            self.err(Diagnostic::new(
+                                "MARMOT-E211",
+                                pspan,
+                                "a parameter of a function type has no type",
+                            ));
+                            ps.push(Ty::Unknown);
+                        }
+                    }
+                }
+                let r = self.ty(&ft.return_type.type_annotation);
+                Ty::fun(ps, r)
             }
             // `[A, B]`: a record with fields `0`, `1` (TS arrays of fixed length)
             a::TSType::TSTupleType(tt) => {
@@ -1705,12 +1904,11 @@ impl<'s> Lower<'s> {
                 }
                 push(out, StmtKind::Continue);
             }
-            Statement::ThrowStatement(_) | Statement::TryStatement(_) => self.err(
-                Diagnostic::new("MARMOT-E102", span, "`throw` and `try` do not exist")
-                    .ts("Errors are thrown and caught with try/catch.")
-                    .hint("Return failure as a Result<T, E> value; the caller checks r.kind.")
-                    .fix("return err(\"INVALID_INPUT\");"),
-            ),
+            Statement::ThrowStatement(t) => {
+                let v = self.expr(&t.argument);
+                push(out, StmtKind::Throw(v));
+            }
+            Statement::TryStatement(t) => self.try_stmt(t, span, out),
             Statement::BlockStatement(b) => self.err(
                 Diagnostic::new("MARMOT-E114", sp(b.span), "standalone blocks { } are not supported")
                     .hint("Blocks belong only to if, for, switch and function bodies.")
@@ -1722,7 +1920,9 @@ impl<'s> Lower<'s> {
             Statement::DebuggerStatement(_) => self.err(unsupported(span, "debugger")),
             Statement::FunctionDeclaration(f) if self.outer_fn.is_some() && self.this == This::Outside => {
                 if let Some(def) = self.function(f, false) {
+                    let local = def.name.clone();
                     self.hoist(def);
+                    push(out, StmtKind::Expr(nil(span, FN_DECL, vec![Expr::new(ExprKind::Str(local), span)])));
                 }
             }
             Statement::FunctionDeclaration(_) => self.err(
@@ -1773,6 +1973,14 @@ impl<'s> Lower<'s> {
                 true,
             ) = (&d.init, &d.id, rebindable, self.outer_fn.is_some() && self.this == This::Outside)
             {
+                if f.type_parameters.is_none() {
+                    let name = id.name.as_str().to_string();
+                    self.check_binding_name(&name, sp(id.span));
+                    let ty = d.type_annotation.as_ref().map(|t| self.ty(&t.type_annotation));
+                    let value = self.lambda(f);
+                    out.push(Stmt { kind: StmtKind::Let { name, rebindable, ty, value }, span: sp(d.span) });
+                    continue;
+                }
                 let name = id.name.as_str().to_string();
                 self.check_binding_name(&name, sp(id.span));
                 let def = self.arrow_fn(name, f, false, sp(d.span));
@@ -2413,8 +2621,8 @@ impl<'s> Lower<'s> {
             }
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id)
-                    if !matches!(id.name.as_str(), "Map" | "Set" | "Date" | "RegExp" | "Error")
-                        && !FORBIDDEN_GLOBALS.contains(&id.name.as_str())) =>
+                    if id.name.as_str() == "Error" || (!matches!(id.name.as_str(), "Map" | "Set" | "Date" | "RegExp")
+                        && !FORBIDDEN_GLOBALS.contains(&id.name.as_str()))) =>
             {
                 let callee = self.text(sp(n.callee.span())).to_string();
                 let targs: Vec<Ty> = match &n.type_arguments {
@@ -2452,7 +2660,6 @@ impl<'s> Lower<'s> {
                     ),
                     "Date" => ("Get the time from the clock: Clock capability with clock.nowMs().", "const now = clock.nowMs();"),
                     "RegExp" => ("Write regular expressions as literals.", "/^[a-z]+$/.test(s)"),
-                    "Error" => ("Return errors as err(...) of a Result.", "return err(\"INVALID\");"),
                     _ => ("Build values as record literals.", "const p: Point = { x: 1, y: 2 };"),
                 };
                 self.err(
@@ -2542,6 +2749,16 @@ impl<'s> Lower<'s> {
             }
             a::Expression::CallExpression(c) => return self.call(c, span),
             a::Expression::ChainExpression(c) => return self.chain(&c.expression, span),
+            // `e instanceof MyError`: the class of an error value
+            a::Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
+                let x = self.expr(&b.left);
+                let a::Expression::Identifier(id) = &b.right else {
+                    self.err(Diagnostic::new("MARMOT-E114", sp(b.right.span()), "instanceof takes a class name"));
+                    return x;
+                };
+                let class = Ty::Named(id.name.as_str().to_string());
+                ExprKind::StdCall { name: INSTANCEOF.into(), args: vec![x], targs: vec![class] }
+            }
             a::Expression::BinaryExpression(b) => {
                 let op = match b.operator {
                     BinaryOperator::Addition => BinOp::Add,
@@ -2701,15 +2918,8 @@ impl<'s> Lower<'s> {
                 ExprKind::Cond(Box::new(t), Box::new(a1), Box::new(b1))
             }
             a::Expression::ParenthesizedExpression(p) => return self.expr(&p.expression),
-            a::Expression::ArrowFunctionExpression(_) | a::Expression::FunctionExpression(_) => {
-                self.err(
-                    Diagnostic::new("MARMOT-E113", span, "function values may only be arguments of standard functions")
-                        .ts("Functions are stored in variables or returned.")
-                        .hint("Declare named functions at module top level with function. Arrow functions are only arguments of calls such as items.map(...).")
-                        .fix("function double(x: int): int { return x * 2; }"),
-                );
-                ExprKind::Int(0)
-            }
+            a::Expression::ArrowFunctionExpression(f) => return self.lambda(f),
+            a::Expression::FunctionExpression(f) => return self.fn_expr(f),
             a::Expression::ClassExpression(_) => {
                 self.err(
                     Diagnostic::new("MARMOT-E119", span, "class expressions do not exist")
@@ -3077,16 +3287,109 @@ impl<'s> Lower<'s> {
                 self.err(Diagnostic::new("MARMOT-E103", span, "`super` does not exist"));
                 ExprKind::Int(0)
             }
+            // `make()(x)`, `fs[0](x)`, `(f)(x)`: a function value
             other => {
-                self.err(
-                    Diagnostic::new("MARMOT-E113", sp(other.span()), "function values cannot be called")
-                        .hint("Call only top-level functions and standard functions.")
-                        .fix("doThing(x)"),
-                );
-                ExprKind::Int(0)
+                if !targs.is_empty() {
+                    self.generics(span);
+                }
+                let callee = self.expr(other);
+                ExprKind::Apply { callee: Box::new(callee), args }
             }
         };
         Expr::new(kind, span)
+    }
+
+    /// `try { … } catch (e) { … } finally { … }`. The catch variable is the thrown `Error`
+    /// (marmot throws only errors). `return`, `break` and `continue` cannot leave a `try`
+    /// that has `finally`.
+    fn try_stmt(&mut self, t: &a::TryStatement, span: Span, out: &mut Block) {
+        let body = self.block(&t.block.body);
+        let catch = t.handler.as_ref().map(|h| {
+            let hspan = sp(h.span);
+            let name = match &h.param {
+                None => format!("#caught{}", hspan.start),
+                Some(p) => {
+                    if let Some(ta) = &p.type_annotation {
+                        self.err(
+                            Diagnostic::new("MARMOT-E110", sp(ta.span), "a catch variable has no type annotation")
+                                .ts("catch (e: unknown) declares what TS knows of the thrown value.")
+                                .hint("Only errors are thrown in marmot, so the catch variable is an Error.")
+                                .edit(Edit::new(sp(ta.span)).t("")),
+                        );
+                    }
+                    match &p.pattern {
+                        a::BindingPattern::BindingIdentifier(id) => {
+                            let n = id.name.as_str().to_string();
+                            self.check_binding_name(&n, sp(id.span));
+                            n
+                        }
+                        other => {
+                            self.err(
+                                Diagnostic::new(
+                                    "MARMOT-E114",
+                                    sp(other.span()),
+                                    "a catch variable cannot be destructured",
+                                )
+                                .fix("catch (e) { const m = e.message; }"),
+                            );
+                            format!("#caught{}", hspan.start)
+                        }
+                    }
+                }
+            };
+            CatchClause { name, body: self.block(&h.body.body), span: hspan }
+        });
+        let finally = t.finalizer.as_ref().map(|f| self.block(&f.body));
+        if let Some(f) = &finally {
+            let parts = [Some(&body), catch.as_ref().map(|c| &c.body), Some(f)];
+            for at in parts.into_iter().flatten().filter_map(|b| leaving_jump(b, false, false)) {
+                self.err(
+                    Diagnostic::new(
+                        "MARMOT-E102",
+                        at,
+                        "return, break and continue cannot leave a try that has finally",
+                    )
+                    .ts("finally runs on the way out, then the jump continues.")
+                    .hint("Set a variable and act on it after the try statement.")
+                    .fix("let result = 0;  try { result = f(); } finally { … }  return result;"),
+                );
+            }
+        }
+        out.push(Stmt { kind: StmtKind::Try { body, catch, finally }, span });
+    }
+
+    /// `function (x: T): R { … }` as a value: an arrow function (it has no `this` of its own
+    /// in marmot, so `this` inside is refused as outside a class).
+    fn fn_expr(&mut self, f: &a::Function) -> Expr {
+        let span = sp(f.span);
+        if f.r#async {
+            self.err(Diagnostic::new("MARMOT-E109", span, "async functions do not exist"));
+        }
+        if f.generator {
+            self.err(unsupported(span, "a generator function"));
+        }
+        if let Some(id) = &f.id {
+            let at = sp(id.span);
+            self.err(
+                Diagnostic::new("MARMOT-E113", at, "a function expression cannot have a name")
+                    .ts("The name is visible inside the function, for recursion.")
+                    .hint("Declare it with const and a function type to call it from inside.")
+                    .edit(Edit::new(Span::new(at.start - 1, at.end)).t("")),
+            );
+        }
+        if f.type_parameters.is_some() {
+            self.generics(span);
+        }
+        let params = self.params(&f.params, false);
+        let prefix = std::mem::take(&mut self.defaults);
+        let ret = f.return_type.as_ref().map(|t| self.ty(&t.type_annotation));
+        let saved = std::mem::replace(&mut self.this, This::Outside);
+        let mut body = prefix;
+        if let Some(b) = &f.body {
+            body.extend(self.block(&b.statements));
+        }
+        self.this = saved;
+        Expr::new(ExprKind::Lambda { params, ret, body: LambdaBody::Block(body) }, span)
     }
 
     fn args(&mut self, arguments: &[a::Argument]) -> Vec<Expr> {
@@ -3151,6 +3454,11 @@ fn stmt_returns(s: &Stmt) -> bool {
         StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
             body.iter().any(stmt_returns)
         }
+        StmtKind::Try { body, catch, finally } => {
+            body.iter().any(stmt_returns)
+                || catch.iter().flat_map(|c| c.body.iter()).any(stmt_returns)
+                || finally.iter().flatten().any(stmt_returns)
+        }
         _ => false,
     }
 }
@@ -3161,7 +3469,7 @@ pub fn block_exits(b: &Block) -> bool {
 
 fn stmt_exits(s: &Stmt) -> bool {
     match &s.kind {
-        StmtKind::Return(_) | StmtKind::Continue => true,
+        StmtKind::Return(_) | StmtKind::Continue | StmtKind::Throw(_) => true,
         StmtKind::If { then, els: Some(e), .. } => block_exits(then) && block_exits(e),
         _ => false,
     }
@@ -3208,8 +3516,10 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("function f(x: any): int { return 1; }", "MARMOT-E100"),
             ("function f(x: string | null | undefined): int { return 1; }", "MARMOT-E101"),
             ("function f(x: void): int { return 1; }", "MARMOT-E101"),
-            ("function f(): int { throw 1; }", "MARMOT-E102"),
-            ("class A extends B {}", "MARMOT-E119"),
+            ("function f(): int { try { return 1; } finally { } }", "MARMOT-E102"),
+            ("class A<T> extends Error {}", "MARMOT-E119"),
+            ("class A extends Error { m(): int { return 1; } }", "MARMOT-E119"),
+            ("function f(): int { try { return 1; } catch (e: unknown) { return 2; } }", "MARMOT-E110"),
             ("function f(): int { interface A { x: int } return 1; }", "MARMOT-E114"),
             ("function f(a: int): boolean { return a == 1; }", "MARMOT-E104"),
             ("function f(a: int[]): int { a.push(1); return 1; }", ""),
@@ -3223,7 +3533,7 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("import { x } from \"y\";", "MARMOT-E111"),
             ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
             ("const g = (x: int) => x;", "MARMOT-E211"),
-            ("function f(): int { const g = function () { return 1; }; return 1; }", "MARMOT-E113"),
+            ("function f(): int { const g = function h(): int { return 1; }; return 1; }", "MARMOT-E113"),
             ("function f(): boolean { return /a/g.test(\"a\"); }", "MARMOT-E115"),
             ("function f<T extends string>(x: T): T { return x; }", "MARMOT-E116"),
             ("function f(: int {", "MARMOT-E199"),

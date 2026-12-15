@@ -39,6 +39,54 @@ class Counter implements Sized {          // implements: the fields must equal t
 - Values of a class type are made only with `new`: a record literal or a record of the same shape cannot go where the class type is expected (in TS that object has no methods). `json.decode<Counter>` is not allowed either. The other way round, a class value can go where a record type with exactly the same fields is expected (`json.encode` sees only the fields).
 - Constructor order: field initializers → `readonly` parameters → body. `this.field = value;` at the top level of the body sets a field once; after that, read it as `this.field`. Every field must be set.
 - `this.field = …` inside a method is E106. Instead of inheritance, hold another class as a field (composition) or use a discriminated union of classes (`type Mark = Dot | Line`, with a `kind` field) — methods can still be called after narrowing.
+- The only inheritance is from `Error` (section 2.3).
+
+### 2.2 Function values (closures)
+
+```ts
+type Op = (a: number, b: number) => number;          // a function type
+function makeAdder(n: number): (x: number) => number {
+  return (x: number): number => x + n;               // captures n
+}
+function total(xs: number[], k: number): number {
+  function scaled(x: number): number { return x * k; } // a nested function may capture too
+  const twice = (f: (x: number) => number, x: number): number => f(f(x));
+  return xs.map(scaled).reduce((a, b) => a + b, 0) + twice(makeAdder(k), 0);
+}
+```
+
+- Arrow functions, `function (…) { … }` expressions and functions declared inside a function are values: stored in `const`, record fields and arrays, passed and returned, called as `f(x)`, `o.f(x)` or `make()(x)` (an array element is `T | undefined`: check it first). Function types are `(x: A, y: B) => R`.
+- A function value sees the variables around it, as in TS. It keeps the value each variable has when the function value is made, which is TS's result because a captured variable cannot change afterwards: changing it after the capture (or in a loop that makes the function value but does not declare the variable) is E218. A capability cannot be captured (E301): take it as a parameter of the function type.
+- An arrow function used as a value needs parameter types unless the place it goes to has a function type (E211). Its parameters have exactly the types of that function type (E201); `(x) => …` where `(x, i) => …` is expected is fine (TS passes the rest). `xs.map(f)` with a named function or a variable works like `xs.map((x, i) => f(x))`; any other expression there is E113 (store it in a `const` first).
+- A recursive `const f = (n: number): number => … f(n - 1) …` needs full types and must end like a function (E405). A nested `function` that uses the variables around it is placed where it is written: call it after its declaration.
+- Not supported: function values in unions (`(() => T) | undefined`, E113), `===` on functions (E209), function values in JSON, templates, `equals`, worker messages and database rows, generic function values (E116), named function expressions, optional or rest parameters in function types (E113), and recursive types holding a function that takes or returns them (`type R = { f: (r: R) => number }`, E406: a function applied to itself could run forever unseen).
+
+### 2.3 Exceptions
+
+```ts
+class NotFound extends Error {
+  key: string;
+  constructor(key: string) {
+    super(`missing ${key}`);      // first
+    this.name = "NotFound";       // a field of Error may be set
+    this.key = key;
+  }
+}
+try {
+  load(k);
+} catch (e) {                     // e: Error
+  if (e instanceof NotFound) { log(e.key); } else { throw e; }
+} finally {
+  done();
+}
+```
+
+- `throw`, `try`/`catch`/`finally`, `new Error(message?)` (fields `message` and `name`), `class X extends Error` and `extends` of such a class, and `e instanceof X` behave as in TS. Only errors are thrown (E201: `throw "text"` is refused), so the `catch` variable is always an `Error`; it has no type annotation (E110). `instanceof` takes an error class and an error value (E114); in an `if` it narrows like a `kind` check.
+- An error class: constructor starting with `super(…)` (or no constructor: the parent's parameters), its own typed fields, no methods and no type parameters (E119). It is a class value (E106 applies). Without `this.name = …` its `name` is `"Error"`, as in TS.
+- `return`, `break` and `continue` cannot leave a `try` that has `finally` (E102: set a variable and act after the statement).
+- An arrow function given to a standard function (`map`, `filter`, `??`, `?.` …) runs inside it and cannot throw (E102): write the loop or condition as statements.
+- An exception nothing catches ends the program with code 1 (as Node) and `marmot: uncaught exception: Name: message` on stderr; in `handle` the request gets 500 and changes nothing in the database. A stop (`marmot: …`, code 101: division by zero, overflow, a stack overflow) is not an exception and cannot be caught.
+- `Result<T, E>` stays the way for expected failures the caller must check (E207).
 
 ## 3. Differences from TS
 
@@ -46,8 +94,8 @@ class Counter implements Sized {          // implements: the fields must equal t
 |---|---|
 | `any`, `unknown` | exact types; unchecked JSON is `Json` |
 | `T \| null \| undefined` | `T \| undefined` or `T \| null` (one kind of missing value) |
-| `throw`, `try/catch` | `Result<T, E>`: `return err("CODE")`; the caller checks `r.kind` |
-| class `extends` (inheritance), `new` for records | `interface`/`type` records and unions plus functions. `class` without inheritance (section 2.1) |
+| `throw` of any value; `catch (e: unknown)` | only errors are thrown; `catch (e)` binds an `Error` (section 2.3). Expected failures: `Result<T, E>` |
+| class `extends` (inheritance), `new` for records | `interface`/`type` records and unions plus functions. `class` without inheritance (section 2.1), except `extends Error` (section 2.3) |
 | `==`, `!=` | `===`, `!==` (primitive values only; `x == null` / `x != null` work). Records, arrays and Maps: `equals(a, b)` |
 | changes (`arr.push(x)`, `o.f = x`, `m.set(k, v)` …) also change other variables holding the same value | Write them as in TS on local variables (*changing values* below). Only that variable changes, and the checker accepts it only where the result equals TS. Parameters, loop variables, module values and `class` values cannot be changed (copy: `const ys = [...xs];`). `fill` and `copyWithin` do not exist |
 | `s[i]` | `s.at(i)` (Option), `s.charAt(i)`. Positions and lengths are UTF-16 units as in TS (`s.length`, `s.slice(a, b)`). To count code points use the different names `str.len(s)`, `str.chars(s)`, `str.slice(s, a, b)`. Which to pick: `.length` to cut and search, `str.len` for limits on characters people see ("1 to 200 characters") |
@@ -61,7 +109,7 @@ class Counter implements Sized {          // implements: the fields must equal t
 | npm packages | git packages (`marmot add`, section 1) |
 | `for...in` | `for (const x of array, Map or range(a, b))`, `for (let i = a; i < b; i++)`, `while` |
 | mutual recursion | self-recursion where one argument gets smaller every time (below) |
-| closures (a function using an outer function's variables), function expressions, arrow functions stored in `let` or passed around | `const f = (x: T): R => …` and `function` at top level or inside a top-level function, using only their parameters and module-level names (E113 names what is captured); arrow functions as arguments of standard functions |
+| a closure sees later changes of the variables it uses | a captured variable cannot change after the capture (E218), so the closure's value is TS's (section 2.2) |
 | `case` falling through, `default` on a closed union | every `case` ends with `return` or `break`; no `default` on a closed union; `default` required on an open `string` |
 | `T extends U`, default type arguments, `&`, narrowing `as`, `x!` | none (plain generics only; `as` only widens) |
 | regular expression `/x/g` | regular expressions without flags, only in `re.test(s)` and `s.split(re)` |
@@ -124,7 +172,7 @@ A function can do a side effect only if it receives the capability value as a pa
 |---|---|
 | MARMOT-E100 | no `any`, `unknown`, `never` or `object` type |
 | MARMOT-E101 | a type with both `null` and `undefined`, or `null`/`undefined`/`void` alone |
-| MARMOT-E102 | no `throw` or `try` |
+| MARMOT-E102 | restricted exceptions: `return`, `break` or `continue` leaving a `try` that has `finally`; an arrow function given to a standard function that can throw |
 | MARMOT-E103 | no `this` or `new` outside classes (`new` only for the classes of this program) |
 | MARMOT-E104 | no `==` or `!=` |
 | MARMOT-E106 | value cannot be changed here (changing parameters, loop variables, module values or `class` values, assigning a field two levels down, using a changing method as a value, `xs[i] += …`, `fill`, module-level `let`) |
@@ -134,13 +182,13 @@ A function can do a side effect only if it receives the capability value as a pa
 | MARMOT-E110 | unsupported type syntax or assertion (narrowing `as`, `x!`, computed or mixed `enum` members, `&`, conditional and mapped types ...) |
 | MARMOT-E111 | restricted `import` and `export` forms (no `export default`, `export { }` ...) |
 | MARMOT-E112 | no `var` |
-| MARMOT-E113 | restricted function values (no closures, function expressions, rest parameters or optional calls `f?.()`) |
+| MARMOT-E113 | restricted function values (no named function expressions, rest or optional parameters in function types, optional calls `f?.()`, functions in unions, `===` on functions, a function argument of a standard function that is not a variable or field) |
 | MARMOT-E114 | other unsupported syntax (destructuring, bit operators, `typeof`, `in`, the comma operator ...) |
 | MARMOT-E115 | restricted regular expressions (no flags; only in `test` and `split`) |
 | MARMOT-E116 | no type parameter constraints or defaults, no generic arrow functions |
 | MARMOT-E117 | circular import |
 | MARMOT-E118 | imported file or name not found or not exported |
-| MARMOT-E119 | class restrictions: no `extends`, `abstract`, `static`, `private`/`protected`, `#fields`, `get`/`set`, `override` or class expressions; every field set once at the top level of the constructor (no `this` as a value, no `return`); field initializers cannot see constructor parameters |
+| MARMOT-E119 | class restrictions: `extends` only of `Error` or an error class (which starts its constructor with `super(…)` and has no methods or type parameters); no `abstract`, `static`, `private`/`protected`, `#fields`, `get`/`set`, `override` or class expressions; every field set once at the top level of the constructor (no `this` as a value, no `return`); field initializers cannot see constructor parameters |
 | MARMOT-E199 | TS syntax error |
 | MARMOT-E200 | unknown name |
 | MARMOT-E201 | type mismatch |
@@ -158,8 +206,9 @@ A function can do a side effect only if it receives the capability value as a pa
 | MARMOT-E214 | duplicate or reserved name |
 | MARMOT-E215 | shape of an entry function (`main`, `handle`, test functions) |
 | MARMOT-E217 | changed value is also held elsewhere (TS would change both): the initial value is not new, or it is changed after being stored elsewhere |
+| MARMOT-E218 | a variable is changed after a function value captured it (in TS the function would see the change), or in a loop that makes the function value and does not declare the variable |
 | MARMOT-E300 | no global I/O (`console`, `process`, `fetch`, `Date` ...) |
-| MARMOT-E301 | capability value escapes (stored, returned, rebound) |
+| MARMOT-E301 | capability value escapes (stored, returned, rebound, captured by a function value) |
 | MARMOT-E302 | capability types only as function parameter types |
 | MARMOT-E303 | C function declaration (`declare function`): first parameter `ffi: Ffi`; values only int, float, boolean and string |
 | MARMOT-E400 | warning: a `while` or `do…while` loop not shown to end (no decreasing measure found, or the written `decreases(…)` does not decrease); error: `decreases(…)` in a loop that cannot be read |
@@ -168,3 +217,4 @@ A function can do a side effect only if it receives the capability value as a pa
 | MARMOT-E403 | the loop variable, the loop range, or the value `for...of` iterates over is changed in the body |
 | MARMOT-E404 | not all paths `return` |
 | MARMOT-E405 | warning: recursive call without a decreasing argument; error: every path calls the function again (it never ends), `decreases(…)` not the first statement of a function or loop body, or unreadable |
+| MARMOT-E406 | a recursive type (one that contains itself) holds a function type |

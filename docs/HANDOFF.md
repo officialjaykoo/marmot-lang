@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 2a: TS 문법·타입 열기 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 2b: 클로저·예외 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -108,7 +108,14 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 참거짓 조건, 문자열+수, 문자열 비교, 비트 연산·`**`, `interface`(+`extends`), 구조적 타입(레코드 복사), `enum`, 튜플, `as`(넓히기)·`as const`·`satisfies`, 구조 분해, 선택·기본값 매개변수, 맨 위 화살표 함수, 안쪽 함수(붙잡기 없음).
 - 거부 + 고치기: `async`/`await`/`Promise`(지움), npm `import`(`marmot add`), 상대 경로 확장자, `T | null | undefined`, `null`↔`undefined` 바꾸기, `xs[i].f` → `xs[i]?.f`.
 - Node 대조 도구: `tests/diff/*.marmot.ts` + `crates/marmot-cli/tests/node_diff.rs`(Node 22.6+ `--experimental-transform-types`; 누수·검사 모드도). 2b·2c는 여기에 파일만 더하면 된다.
-- 다음: **2b** 클로저·함수 식·예외(`throw`/`try`, `extends Error`), **2c** 남은 내장 함수·서로 부르는 재귀. 2a에서 남긴 것: 숫자 `switch`, 반복문 몸통에서 값을 넣은 `let`의 좁히기, 배열의 구조적 타입, `enum` 거꾸로 찾기, `xs[i]`를 `T`로 보기. 다른 OS CI는 보지 않음(Windows에서만 시험).
+- 다음: ~~**2b** 클로저·함수 식·예외~~(끝, 아래), **2c** 남은 내장 함수·서로 부르는 재귀. 2a에서 남긴 것: 숫자 `switch`, 반복문 몸통에서 값을 넣은 `let`의 좁히기, 배열의 구조적 타입, `enum` 거꾸로 찾기, `xs[i]`를 `T`로 보기. 다른 OS CI는 보지 않음(Windows에서만 시험).
+
+## 끝난 묶음 2b: 클로저와 예외 (2026-12-15, 사용자 지시)
+
+기록은 08 8장 *클로저와 예외*. 새 크레이트 없음.
+- 클로저: 붙잡기는 값 복사, 붙잡은 뒤 그 변수를 바꾸면 E218(그래서 TS와 결과가 같음). 함수를 담는 재귀 타입 E406. 구현은 `crates/marmot/src/closures.rs`(끌어올리기 `lift`, `finally` 풀기 `split_finally`).
+- 예외: `Error`와 하위 클래스만 던짐(E201), `catch (e)`는 `Error`, `instanceof`로 좁힘. 구현은 `crates/marmot/src/errors.rs`(표준 `Error`, 오류 클래스 준비, 던짐 분석, ANF 풀기)와 `native/func.rs`(부른 뒤 예외 칸 검사, `catch`로 점프), 런타임 `marmot_throw`·`marmot_exc_*`.
+- 2c로 남긴 것: 던지는 콜백을 받는 표준 함수(지금 E102), `finally`를 건너뛰는 `return`·`break`(E102), 오류 클래스 메서드·`stack`·`cause`, 던질 수 있는 조건의 `do...while`, 이름 붙은 함수 식(E113), `const` 클로저 직접 호출 최적화.
 
 ## 남은 일 (순서)
 

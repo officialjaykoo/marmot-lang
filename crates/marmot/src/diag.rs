@@ -43,6 +43,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E214", "duplicate name"),
     ("MARMOT-E215", "entry function shape"),
     ("MARMOT-E217", "changed value is also held elsewhere (TS would change both)"),
+    ("MARMOT-E218", "variable changed after a function value captured it (TS would see the change)"),
     // E3xx: effects
     ("MARMOT-E300", "no global I/O"),
     ("MARMOT-E301", "capability value escapes"),
@@ -55,6 +56,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E403", "loop variable or range changed"),
     ("MARMOT-E404", "not all paths return"),
     ("MARMOT-E405", "recursion not shown to end (warning; an error when no path ends)"),
+    ("MARMOT-E406", "recursive type holding a function"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]

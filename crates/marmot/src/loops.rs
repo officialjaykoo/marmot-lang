@@ -286,7 +286,21 @@ fn assigned(b: &[Stmt], out: &mut BTreeSet<String>) {
             StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
                 assigned(body, out)
             }
-            StmtKind::Let { .. } | StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Expr(_) => {}
+            StmtKind::Try { body, catch, finally } => {
+                assigned(body, out);
+                if let Some(c) = catch {
+                    assigned(&c.body, out);
+                }
+                if let Some(f) = finally {
+                    assigned(f, out);
+                }
+            }
+            StmtKind::Let { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Break
+            | StmtKind::Continue
+            | StmtKind::Expr(_)
+            | StmtKind::Throw(_) => {}
         }
     }
 }
@@ -324,11 +338,22 @@ fn declared(b: &[Stmt], out: &mut BTreeSet<String>) {
                 declared(body, out);
             }
             StmtKind::While { body, .. } => declared(body, out),
+            StmtKind::Try { body, catch, finally } => {
+                declared(body, out);
+                if let Some(c) = catch {
+                    out.insert(c.name.clone());
+                    declared(&c.body, out);
+                }
+                if let Some(f) = finally {
+                    declared(f, out);
+                }
+            }
             StmtKind::Assign { .. }
             | StmtKind::Return(_)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Expr(_) => {}
+            | StmtKind::Expr(_)
+            | StmtKind::Throw(_) => {}
         }
     }
 }
@@ -413,7 +438,11 @@ impl Walk<'_> {
                     paths = Vec::new();
                 }
                 StmtKind::Break if in_switch => flow.brk.append(&mut paths),
-                StmtKind::Break | StmtKind::Return(_) => paths = Vec::new(),
+                StmtKind::Break | StmtKind::Return(_) | StmtKind::Throw(_) => paths = Vec::new(),
+                // an exception may leave `body` anywhere: not followed (the loop is not shown)
+                StmtKind::Try { .. } => {
+                    return Err((s.span, "the loop body has a `try` statement, which is not followed".into()))
+                }
                 StmtKind::Expr(_) => {}
             }
         }

@@ -118,6 +118,15 @@ fn returns_fresh(f: &FnDef, fresh_fns: &BTreeSet<String>) -> bool {
                 StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
                     walk(body, values, rets, ff)
                 }
+                StmtKind::Try { body, catch, finally } => {
+                    walk(body, values, rets, ff);
+                    if let Some(c) = catch {
+                        walk(&c.body, values, rets, ff);
+                    }
+                    if let Some(f) = finally {
+                        walk(f, values, rets, ff);
+                    }
+                }
                 _ => {}
             }
         }
@@ -250,7 +259,17 @@ fn visit_blocks(k: &StmtKind, f: &mut dyn FnMut(&Block)) {
         StmtKind::Let { value, .. }
         | StmtKind::Assign { value, .. }
         | StmtKind::Return(value)
+        | StmtKind::Throw(value)
         | StmtKind::Expr(value) => lambdas(value, f),
+        StmtKind::Try { body, catch, finally } => {
+            f(body);
+            if let Some(c) = catch {
+                f(&c.body);
+            }
+            if let Some(fin) = finally {
+                f(fin);
+            }
+        }
         StmtKind::Break | StmtKind::Continue => {}
     }
 }
@@ -274,6 +293,12 @@ fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             args.iter().for_each(f);
         }
         ExprKind::Lambda { .. } => {}
+        ExprKind::FnValue { lambda, .. } => f(lambda),
+        ExprKind::Apply { callee, args } => {
+            f(callee);
+            args.iter().for_each(f);
+        }
+        ExprKind::Closure { captures, .. } => captures.iter().for_each(f),
         ExprKind::Cond(c, a, b) => {
             f(c);
             f(a);
@@ -401,6 +426,17 @@ impl Walk<'_> {
                     self.expr(e, holds);
                 }
                 StmtKind::Expr(e) => self.expr(e, false),
+                // the thrown value reaches a `catch` that may keep it
+                StmtKind::Throw(e) => self.expr(e, true),
+                StmtKind::Try { body, catch, finally } => {
+                    self.block(body);
+                    if let Some(c) = catch {
+                        self.block(&c.body);
+                    }
+                    if let Some(f) = finally {
+                        self.block(f);
+                    }
+                }
                 StmtKind::Break | StmtKind::Continue => {}
             }
         }
@@ -523,6 +559,24 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Lambda { .. } => self.arg(e, holds),
+            // a closure keeps what it captures; its body runs later, any number of times
+            ExprKind::FnValue { lambda, captures, .. } => {
+                for (x, t) in captures {
+                    if self.is_ref(t) {
+                        self.read(x, e.span, ReadKind::Hold);
+                    }
+                }
+                self.arg(lambda, true);
+            }
+            ExprKind::Closure { captures, .. } => captures.iter().for_each(|x| self.expr(x, true)),
+            // like a user function: the result may contain any argument
+            ExprKind::Apply { callee, args } => {
+                self.expr(callee, false);
+                let keeps = holds && self.is_ref(&e.ty);
+                for a in args {
+                    self.arg(a, keeps);
+                }
+            }
             ExprKind::Cond(c, a, b) => {
                 self.expr(c, false);
                 self.expr(a, holds);

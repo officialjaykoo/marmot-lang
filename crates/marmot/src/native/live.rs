@@ -11,6 +11,9 @@ pub type Set = BTreeSet<String>;
 pub struct Jumps {
     pub brk: Option<Set>,
     pub cont: Option<Set>,
+    /// Inside `try`: live where its `catch` starts. An exception may jump there from any
+    /// statement, so these stay live throughout the `try` body.
+    pub exc: Option<Set>,
 }
 
 // ---------- renaming: every binding gets a name of its own ----------
@@ -96,7 +99,19 @@ impl Renamer {
                     self.block(d);
                 }
             }
-            StmtKind::Return(e) | StmtKind::Expr(e) => self.expr(e),
+            StmtKind::Return(e) | StmtKind::Expr(e) | StmtKind::Throw(e) => self.expr(e),
+            StmtKind::Try { body, catch, finally } => {
+                self.block(body);
+                if let Some(c) = catch {
+                    self.scopes.push(BTreeMap::new());
+                    c.name = self.bind(&c.name);
+                    self.block(&mut c.body);
+                    self.scopes.pop();
+                }
+                if let Some(f) = finally {
+                    self.block(f);
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }
@@ -155,6 +170,11 @@ fn for_children_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 }
             }
         }
+        ExprKind::Apply { callee, args } => {
+            f(callee);
+            args.iter_mut().for_each(f);
+        }
+        ExprKind::Closure { captures, .. } => captures.iter_mut().for_each(f),
         _ => {}
     }
 }
@@ -202,6 +222,11 @@ fn children<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
         ExprKind::Array(items) => out.extend(items.iter().map(|x| match x {
             ArrElem::Item(v) | ArrElem::Spread(v) => v,
         })),
+        ExprKind::Apply { callee, args } => {
+            out.push(callee);
+            out.extend(args.iter());
+        }
+        ExprKind::Closure { captures, .. } => out.extend(captures.iter()),
         _ => {}
     }
 }
@@ -244,7 +269,16 @@ fn block_uses(b: &Block, out: &mut Set) {
                     block_uses(d, out);
                 }
             }
-            StmtKind::Return(e) | StmtKind::Expr(e) => uses(e, out),
+            StmtKind::Return(e) | StmtKind::Expr(e) | StmtKind::Throw(e) => uses(e, out),
+            StmtKind::Try { body, catch, finally } => {
+                block_uses(body, out);
+                if let Some(c) = catch {
+                    block_uses(&c.body, out);
+                }
+                if let Some(f) = finally {
+                    block_uses(f, out);
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }
@@ -262,6 +296,21 @@ pub fn live_block(stmts: &[Stmt], after: &Set, j: &Jumps) -> Set {
 }
 
 fn live_stmt(s: &Stmt, after: &Set, j: &Jumps) -> Set {
+    let mut l = live_stmt_here(s, after, j);
+    if let Some(x) = &j.exc {
+        l.extend(x.iter().cloned());
+    }
+    l
+}
+
+/// Names live where the `catch` of `try { body } catch (name) { handler }` starts.
+pub fn catch_live(c: &crate::ir::CatchClause, after: &Set, j: &Jumps) -> Set {
+    let mut l = live_block(&c.body, after, j);
+    l.remove(&c.name);
+    l
+}
+
+fn live_stmt_here(s: &Stmt, after: &Set, j: &Jumps) -> Set {
     match &s.kind {
         StmtKind::Let { name, value, .. } | StmtKind::Assign { name, value, .. } => {
             let mut l = after.clone();
@@ -292,13 +341,13 @@ fn live_stmt(s: &Stmt, after: &Set, j: &Jumps) -> Set {
             // live at the test; a `do…while` enters at the body
             let head = loop_head(&[], Some(cond), body, after, j);
             if *do_while {
-                live_block(body, &head, &loop_jumps(after, &head))
+                live_block(body, &head, &loop_jumps(after, &head, j))
             } else {
                 head
             }
         }
         StmtKind::Switch { on, cases, default } => {
-            let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone() };
+            let inner = Jumps { brk: Some(after.clone()), cont: j.cont.clone(), exc: j.exc.clone() };
             let mut l = Set::new();
             for c in cases {
                 l.extend(live_block(&c.body, after, &inner));
@@ -321,6 +370,23 @@ fn live_stmt(s: &Stmt, after: &Set, j: &Jumps) -> Set {
             uses(e, &mut l);
             l
         }
+        // where it goes is in `j.exc` (added by `live_stmt`) or out of the function
+        StmtKind::Throw(e) => {
+            let mut l = Set::new();
+            uses(e, &mut l);
+            l
+        }
+        // (`finally` is rewritten into `catch` before code generation)
+        StmtKind::Try { body, catch, .. } => match catch {
+            Some(c) => {
+                let entry = catch_live(c, after, j);
+                let inner = Jumps { brk: j.brk.clone(), cont: j.cont.clone(), exc: Some(entry.clone()) };
+                let mut l = live_block(body, after, &inner);
+                l.extend(entry);
+                l
+            }
+            None => live_block(body, after, j),
+        },
     }
 }
 
@@ -335,7 +401,7 @@ pub fn pat_names(p: &ForPat) -> Vec<&str> {
 pub fn loop_head(vars: &[&str], end: Option<&Expr>, body: &[Stmt], after: &Set, j: &Jumps) -> Set {
     let mut head = after.clone();
     loop {
-        let inner = Jumps { brk: Some(after.clone()), cont: Some(head.clone()) };
+        let inner = Jumps { brk: Some(after.clone()), cont: Some(head.clone()), exc: j.exc.clone() };
         let mut next = live_block(body, &head, &inner);
         next.extend(after.iter().cloned());
         if let Some(e) = end {
@@ -345,7 +411,6 @@ pub fn loop_head(vars: &[&str], end: Option<&Expr>, body: &[Stmt], after: &Set, 
             next.remove(*v);
         }
         if next == head {
-            let _ = j;
             return head;
         }
         head = next;
@@ -353,6 +418,6 @@ pub fn loop_head(vars: &[&str], end: Option<&Expr>, body: &[Stmt], after: &Set, 
 }
 
 /// The jumps seen inside a loop body.
-pub fn loop_jumps(after: &Set, head: &Set) -> Jumps {
-    Jumps { brk: Some(after.clone()), cont: Some(head.clone()) }
+pub fn loop_jumps(after: &Set, head: &Set, j: &Jumps) -> Jumps {
+    Jumps { brk: Some(after.clone()), cont: Some(head.clone()), exc: j.exc.clone() }
 }
