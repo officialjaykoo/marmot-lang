@@ -165,7 +165,7 @@ pub extern "C" fn marmot_str_ends(a: V, b: V, end: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_str_includes(a: V, b: V, pos: i64) -> i64 {
     let x = s(a);
-    i64::from(memchr::memmem::find(x[byte_of_u16(x, pos).0..].as_bytes(), s(b).as_bytes()).is_some())
+    i64::from(memchr::memmem::find(&x.as_bytes()[byte_of_u16(x, pos).0..], s(b).as_bytes()).is_some())
 }
 
 pub(crate) fn str_array(items: Vec<String>) -> V {
@@ -427,7 +427,7 @@ pub extern "C" fn marmot_str_index_of(a: V, b: V, from: i64) -> i64 {
         return from.clamp(0, utf16_len(x));
     }
     let at = byte_of_u16(x, from).0;
-    memchr::memmem::find(x[at..].as_bytes(), s(b).as_bytes()).map_or(-1, |p| utf16_len(&x[..at + p]))
+    memchr::memmem::find(&x.as_bytes()[at..], s(b).as_bytes()).map_or(-1, |p| utf16_len(&x[..at + p]))
 }
 
 #[no_mangle]
