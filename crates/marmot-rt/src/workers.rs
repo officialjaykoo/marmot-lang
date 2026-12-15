@@ -42,8 +42,7 @@ pub(crate) fn to_plain(v: V, heap: bool) -> Plain {
             Plain::Arr(a.heap, a.v.iter().map(|x| to_plain(*x, a.heap == 1)).collect())
         }
         T_MAP => {
-            // SAFETY: the tag says `v` is a Map.
-            let m = unsafe { &*(v as *const MapObj) };
+            let m = map(v);
             Plain::Map {
                 skeys: m.skeys,
                 heap: m.heap,
@@ -82,6 +81,7 @@ pub(crate) fn from_plain(p: Plain) -> V {
             vals: vals.into_iter().map(from_plain).collect(),
             ints,
             strs,
+            tombs: Vec::new(),
         }),
         Plain::Rec(shape, fields) => {
             let heap: Vec<bool> = fields.iter().map(|(h, _)| *h).collect();

@@ -217,6 +217,10 @@ struct MapObj {
     vals: Vec<V>,
     ints: HashMap<i64, usize>,
     strs: HashMap<String, usize>,
+    /// Slots of `keys` / `vals` whose entry was deleted (`m.delete(k)`): they leave the position
+    /// tables at once but the slots go at the next positional read (`collections::map`), so a
+    /// delete costs O(1) and order stays insertion order.
+    tombs: Vec<usize>,
 }
 
 #[repr(C)]
@@ -254,6 +258,7 @@ impl Clone for MapObj {
             vals: self.vals.iter().map(|v| dup_if(self.heap == 1, *v)).collect(),
             ints: self.ints.clone(),
             strs: self.strs.clone(),
+            tombs: self.tombs.clone(),
         }
     }
 }

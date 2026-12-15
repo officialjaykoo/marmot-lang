@@ -304,11 +304,51 @@ pub extern "C" fn marmot_range(a: i64, b: i64) -> V {
 
 // ---------- maps (insertion order) ----------
 
-/// Reads Map `p` (several may be read at once, even the same one twice).
+/// Reads Map `p` by position (`keys[i]`, `vals[i]`, in insertion order): first removes the slots of
+/// deleted entries. Several may be read at once, even the same one twice.
 pub(crate) fn map<'a>(p: V) -> &'a MapObj {
+    live(p);
+    // SAFETY: p is a live Map; settling only moves entries (nothing else reads it just now).
+    let o = unsafe { &mut *(p as *mut MapObj) };
+    if !o.tombs.is_empty() {
+        settle(o);
+    }
+    o
+}
+
+/// Reads Map `p` by key only (`map_find`, the number of entries): deleted entries may still
+/// have their slots, which a lookup never reaches.
+pub(crate) fn map_raw<'a>(p: V) -> &'a MapObj {
     live(p);
     // SAFETY: p is a live Map.
     unsafe { &*(p as *const MapObj) }
+}
+
+/// Removes the slots of deleted entries and renumbers the positions of the others.
+fn settle(o: &mut MapObj) {
+    let mut dead = vec![false; o.keys.len()];
+    for i in std::mem::take(&mut o.tombs) {
+        dead[i] = true;
+    }
+    let (keys, vals) = (std::mem::take(&mut o.keys), std::mem::take(&mut o.vals));
+    for (i, (k, v)) in keys.into_iter().zip(vals).enumerate() {
+        if dead[i] {
+            if o.skeys == 1 {
+                marmot_drop(k);
+            }
+            if o.heap == 1 {
+                marmot_drop(v);
+            }
+            continue;
+        }
+        let at = o.keys.len();
+        match o.skeys {
+            1 => o.strs.insert(s(k).to_string(), at),
+            _ => o.ints.insert(k, at),
+        };
+        o.keys.push(k);
+        o.vals.push(v);
+    }
 }
 
 /// Updates Map `p`, which the caller holds alone (made here, or from `make_mut`).
@@ -328,6 +368,7 @@ pub extern "C" fn marmot_map_new(skeys: i64, heap: i64) -> V {
         vals: Vec::new(),
         ints: HashMap::default(),
         strs: HashMap::default(),
+        tombs: Vec::new(),
     })
 }
 
@@ -401,27 +442,26 @@ pub(crate) fn map_insert(m: V, k: V, v: V) {
 /// `m.delete(k)` on a local Map: consumes `m`, borrows `k`. The other keys keep their order.
 #[no_mangle]
 pub extern "C" fn marmot_map_delete(m: V, k: V) -> V {
-    let Some(i) = map_find(map(m), k) else { return m };
+    let Some(i) = map_find(map_raw(m), k) else { return m };
     let m = make_mut::<MapObj>(m);
     let o = map_mut(m);
-    let (key, val) = (o.keys.remove(i), o.vals.remove(i));
+    // the entry leaves the position table now; its slot (and the references in it) go when
+    // the slots are next read by position, or here when half of them are dead
     if o.skeys == 1 {
-        o.strs.remove(s(key));
-        o.strs.values_mut().filter(|j| **j > i).for_each(|j| *j -= 1);
-        marmot_drop(key);
+        o.strs.remove(s(o.keys[i]));
     } else {
-        o.ints.remove(&key);
-        o.ints.values_mut().filter(|j| **j > i).for_each(|j| *j -= 1);
+        o.ints.remove(&o.keys[i]);
     }
-    if o.heap == 1 {
-        marmot_drop(val);
+    o.tombs.push(i);
+    if o.tombs.len() > 16 && o.tombs.len() * 2 > o.keys.len() {
+        settle(o);
     }
     m
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_map_get(m: V, k: V) -> V {
-    let o = map(m);
+    let o = map_raw(m);
     match map_find(o, k) {
         Some(i) => some(dup_if(o.heap == 1, o.vals[i]), o.heap == 1),
         None => none_of(o.heap == 1),
@@ -430,12 +470,13 @@ pub extern "C" fn marmot_map_get(m: V, k: V) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_map_has(m: V, k: V) -> i64 {
-    i64::from(map_find(map(m), k).is_some())
+    i64::from(map_find(map_raw(m), k).is_some())
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_map_len(m: V) -> i64 {
-    map(m).keys.len() as i64
+    let o = map_raw(m);
+    (o.keys.len() - o.tombs.len()) as i64
 }
 
 /// Key / value `i`, borrowed.
