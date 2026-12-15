@@ -6,7 +6,7 @@
 
 - main 최신 커밋 기준. 태그 **`legacy-ts`**(`6118fd6`) = TS 뒷단과 옛 TS 구현을 지우기 직전 상태.
 - 흐름은 하나: **TS 문법(`.marmot.ts`, oxc) → Rust 컴파일러 `marmot`(검증) → 네이티브 실행 파일(Cranelift + 런타임 `crates/marmot-rt`, Perceus 참조 카운트)**. TS 출력·Bun·Node는 없다.
-- 완료 판정: `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` 종료 코드 0 (golden 비교 `crates/marmot-cli/tests/golden.rs`가 약 45초).
+- 완료 판정 (소유자 결정 2026-12-15, AGENTS.md 8번): 로컬에서는 바뀐 부분과 관련된 시험만(`cargo test <필터>`) 돌리고 통과하면 푸시한다. 전체(`cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`)는 CI(`.github/workflows/check.yml`, windows-latest 하나, Node 24, rust-cache)가 push·PR마다 돌린다. CI가 깨지면 다음 커밋에서 고친다. 관련 시험이 못 덮는 공유 코드를 건드릴 때만 로컬 전체를 돌리고 이유를 보고한다. 참고 원본 목록은 AGENTS.md 3장 "Reference sources".
 - 2026-12-13에 끝낸 것 (소유자 결정 묶음):
   1. TS 걷어내기: golden 저장(`tests/native/`), TS 코드 생성·옛 TS 구현·Bun 설정 삭제, `marmot run/build/test` 네이티브만, 함수 진입점(`marmot run 파일 함수 '<json>'`)과 `marmot test`도 네이티브. `handle`·`http.match`는 `MARMOT-E216`.
   2. 제약 풀기: `int`는 64비트(넘치면 `marmot: int overflow`로 멈춤, 종료 코드 101), 문자열 `.length`는 UTF-16 단위(TS와 같음; 코드 포인트는 `str.len`).
@@ -159,7 +159,7 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
    - 메시지 주고받기 메모: 런타임 값은 `Rc`라 스레드를 못 넘으니 `json.encode`처럼 타입 설명으로 `serde_json::Value`(또는 글)로 바꿔 넘기고 받는 쪽에서 `decode`로 새로 만든다(구조적 복제). 워커 = 자기 스레드에서 `export function` 하나를 도는 것; 시작은 능력(예: `workers: Workers`)이 필요. 이름은 웹의 `postMessage`·`onmessage`를 따르되 검증기가 볼 수 있게 함수형으로 설계할 것. 런타임 전역 `DB` 연결은 이미 `Mutex`라 워커끼리 공유된다(공유 메모리를 막는 규칙과 맞는지 판단 필요 — DB는 바깥 자원).
    - VS Code 메모: `marmot lsp`(새 의존성 `tower-lsp-server`, `tokio`)는 `marmot::check_source`·진단(`diag.rs`의 위치)을 감싼다. 확장은 저장소에 `editors/vscode/`(package.json·작은 `extension.ts`), `vsce package`로 .vsix. 하드 제약 1(MCP·HTTP 데몬 금지)과 부딪히지 않게 LSP는 표준 입출력만 쓴다.
 1. ~~불편 11(요청 동시 처리)~~ — **끝(요청 스레드 여럿 + 요청마다 DB 트랜잭션, 시험 `crates/marmot-cli/tests/concurrent.rs`, 08 8장 기록).** 처음 적었던 방식: 메시지 주고받기(워커) 다음에 한다. 요청마다 일꾼 스레드 여럿(각자 자기 Rc 힙)이 나눠 받되, **DB를 처음 건드린 요청은 그 요청이 끝날 때까지 DB 잠금을 쥔다**(읽기든 쓰기든). 그래서 DB를 쓰는 요청끼리는 차례대로라 `get` 뒤 `update`가 덮어써지지 않고(직렬화 보장, 검증기가 따질 것 없음), DB를 안 쓰는 요청(계산·`net.get` 등)만 함께 돈다. 메모리 DB도 연결 하나라 그대로. 이유: 검증기가 경쟁 상태를 증명할 수 없으니 런타임이 막는 가장 단순한 방법. 하드 제약 4(1단계 동시성 없음)는 언어에 동시성을 드러내지 않으므로(프로그램 쪽은 그대로 순차) 이 방식과 맞다 — AGENTS.md·08에 같이 적을 것.
-2. 이번 변경들(불편 1~15) 뒤 다른 OS CI 결과는 아직 보지 않았다(소유자 지시로 Windows에서만 시험). 링크 옵션(`-Wl,--gc-sections -s`, macOS `-Wl,-dead_strip`)이 다른 OS에서 처음 돈다.
+2. CI는 Windows 하나로 줄였다(2026-12-15, 소유자 지시: Windows만 시험). 이번 변경들(불편 1~15) 뒤 다른 OS 결과는 보지 않았다. 링크 옵션(`-Wl,--gc-sections -s`, macOS `-Wl,-dead_strip`)이 다른 OS에서 처음 돈다.
 3. 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커), MSVC 대상.
 4. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산.
 5. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.

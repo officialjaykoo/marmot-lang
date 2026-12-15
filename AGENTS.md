@@ -35,8 +35,10 @@ MarmotLang is **"a language that verifies AI-written code before it runs"**: wri
 5. **Deterministic code generation:** the same input gives byte-identical output (object files, Marmot IR JSON dumps, diagnostics). Generated output contains no time, randomness or OS-specific path separator (`\`). Every ordering the compiler decides is Unicode code point order. Building the same input twice must leave `git diff` at 0 bytes.
 6. **Financial / precision arithmetic:** never convert a `decimal` value to floating point (`float`).
 7. **Names and license:** repository `marmot-lang`, CLI `marmot`, source extension **`.marmot.ts`**, internal representation name `Marmot IR` (JSON dump extension `.marmot.json`), MIT license. Error codes of the new language start at `MARMOT-E100` (subset E1xx, types E2xx, side effects E3xx, termination E4xx). The old JSON IR's `MMX-E001`–`E015` numbers (E001–E015) are never reused (08 Q15). The name was changed from `mmx` to `marmot` by owner decision (2026-12-14): crates `marmot`, `marmot-cli`, `marmot-rt`, files `marmot.json`, `marmot.lock`, environment variables `MARMOT_*`, runtime symbols `marmot_*`. **Diagnostics, CLI output and runtime messages are English** (AI agents read them): short and concrete, with a fixed code and a source span, and where possible a machine-applicable fix (`edit`).
-8. **No unverified completion reports:** a task is complete only with real output of the verification command below ending with exit code `0`.
-   - Verification command = `cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q` (format, lint, build including the runtime library, tests — including the golden comparison `crates/marmot-cli/tests/golden.rs`). This is the only completion command.
+8. **No unverified completion reports (owner decision 2026-12-15):** a task is complete only with real output of tests that ended with exit code `0`.
+   - **Locally:** run only the tests related to the change (`cargo test <filter>` for the touched `tests/diff/`, `tests/native/` golden and error tests, plus `cargo fmt --check`), and push when those pass.
+   - **CI** (`.github/workflows/check.yml`, windows-latest) runs the full suite on every push and pull request to main: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, `cargo test`. If CI fails, fix it in the next commit.
+   - Run the full suite locally (`cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`) only when a change touches shared code that related tests cannot cover (checker core, runtime memory, code generation shared by many programs), and say why in the report.
    - Native output that differs from the golden files, heap values left over (`MARMOT_LEAK_CHECK=1`), or the check mode (`MARMOT_RC_CHECK=1`) stopping with a memory error is a **compiler bug**.
 9. **Stage gates:** start the next stage only after the previous stage passed its success criteria; if a stop criterion is hit, stop and report (08 chapter 8). The stage 1 budget is 4 weeks of real work.
 
@@ -47,8 +49,20 @@ Repeat these 5 steps for every task.
 1. **Check the specification:** read the relevant section of `docs/spec/08-redesign.md` and decide which files change before editing. When a language rule (syntax, checker rule, standard function, error code) changes, update 08, the one-page rules (`docs/marmot-rules.md`) and the TS syntax table (`docs/ts-syntax.md`) **in the same change**. A rule that is not in the one-page rules is not put in the checker either.
 2. **Failing test first:** write the test before the implementation (`cargo test`; behaviour of whole programs as golden files in `tests/native/<name>/`, TS equivalence in `tests/diff/`).
 3. **Minimal implementation:** implement only what the specification says. Do not build unused abstractions or tools.
-4. **Verify (one command, the same for every tool and person):**
-   ```bash
-   cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q
-   ```
-5. **Fix and verify again:** fix the cause until the exit code is 0, then commit per task.
+4. **Verify (constraint 8):** run the tests related to the change locally; CI runs the full suite after the push.
+5. **Fix and verify again:** fix the cause until the related tests pass, then commit and push per task. If CI fails, fix it in the next commit.
+
+## 3. Reference sources
+
+For built-ins and type rules, check the original first, then write the code. Ported code keeps its license notice (Apache 2.0 / BSD).
+
+- **TypeScript compiler** (`typescript`, `typescript-go`): type checking, narrowing, error wording, `lib.d.ts`.
+- **V8**: built-in algorithms and edge cases.
+- **test262**: ECMAScript conformance, alongside the Node diff tests (`tests/diff/`).
+- **TypeScript conformance tests** (`tests/cases/conformance` in the TypeScript repository): type rules.
+- **Static Hermes**: typed JS AOT, unboxing and check removal.
+- **Porffor**: AOT compilation, test262 tracking.
+- **AssemblyScript**: strict TS subset, what to accept and what to refuse.
+- **Boa**: built-ins written in Rust.
+- **Koka and Lean 4**: Perceus reference counting and effect inference.
+- **Swift**: value semantics and ARC optimisation.
