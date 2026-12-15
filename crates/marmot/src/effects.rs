@@ -440,8 +440,40 @@ pub fn infer(p: &Program) -> Effects {
             }
             next.fns.insert(q.clone(), eff);
         }
-        // a function value with fewer parameters fits where more are passed? No: a function
-        // type takes exactly its own number (see `Checker::sub`), so pools stay apart.
+        // arrow functions in module constants (no capability exists there, but they may call
+        // the function values they are given) join the pool too
+        for (m, module) in p.modules.iter().enumerate() {
+            let Some(pkg) = package_of(p, m) else { continue };
+            for it in &module.items {
+                let Item::Const(c) = it else { continue };
+                let mut w = Walk {
+                    p,
+                    me: String::new(),
+                    reach: &reach,
+                    prev: &cur,
+                    fns: &fns,
+                    m,
+                    pkg: pkg.clone(),
+                    params: HashMap::new(),
+                    scopes: vec![HashMap::new()],
+                    out: vec![Eff::default()],
+                    pool: BTreeMap::new(),
+                    widen,
+                    depth: 0,
+                };
+                match fn_arity(&c.value.ty) {
+                    Some(n) => {
+                        w.fn_abs(&c.value, n);
+                    }
+                    None => w.expr(&c.value),
+                }
+                for (n, e) in w.pool {
+                    next.pool.entry(n).or_default().join(&e);
+                }
+            }
+        }
+        // (a function type takes exactly its own number of parameters, see `Checker::sub`, so
+        // the pools of different counts stay apart)
         if next == cur || round > 200 {
             return next;
         }

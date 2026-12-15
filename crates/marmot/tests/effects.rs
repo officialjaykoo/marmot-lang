@@ -318,3 +318,20 @@ fn bad_permissions_are_reported() {
     assert_eq!(bad(r#"{"clock": ["x"]}"#), "marmot.json: permissions.clock must be true or false");
     assert_eq!(bad(r#"{"read": "data"}"#), "marmot.json: permissions.read must be true, false or a list of strings");
 }
+
+#[test]
+fn function_values_in_module_constants_are_followed() {
+    // `handlers[0]` cannot be followed: any function value of one parameter, including the
+    // module-level one that calls what it is given (here the clock)
+    let out = effects(
+        r#"
+const handlers: ((g: () => int) => int)[] = [(g: () => int): int => g()];
+export function main(cli: Cli, clock: Clock): Exit {
+  const h = handlers[0];
+  const n = h !== undefined ? h((): int => clock.nowMs()) : 0;
+  return { code: 0, stdout: `${n}`, stderr: "" };
+}
+"#,
+    );
+    assert_eq!(out, "main(cli, clock): clock\n");
+}
