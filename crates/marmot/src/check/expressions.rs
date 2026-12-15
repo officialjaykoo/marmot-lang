@@ -383,6 +383,9 @@ impl Checker {
                     if !ok {
                         let fix = if r == Ty::Decimal {
                             "`${dec.toString(price)}`"
+                        } else if matches!(r, Ty::Typed(_)) {
+                            // TS writes a typed array as its join(",")
+                            "`${t.join()}`"
                         } else {
                             "`${json.stringify(json.encode(value))}`"
                         };
@@ -479,6 +482,20 @@ impl Checker {
                         }
                         Ty::opt(*t)
                     }
+                    Ty::Typed(k) => {
+                        // `t[1.5]` and positions outside are undefined, as for arrays
+                        self.expect_integer(idx, "#num.index");
+                        if self.in_range(&self.range_facts.clone(), recv, idx, None) {
+                            let (xs, i) = (
+                                std::mem::replace(&mut **recv, Expr::new(ExprKind::Int(0), span)),
+                                std::mem::replace(&mut **idx, Expr::new(ExprKind::Int(0), span)),
+                            );
+                            e.kind =
+                                ExprKind::StdCall { name: "#arr.get".into(), args: vec![xs, i], targs: Vec::new() };
+                            return k.elem();
+                        }
+                        Ty::opt(k.elem())
+                    }
                     Ty::Str | Ty::StrLit(_) => {
                         self.infer(idx, None);
                         self.err(str_index(span).edit(
@@ -570,6 +587,12 @@ impl Checker {
                             if matches!(self.resolve(&t), Ty::Str | Ty::StrLit(_)) {
                                 wrap(x, Ty::arr(Ty::Str), |v| std_call("str.chars", vec![v]));
                                 elems.push(Ty::Str);
+                                continue;
+                            }
+                            // `[...t]` of a typed array: its elements as an array
+                            if let Ty::Typed(k) = self.resolve(&t) {
+                                wrap(x, Ty::arr(k.elem()), |v| std_call("#ta.toArray", vec![v]));
+                                elems.push(k.elem());
                                 continue;
                             }
                             // `[...s]` of a Set: its values in insertion order

@@ -8,7 +8,7 @@ impl Checker {
             // TS `.length`: UTF-16 code units (`str.len` counts code points)
             Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
             t if f == "length" && is_str_union(t) => return Ty::Int,
-            Ty::Array(_) if f == "length" => return Ty::Int,
+            Ty::Array(_) | Ty::Typed(_) if f == "length" => return Ty::Int,
             Ty::Map(..) if f == "size" => return Ty::Int,
             _ => {}
         }
@@ -103,6 +103,14 @@ impl Checker {
                     rt.show()
                 ))
                 .edit(Edit::new(span).s(recv.span));
+        } else if let Ty::Typed(k) = &r {
+            d = d
+                .hint(format!(
+                    "{} has only `length` in marmot: its memory is never shared, so there is no buffer, byteOffset or byteLength (bytes: length * {}).",
+                    k.name(),
+                    k.size()
+                ))
+                .fix("t.length");
         } else if names.is_empty() {
             d = d.hint("Only the fields written in the type can be read.");
         } else {
@@ -501,6 +509,15 @@ impl Checker {
                         .ts("=== on objects compares identity (same object), never the content.")
                         .hint("Compare the `kind` field to tell the cases apart, then the fields you need.")
                         .fix("a.kind === \"ok\"")
+                    } else if matches!(bad, Ty::Typed(_)) {
+                        Diagnostic::new(
+                            "MARMOT-E209",
+                            span,
+                            format!("{bad_show} cannot be compared with {}: typed arrays have no value ===", op.text()),
+                        )
+                        .ts("=== on typed arrays compares identity (same object).")
+                        .hint("Compare the elements as arrays.")
+                        .fix("equals([...a], [...b])")
                     } else {
                         Diagnostic::new(
                             "MARMOT-E209",

@@ -307,6 +307,9 @@ impl Checker {
                     (Ty::Array(_), "splice") => method(var(&v, at), "toSpliced", args),
                     (Ty::Array(_), "sort") => method(var(&v, at), "toSorted", args),
                     (Ty::Array(_), "reverse") => method(var(&v, at), "toReversed", args),
+                    (Ty::Typed(_), "fill" | "set" | "sort" | "reverse") => {
+                        std(&format!("#ta.{name}"), [var(&v, at)].into_iter().chain(args).collect())
+                    }
                     (Ty::Map(_, vt), "set") if **vt != Ty::Never => {
                         std("map.set", [var(&v, at)].into_iter().chain(args).collect())
                     }
@@ -410,6 +413,7 @@ impl Checker {
                 let copy = match self.resolve(&declared) {
                     Ty::Map(..) => format!("const {name}2 = new Map({name});"),
                     Ty::Array(_) => format!("const {name}2 = [...{name}];"),
+                    Ty::Typed(_) => format!("const {name}2 = {name}.slice();"),
                     _ => format!("const {name}2 = {{ ...{name} }};"),
                 };
                 let is_class = matches!(&declared, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));
@@ -562,6 +566,7 @@ impl Checker {
                 self.push();
                 match (pat.clone(), rt) {
                     (ForPat::One(n), Ty::Array(t)) => self.declare(&n, *t, VarKind::Loop, span),
+                    (ForPat::One(n), Ty::Typed(k)) => self.declare(&n, k.elem(), VarKind::Loop, span),
                     (ForPat::Pair(k, v), Ty::Map(kt, vt)) => {
                         self.declare(&k, *kt, VarKind::Loop, span);
                         self.declare(&v, *vt, VarKind::Loop, span);

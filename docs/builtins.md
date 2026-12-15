@@ -17,3 +17,4 @@ Split by topic; read one file.
 - [Math](builtins/math.md)
 - [Number](builtins/number.md)
 - [JSON · Map · Set · Object · Date](builtins/map-set-json-object-date.md)
+- [Typed arrays](builtins/typed-arrays.md) (`Int32Array`, `Float64Array` …) and [simd](builtins/simd.md) (marmot)

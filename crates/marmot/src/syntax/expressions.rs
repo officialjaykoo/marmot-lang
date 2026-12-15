@@ -87,6 +87,17 @@ impl<'s> Lower<'s> {
                 );
                 ExprKind::Var("this".into())
             }
+            // `new Int32Array(n | xs | t)`: the checker picks by the argument's type
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id)
+                    if crate::ir::TaKind::from_name(id.name.as_str()).is_some())
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let a::Expression::Identifier(id) = &n.callee else { unreachable!() };
+                let kind = crate::ir::TaKind::from_name(id.name.as_str()).expect("kind");
+                let args = self.args(&n.arguments);
+                ExprKind::StdCall { name: "#ta.new".into(), args, targs: vec![Ty::Typed(kind)] }
+            }
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id)
                     if id.name.as_str() == "Error" || (!matches!(id.name.as_str(), "Map" | "Set" | "Date" | "RegExp")

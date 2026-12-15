@@ -5,6 +5,24 @@ impl Checker {
 
     pub(crate) fn call(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
         let span = e.span;
+        // `Float64Array.from(xs)`
+        if self.typed_static(e) {
+            return self.typed_std(e);
+        }
+        // `t[i] = x` on a typed array
+        let assign_to = match &e.kind {
+            ExprKind::StdCall { name, args, .. } if name == "#arr.assign" && args.len() == 3 => Some(args[0].clone()),
+            _ => None,
+        };
+        if let Some(target) = assign_to {
+            let tt = self.trial_type(&target);
+            if matches!(self.resolve(&tt), Ty::Typed(_)) {
+                if let ExprKind::StdCall { name, .. } = &mut e.kind {
+                    *name = "#ta.assign".into();
+                }
+                return self.typed_std(e);
+            }
+        }
         // namespace call `str.len(x)` → StdCall; constant `Math.PI` → StdCall without arguments
         if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if let ExprKind::Var(ns) = &recv.kind {
@@ -174,6 +192,8 @@ impl Checker {
                 let class = targs[0].clone();
                 self.instance_of(&mut args[0], &class, span)
             }
+            ExprKind::StdCall { name, .. } if name.starts_with("#ta.") => self.typed_std(e),
+            ExprKind::StdCall { name, .. } if name.starts_with("simd.") => self.simd_call(e),
             ExprKind::StdCall { name, args, targs } => {
                 let name = name.clone();
                 let (ns, f) = name.split_once('.').unwrap_or(("", ""));
@@ -181,6 +201,11 @@ impl Checker {
                     Some(sig) => {
                         let explicit = targs.clone();
                         let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
+                        // `new Map<K, V>()`, `new Set<T>()`: the written key type follows the
+                        // rules of a written `Map<K, V>` (an annotation reports its own)
+                        if !explicit.is_empty() && matches!(name.as_str(), "map.empty" | "#map.copy" | "#set.new") {
+                            self.validate_ty(&t, span, false);
+                        }
                         self.std_extra(&name, args, &t, span);
                         if name == "http.match" {
                             return self.route_type(args, span);

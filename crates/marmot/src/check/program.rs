@@ -488,13 +488,15 @@ impl Checker {
 
     /// `declare function name(ffi: Ffi, a: int, …): T;` — a C function: the `Ffi` capability
     /// first (calling C is a side effect), then values C understands (`int` = int64_t, `float`
-    /// = double, `boolean` = bool, `string` = const char* UTF-8), and such a result.
+    /// = double, `boolean` = bool, `string` = const char* UTF-8, a typed array = a pointer to
+    /// its elements, which C only reads), and such a result (not a typed array).
     pub(crate) fn check_external(&mut self, f: &FnDef) {
         let c_value = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Str);
         let first_ffi = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Cap(Cap::Ffi)));
         // the other capabilities are what the C function does (its declared effects; not passed to C)
         let declared = |t: &Ty| matches!(t, Ty::Cap(c) if !matches!(c, Cap::Ffi | Cap::Workers));
-        let rest_ok = f.params.iter().skip(1).all(|p| c_value(&p.ty) || declared(&p.ty));
+        let rest_ok =
+            f.params.iter().skip(1).all(|p| c_value(&p.ty) || declared(&p.ty) || matches!(p.ty, Ty::Typed(_)));
         let ok = first_ffi && rest_ok && c_value(&f.ret) && f.tparams.is_empty();
         if !ok {
             self.err(
@@ -504,7 +506,7 @@ impl Checker {
                     format!("the C function declaration `{}` has the wrong shape", f.name),
                 )
                 .ts("declare function only states the type of a function defined elsewhere.")
-                .hint("The first parameter is the capability `ffi: Ffi` (calling C is a side effect). Then the capabilities the C function uses, which declare its effects (fs: Fs if it touches files, net: Net …; they are not passed to C). The other parameters and the result are int (int64_t), float (double), boolean (bool) or string (const char*). No generics.")
+                .hint("The first parameter is the capability `ffi: Ffi` (calling C is a side effect). Then the capabilities the C function uses, which declare its effects (fs: Fs if it touches files, net: Net …; they are not passed to C). The other parameters and the result are int (int64_t), float (double), boolean (bool) or string (const char*); a parameter can also be a typed array (a const pointer to its elements, e.g. Float64Array = const double*). No generics.")
                 .fix(format!("declare function {}(ffi: Ffi, x: float): float;", f.name)),
             );
         }

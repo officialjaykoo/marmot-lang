@@ -10,6 +10,9 @@
 | a captured variable changed in place after the closure was made (`xs.push(x)`), or changed in place inside a function value | E218, E210 | rebind the `let`: `xs = [...xs, x]` |
 | a variable shared with a closure that holds a function value | E218 | return the new function instead |
 | an outer `let` rebound inside an arrow function given to `map`, `filter`, `reduce` … | E210 | `forEach`, `for…of` or `reduce` |
+| `t.subarray(a, b)`, `t.buffer`, `DataView` (typed arrays sharing memory) | E205 | `t.slice(a, b)` (a copy) |
+| `t.map(f)` and other callbacks on a typed array, `t.sort(cmp)` | E205 | `K.from([...t].map(f))`, `t = K.from([...t].toSorted(cmp));` |
+| `a === b`, `` `${t}` ``, `JSON.stringify(t)` on typed arrays | E209, E204, E108 | `equals([...a], [...b])`, `` `${t.join()}` ``, `JSON.stringify([...t])` |
 | `s[i]` | E107 | `marmot fix`: `s.at(i)` (an Option; says so) |
 | `s.charCodeAt(i)`, `s.substr(a, n)` | E205 | `marmot fix`: `s.codePointAt(i)` (an Option<int>; says so), `s.slice(a, a + n)` (non-negative literals only) |
 | `x++` inside a larger expression (`f(i++)`, `xs[i++]`) | E106 | `const j = i++; f(j);` |

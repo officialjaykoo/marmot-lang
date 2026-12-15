@@ -20,6 +20,7 @@ mod narrowing;
 mod operators;
 mod program;
 mod statements;
+mod typed;
 mod types;
 
 pub use helpers::*;

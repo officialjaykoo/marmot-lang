@@ -182,6 +182,9 @@ impl FnGen<'_, '_, '_> {
         }
         let t = self.ty_of(e);
         let rt = self.res(&self.ty_of(recv)?);
+        if let NTy::Typed(_) = rt {
+            return self.typed_method(e, recv, name, args);
+        }
         if rt == NTy::Cap(Cap::Workers) {
             return self.workers(e, name, args);
         }
@@ -428,6 +431,9 @@ impl FnGen<'_, '_, '_> {
         if name == crate::errors::UNINIT {
             return Ok((self.str_lit(""), t));
         }
+        if let Some(r) = self.typed_std_call(e, name, args) {
+            return r;
+        }
         if let (crate::syntax::INSTANCEOF, [x], ExprKind::StdCall { targs, .. }) = (name, args, &e.kind) {
             let ids = crate::errors::class_ids(&targs[0], &|n| self.g.aliases.get(n).map(|a| a.1.clone()));
             let (p, xt, owned) = self.borrow(x)?;
@@ -616,11 +622,7 @@ impl FnGen<'_, '_, '_> {
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
                 // a proven position needs no bounds check (`check/index.rs` proved it)
-                let v = if name == "#arr.get" {
-                    self.arr_load(p, iv)
-                } else {
-                    self.arr_load_checked(p, iv, "marmot_arr_row")
-                };
+                let v = self.elem_load(xs, p, iv, name == "#arr.row")?;
                 if t.heap() {
                     self.dup(v);
                 }
@@ -705,7 +707,7 @@ impl FnGen<'_, '_, '_> {
                 let (xs, i) = self.index_parts(x).expect("index");
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                let v = self.arr_load_checked(p, iv, "marmot_arr_row");
+                let v = self.elem_load(xs, p, iv, true)?;
                 if t.heap() {
                     self.dup(v);
                 }
@@ -723,7 +725,7 @@ impl FnGen<'_, '_, '_> {
                 self.b.ins().brif(inside, sb, &[], nb, &[]);
                 self.b.switch_to_block(sb);
                 self.b.seal_block(sb);
-                let v = self.arr_load(p, iv);
+                let v = self.elem_load(xs, p, iv, false)?;
                 if t.heap() {
                     self.dup(v);
                 }

@@ -227,6 +227,12 @@ impl Checker {
                     "json.encode(m)  (keys in insertion order)",
                 ))
             }
+            Ty::Typed(_) => {
+                return Err(why(
+                    "a typed array is written as an object with keys \"0\", \"1\" … by TS's JSON.stringify",
+                    "JSON.stringify([...t])  (a JSON array of its numbers)",
+                ))
+            }
             other => {
                 return Err(why(format!("a value of type {} cannot be written", other.show()), "json.encode(value)"))
             }

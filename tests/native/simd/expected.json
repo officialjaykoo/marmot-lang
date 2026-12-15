@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "add 1.5,1,5,12,5\nsub 0.5,3,1,-4,5\nmul 0.5,-2,6,32,0\ndiv 2,-2,1.5,0.5,Infinity\nmin 0.5,-1,2,4,0 max 1,2,3,8,5\nscale 0.5,1,1.5,2,2.5\ndot 36.5 sum 15 empty 0\nminOf -1 maxOf 8 Infinity -Infinity\ni32 -2147483648,2147483647,10 2147483646,2147483645,4 2147483647,-2,21 2147483652\nu8 44,44,8 32,32,15 144,200,6\na 1,2,3,4,5\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

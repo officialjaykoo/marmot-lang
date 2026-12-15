@@ -967,3 +967,43 @@ fn ts_valid_comparisons_and_loops_are_accepted() {
     let d = got(&with_prelude("function f(p: Point, q: Point): boolean { return p === q; }"));
     assert!(d.iter().any(|x| x.code == "MARMOT-E209" && x.message.contains("records")), "{d:?}");
 }
+
+/// Typed arrays (batch 4): what would run differently from TS is refused with a fix; the
+/// accepted forms check clean.
+#[test]
+fn typed_arrays_refuse_what_differs() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(t: Int32Array): Int32Array { return t.subarray(1); }", "MARMOT-E205"),
+        ("function f(t: Int32Array): int { return t.buffer; }", "MARMOT-E205"),
+        ("function f(t: Int32Array): int { const u = t.map((x: int) => x * 2); return 0; }", "MARMOT-E205"),
+        (
+            "function f(): int { let t = new Int32Array(2); t.sort((a: int, b: int) => b - a); return 0; }",
+            "MARMOT-E205",
+        ),
+        ("function f(a: Int32Array, b: Int32Array): boolean { return a === b; }", "MARMOT-E209"),
+        ("function f(a: Int32Array, b: Int32Array): boolean { return equals(a, b); }", "MARMOT-E201"),
+        ("type H = { d: Float64Array }; function f(a: H): Json { return json.encode(a); }", "MARMOT-E201"),
+        ("function f(a: Int32Array): string { return JSON.stringify(a); }", "MARMOT-E108"),
+        ("function f(a: Int32Array): string { return `${a}`; }", "MARMOT-E204"),
+        ("function f(): int { const t = new Int32Array([\"a\"]); return 0; }", "MARMOT-E201"),
+        ("function f(): int { const m = new Map<Int32Array, int>(); return 0; }", "MARMOT-E201"),
+        ("function f(): int { const m = new Map<int[], int>(); return 0; }", "MARMOT-E201"),
+        ("function f(a: Int32Array, b: Float64Array): number { return simd.dot(a, b); }", "MARMOT-E201"),
+        ("function f(t: Int32Array): void { t[0] = 1; }", "MARMOT-E106"),
+        ("function f(): int { const a = new Int32Array(2); const b = a; b[0] = 5; return a[0] ?? 0; }", "MARMOT-E217"),
+    ];
+    for (src, code) in cases {
+        assert_code(src, code);
+    }
+    assert_clean(
+        "function f(xs: number[]): number {
+           const t = Float64Array.from(xs);
+           const u = new Uint8Array(t.length);
+           for (let i = 0; i < t.length; i++) u[i] = t[i];
+           u.fill(3, 1);
+           let s = 0;
+           for (const x of u) s += x;
+           return s + simd.sum(t) + (t.at(-1) ?? 0) + t.indexOf(2) + [...u].length;
+         }",
+    );
+}

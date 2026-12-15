@@ -35,3 +35,21 @@ int64_t byte_len(const char *s) { return (int64_t)strlen(s); }
 int64_t first_byte(const char *s) { return (unsigned char)s[0]; }
 /* returns its argument: the copy marmot passed is still alive while the result is read */
 const char *echo(const char *s) { return s; }
+
+/* typed arrays: a pointer to the elements (C only reads them) */
+double sum_f64(const double *p, int64_t n) {
+  double s = 0;
+  for (int64_t i = 0; i < n; i++) s += p[i];
+  return s;
+}
+int64_t sum_u8(const uint8_t *p, int64_t n) {
+  int64_t s = 0;
+  for (int64_t i = 0; i < n; i++) s += p[i];
+  return s;
+}
+int64_t sum_i32(const int32_t *p, int64_t n) {
+  int64_t s = 0;
+  for (int64_t i = 0; i < n; i++) s += p[i];
+  return s;
+}
+double first_f32(const float *p) { return p[0]; }

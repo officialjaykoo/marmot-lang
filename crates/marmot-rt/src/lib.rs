@@ -31,6 +31,8 @@ const T_STR: i64 = 1;
 const T_ARR: i64 = 2;
 const T_MAP: i64 = 3;
 const T_DEC: i64 = 4;
+/// A typed array (`Int32Array` …), see `typed.rs`.
+const T_TA: i64 = 5;
 const REC_HEADER: usize = 3;
 /// Tag bit of an immortal value (string literals): `dup` and `drop` leave it alone.
 const IMMORTAL: i64 = 1 << 16;
@@ -303,6 +305,7 @@ mod regex;
 mod rt_tests;
 mod stringify;
 mod strings;
+mod typed;
 mod workers;
 
 use collections::*;
@@ -315,4 +318,5 @@ use memory::*;
 use number::*;
 use records::*;
 use strings::*;
+use typed::*;
 use workers::*;

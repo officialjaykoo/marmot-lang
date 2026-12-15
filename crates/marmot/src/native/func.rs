@@ -23,6 +23,7 @@ mod expressions;
 mod lambdas;
 mod ranges;
 mod statements;
+mod typed;
 mod values;
 
 type R<T> = Result<T, String>;
@@ -109,6 +110,8 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
                     bufs.push(ptr);
                     ptr
                 }
+                // a typed array: a pointer to its elements (C reads them during the call)
+                Ty::Typed(_) => b.ins().load(I64, MemFlagsData::trusted(), *v, 16),
                 _ => *v,
             });
         }
@@ -131,7 +134,7 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
             call(g, &mut b, str_free, &[ptr]);
         }
         for (p, v) in f.params.iter().zip(&ps).skip(1) {
-            if p.ty == Ty::Str {
+            if matches!(p.ty, Ty::Str | Ty::Typed(_)) {
                 call(g, &mut b, drop, &[*v]);
             }
         }

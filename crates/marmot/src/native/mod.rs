@@ -55,6 +55,8 @@ pub enum NTy {
     /// A function value of this many parameters: a closure block `[#code, captured…]` (a record
     /// whose first field is the address of its trampoline, see `Gen::trampoline`).
     Fn(usize),
+    /// A typed array (the runtime's `TaObj`, see `func/arrays.rs`).
+    Typed(crate::ir::TaKind),
 }
 
 impl NTy {
@@ -395,6 +397,7 @@ impl<'p> Gen<'p> {
             Ty::Named(n) => self.alias(n, &[], stack)?,
             Ty::App(n, args) => self.alias(n, args, stack)?,
             Ty::Fn(ps, _) => NTy::Fn(ps.len()),
+            Ty::Typed(k) => NTy::Typed(*k),
             // the value of a `void` function is `undefined`: an Option that is never present
             Ty::Never => NTy::Int,
             _ => return None,
@@ -568,7 +571,8 @@ impl<'p> Gen<'p> {
             NTy::Str => out.push('s'),
             NTy::Dec => out.push('d'),
             // (function values are never compared, encoded or copied: the checker refuses it)
-            NTy::Cap(_) | NTy::Fn(_) => out.push('i'),
+            // (nor are typed arrays: the checker refuses them as data)
+            NTy::Cap(_) | NTy::Fn(_) | NTy::Typed(_) => out.push('i'),
             NTy::Arr(e) => {
                 out.push('a');
                 self.desc_in(e, out, refs);

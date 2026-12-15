@@ -51,4 +51,5 @@
 | `s.replace(/re/, t)`, `s.replace(/re/g, t)`, `s.replaceAll(/re/g, t)` | as in TS for text replacements (`$1`, `$&`); no function replacement, no named groups, no flag but `g` |
 | `xs[i] += v`, `xs[i]++` | as in TS (`xs[i] = xs[i] + v`; the position must have no calls) |
 | array, string, Map and Math built-ins | as in TS, with the differences listed in the rules (section 3) |
+| `Int8Array` … `Float64Array` (`new K(n)`, `new K(xs)`, `K.from`, `t[i]`, `t[i] = x`, `for...of`, `slice`, `sort()`, `fill`, `set` …) | as in TS: packed elements, JS conversions on write, nothing happens on a write outside (`docs/builtins/typed-arrays.md`) |
 

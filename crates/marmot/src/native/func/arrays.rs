@@ -147,7 +147,11 @@ impl FnGen<'_, '_, '_> {
     pub(crate) fn index_parts<'e>(&self, x: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
         let ExprKind::Index(a, i) = &x.kind else { return None };
         let at = self.ty_of(a).ok()?;
-        let NTy::Arr(et) = self.res(&at) else { return None };
+        let et = match self.res(&at) {
+            NTy::Arr(et) => et,
+            NTy::Typed(k) => Rc::new(if k.is_float() { NTy::Float } else { NTy::Int }),
+            _ => return None,
+        };
         // the read is `Option<element>` (an element that is itself optional stays a record)
         let some = |fs: Vec<(String, NTy)>| NTy::Rec(Rc::new(fs));
         let opt = NTy::Union(Rc::new(vec![

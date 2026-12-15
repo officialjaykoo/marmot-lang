@@ -40,6 +40,76 @@ impl Cap {
     }
 }
 
+/// The element type of a TS typed array (`Int32Array` …). `BigInt64Array` and
+/// `BigUint64Array` are not here: there is no `bigint`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TaKind {
+    Int8,
+    Uint8,
+    Uint8Clamped,
+    Int16,
+    Uint16,
+    Int32,
+    Uint32,
+    Float32,
+    Float64,
+}
+
+impl TaKind {
+    pub const ALL: [TaKind; 9] = [
+        TaKind::Int8,
+        TaKind::Uint8,
+        TaKind::Uint8Clamped,
+        TaKind::Int16,
+        TaKind::Uint16,
+        TaKind::Int32,
+        TaKind::Uint32,
+        TaKind::Float32,
+        TaKind::Float64,
+    ];
+    /// The TS constructor name (`Int32Array`).
+    pub fn name(self) -> &'static str {
+        match self {
+            TaKind::Int8 => "Int8Array",
+            TaKind::Uint8 => "Uint8Array",
+            TaKind::Uint8Clamped => "Uint8ClampedArray",
+            TaKind::Int16 => "Int16Array",
+            TaKind::Uint16 => "Uint16Array",
+            TaKind::Int32 => "Int32Array",
+            TaKind::Uint32 => "Uint32Array",
+            TaKind::Float32 => "Float32Array",
+            TaKind::Float64 => "Float64Array",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<TaKind> {
+        TaKind::ALL.into_iter().find(|k| k.name() == s)
+    }
+    /// The runtime's number for the kind (its position in `ALL`).
+    pub fn code(self) -> i64 {
+        TaKind::ALL.iter().position(|k| *k == self).unwrap_or(0) as i64
+    }
+    pub fn is_float(self) -> bool {
+        matches!(self, TaKind::Float32 | TaKind::Float64)
+    }
+    /// Bytes per element (TS `BYTES_PER_ELEMENT`).
+    pub fn size(self) -> i64 {
+        match self {
+            TaKind::Int8 | TaKind::Uint8 | TaKind::Uint8Clamped => 1,
+            TaKind::Int16 | TaKind::Uint16 => 2,
+            TaKind::Int32 | TaKind::Uint32 | TaKind::Float32 => 4,
+            TaKind::Float64 => 8,
+        }
+    }
+    /// What reading an element gives: every integer kind holds only exact integers (`int`).
+    pub fn elem(self) -> Ty {
+        if self.is_float() {
+            Ty::Float
+        } else {
+            Ty::Int
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Int,
@@ -68,6 +138,8 @@ pub enum Ty {
     Fn(Vec<Ty>, Box<Ty>),
     Cap(Cap),
     Regex,
+    /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
+    Typed(TaKind),
     Table(Box<Ty>),
     /// A worker thread taking messages `In` and answering `Out` (`workers.start`); made only
     /// by the runtime, so it cannot be forged.
@@ -201,6 +273,7 @@ impl Ty {
             }
             Ty::Cap(c) => c.name().into(),
             Ty::Regex => "RegExp".into(),
+            Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),
             Ty::Var(i) => format!("T{i}"),

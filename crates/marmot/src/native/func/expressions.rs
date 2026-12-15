@@ -39,7 +39,7 @@ impl FnGen<'_, '_, '_> {
                 let t = self.ty_of(e)?;
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {
-                    NTy::Arr(_) if f == "length" => self.arr_len(p),
+                    NTy::Arr(_) | NTy::Typed(_) if f == "length" => self.arr_len(p),
                     NTy::Str if f == "length" => self.rt("marmot_str_utf16_len", &[p]),
                     NTy::Map(..) if f == "size" => self.rt("marmot_map_len", &[p]),
                     _ => self.read_field(p, &bt, f, e.span)?,
@@ -52,7 +52,9 @@ impl FnGen<'_, '_, '_> {
             }
             ExprKind::Index(a, i) => {
                 let t = self.ty_of(e)?;
-                Ok((self.rt_borrowed("marmot_arr_at", &[a, i])?, t))
+                let at =
+                    if matches!(self.res(&self.ty_of(a)?), NTy::Typed(_)) { "marmot_ta_at" } else { "marmot_arr_at" };
+                Ok((self.rt_borrowed(at, &[a, i])?, t))
             }
             ExprKind::Call { name, args, targs } => self.call(e, name, args, targs),
             ExprKind::Method { recv, name, args, .. } => self.method(e, recv, name, args),

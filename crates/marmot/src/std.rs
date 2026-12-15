@@ -49,7 +49,7 @@ fn v(i: u32) -> Ty {
     Ty::Var(i)
 }
 
-pub const NAMESPACES: &[&str] = &["Math", "Number", "dec", "http", "json", "list", "map", "str"];
+pub const NAMESPACES: &[&str] = &["Math", "Number", "dec", "http", "json", "list", "map", "simd", "str"];
 
 /// TS constants read as `Ns.NAME` (not called).
 pub fn ns_const(ns: &str, name: &str) -> Option<Ty> {
@@ -306,6 +306,20 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
                 _ => None,
             }
         }
+        Ty::Typed(k) => {
+            let me = Ty::Typed(*k);
+            match name {
+                "at" => sig(0, vec![Ty::Int], Ty::opt(k.elem())),
+                "indexOf" | "lastIndexOf" => opt(1, sig(0, vec![Ty::Float, Ty::Int], Ty::Int)),
+                "includes" => opt(1, sig(0, vec![Ty::Float, Ty::Int], Ty::Bool)),
+                "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
+                "toString" => sig(0, vec![], Ty::Str),
+                "slice" => opt(0, sig(0, vec![Ty::Int, Ty::Int], me)),
+                "toSorted" | "toReversed" => sig(0, vec![], me),
+                "with" => sig(0, vec![Ty::Int, Ty::Float], me),
+                _ => None,
+            }
+        }
         Ty::Map(k, val) => match name {
             "get" if **val != Ty::Never => sig(0, vec![(**k).clone()], Ty::opt((**val).clone())),
             "has" => sig(0, vec![(**k).clone()], Ty::Bool),
@@ -353,6 +367,25 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
 /// Advice for well-known TS methods that do not exist here: (code, hint, fix).
 pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match recv {
+        Ty::Typed(_) => match name {
+            "subarray" => Some((
+                "MARMOT-E205",
+                "subarray shares memory with the original, and marmot values are not shared. slice(start, end) makes a copy with the same elements.",
+                "t.slice(1, 4)",
+            )),
+            "map" | "filter" | "reduce" | "reduceRight" | "forEach" | "some" | "every" | "find" | "findIndex"
+            | "findLast" | "findLastIndex" => Some((
+                "MARMOT-E205",
+                "Typed arrays take no callbacks in marmot yet. Spread into an array, call the method there, and make a typed array from the result (K.from converts as the typed array method does), or loop with for...of.",
+                "Float64Array.from([...t].map((x) => x * 2))",
+            )),
+            "copyWithin" | "entries" | "keys" | "values" => Some((
+                "MARMOT-E205",
+                "Not in marmot. Loop over the positions with for (let i = 0; i < t.length; i++).",
+                "for (let i = 0; i < t.length; i++) { }",
+            )),
+            _ => None,
+        },
         Ty::Str | Ty::StrLit(_) => match name {
             "substr" => Some((
                 "MARMOT-E205",

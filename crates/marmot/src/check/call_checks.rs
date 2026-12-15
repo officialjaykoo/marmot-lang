@@ -144,22 +144,46 @@ impl Checker {
 
     /// Does a value of type `t` hold a function value?
     pub(crate) fn holds_fn(&self, t: &Ty, seen: &mut BTreeSet<String>) -> bool {
+        self.holds(t, &|t| matches!(t, Ty::Fn(..)), seen)
+    }
+
+    /// Whether a value of type `t` can hold a typed array (anywhere inside).
+    pub(crate) fn holds_typed(&self, t: &Ty) -> bool {
+        self.holds(t, &|t| matches!(t, Ty::Typed(_)), &mut BTreeSet::new())
+    }
+
+    /// Whether a value of type `t` can hold a value whose type `hit` picks.
+    fn holds(&self, t: &Ty, hit: &dyn Fn(&Ty) -> bool, seen: &mut BTreeSet<String>) -> bool {
+        if hit(t) {
+            return true;
+        }
         match t {
-            Ty::Fn(..) => true,
-            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.holds_fn(x, seen),
-            Ty::Map(a, b) | Ty::Result(a, b) => self.holds_fn(a, seen) || self.holds_fn(b, seen),
-            Ty::Record(fs) => fs.iter().any(|(_, x)| self.holds_fn(x, seen)),
-            Ty::Union(xs) => xs.iter().any(|x| self.holds_fn(x, seen)),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.holds(x, hit, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.holds(a, hit, seen) || self.holds(b, hit, seen),
+            Ty::Record(fs) => fs.iter().any(|(_, x)| self.holds(x, hit, seen)),
+            Ty::Union(xs) => xs.iter().any(|x| self.holds(x, hit, seen)),
             Ty::Named(_) | Ty::App(..) => {
                 if !seen.insert(t.show()) {
                     return false;
                 }
                 match self.resolve(t) {
                     Ty::Named(_) | Ty::App(..) => false,
-                    body => self.holds_fn(&body, seen),
+                    body => self.holds(&body, hit, seen),
                 }
             }
             _ => false,
+        }
+    }
+
+    /// E201 for a typed array given to `equals` or `json.encode` (they work on plain data).
+    fn typed_data(&mut self, name: &str, args: &[Expr], span: Span) {
+        if args.iter().any(|a| self.holds_typed(&a.ty)) {
+            let fix = if name == "equals" { "equals([...a], [...b])" } else { "json.encode([...t])" };
+            self.err(
+                Diagnostic::new("MARMOT-E201", span, format!("{name} cannot take a typed array"))
+                    .hint("A typed array is not plain data in marmot. Spread it into an array first.")
+                    .fix(fix),
+            );
         }
     }
 
@@ -202,6 +226,7 @@ impl Checker {
                 }
             }
             "json.encode" => {
+                self.typed_data(name, args, span);
                 if args.first().is_some_and(|a| self.holds_fn(&a.ty, &mut BTreeSet::new())) {
                     self.err(
                         Diagnostic::new("MARMOT-E201", span, format!("{name} cannot take a function value"))
@@ -293,6 +318,7 @@ impl Checker {
                 }
             }
             "equals" => {
+                self.typed_data(name, args, span);
                 if let Some(a) = args.first() {
                     if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..)) {
                         self.err(Diagnostic::new("MARMOT-E201", span, "equals compares only data values"));
