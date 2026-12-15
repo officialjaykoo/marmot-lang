@@ -19,3 +19,4 @@ form_urlencoded = "1"
 percent-encoding = "2"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }
 fastrand = "2"
+mimalloc = { version = "0.1", default-features = false }

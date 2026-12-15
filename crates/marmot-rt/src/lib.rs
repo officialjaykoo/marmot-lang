@@ -18,6 +18,14 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 type V = i64;
 
+/// mimalloc (MIT, `mimalloc` crate) is the allocator of every program: records, strings and
+/// arrays are many small `Rc` blocks, which it serves from thread-local pages much faster than
+/// the system allocator (the Windows heap above all). Each thread already has its own values,
+/// which is the case mimalloc is built for. Not under `cargo test` / Miri, which cannot run C.
+#[cfg(not(any(test, miri)))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const T_REC: i64 = 0;
 const T_STR: i64 = 1;
 const T_ARR: i64 = 2;
