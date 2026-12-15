@@ -234,7 +234,7 @@ impl FnGen<'_, '_, '_> {
                 self.drop_dead(&head);
                 let t = self.res(&t);
                 let (n, map) = match &t {
-                    NTy::Arr(_) => (self.rt("marmot_arr_len", &[it]), false),
+                    NTy::Arr(_) => (self.arr_len(it), false),
                     NTy::Map(..) => (self.rt("marmot_map_len", &[it]), true),
                     _ => return Err(self.err(iter.span, "this for...of")),
                 };
@@ -264,7 +264,7 @@ impl FnGen<'_, '_, '_> {
                         let i = f.b.use_var(iv);
                         match (&pat, &t) {
                             (ForPat::One(x), NTy::Arr(e)) if !map => {
-                                let v = f.rt("marmot_arr_get", &[it, i]);
+                                let v = f.arr_load(it, i);
                                 f.bind(x, v, (**e).clone(), false);
                             }
                             (ForPat::Pair(k, v), NTy::Map(kt, vt)) => {

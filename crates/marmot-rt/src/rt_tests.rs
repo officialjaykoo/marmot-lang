@@ -39,6 +39,43 @@ pub(crate) mod tests {
         (d.as_ptr() as V, d.len() as i64)
     }
 
+    /// Compiled code reads arrays and reference counts directly (`native/func/arrays.rs`):
+    /// `ArrObj` words 2–4 are the elements' pointer, length and capacity, and the `Rc` strong
+    /// count is the word two before a value.
+    #[test]
+    fn rc_layout_matches_the_compiler() {
+        both(|| {
+            let a = marmot_arr_new(0);
+            let a = marmot_arr_push(a, 7);
+            let a = marmot_arr_push(a, 9);
+            let w = a as *const i64;
+            // SAFETY: `a` is a live array; the words read are inside its `RcInner`.
+            unsafe {
+                let ptr = *w.add(2) as *const i64;
+                assert_eq!((*ptr, *ptr.add(1)), (7, 9));
+                assert_eq!(*w.add(3), 2);
+                assert!(*w.add(4) >= 2);
+                assert_eq!(*w.sub(2), 1);
+                marmot_dup(a);
+                assert_eq!(*w.sub(2), 2);
+            }
+            assert_eq!(marmot_arr_len(a), 2);
+            marmot_drop(a);
+            marmot_drop(a);
+        });
+    }
+
+    #[test]
+    fn none_is_shared_and_never_unique() {
+        both(|| {
+            let (a, b) = (none(), none());
+            assert_eq!(a, b);
+            assert_eq!(marmot_unique(a), 0);
+            marmot_drop(a);
+            marmot_drop(b);
+        });
+    }
+
     #[test]
     fn strings_dup_and_drop() {
         both(|| {

@@ -326,7 +326,7 @@ pub(crate) fn run() {
     let _ = std::io::stdout().flush();
     if std::env::var_os("MARMOT_LEAK_CHECK").is_some() {
         eprintln!("marmot: live objects: {}", LIVE.load(Ordering::Relaxed));
-        eprintln!("marmot: reused: {}", REUSED.load(Ordering::Relaxed));
+        eprintln!("marmot: reused: {}", REUSED.load(Ordering::Relaxed) + marmot_reused_inline.load(Ordering::Relaxed));
     }
     std::process::exit(code.clamp(0, 255) as i32);
 }

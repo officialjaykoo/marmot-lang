@@ -313,6 +313,10 @@ impl FnGen<'_, '_, '_> {
 
     /// `{ kind: tag, value: v }` / `{ kind: tag }` / `{ error: v, kind: "err" }`.
     pub(crate) fn variant(&mut self, tag: &str, v: Option<(Value, NTy)>) -> Value {
+        if v.is_none() && tag == "none" {
+            // one shared record per thread (see the runtime's `none`)
+            return self.rt("marmot_none", &[]);
+        }
         let k = self.str_lit(tag);
         match v {
             None => self.alloc_rec(&[("kind".into(), NTy::Str)], &[k]),

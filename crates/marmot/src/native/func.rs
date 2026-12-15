@@ -16,6 +16,7 @@ use crate::ir::{ArrElem, BinOp, Block, Cap, Expr, ExprKind, ForPat, LambdaBody, 
 use crate::program::NameKind;
 use crate::std as stdlib;
 
+mod arrays;
 mod calls;
 mod expressions;
 mod lambdas;

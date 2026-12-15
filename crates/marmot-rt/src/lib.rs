@@ -43,6 +43,10 @@ static POISONED: i64 = POISON;
 
 static LIVE: AtomicI64 = AtomicI64::new(0);
 static REUSED: AtomicI64 = AtomicI64::new(0);
+/// Updates in place that compiled code makes itself (array writes and appends): it adds 1 with
+/// a plain load and store (a statistic for `MARMOT_LEAK_CHECK`; exact on one thread).
+#[no_mangle]
+pub static marmot_reused_inline: AtomicI64 = AtomicI64::new(0);
 thread_local! {
     /// Values made minus values freed on this thread (each thread has its own heap): a request
     /// or a worker message must leave it as it found it.
@@ -85,12 +89,117 @@ struct StrObj {
     view: std::cell::OnceCell<Option<Box<[u16]>>>,
 }
 
+/// Words `[tag, heap, ptr, len, cap]`: compiled code reads the last three (see `RVec`).
 #[repr(C)]
 struct ArrObj {
     tag: i64,
     /// 1 when elements are heap values.
     heap: i64,
-    v: Vec<V>,
+    v: RVec,
+}
+
+/// The elements of an array: a `Vec<V>` with a fixed C layout `[ptr, len, cap]`, so that
+/// compiled code reads and writes elements and the length without calling the runtime
+/// (`ArrObj` words 2–4; see the compiler's `native/func/arrays.rs`). Converted to a `Vec` for
+/// every change of length.
+#[repr(C)]
+pub(crate) struct RVec {
+    ptr: *mut V,
+    len: usize,
+    cap: usize,
+}
+
+impl RVec {
+    pub(crate) fn from_vec(v: Vec<V>) -> Self {
+        let mut v = ManuallyDrop::new(v);
+        RVec { ptr: v.as_mut_ptr(), len: v.len(), cap: v.capacity() }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<V> {
+        let me = ManuallyDrop::new(self);
+        // SAFETY: the three words come from a `Vec<V>` (`from_vec`) and nothing else owns them.
+        unsafe { Vec::from_raw_parts(me.ptr, me.len, me.cap) }
+    }
+
+    /// Changes the elements as a `Vec` (its length may change).
+    pub(crate) fn with<R>(&mut self, f: impl FnOnce(&mut Vec<V>) -> R) -> R {
+        let mut v = std::mem::take(self).into_vec();
+        let r = f(&mut v);
+        *self = RVec::from_vec(v);
+        r
+    }
+
+    pub(crate) fn push(&mut self, x: V) {
+        self.with(|v| v.push(x));
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<V> {
+        self.with(Vec::pop)
+    }
+
+    pub(crate) fn remove(&mut self, i: usize) -> V {
+        self.with(|v| v.remove(i))
+    }
+
+    pub(crate) fn extend(&mut self, xs: impl IntoIterator<Item = V>) {
+        self.with(|v| v.extend(xs));
+    }
+}
+
+impl Default for RVec {
+    fn default() -> Self {
+        RVec::from_vec(Vec::new())
+    }
+}
+
+impl Drop for RVec {
+    fn drop(&mut self) {
+        drop(std::mem::take(self).into_vec());
+    }
+}
+
+impl Clone for RVec {
+    fn clone(&self) -> Self {
+        RVec::from_vec(self.to_vec())
+    }
+}
+
+impl From<Vec<V>> for RVec {
+    fn from(v: Vec<V>) -> Self {
+        RVec::from_vec(v)
+    }
+}
+
+impl std::ops::Deref for RVec {
+    type Target = [V];
+    fn deref(&self) -> &[V] {
+        // SAFETY: `ptr` points to `len` initialized elements (or is the dangling pointer of an
+        // empty `Vec`, valid for a slice of length 0).
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl std::ops::DerefMut for RVec {
+    fn deref_mut(&mut self) -> &mut [V] {
+        // SAFETY: as `deref`, and `&mut self` is the only access.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+impl IntoIterator for RVec {
+    type Item = V;
+    type IntoIter = std::vec::IntoIter<V>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_vec().into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a RVec {
+    type Item = &'a V;
+    type IntoIter = std::slice::Iter<'a, V>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
 }
 
 #[repr(C)]
@@ -126,8 +235,8 @@ impl Clone for StrObj {
 impl Clone for ArrObj {
     fn clone(&self) -> Self {
         live_add(1);
-        let v = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
-        ArrObj { tag: T_ARR, heap: self.heap, v }
+        let v: Vec<V> = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
+        ArrObj { tag: T_ARR, heap: self.heap, v: v.into() }
     }
 }
 

@@ -191,7 +191,7 @@ pub(crate) fn rc_check() -> bool {
     pub extern "C" fn marmot_arr_sort_fn(a: V, cmp: V) -> V {
         let c = marmot_arr_copy(a);
         let heap = arr(c).heap == 1;
-        let mut work = std::mem::take(&mut arr_mut(c).v);
+        let mut work = std::mem::take(&mut arr_mut(c).v).into_vec();
         let code = unsafe { *(cmp as *const i64).add(REC_HEADER) };
         // SAFETY: a closure's first field is the address of its code, compiled with the C calling
         // convention of the platform; it takes the closure and owned arguments and returns a word.
@@ -207,7 +207,7 @@ pub(crate) fn rc_check() -> bool {
         let orig = work.clone();
         let done = TimSort { work: &mut work, min_gallop: MIN_GALLOP, runs: Vec::new(), cmp: &mut compare }.sort();
         // a merge stopped half way holds some elements twice: free the elements as copied
-        arr_mut(c).v = if done.is_some() { work } else { orig };
+        arr_mut(c).v = if done.is_some() { work } else { orig }.into();
         if done.is_none() {
             marmot_drop(c);
             return 0;

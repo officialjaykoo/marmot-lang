@@ -39,7 +39,7 @@ impl FnGen<'_, '_, '_> {
                 let t = self.ty_of(e)?;
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {
-                    NTy::Arr(_) if f == "length" => self.rt("marmot_arr_len", &[p]),
+                    NTy::Arr(_) if f == "length" => self.arr_len(p),
                     NTy::Str if f == "length" => self.rt("marmot_str_utf16_len", &[p]),
                     NTy::Map(..) if f == "size" => self.rt("marmot_map_len", &[p]),
                     _ => self.read_field(p, &bt, f, e.span)?,
@@ -342,7 +342,7 @@ impl FnGen<'_, '_, '_> {
             match it {
                 ArrElem::Item(x) => {
                     let (v, _) = self.expr(x)?;
-                    base = self.rt("marmot_arr_push", &[base, v]);
+                    base = self.arr_push(base, v);
                 }
                 ArrElem::Spread(x) => {
                     let (p, _, owned) = self.borrow(x)?;

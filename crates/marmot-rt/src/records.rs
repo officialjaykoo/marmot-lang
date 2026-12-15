@@ -93,8 +93,27 @@ pub(crate) fn some(v: V, heap: bool) -> V {
     record(&[("kind", lit("some"), true), ("value", v, heap)])
 }
 
+thread_local! {
+    /// This thread's `{ kind: "none" }`: made once, never freed, not counted as live.
+    static NONE: V = {
+        let p = record(&[("kind", lit("none"), true)]);
+        live_add(-1);
+        p
+    };
+}
+
+/// `none` / `null` / `undefined`: a new reference to this thread's one `none` record (no
+/// allocation). The thread keeps a reference of its own, so the record is never unique: it is
+/// never changed in place or reused, and the last `drop` never comes.
 pub(crate) fn none() -> V {
-    record(&[("kind", lit("none"), true)])
+    let p = NONE.with(|p| *p);
+    marmot_dup(p);
+    p
+}
+
+#[no_mangle]
+pub extern "C" fn marmot_none() -> V {
+    none()
 }
 
 pub(crate) fn ok(v: V, heap: bool) -> V {

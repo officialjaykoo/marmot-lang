@@ -395,7 +395,7 @@ impl FnGen<'_, '_, '_> {
                 let mut items = self.rt("marmot_arr_new", &[h]);
                 for x in rest.iter().skip(1) {
                     let (v, _) = self.expr(x)?;
-                    items = self.rt("marmot_arr_push", &[items, v]);
+                    items = self.arr_push(items, v);
                 }
                 let st = self.expr(start)?.0;
                 let (a, _, oa) = self.borrow(recv)?;
@@ -615,7 +615,12 @@ impl FnGen<'_, '_, '_> {
             ("#arr.get" | "#arr.row", [xs, i]) => {
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                let v = self.rt(if name == "#arr.get" { "marmot_arr_get" } else { "marmot_arr_row" }, &[p, iv]);
+                // a proven position needs no bounds check (`check/index.rs` proved it)
+                let v = if name == "#arr.get" {
+                    self.arr_load(p, iv)
+                } else {
+                    self.arr_load_checked(p, iv, "marmot_arr_row")
+                };
                 if t.heap() {
                     self.dup(v);
                 }
@@ -623,8 +628,12 @@ impl FnGen<'_, '_, '_> {
                 Ok((v, t))
             }
             ("#arr.assign", [xs, i, x]) => {
+                let heap = match self.res(&self.ty_of(xs)?) {
+                    NTy::Arr(et) => et.heap(),
+                    _ => true,
+                };
                 let vals = self.owned_args(&[xs, i, x])?;
-                Ok((self.rt("marmot_arr_assign", &vals), t))
+                Ok((self.arr_assign(vals[0], vals[1], vals[2], heap), t))
             }
             ("#arr.pop" | "#arr.shift", [xs]) => {
                 let a = self.owned_args(&[xs])?[0];
@@ -682,6 +691,55 @@ impl FnGen<'_, '_, '_> {
                 Ok((r, t))
             }
             ("#nil.null" | "#nil.undefined", []) => Ok((self.variant("none", None), t)),
+            // `xs[i]` tested for `undefined` at once: a bounds check, no `Option` record
+            ("#nil.is" | "#nil.isUndefined", [x]) if self.index_parts(x).is_some() => {
+                let (xs, i) = self.index_parts(x).expect("index");
+                let (p, _, owned) = self.borrow(xs)?;
+                let iv = self.expr(i)?.0;
+                let c = self.arr_in_range(p, iv);
+                let v = self.bool_of(c);
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("#nil.value", [x]) if self.index_parts(x).is_some() => {
+                let (xs, i) = self.index_parts(x).expect("index");
+                let (p, _, owned) = self.borrow(xs)?;
+                let iv = self.expr(i)?.0;
+                let v = self.arr_load_checked(p, iv, "marmot_arr_row");
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.release(p, owned);
+                Ok((v, t))
+            }
+            ("#nil.or", [x, lam]) if self.index_parts(x).is_some() => {
+                // `xs[i] ?? d`: the element when `i` is a position, else d (evaluated only then)
+                let (xs, i) = self.index_parts(x).expect("index");
+                let (p, _, owned) = self.borrow(xs)?;
+                let iv = self.expr(i)?.0;
+                let inside = self.arr_in_range(p, iv);
+                let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.append_block_param(mb, I64);
+                self.b.ins().brif(inside, sb, &[], nb, &[]);
+                self.b.switch_to_block(sb);
+                self.b.seal_block(sb);
+                let v = self.arr_load(p, iv);
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.b.ins().jump(mb, &[v.into()]);
+                self.b.switch_to_block(nb);
+                self.b.seal_block(nb);
+                self.cond_depth += 1;
+                let d = self.lambda(lam, &[])?;
+                self.cond_depth -= 1;
+                self.b.ins().jump(mb, &[d.into()]);
+                self.b.switch_to_block(mb);
+                self.b.seal_block(mb);
+                let v = self.b.block_params(mb)[0];
+                self.release(p, owned);
+                Ok((v, t))
+            }
             ("#nil.is" | "#nil.isNull" | "#nil.isUndefined", [x]) => {
                 let (p, _, owned) = self.borrow(x)?;
                 let v = self.is_value_variant(p);

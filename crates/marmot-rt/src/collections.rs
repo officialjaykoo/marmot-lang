@@ -17,7 +17,7 @@ pub(crate) fn arr_mut<'a>(p: V) -> &'a mut ArrObj {
 }
 
 pub(crate) fn new_arr(heap: i64, v: Vec<V>) -> V {
-    new_obj(ArrObj { tag: T_ARR, heap, v })
+    new_obj(ArrObj { tag: T_ARR, heap, v: v.into() })
 }
 
 #[no_mangle]

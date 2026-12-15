@@ -67,7 +67,9 @@ pub(crate) fn from_plain(p: Plain) -> V {
         Plain::Raw(x) => x,
         Plain::Str(x) => new_str(x),
         Plain::Dec(units, scale) => new_obj(DecObj { tag: T_DEC, units, scale }),
-        Plain::Arr(heap, v) => new_obj(ArrObj { tag: T_ARR, heap, v: v.into_iter().map(from_plain).collect() }),
+        Plain::Arr(heap, v) => {
+            new_obj(ArrObj { tag: T_ARR, heap, v: v.into_iter().map(from_plain).collect::<Vec<V>>().into() })
+        }
         Plain::Map { skeys, heap, keys, vals, ints, strs } => new_obj(MapObj {
             tag: T_MAP,
             skeys,
