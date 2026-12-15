@@ -205,7 +205,7 @@ pub fn count_vars(e: &Expr, out: &mut BTreeMap<String, usize>) {
     }
 }
 
-fn children<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+pub fn children<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     match &e.kind {
         ExprKind::Field(b, _) | ExprKind::Unary(_, b) => out.push(b),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => out.extend([&**a, &**b]),

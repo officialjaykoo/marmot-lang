@@ -16,6 +16,7 @@
 //! parameters borrow. Containers given away for the last time are changed in place when no one
 //! else holds them (reuse).
 
+mod borrow;
 mod func;
 mod live;
 
@@ -183,6 +184,17 @@ fn build_object_with(prog: &Program, tests: bool, nullable: bool) -> Result<Vec<
     let mut g = Gen::new(prog, ObjectModule::new(builder));
     g.throws = throws;
     g.nullable = nullable;
+    let entry_fns: std::collections::BTreeSet<String> = prog.modules[prog.entry]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Fn(f) if f.exported || f.name == "main" || f.name == "handle" || f.name.starts_with("test") => {
+                Some(prog.qualify(prog.entry, &f.name))
+            }
+            _ => None,
+        })
+        .collect();
+    g.borrowed = borrow::infer(&g.fns, &entry_fns);
 
     let entry = prog.entry;
     let own: Vec<&FnDef> = prog.modules[entry]
@@ -311,6 +323,8 @@ pub struct Gen<'p> {
     nullable: bool,
     /// The runtime's `marmot_none_rec` (declared on first use).
     none_data: Option<DataId>,
+    /// Borrowed parameters per function (`borrow.rs`).
+    borrowed: borrow::Table,
     /// Set when the program does something the nullable layout cannot do (reads `.kind` or
     /// `.value` of an optional value, nests optional types): it is built again without it.
     pub fallback: std::cell::Cell<bool>,
@@ -354,6 +368,7 @@ impl<'p> Gen<'p> {
             throws: crate::errors::Throws::default(),
             nullable: false,
             none_data: None,
+            borrowed: BTreeMap::new(),
             fallback: std::cell::Cell::new(false),
         }
     }

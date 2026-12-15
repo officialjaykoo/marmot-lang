@@ -157,6 +157,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
         let (m, value, span) = g.consts[&q];
         (m, Vec::new(), vec![Stmt { kind: StmtKind::Return(value.clone()), span }])
     };
+    let borrowed = g.borrowed.get(&q).cloned().unwrap_or_default();
     let mut rn = Renamer::new();
     let params: Vec<(String, Ty)> = params.into_iter().map(|(n, t)| (rn.bind(&n), t)).collect();
     let mut body = body;
@@ -195,7 +196,8 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             let v = f.b.block_params(start)[i];
             let var = f.b.declare_var(I64);
             f.b.def_var(var, v);
-            if t.heap() {
+            // a borrowed parameter (`borrow.rs`) is the caller's: not dropped here
+            if t.heap() && !borrowed.get(i).copied().unwrap_or(false) {
                 f.held.insert(name.clone());
             }
             f.vars.insert(name.clone(), (var, t));

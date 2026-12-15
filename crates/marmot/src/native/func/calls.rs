@@ -8,11 +8,20 @@ impl FnGen<'_, '_, '_> {
         if self.g.fns.contains_key(name) {
             let targs: Vec<Ty> = targs.iter().map(|x| subst_ty(x, &self.subst)).collect();
             let id = self.g.instance(name, &targs, self.m, e.span)?;
-            let refs: Vec<&Expr> = args.iter().collect();
-            let vals = self.owned_args(&refs)?;
+            let flags = self.g.borrowed.get(name).cloned().unwrap_or_default();
+            let (vals, cleanup) = if flags.iter().any(|b| *b) {
+                self.args_with_views(args, &flags)?
+            } else {
+                let refs: Vec<&Expr> = args.iter().collect();
+                (self.owned_args(&refs)?, Vec::new())
+            };
             let r = self.fref(id);
             let call = self.b.ins().call(r, &vals);
             let v = self.b.inst_results(call)[0];
+            // what the call only borrowed from temporaries is released now (also if it threw)
+            for c in cleanup {
+                self.drop_val(c);
+            }
             if self.g.throws.fns.contains(name) {
                 self.check_exc();
             }
@@ -835,5 +844,131 @@ impl FnGen<'_, '_, '_> {
             }
             _ => Err(self.err(e.span, &format!("the standard function `{name}`"))),
         }
+    }
+}
+
+impl FnGen<'_, '_, '_> {
+    /// The arguments of a call of a function with borrowed parameters (`borrow.rs`): a view of
+    /// the caller's value (no `dup`) for each borrowed one, an owned value for the others, and
+    /// the temporaries to release after the call. A view of a path rooted at a local that another
+    /// argument mentions too is an owned copy instead: that argument may give the local away.
+    pub(crate) fn args_with_views(&mut self, args: &[Expr], flags: &[bool]) -> R<(Vec<Value>, Vec<Value>)> {
+        let counts: Vec<BTreeMap<String, usize>> = args
+            .iter()
+            .map(|a| {
+                let mut m = BTreeMap::new();
+                super::super::live::count_vars(a, &mut m);
+                m
+            })
+            .collect();
+        let mut out: Vec<Option<Value>> = vec![None; args.len()];
+        let mut cleanup = Vec::new();
+        // (another view of the local is harmless: a view never gives anything away)
+        let pure_view = |j: usize| flags.get(j).copied().unwrap_or(false) && view_root(&args[j]).is_some();
+        // 0: evaluated (an owned value, or a temporary the call only borrows), 1: views of the
+        // caller's values, 2: locals given away. Everything that makes values comes first, so
+        // nothing that makes one can reuse the memory of a local a view still points into.
+        let kind: Vec<u8> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if !flags.get(i).copied().unwrap_or(false) {
+                    return if self.is_local(a) { 2 } else { 0 };
+                }
+                let shared = view_root(a)
+                    .is_some_and(|r| (0..args.len()).any(|j| j != i && counts[j].contains_key(r) && !pure_view(j)));
+                if shared || self.view_type(a).is_none() {
+                    0
+                } else {
+                    1
+                }
+            })
+            .collect();
+        for pass in 0..3u8 {
+            for (i, a) in args.iter().enumerate() {
+                if kind[i] != pass {
+                    continue;
+                }
+                let borrowed = flags.get(i).copied().unwrap_or(false);
+                match (pass, borrowed) {
+                    (1, _) => {
+                        let (v, _, mut rest) = self.view(a)?;
+                        cleanup.append(&mut rest);
+                        out[i] = Some(v);
+                    }
+                    (_, true) => {
+                        let (v, _, mut rest) = self.owned_view(a)?;
+                        cleanup.append(&mut rest);
+                        out[i] = Some(v);
+                    }
+                    _ => out[i] = Some(self.expr(a)?.0),
+                }
+            }
+        }
+        Ok((out.into_iter().flatten().collect(), cleanup))
+    }
+
+    /// The type of `e` when it can be viewed without evaluating anything: a local, a field of a
+    /// viewed record, the value of a viewed optional value (`view`).
+    fn view_type(&self, e: &Expr) -> Option<NTy> {
+        match &e.kind {
+            ExprKind::Var(x) => self.vars.get(x).map(|v| v.1.clone()),
+            ExprKind::Field(b, f) if f != "length" && f != "size" => {
+                let bt = self.view_type(b)?;
+                matches!(self.res(&bt), NTy::Rec(_) | NTy::Union(_)).then(|| self.ty_of(e).ok()).flatten()
+            }
+            ExprKind::StdCall { name, args, .. } if name == "#nil.value" && args.len() == 1 => {
+                let xt = self.view_type(&args[0])?;
+                matches!(self.res(&xt), NTy::Opt(_) | NTy::Union(_)).then(|| self.ty_of(e).ok()).flatten()
+            }
+            _ => None,
+        }
+    }
+
+    /// A borrowed look at the value of `e` (a path `view_type` accepts): a local as it is, a
+    /// field of a viewed record without counting it, the value of a viewed optional value.
+    fn view(&mut self, e: &Expr) -> R<(Value, NTy, Vec<Value>)> {
+        match &e.kind {
+            // (a local has the type it was declared with; the expression's type may be a narrowed one)
+            ExprKind::Var(x) if self.vars.contains_key(x) => {
+                self.visit(x);
+                let (var, t) = self.vars[x].clone();
+                Ok((self.b.use_var(var), t, Vec::new()))
+            }
+            ExprKind::Field(b, f) if f != "length" && f != "size" => {
+                let (p, bt, cl) = self.view(b)?;
+                let v = self.read_field(p, &bt, f, e.span)?;
+                let t = self.ty_of(e)?;
+                Ok((v, t, cl))
+            }
+            ExprKind::StdCall { name, args, .. } if name == "#nil.value" && args.len() == 1 => {
+                let (p, xt, cl) = self.view(&args[0])?;
+                let t = self.ty_of(e)?;
+                match self.res(&xt) {
+                    NTy::Opt(_) => Ok((p, t, cl)),
+                    _ => {
+                        let v = self.load(p, HEADER + 1);
+                        Ok((v, t, cl))
+                    }
+                }
+            }
+            _ => self.owned_view(e),
+        }
+    }
+
+    fn owned_view(&mut self, e: &Expr) -> R<(Value, NTy, Vec<Value>)> {
+        let (v, t) = self.expr(e)?;
+        let cl = if t.heap() { vec![v] } else { Vec::new() };
+        Ok((v, t, cl))
+    }
+}
+
+/// The local a viewed path starts at (`t` of `t.left`, `#nil.value(t).left`).
+fn view_root(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(x) => Some(x),
+        ExprKind::Field(b, _) => view_root(b),
+        ExprKind::StdCall { name, args, .. } if name == "#nil.value" && args.len() == 1 => view_root(&args[0]),
+        _ => None,
     }
 }
