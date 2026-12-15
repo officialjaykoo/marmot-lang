@@ -178,7 +178,13 @@ fn golden_programs() {
         .filter(|p| p.join("expected.json").is_file())
         .collect();
     dirs.sort();
-    assert!(dirs.len() >= 20, "golden folders: {}", dirs.len());
+    // `MARMOT_GOLDEN=name`: only the folders whose name contains it (to run the related ones)
+    if let Ok(only) = std::env::var("MARMOT_GOLDEN") {
+        dirs.retain(|d| d.file_name().is_some_and(|n| n.to_string_lossy().contains(only.as_str())));
+        assert!(!dirs.is_empty(), "no golden folder matches MARMOT_GOLDEN={only}");
+    } else {
+        assert!(dirs.len() >= 20, "golden folders: {}", dirs.len());
+    }
     let base = serve();
     let scratch = std::env::temp_dir().join(format!("marmot-golden-{}", std::process::id()));
     let fails: Vec<String> = std::thread::scope(|s| {

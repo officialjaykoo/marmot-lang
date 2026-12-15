@@ -244,15 +244,8 @@ impl Checker {
             if v.kind == VarKind::Global {
                 continue;
             }
-            if matches!(v.ty, Ty::Cap(_)) {
-                self.err(
-                    Diagnostic::new("MARMOT-E301", span, format!("a function value cannot capture the capability `{n}`"))
-                        .ts("A closure may use any variable around it.")
-                        .hint("Capabilities are passed as parameters, so the signature shows the side effects: take it as a parameter of the function type.")
-                        .fix(format!("({n}: {}, …) => …", v.ty.show())),
-                );
-                continue;
-            }
+            // a captured capability is fine: the effect checker (`effects.rs`) follows what the
+            // function value does wherever it is called
             captures.push((n, v.ty.clone()));
         }
         e.ty = t.clone();

@@ -899,7 +899,6 @@ fn closures_capture_like_ts() {
         "MARMOT-E210",
     );
     assert_code("function f(x: void): int { return 1; }", "MARMOT-E101");
-    assert_code("function f(fs: Fs): () => string { return (): string => fs.read(\"x\"); }", "MARMOT-E301");
     assert_code("function f(g: () => int, h: () => int): boolean { return g === h; }", "MARMOT-E209");
     assert_code("function f(x: int | (() => int)): int { return 1; }", "MARMOT-E113");
     assert_code("type R = { f: (r: R) => int };", "MARMOT-E406");

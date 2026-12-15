@@ -42,7 +42,7 @@ One short file per code: `docs/errors/E209.md`, or `marmot explain E209`.
 | MARMOT-E217 | changed value is also held elsewhere (TS would change both): the initial value is not new, or it is changed after being stored elsewhere |
 | MARMOT-E218 | a variable is changed in place after a function value captured it (in TS the function and any other holder would see the change), or in a loop that makes the function value and does not declare the variable; a variable shared with a function value holds a function value |
 | MARMOT-E300 | no global I/O (`console`, `process`, `fetch`, `Date` ...) |
-| MARMOT-E301 | capability value escapes (stored, returned, rebound, captured by a function value) |
+| MARMOT-E301 | capability value escapes (stored in a variable, record or array, returned, rebound) |
 | MARMOT-E302 | capability types only as function parameter types |
 | MARMOT-E303 | C function declaration (`declare function`): first parameter `ffi: Ffi`; values only int, float, boolean and string |
 | MARMOT-E400 | warning: a `while` or `do…while` loop not shown to end (no decreasing measure found, or the written `decreases(…)` does not decrease); error: `decreases(…)` in a loop that cannot be read |
