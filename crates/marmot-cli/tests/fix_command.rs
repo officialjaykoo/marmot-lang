@@ -63,3 +63,24 @@ fn marmot_fix_leaves_what_has_no_exact_edit() {
     assert!(json.contains("\"edit\"") && json.contains("\"text\": \"===\""), "{json}");
     assert!(json.contains("\"column\": 47") && json.contains("\"end_column\": 49"), "{json}");
 }
+
+#[test]
+fn marmot_fix_rewrites_string_and_throw_habits() {
+    let before = "export function head(s: string): string | undefined {\n  return s[0];\n}\n\
+export function code(s: string): int | undefined {\n  return s.charCodeAt(1);\n}\n\
+export function mid(s: string): string {\n  return s.substr(1, 2) + s.substr(3);\n}\n\
+export function fail(n: int, ok: boolean): int {\n  if (n < 0) {\n    throw \"negative\";\n  }\n  if (n > 9) {\n    throw n;\n  }\n  if (ok) {\n    throw ok;\n  }\n  return n;\n}\n";
+    let after = "export function head(s: string): string | undefined {\n  return s.at(0);\n}\n\
+export function code(s: string): int | undefined {\n  return s.codePointAt(1);\n}\n\
+export function mid(s: string): string {\n  return s.slice(1, 3) + s.slice(3);\n}\n\
+export function fail(n: int, ok: boolean): int {\n  if (n < 0) {\n    throw new Error(\"negative\");\n  }\n  if (n > 9) {\n    throw new Error(String(n));\n  }\n  if (ok) {\n    throw new Error(String(ok));\n  }\n  return n;\n}\n";
+    let file = work("string_habits.marmot.ts");
+    std::fs::write(&file, before).expect("write");
+    let path = file.to_string_lossy().into_owned();
+    let (code, out) = marmot(&["fix", &path]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("applied 7 edits, no errors"), "{out}");
+    assert!(out.contains("it gives an Option<int>: none instead of NaN"), "{out}");
+    assert!(out.contains("catch gets an Error whose message is the text"), "{out}");
+    assert_eq!(read(&file), after);
+}

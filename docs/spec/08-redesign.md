@@ -723,6 +723,11 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - **성공:** 모든 golden 테스트를 통과(TS 뒷단을 지우기 전에는 "TS 뒷단과 결과가 같음"). 정해 둔 측정 과제(예: 큰 입력의 t2 단어 빈도, JSON 처리)에서 같은 일을 하는 Go 프로그램의 2배 이내.
 - **중단:** 목표 속도의 2배 밖이 계속되면 LLVM 검토 전에 멈추고 판단. 런타임 작업이 예산을 넘으면 TS 뒷단으로 남는다.
 
+
+*서로 부르는 재귀와 남은 내장 함수 (사용자 지시 2026-12-15, 묶음 2c (b))* — Windows에서만 시험.
+- 서로 부르는 함수를 받는다. 호출 그래프의 고리(둘 이상)마다 `decreases::check_group`이 **모든 멤버에서 같은 매개변수 자리**(구조적 부분 / `int` 값 / 길이)가 멤버 사이의 모든 호출에서 줄어드는지 본다(`isEven(n)`↔`isOdd(n-1)`, `sumTree(t)`↔`sumForest(t.kids)`). 못 보이면 경고 E405, 고리의 어느 함수도 기저 경우가 없으면 오류. 고른 이유: 함수마다 따로 줄어듦을 보면 서로 맞물리는 측정값이 없어 증명이 틀어진다 — 자리를 하나로 묶어야 하나의 측정값(값의 크기)이 되어 건전하다. `decreases(식)`은 자기 호출에만 쓴다(식이 한 함수의 매개변수 이름으로 적히므로). `workers.start`로 고리를 닫는 것만 E401로 남는다. 시험 `check_errors.rs` `mutual_recursion`, golden `tests/native/mutualRecursion`, Node 대조 `tests/diff/mutual-recursion`. `number` 매개변수는 `n - 1`이 `n`을 그대로 둘 수 있어(2^53 위) 줄어듦을 보일 수 없다 — `int`를 권한다(메시지에 적음).
+- 내장 함수: 문자열·배열의 `indexOf`/`lastIndexOf`/`includes`/`startsWith`/`endsWith` 시작 위치 인자(UTF-16 위치, 서로게이트 쌍 한가운데는 JS처럼), 리터럴 깊이의 `flat(n)`(`flat()`을 n번으로 풀어 타입이 알려짐), `isNaN(x)`/`isFinite(x)`(숫자 인자는 `Number.isNaN`; 문자열·불리언은 E201), `toString(radix)`(V8의 `DoubleToRadixCString` 알고리즘 그대로; 2^53 위는 2의 거듭제곱 기수만 — 그 밖은 V8이 자릿수를 채우는 방식을 Node 24에서 맞춰 보아도 일치하지 않아 멈춤), `toPrecision`·`toExponential`(정확한 10진 전개에서 반올림, `toFixed`와 같은 방식). Node 대조 `tests/diff/search-positions`, `number-format`, `arrays-more`. `JSON.stringify`는 키 순서가 달라(레코드는 이름 순, 결정론) 같은 이름으로 받을 수 없어 E108 그대로.
+
 ---
 
 ## 9. 결정 사항 (2026-12-12 확정)

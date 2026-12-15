@@ -1038,8 +1038,9 @@ impl Checker {
                 }
             }
         }
-        // 6. no recursion, across files
+        // 6. functions calling each other must end (a worker started in a cycle is E401)
         self.check_recursion(&quals);
+        self.check_groups(p, &quals);
         // changes in place must give what TS gives (after every body: a call's result counts as
         // new when the function always returns a new value)
         let fns: Vec<(usize, String, &FnDef)> = p
@@ -1154,7 +1155,9 @@ impl Checker {
         let mut found = Vec::new();
         for (caller, edges) in &graph {
             // a direct self-call is checked by `decreases` (E405)
-            for (callee, span) in edges.iter().filter(|(c, s)| c != caller || self.worker_starts.contains(s)) {
+            // (functions calling each other are allowed: `decreases::check_group` looks at their
+            // termination; only a worker started in a cycle stays an error)
+            for (callee, span) in edges.iter().filter(|(_, s)| self.worker_starts.contains(s)) {
                 // a path callee → ... → caller closes the cycle
                 if let Some(path) = shortest_path(&graph, callee, caller) {
                     let mut cycle = vec![caller.clone()];
@@ -1173,6 +1176,54 @@ impl Checker {
                     .hint("Mutual recursion does not exist, so that every function can be shown to end. Merge into one function that calls itself (with a decreasing argument) or use a bounded for loop.")
                     .fix("function walk(t: Tree): int { … walk(t.left) … }  or  for (const x of items) { ... }"),
             );
+        }
+    }
+
+    /// E405 for functions that call each other: each cycle of the call graph (a strongly
+    /// connected group of two or more functions) needs one parameter position that gets smaller
+    /// at every call between its members (a warning; an error when no path can return).
+    fn check_groups(&mut self, p: &Program, modules: &[String]) {
+        let graph: BTreeMap<String, Vec<(String, Span)>> = self
+            .facts
+            .calls
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().filter(|(c, _)| self.fns.contains_key(c)).cloned().collect()))
+            .collect();
+        let defs: BTreeMap<String, (usize, &FnDef)> = p
+            .modules
+            .iter()
+            .enumerate()
+            .flat_map(|(m, module)| {
+                module.items.iter().filter_map(move |it| match it {
+                    Item::Fn(f) if !f.external => Some((format!("{}{QUAL}{}", modules[m], f.name), (m, f))),
+                    _ => None,
+                })
+            })
+            .collect();
+        let mut done: BTreeSet<String> = BTreeSet::new();
+        for name in graph.keys() {
+            if done.contains(name) || !defs.contains_key(name) {
+                continue;
+            }
+            // the functions on a cycle through `name`
+            let group: Vec<String> = graph
+                .keys()
+                .filter(|g| {
+                    defs.contains_key(*g)
+                        && (g.as_str() == name
+                            || (shortest_path(&graph, name, g).is_some() && shortest_path(&graph, g, name).is_some()))
+                })
+                .cloned()
+                .collect();
+            done.extend(group.iter().cloned());
+            if group.len() < 2 {
+                continue;
+            }
+            let members: Vec<(String, &FnDef)> = group.iter().map(|g| (g.clone(), defs[g].1)).collect();
+            for (k, d) in crate::decreases::check_group(&members) {
+                self.cur = defs[&group[k]].0;
+                self.err(d);
+            }
         }
     }
 
@@ -1871,12 +1922,26 @@ impl Checker {
                 let t = self.infer(e, None);
                 let err = crate::errors::error_ty();
                 if t != Ty::Unknown && (!self.sub(&t, &err)) {
-                    self.err(
-                        Diagnostic::new("MARMOT-E201", e.span, format!("only errors can be thrown (got {})", t.show()))
-                            .ts("Any value can be thrown.")
-                            .hint("Throw an Error or an instance of a class that extends Error, so catch always gets an Error.")
-                            .fix("throw new Error(\"message\");"),
-                    );
+                    let mut d = Diagnostic::new(
+                        "MARMOT-E201",
+                        e.span,
+                        format!("only errors can be thrown (got {})", t.show()),
+                    )
+                    .ts("Any value can be thrown.")
+                    .hint("Throw an Error or an instance of a class that extends Error, so catch always gets an Error.")
+                    .fix("throw new Error(\"message\");");
+                    // a text (or a number, or a boolean) becomes the message of an Error
+                    let why = "catch gets an Error whose message is the text, not the value itself";
+                    match self.resolve(&t) {
+                        Ty::Str | Ty::StrLit(_) => {
+                            d = d.edit(Edit::new(e.span).t("new Error(").s(e.span).t(")").changing_ts(why));
+                        }
+                        Ty::Int | Ty::Float | Ty::Bool => {
+                            d = d.edit(Edit::new(e.span).t("new Error(String(").s(e.span).t("))").changing_ts(why));
+                        }
+                        _ => {}
+                    }
+                    self.err(d);
                 }
                 (true, vec![])
             }
@@ -2741,7 +2806,11 @@ impl Checker {
                     }
                     Ty::Str | Ty::StrLit(_) => {
                         self.infer(idx, None);
-                        self.err(str_index(span));
+                        self.err(str_index(span).edit(
+                            Edit::new(span).s(recv.span).t(".at(").s(idx.span).t(")").changing_ts(
+                                "it gives an Option: a missing position is none (undefined in TS) and a negative index counts from the end",
+                            ),
+                        ));
                         Ty::Unknown
                     }
                     Ty::Map(..) => {
@@ -3921,6 +3990,9 @@ impl Checker {
                         .ts(format!("Uses .{name}()."))
                         .hint(hint)
                         .fix(fix);
+                    if let Some(edit) = missing_method_edit(&r, &name, span, recv.span, args) {
+                        d = d.edit(edit);
+                    }
                     if name == "forEach" {
                         if let Some((call, stmt)) = self.for_each_stmt.filter(|(call, _)| *call == span) {
                             debug_assert_eq!(call, span);
@@ -5466,6 +5538,30 @@ pub fn free_vars(e: &Expr, out: &mut BTreeSet<String>) {
         ExprKind::FnValue { captures, .. } => out.extend(captures.iter().map(|(n, _)| n.clone())),
         ExprKind::Closure { captures, .. } => captures.iter().for_each(|a| free_vars(a, out)),
         _ => {}
+    }
+}
+
+/// An exact edit for a TS string method marmot does not have: `s.substr(a, n)` with
+/// non-negative literals is `s.slice(a, a + n)`; `s.charCodeAt(i)` is `s.codePointAt(i)` (an
+/// `Option<int>`: none instead of NaN, the whole code point of a surrogate pair).
+fn missing_method_edit(recv_ty: &Ty, name: &str, span: Span, recv: Span, args: &[Expr]) -> Option<Edit> {
+    if !matches!(recv_ty, Ty::Str | Ty::StrLit(_)) {
+        return None;
+    }
+    let lit = |e: &Expr| match e.kind {
+        ExprKind::Int(k) if k >= 0 => Some(k),
+        _ => None,
+    };
+    match (name, args) {
+        ("substr", [a]) => lit(a).map(|a| Edit::new(span).s(recv).t(format!(".slice({a})"))),
+        ("substr", [a, n]) => {
+            let (a, n) = (lit(a)?, lit(n)?);
+            Some(Edit::new(span).s(recv).t(format!(".slice({a}, {})", a.checked_add(n)?)))
+        }
+        ("charCodeAt", [i]) => Some(Edit::new(span).s(recv).t(".codePointAt(").s(i.span).t(")").changing_ts(
+            "it gives an Option<int>: none instead of NaN past the end, and the whole code point of a surrogate pair",
+        )),
+        _ => None,
     }
 }
 

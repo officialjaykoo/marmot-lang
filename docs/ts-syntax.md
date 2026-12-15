@@ -62,9 +62,11 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | a captured variable changed in place after the closure was made (`xs.push(x)`), or changed in place inside a function value | E218, E210 | rebind the `let`: `xs = [...xs, x]` |
 | a variable shared with a closure that holds a function value | E218 | return the new function instead |
 | an outer `let` rebound inside an arrow function given to `map`, `filter`, `reduce` … | E210 | `forEach`, `for…of` or `reduce` |
+| `s[i]` | E107 | `marmot fix`: `s.at(i)` (an Option; says so) |
+| `s.charCodeAt(i)`, `s.substr(a, n)` | E205 | `marmot fix`: `s.codePointAt(i)` (an Option<int>; says so), `s.slice(a, a + n)` (non-negative literals only) |
 | `x++` inside a larger expression (`f(i++)`, `xs[i++]`) | E106 | `const j = i++; f(j);` |
 | `void` as a parameter or variable type | E101 | `T \| undefined` |
-| `throw "text"`, `throw 1` | E201 | `throw new Error("text")` |
+| `throw "text"`, `throw 1` | E201 | `marmot fix`: `throw new Error("text")` (`new Error(String(1))`; says that catch gets an Error) |
 | `catch (e: unknown)` | E110 | `catch (e)` (it is an `Error`) |
 | `return`/`break`/`continue` leaving a `try` that has `finally` | E102 | set a variable and act after the statement |
 | an arrow function given to `map`, `filter`, `??` … that can throw | E102 | a `for…of` loop or an `if` |
@@ -83,4 +85,4 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | `any`, `unknown` | E100 | the exact type; unchecked JSON is `Json` |
 | `var` | E112 | `marmot fix`: `let` |
 | `typeof`, `in`, `instanceof` on values other than errors | E114 | compare a `kind` field; `m.has(k)` |
-| mutual recursion | E401 | one self-recursive function |
+| mutual recursion | allowed | a decreasing parameter position shared by the functions of the cycle (warning E405 otherwise; `number` parameters cannot be shown to decrease: use `int`) |

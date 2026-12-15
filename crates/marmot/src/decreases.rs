@@ -15,7 +15,7 @@
 //! Anything not understood counts as not shown (the safe side): the author adds a condition
 //! or a `decreases(…)` measure.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Diagnostic, Span};
 use crate::ir::{ArrElem, BinOp, Block, Expr, ExprKind, FnDef, LambdaBody, RecField, Stmt, StmtKind, Ty, UnOp};
@@ -46,7 +46,9 @@ struct Local {
 
 struct Ctx<'a> {
     f: &'a FnDef,
-    me: String,
+    /// The functions whose calls count: `f` itself, or the whole group of mutually recursive
+    /// functions.
+    group: HashSet<String>,
     /// Parameter name → its position and type.
     params: HashMap<String, (usize, Ty)>,
     calls: Vec<Call>,
@@ -57,6 +59,8 @@ struct Ctx<'a> {
 /// One self-call: the argument expressions and what was known there.
 struct Call {
     span: Span,
+    /// The function called (a name as calls spell it).
+    callee: String,
     args: Vec<Expr>,
     /// Facts `lin >= 0` on the way to the call.
     facts: Vec<Lin>,
@@ -66,9 +70,10 @@ struct Call {
 /// The diagnostics for `f` (empty when it does not call itself or every self-call decreases).
 /// `me` is the name calls use for `f` (qualified with its module).
 pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
+    let group: HashSet<String> = HashSet::from([me.to_string()]);
     let mut cx = Ctx {
         f,
-        me: me.to_string(),
+        group: group.clone(),
         params: f.params.iter().enumerate().map(|(i, p)| (p.name.clone(), (i, p.ty.clone()))).collect(),
         calls: Vec::new(),
         written: Vec::new(),
@@ -118,7 +123,7 @@ pub fn check(f: &FnDef, me: &str) -> Vec<Diagnostic> {
     }
     // Not shown is a warning (the checker may miss a measure), unless no path can return
     // without calling the function again: then it never ends, whatever the measure.
-    if always_recurses(&f.body, me) {
+    if always_recurses(&f.body, &group) {
         let first = &fails[0];
         out.push(
             Diagnostic::new(
@@ -207,18 +212,131 @@ fn unshown(cx: &Ctx, written: Option<(Lin, String)>) -> Vec<Diagnostic> {
     out
 }
 
+// ---------- functions that call each other ----------
+
+/// The measure shared by a group of mutually recursive functions: a parameter position, so
+/// the same measure applies in every function.
+#[derive(Clone, Copy, Debug)]
+enum Measure {
+    /// The argument at this position is a proper part of the parameter (a smaller value).
+    Part(usize),
+    /// The `int` at this position gets smaller (and stays at least 0).
+    Value(usize),
+    /// The length of the string or array at this position gets smaller.
+    Length(usize),
+}
+
+/// Termination of functions that call each other (`members`: qualified name and definition of
+/// each function of one cycle in the call graph). One parameter position has to get smaller at
+/// every call from a member to a member, and the measure for that position is the same in all
+/// functions (`isEven(n)` calls `isOdd(n - 1)` after `n === 0`; `sumTree(t)` calls
+/// `sumForest(t.kids)`). Each diagnostic comes with the index of its member.
+pub fn check_group(members: &[(String, &FnDef)]) -> Vec<(usize, Diagnostic)> {
+    let group: HashSet<String> = members.iter().map(|(n, _)| n.clone()).collect();
+    let mut ctxs: Vec<Ctx> = Vec::new();
+    for (_, f) in members {
+        let mut cx = Ctx {
+            f,
+            group: group.clone(),
+            params: f.params.iter().enumerate().map(|(i, p)| (p.name.clone(), (i, p.ty.clone()))).collect(),
+            calls: Vec::new(),
+            written: Vec::new(),
+        };
+        let mut env: HashMap<String, Local> = HashMap::new();
+        for p in &f.params {
+            env.insert(p.name.clone(), Local { part: Some((p.name.clone(), false)), lin: None });
+        }
+        walk_block(&mut cx, &f.body, &[], &mut env);
+        ctxs.push(cx);
+    }
+    let width = members.iter().map(|(_, f)| f.params.len()).min().unwrap_or(0);
+    let mut measures: Vec<Measure> = Vec::new();
+    for i in 0..width {
+        measures.push(Measure::Part(i));
+        measures.push(Measure::Value(i));
+        measures.push(Measure::Length(i));
+    }
+    let fits = |m: Measure, cx: &Ctx, c: &Call| -> bool {
+        let i = match m {
+            Measure::Part(i) | Measure::Value(i) | Measure::Length(i) => i,
+        };
+        let Some(p) = cx.f.params.get(i) else { return false };
+        if c.args.len() <= i {
+            return false;
+        }
+        match m {
+            Measure::Part(_) => structural(cx, i, c),
+            Measure::Value(_) => p.ty == Ty::Int && linear_ok(cx, &Lin::atom(Atom::Param(p.name.clone())), c).is_ok(),
+            Measure::Length(_) => {
+                matches!(p.ty, Ty::Str | Ty::Array(_))
+                    && linear_ok(cx, &Lin::atom(Atom::Len(p.name.clone())), c).is_ok()
+            }
+        }
+    };
+    if measures.iter().any(|m| ctxs.iter().all(|cx| cx.calls.iter().all(|c| fits(*m, cx, c)))) {
+        return Vec::new();
+    }
+    let names: Vec<&str> =
+        members.iter().map(|(n, _)| n.rsplit_once(crate::ir::QUAL).map_or(n.as_str(), |(_, l)| l)).collect();
+    let mut out = Vec::new();
+    let mut disagreement_reported = false;
+    for (k, cx) in ctxs.iter().enumerate() {
+        // the group never ends when no path of any member returns without calling a member
+        let never_returns = ctxs.iter().all(|c| !c.calls.is_empty() && always_recurses(&c.f.body, &group));
+        // the first call no measure fits, else the first call (the measures disagree between calls)
+        let bad = cx.calls.iter().find(|c| !measures.iter().any(|m| fits(*m, cx, c))).or_else(|| cx.calls.first());
+        let Some(c) = bad else { continue };
+        let all_fit_somewhere = cx.calls.iter().all(|c| measures.iter().any(|m| fits(*m, cx, c)));
+        // report where a call fits nothing, and (once per group) the disagreement between measures
+        if all_fit_somewhere && disagreement_reported && !never_returns {
+            continue;
+        }
+        disagreement_reported |= all_fit_somewhere;
+        let d = if all_fit_somewhere {
+            Diagnostic::new(
+                "MARMOT-E405",
+                c.span,
+                format!("the functions {} call each other, but no one parameter position gets smaller in every call", names.join(", ")),
+            )
+        } else {
+            let reasons: Vec<String> = cx
+                .f
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| format!("`{}`: {}", p.name, why_not(cx, i, c)))
+                .collect();
+            Diagnostic::new(
+                "MARMOT-E405",
+                c.span,
+                format!(
+                    "cannot show a decreasing argument at the call `{}` between the mutually recursive functions {}: {}",
+                    call_text(cx.f, c),
+                    names.join(", "),
+                    reasons.join("; ")
+                ),
+            )
+        }
+        .ts("TS accepts recursion that never ends (stack overflow).")
+        .hint("For functions that call each other, the same parameter position (`n`, `xs.length`, or a field or child of the parameter) must get smaller in every call between them, checked after a base case such as `if (n <= 0) return …;`.")
+        .fix("if (n === 0) { return true; }  …  return isOdd(n - 1);");
+        out.push((k, if never_returns { d } else { Diagnostic::warn(d) }));
+    }
+    out
+}
+
 // ---------- recursion that can never end ----------
 
 /// No path through the body returns without first calling `me` (outside arrow functions,
 /// and only where the call surely runs: not behind `&&`, `||`, `?:` or inside a loop body).
-fn always_recurses(body: &Block, me: &str) -> bool {
+fn always_recurses(body: &Block, me: &HashSet<String>) -> bool {
     !returns_plain(body, false, me)
 }
 
 /// Whether some path through `b`, entered with `called` (a self-call surely made already),
 /// returns or runs off the end without a self-call. Paths that leave by `break`/`continue`
 /// count as returning plainly (the safe side).
-fn returns_plain(b: &[Stmt], mut called: bool, me: &str) -> bool {
+fn returns_plain(b: &[Stmt], mut called: bool, me: &HashSet<String>) -> bool {
     for s in b {
         match &s.kind {
             StmtKind::Let { value: e, .. } | StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) => {
@@ -275,7 +393,7 @@ fn returns_plain(b: &[Stmt], mut called: bool, me: &str) -> bool {
 }
 
 /// The block surely calls `me` if it runs to its end.
-fn falls_after_call(b: &[Stmt], called: bool, me: &str) -> bool {
+fn falls_after_call(b: &[Stmt], called: bool, me: &HashSet<String>) -> bool {
     called
         || b.iter().any(|s| match &s.kind {
             StmtKind::Let { value: e, .. } | StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) => calls(e, me),
@@ -284,10 +402,10 @@ fn falls_after_call(b: &[Stmt], called: bool, me: &str) -> bool {
 }
 
 /// `e` surely calls `me` when evaluated.
-fn calls(e: &Expr, me: &str) -> bool {
+fn calls(e: &Expr, me: &HashSet<String>) -> bool {
     let all = |xs: &[Expr]| xs.iter().any(|x| calls(x, me));
     match &e.kind {
-        ExprKind::Call { name, args, .. } => name == me || all(args),
+        ExprKind::Call { name, args, .. } => me.contains(name) || all(args),
         ExprKind::StdCall { args, .. } => all(args),
         ExprKind::Method { recv, args, .. } => calls(recv, me) || all(args),
         ExprKind::Binary(BinOp::And | BinOp::Or, a, _) | ExprKind::Cond(a, _, _) => calls(a, me),
@@ -429,8 +547,14 @@ fn walk_expr(cx: &mut Ctx, e: &Expr, facts: &[Lin], env: &HashMap<String, Local>
             if name == "decreases" {
                 cx.written.push(e.span);
             }
-            if *name == cx.me {
-                cx.calls.push(Call { span: e.span, args: args.clone(), facts: facts.to_vec(), env: env.clone() });
+            if cx.group.contains(name) {
+                cx.calls.push(Call {
+                    span: e.span,
+                    callee: name.clone(),
+                    args: args.clone(),
+                    facts: facts.to_vec(),
+                    env: env.clone(),
+                });
             }
         }
         ExprKind::Method { recv, name, args, .. } => {
@@ -830,6 +954,10 @@ fn why_not(cx: &Ctx, i: usize, c: &Call) -> String {
                 Err(e) => format!("length of `{a}`: {e}"),
             }
         }
+        // `n - 1` of a huge number is `n` again, so no float measure can be shown
+        Ty::Float => format!(
+            "`{a}`: a `number` is a double (`n - 1` can leave `n` unchanged); declare it `int` to show it decreases"
+        ),
         _ => match part_of(&c.env, arg) {
             Some((q, true)) if q != p.name => format!("`{a}`: part of `{q}`, not of `{}`", p.name),
             _ => format!("`{a}`: cannot show it is a field or element (a part) of `{}`", p.name),
@@ -856,8 +984,9 @@ fn show_fact(l: &Lin) -> String {
     l.show_fact(&atom_name)
 }
 
-fn call_text(f: &FnDef, c: &Call) -> String {
-    format!("{}({})", f.name, c.args.iter().map(show).collect::<Vec<_>>().join(", "))
+fn call_text(_f: &FnDef, c: &Call) -> String {
+    let name = c.callee.rsplit_once(crate::ir::QUAL).map_or(c.callee.as_str(), |(_, n)| n);
+    format!("{name}({})", c.args.iter().map(show).collect::<Vec<_>>().join(", "))
 }
 
 /// Short source-like text of an expression.

@@ -51,7 +51,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E303", "C function declaration (declare function) shape"),
     // E4xx: termination
     ("MARMOT-E400", "loop not shown to end (warning)"),
-    ("MARMOT-E401", "no mutual recursion"),
+    ("MARMOT-E401", "a worker started inside a call cycle"),
     ("MARMOT-E402", "restricted for loop form"),
     ("MARMOT-E403", "loop variable or range changed"),
     ("MARMOT-E404", "not all paths return"),

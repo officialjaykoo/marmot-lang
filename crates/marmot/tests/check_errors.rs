@@ -206,9 +206,9 @@ export function total(items: Item[], coupon: Option<string>): Result<decimal, Er
 #[test]
 fn recursion_and_entry_shapes() {
     let cases: &[(&str, &str)] = &[
-        // self-recursion needs a shrinking argument (E405); mutual recursion stays out (E401)
+        // self-recursion needs a shrinking argument (E405); so does a cycle of functions
         ("function f(n: int): int { return f(n - 1); }", "MARMOT-E405"),
-        ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", "MARMOT-E401"),
+        ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", "MARMOT-E405"),
         ("function a(xs: int[]): int[] { return xs.map((x) => a([x]).length); }", "MARMOT-E405"),
         ("export function main(fs: Fs): Exit { return { code: 0, stdout: \"\", stderr: \"\" }; }", "MARMOT-E215"),
         ("export function main(cli: Cli): int { return 0; }", "MARMOT-E215"),
@@ -229,10 +229,10 @@ fn recursion_and_entry_shapes() {
     )
     .diags
     .into_iter()
-    .find(|d| d.code == "MARMOT-E401")
+    .find(|d| d.code == "MARMOT-E405")
     .map(|d| d.message)
     .unwrap_or_default();
-    assert!(msg.contains("a → b → a"), "cycle path missing: {msg}");
+    assert!(msg.contains("a, b") && msg.contains("b(n)"), "functions of the cycle missing: {msg}");
     assert_clean(&with_prelude(
         r#"
 export function main(cli: Cli, fs: Fs): Exit {
@@ -310,6 +310,48 @@ fn decreasing_recursion() {
             assert!(msg.contains(w), "message for {src} lacks {w}: {msg}");
         }
     }
+}
+
+/// Functions that call each other: one parameter position has to get smaller at every call
+/// between them (a warning when it is not shown; an error when no path of any returns).
+#[test]
+fn mutual_recursion() {
+    let tree = "type Tree = { value: int; kids: Forest };\ntype Forest = { items: Tree[] };\n";
+    let accepted = [
+        "function isEven(n: int): boolean { if (n <= 0) { return n === 0; } return isOdd(n - 1); }\nfunction isOdd(n: int): boolean { if (n <= 0) { return false; } return isEven(n - 1); }",
+        "function sumTree(t: Tree): int { return t.value + sumForest(t.kids); }\nfunction sumForest(f: Forest): int { let s = 0; for (const t of f.items) { s += sumTree(t); } return s; }",
+        // not shown to end, but one function has a base case: a warning, not an error
+        "function c(n: int): int { if (n > 100) { return 0; } return d(n + 1); }\nfunction d(n: int): int { return c(n); }",
+        // three functions, a length measure
+        "function a(xs: int[]): int { return xs.length === 0 ? 0 : b(xs.slice(1)); }\nfunction b(xs: int[]): int { return xs.length === 0 ? 1 : c(xs.slice(1)); }\nfunction c(xs: int[]): int { return xs.length === 0 ? 2 : a(xs.slice(1)); }",
+    ];
+    for src in accepted {
+        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
+        let bad: Vec<_> =
+            diags.iter().filter(|d| d.code == "MARMOT-E405" && !d.warning || d.code == "MARMOT-E401").collect();
+        assert!(bad.is_empty(), "{src}: {bad:?}");
+    }
+    // (source, is it an error?, words)
+    let rejected: &[(&str, bool, &[&str])] = &[
+        ("function isEven(n: int): boolean { if (n === 0) { return true; } return isOdd(n - 1); }\nfunction isOdd(n: int): boolean { if (n === 0) { return false; } return isEven(n - 1); }", false, &["isOdd(n - 1)", "n >= 0"]),
+        ("function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }", true, &["a, b", "passed unchanged"]),
+        ("function a(n: int): int { if (n <= 0) { return 0; } return b(n + 1); }\nfunction b(n: int): int { if (n <= 0) { return 1; } return a(n - 1); }", false, &["b(n + 1)", "does not decrease"]),
+        // each call decreases some parameter, but not one position in all of them
+        ("function a(m: int, n: int): int { if (m <= 0 || n <= 0) { return 0; } return b(m - 1, n); }\nfunction b(m: int, n: int): int { if (m <= 0 || n <= 0) { return 1; } return a(m, n - 1); }", false, &["no one parameter position"]),
+    ];
+    for (src, is_error, words) in rejected {
+        let diags = marmot::check_source("t.marmot.ts", &with_prelude(src)).diags;
+        let Some(d) = diags.iter().find(|d| d.code == "MARMOT-E405") else { panic!("no E405 for {src}: {diags:?}") };
+        assert_eq!(!d.warning, *is_error, "{src}: {d:?}");
+        for w in *words {
+            assert!(d.message.contains(w), "message for {src} lacks {w}: {}", d.message);
+        }
+    }
+    // a worker started inside a cycle stays E401
+    assert_code(
+        &with_prelude("function a(n: int, workers: Workers): int { if (n <= 0) { return 0; } return b(n - 1, workers); }\nfunction b(n: int, workers: Workers): int { const w = workers.start(a, workers); return n; }"),
+        "MARMOT-E401",
+    );
 }
 
 /// `while` and `do…while` run as in TS. A loop the checker shows to end is clean; one it

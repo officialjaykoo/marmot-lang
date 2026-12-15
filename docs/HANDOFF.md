@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 2c (a) 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 2c (b) 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -126,14 +126,22 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 공유 가변 변수 클로저: `crates/marmot/src/cells.rs`가 붙잡힌 뒤 다시 대입되는 `let`을 칸(cell)으로 만든다. **`let count = 0; const inc = () => count++;`는 E218이 아니고 통과하며 TS와 같은 결과를 낸다**(2026-12-15 확인, `marmot run`이 `2` 출력). E218은 붙잡힌 변수를 제자리에서 바꿀 때(`xs.push`, `p.f = v`, `m.set`)와 함수 값을 담은 공유 변수에만 남는다.
 - 위 작업이 끝나기 전 상태(이전 세션이 한도에서 멈춤)로는 `cargo build`가 안 됐었다(`to_int32` 중복, `key_kind` 인자). 지금은 검증 명령 종료 코드 0.
 
-## 남은 일 — 묶음 2c (b) 이후 (다음 세션)
+## 끝난 묶음 2c (b): 남은 내장 함수·서로 부르는 재귀·fix·llms.txt·init (2026-12-15)
 
-1. **남은 내장 함수**(`docs/builtins.md`의 "제외" 줄): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, `isNaN`·`isFinite` 전역(지금 E108), `Number(x)`의 문자열 아닌 인자(boolean 등), `Object.keys` 같은 전역 도우미, 날짜. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`(`MARMOT_UPDATE_REFERENCE=1 cargo test -p marmot --test reference`로 `docs/reference/` 다시 만들기)를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
-2. **서로 부르는 재귀**(AGENTS.md가 1단계 밖으로 둔 것을 소유자가 2c에 넣었다): 줄어드는 인자 검사를 함수 묶음으로 넓히는 일. 08 Q3 확인.
-3. **`marmot fix` 고쳐 쓰기 늘리기**: 지금 기계가 적용하는 `edit`이 있는 오류는 일부뿐이다. 2a~2c에서 새로 만든 오류(E217·E218·E213 등)에 `edit`을 달고 `tests/fix/before|after`와 `crates/marmot-cli/tests/fix_command.rs`에 사례를 더한다.
-4. **`llms.txt`**: 에이전트가 읽는 한 장 요약(영어만). `docs/marmot-rules.md`·`docs/builtins.md` 위치와 검증 명령, 오류 코드 읽는 법. 저장소 루트와 README에서 가리키기.
-5. **`marmot init` 뼈대**: 새 프로젝트(`marmot.json`, `main.marmot.ts`, 시험 하나, `AGENTS.md`·`llms.txt` 복사)를 만든다. 출력은 결정적이어야 한다(하드 제약 5).
-6. 아래 "남은 일 (순서)"의 2~6은 그대로(다른 OS CI 확인, 크로스 컴파일 등). 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드)도 그대로다.
+모두 Windows에서만 시험. 기록은 08 8장 *서로 부르는 재귀와 남은 내장 함수*.
+- **내장 함수** (Node 대조 `tests/diff/search-positions`, `number-format`, `arrays-more`): 문자열·배열 `indexOf`/`lastIndexOf`/`includes`/`startsWith`/`endsWith`의 시작 위치 인자, 리터럴 깊이 `flat(n)`(0~8, `flat()` 반복으로 낮춤), 전역 `isNaN`/`isFinite`(숫자 인자는 `Number.isNaN`으로 낮춤), `toString(radix)`(V8 `DoubleToRadixCString` 이식), `toPrecision`, `toExponential`. 크레이트를 더하지 않았다: ryu-js는 이미 있는 `js_num`(수→글)이 Node와 같아 쓰지 않았고, `toPrecision`/`toExponential`은 `toFixed`처럼 정확한 10진 전개(`{:.800e}`)에서 반올림. **알려진 구멍:** 2^53 이상 수의 `toString(radix)`는 기수가 2의 거듭제곱이 아니면 V8이 자릿수를 채우는 규칙(Node 24에서 여러 문턱을 맞춰 보았으나 일치하는 단순 규칙이 없음)을 못 맞춰 실행을 멈춘다(RangeError 메시지). `JSON.stringify`는 키 순서가 달라 그대로 E108.
+- **서로 부르는 재귀:** E401은 "워커를 고리 안에서 시작"만 남았다. `decreases::check_group`(호출 그래프의 강연결 묶음): 모든 멤버에서 **같은 매개변수 자리**(부분/`int` 값/길이)가 멤버 사이의 모든 호출에서 줄어야 한다. 못 보이면 경고 E405, 묶음 전체가 기저 경우 없이 서로만 부르면 오류. `decreases(식)`은 자기 호출에만. `number` 매개변수는 줄어듦을 보일 수 없다(`int`를 권하는 문구). 한계: 자리가 함수마다 다르게 줄거나(아커만식) 사전식 측정은 경고로 남는다. golden `tests/native/mutualRecursion`, Node 대조 `tests/diff/mutual-recursion`, `check_errors.rs` `mutual_recursion`.
+- **`marmot fix`**: 새로 정확한 고치기가 붙은 것: `throw "text"`/숫자/불리언 → `throw new Error(…)`(E201), `s[i]` → `s.at(i)`(E107), `s.charCodeAt(i)` → `s.codePointAt(i)`, `s.substr(a, n)`(음수 아닌 리터럴) → `s.slice(a, a + n)`(E205). TS 동작이 바뀌는 것은 `주의:`로 알린다. 시험 `fix_command.rs` `marmot_fix_rewrites_string_and_throw_habits`. 고치기가 없는 것(이유): `x!`(대체값을 모름), `a || b`(`??`와 뜻이 다름), `x++`를 식 안에서 쓴 것(문장 끌어올리기 필요), `xs.fill(v)`, `Array.from`/`Object.keys`/`JSON.parse`(받는 값 타입을 몰라 정확하지 않음), E218(`xs.push(x)` → 다시 묶기는 IR에서 원문 조각을 만들기 어려움).
+- **`llms.txt`**(저장소 루트, 영어) + **`marmot init [dir]`**(`crates/marmot-cli/src/init.rs`, 템플릿 `crates/marmot-cli/templates/`): `main.marmot.ts`(첫 줄 `// marmot: TS syntax, no async/Promise/npm`), `main.test.marmot.ts`(리터럴 입력·기대 출력), `AGENTS.md`, `intent.md`, `VERIFIED.md`(검증 영수증 틀), `marmot.json`. 있는 파일은 그대로 둔다. 시험 `init_command.rs`(검증 통과·결정적).
+- **하지 않은 것:** 2a에서 남은 "반복문 몸통에서 값을 넣은 `let`의 좁히기"는 흔한 모양(`let best: T | undefined = undefined; for … best = it;`)이 이미 통과해서 어떤 모양이 남았는지 못 찾아 건드리지 않았다.
+
+## 남은 일 (다음 세션)
+
+1. **성능 시험:** Node·Go와 비교하는 시험(08 8장 3단계 기준). 먼저 `s[i]`·`charAt`이 UTF-16 위치마다 문자열을 다시 훑어 O(n²)인 것을 고친다(런타임이 UTF-8이라 위치 → 바이트 변환이 선형; 위치 색인 캐시나 ASCII 빠른 길이 필요). `marmot-rt`의 `utf16()`·`byte_of_u16`·`marmot_str_slice16` 등.
+2. **큰 파일 쪼개기:** `check.rs`(약 5,600줄), `marmot-rt/src/lib.rs`(약 5,400줄), `syntax.rs`(약 3,700줄), `native/func.rs`(약 2,800줄). 동작을 바꾸지 말고 모듈로만 나눈다(검증 명령이 지켜 준다).
+3. 내장 함수 남은 것: 2^53 이상 수의 `toString(radix)`, `Number(x)`의 문자열 아닌 인자, `Object.keys` 같은 전역 도우미, 날짜, `flat(Infinity)`. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
+4. 서로 부르는 재귀 넓히기(함수마다 다른 자리·사전식 측정), 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드), LSP 코드 액션으로 `marmot fix`의 고치기를 편집기에서 적용.
+5. 아래 "남은 일 (순서)"의 2~6(다른 OS CI 확인, 크로스 컴파일 등).
 
 ## 남은 일 (순서)
 
