@@ -1,0 +1,357 @@
+use super::*;
+
+// ---------- tests (also run under Miri: `cargo +nightly miri test -p marmot-rt`) ----------
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Check mode for this test's thread only (tests run in parallel).
+        pub(crate) static RC_CHECK_HERE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Runs `f` and checks that every value it made on this thread was freed.
+    fn balanced(check: bool, f: impl FnOnce()) {
+        RC_CHECK_HERE.with(|c| c.set(check));
+        let before = here_live();
+        f();
+        assert_eq!(here_live(), before, "values left alive");
+    }
+
+    /// Both ways: as shipped (freed memory goes back) and in check mode (poisoned).
+    fn both(f: impl Fn()) {
+        balanced(false, &f);
+        balanced(true, &f);
+    }
+
+    fn str_v(x: &str) -> V {
+        new_str(x.to_string())
+    }
+
+    fn text(v: V) -> String {
+        s(v).to_string()
+    }
+
+    /// A type description the runtime caches by address (so it must stay put).
+    fn desc(d: &'static str) -> (V, i64) {
+        (d.as_ptr() as V, d.len() as i64)
+    }
+
+    #[test]
+    fn strings_dup_and_drop() {
+        both(|| {
+            let a = str_v("héllo");
+            marmot_dup(a);
+            assert_eq!(strong(a), 2);
+            marmot_drop(a);
+            let b = marmot_str_concat(a, a);
+            assert_eq!(text(b), "héllohéllo");
+            marmot_drop(a);
+            marmot_drop(b);
+        });
+    }
+
+    #[test]
+    fn literals_are_never_freed() {
+        both(|| {
+            let l = lit("kind");
+            for _ in 0..3 {
+                marmot_dup(l);
+                marmot_drop(l);
+                marmot_drop(l);
+            }
+            assert_eq!(text(l), "kind");
+        });
+    }
+
+    #[test]
+    fn array_push_updates_in_place_or_copies() {
+        both(|| {
+            let a = marmot_arr_new(1);
+            let a = marmot_arr_push(a, str_v("x"));
+            marmot_dup(a); // a second holder: the next push must copy
+            let b = marmot_arr_push(a, str_v("y"));
+            assert_ne!(a, b);
+            assert_eq!((marmot_arr_len(a), marmot_arr_len(b)), (1, 2));
+            // the copy holds its own reference to the shared element
+            assert_eq!(strong(marmot_arr_get(a, 0)), 2);
+            let c = marmot_arr_push(b, str_v("z"));
+            assert_eq!(b, c, "the only holder updates in place");
+            marmot_drop(a);
+            assert_eq!(text(marmot_arr_get(c, 0)), "x");
+            marmot_drop(c);
+        });
+    }
+
+    #[test]
+    fn array_set_drops_what_it_replaces() {
+        both(|| {
+            let a = marmot_arr_push(marmot_arr_new(1), str_v("old"));
+            let r = marmot_arr_set(a, 0, str_v("new"));
+            let a2 = field(r, 1);
+            assert_eq!(text(marmot_arr_get(a2, 0)), "new");
+            marmot_drop(r);
+            // out of range: both arguments are consumed, the answer is none
+            let b = marmot_arr_push(marmot_arr_new(1), str_v("b"));
+            let r = marmot_arr_set(b, 5, str_v("lost"));
+            assert_eq!(text(field(r, 0)), "none");
+            marmot_drop(r);
+        });
+    }
+
+    #[test]
+    fn array_slices_extend_and_splice() {
+        both(|| {
+            let mut a = marmot_arr_new(1);
+            for x in ["a", "b", "c", "d"] {
+                a = marmot_arr_push(a, str_v(x));
+            }
+            let sl = marmot_arr_slice(a, 1, -1);
+            let rev = marmot_arr_reversed(a);
+            let z = str_v("z");
+            let with = marmot_arr_with(a, 0, z); // borrows `z`
+            let empty = marmot_arr_new(1);
+            let sp = marmot_arr_spliced(a, 1, 2, empty);
+            marmot_drop(empty);
+            marmot_dup(sl);
+            let ext = marmot_arr_extend(sl, rev);
+            assert_eq!(marmot_arr_len(ext), 6);
+            let sep = str_v(",");
+            let j = marmot_arr_join(ext, sep);
+            assert_eq!(text(j), "b,c,d,c,b,a");
+            assert_eq!(text(marmot_arr_get(with, 0)), "z");
+            assert_eq!(marmot_arr_len(sp), 2);
+            for v in [a, sl, rev, z, with, sp, ext, sep, j] {
+                marmot_drop(v);
+            }
+        });
+    }
+
+    #[test]
+    fn maps_overwrite_and_copy_on_write() {
+        both(|| {
+            let m = marmot_map_new(1, 1);
+            let m = marmot_map_set(m, str_v("k"), str_v("v1"));
+            let m = marmot_map_set(m, str_v("k"), str_v("v2")); // drops the new key and "v1"
+            assert_eq!(marmot_map_len(m), 1);
+            marmot_dup(m);
+            let n = marmot_map_set(m, str_v("j"), str_v("w"));
+            assert_ne!(m, n);
+            assert_eq!((marmot_map_len(m), marmot_map_len(n)), (1, 2));
+            let k = str_v("k");
+            let got = marmot_map_get(n, k);
+            assert_eq!(text(field(got, 1)), "v2");
+            let keys = marmot_map_keys(n);
+            let vals = marmot_map_values(n);
+            assert_eq!(marmot_arr_len(keys) + marmot_arr_len(vals), 4);
+            for v in [m, n, k, got, keys, vals] {
+                marmot_drop(v);
+            }
+            // int keys, int values: nothing to free inside
+            let m = marmot_map_set(marmot_map_new(0, 0), 7, 70);
+            let m = marmot_map_set(m, 7, 71);
+            assert_eq!(marmot_map_has(m, 7), 1);
+            marmot_drop(m);
+        });
+    }
+
+    #[test]
+    fn records_free_their_heap_fields() {
+        both(|| {
+            let child = str_v("inner");
+            let arr = marmot_arr_push(marmot_arr_new(1), child);
+            // { a: int, b: string[], c: string }: fields 1 and 2 are heap values
+            let r = marmot_alloc(3, 0b110, shape(&["a", "b", "c"]));
+            set_field(r, 0, 42);
+            set_field(r, 1, arr);
+            set_field(r, 2, str_v("c"));
+            marmot_dup(r);
+            assert_eq!(marmot_unique(r), 0);
+            marmot_drop(r);
+            assert_eq!(marmot_unique(r), 1);
+            let o = some(r, true);
+            marmot_drop(o);
+        });
+    }
+
+    #[test]
+    fn decimals() {
+        both(|| {
+            let a = marmot_dec_parse(str_v_static("1.25"));
+            let b = marmot_dec_from_int(3);
+            let c = marmot_dec_mul(field(a, 1), b);
+            let t = marmot_dec_to_string(c);
+            assert_eq!(text(t), "3.75");
+            for v in [a, b, c, t] {
+                marmot_drop(v);
+            }
+        });
+    }
+
+    /// A string the test keeps for the whole run (immortal, like a literal).
+    fn str_v_static(x: &'static str) -> V {
+        lit(x)
+    }
+
+    /// A nested value of type `{ m: Map<string, string[]>, n: int, s: string }`.
+    const NESTED: &str = "r3:1:mmsas1:ni1:ss";
+
+    fn nested() -> V {
+        let list = marmot_arr_push(marmot_arr_push(marmot_arr_new(1), str_v("a")), str_v("b"));
+        let m = marmot_map_set(marmot_map_new(1, 1), str_v("key"), list);
+        let r = marmot_alloc(3, 0b101, shape(&["m", "n", "s"]));
+        set_field(r, 0, m);
+        set_field(r, 1, -5);
+        set_field(r, 2, str_v("✓ text"));
+        r
+    }
+
+    #[test]
+    fn worker_copies_are_deep_and_freed() {
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            let v = nested();
+            let copy = from_plain(to_plain(v, true));
+            assert_eq!(marmot_equals(v, copy, ptr, len), 1);
+            // nothing is shared between the two
+            assert_eq!(strong(field(v, 0)), 1);
+            assert_eq!(strong(field(copy, 0)), 1);
+            marmot_drop(v);
+            let j = marmot_json_encode(copy, ptr, len);
+            let t = marmot_json_stringify(j);
+            assert_eq!(text(t), r#"{"m":{"key":["a","b"]},"n":-5,"s":"✓ text"}"#);
+            marmot_drop(copy);
+            marmot_drop(j);
+            let back = marmot_json_decode(t, ptr, len);
+            assert_eq!(text(field(back, 0)), "ok");
+            marmot_drop(t);
+            marmot_drop(back);
+        });
+    }
+
+    #[test]
+    fn a_value_equals_itself() {
+        // `equals(x, x)`: both sides are the same object (two views of it at once)
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            let v = nested();
+            assert_eq!(marmot_equals(v, v, ptr, len), 1);
+            let m = field(v, 0);
+            let (mp, ml) = desc("msas");
+            assert_eq!(marmot_equals(m, m, mp, ml), 1);
+            let xs = marmot_arr_push(marmot_arr_new(1), str_v("a"));
+            let (ap, al) = desc("as");
+            assert_eq!(marmot_equals(xs, xs, ap, al), 1);
+            // `[...xs, ...xs]` when `xs` is the only reference: extended with itself
+            marmot_dup(xs);
+            let ys = marmot_arr_extend(xs, xs);
+            assert_eq!(marmot_arr_len(ys), 2);
+            marmot_drop(xs);
+            let one = marmot_arr_push(marmot_arr_new(1), str_v("b"));
+            let two = marmot_arr_extend(one, one);
+            let j = marmot_arr_join(two, lit(","));
+            assert_eq!(text(j), "b,b");
+            for x in [v, ys, two, j] {
+                marmot_drop(x);
+            }
+        });
+    }
+
+    #[test]
+    fn json_decode_errors_free_what_was_built() {
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            for bad in [
+                r#"{"m":{"key":["a",1]},"n":1,"s":"x"}"#,
+                r#"{"m":{"key":["a"]},"n":1.5,"s":"x"}"#,
+                r#"{"m":{"key":["a"]},"n":1}"#,
+                r#"{"m":{"k1":["a"],"k2":"no"},"n":1,"s":"x"}"#,
+                "not json",
+            ] {
+                let t = str_v(bad);
+                let r = marmot_json_decode(t, ptr, len);
+                assert_eq!(text(field(r, 1)), "err", "{bad}");
+                marmot_drop(t);
+                marmot_drop(r);
+            }
+        });
+    }
+
+    // Check mode itself: each misuse must stop the program (exit code 102). Stopping ends the
+    // process, so each case runs in a child process: this test program again, given the name.
+
+    fn stops(name: &str, f: impl FnOnce()) {
+        if std::env::var("MARMOT_RT_CHILD").as_deref() == Ok(name) {
+            RC_CHECK_HERE.with(|c| c.set(true));
+            f();
+            std::process::exit(0);
+        }
+        let exe = std::env::current_exe().expect("test program");
+        let out = std::process::Command::new(exe)
+            .args([name, "--exact", "--test-threads=1", "--nocapture"])
+            .env("MARMOT_RT_CHILD", name)
+            .output()
+            .expect("runs");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(102), "{err}");
+        assert!(err.contains("marmot: memory error: a value was used after it was freed"), "{err}");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_double_free() {
+        stops("rt_tests::tests::check_mode_catches_a_double_free", || {
+            let a = str_v("x");
+            marmot_drop(a);
+            marmot_drop(a);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_dup_after_free() {
+        stops("rt_tests::tests::check_mode_catches_a_dup_after_free", || {
+            let a = marmot_arr_new(0);
+            marmot_drop(a);
+            marmot_dup(a);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_read_after_free() {
+        stops("rt_tests::tests::check_mode_catches_a_read_after_free", || {
+            let m = marmot_map_new(1, 0);
+            marmot_drop(m);
+            marmot_map_len(m);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_freed_field() {
+        stops("rt_tests::tests::check_mode_catches_a_freed_field", || {
+            // a record freed while someone still reads a heap field through it
+            let r = marmot_alloc(1, 1, shape(&["s"]));
+            set_field(r, 0, str_v("x"));
+            let stale = r;
+            marmot_drop(r);
+            marmot_str_len(field(stale, 0));
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn check_mode_catches_a_child_freed_twice() {
+        stops("rt_tests::tests::check_mode_catches_a_child_freed_twice", || {
+            // the record dropped its field, then the field is dropped again
+            let x = str_v("x");
+            let r = marmot_alloc(1, 1, shape(&["s"]));
+            set_field(r, 0, x);
+            marmot_drop(r);
+            marmot_drop(x);
+        });
+    }
+}
