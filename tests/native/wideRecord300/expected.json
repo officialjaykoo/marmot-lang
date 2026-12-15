@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "14340\nu39 s39-3 s39-290\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

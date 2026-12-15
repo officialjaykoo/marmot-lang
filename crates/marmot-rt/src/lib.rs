@@ -36,7 +36,7 @@ const T_DEC: i64 = 4;
 const T_TA: i64 = 5;
 const REC_HEADER: usize = 3;
 /// Tag bit of an immortal value (string literals): `dup` and `drop` leave it alone.
-const IMMORTAL: i64 = 1 << 16;
+const IMMORTAL: i64 = 1 << 62;
 /// `float` values that convert to `int` exactly: [-2^63, 2^63).
 const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 /// First word of a value freed in check mode (`MARMOT_RC_CHECK=1`); no live value has this tag.

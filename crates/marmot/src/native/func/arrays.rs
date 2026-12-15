@@ -19,7 +19,7 @@ const ARR_CAP: i32 = 4;
 pub(crate) const RC_STRONG: i32 = -2;
 /// Tag bit of an immortal value, and the tag of a value freed in check mode (the runtime's
 /// `IMMORTAL` and `POISON`).
-pub(crate) const IMMORTAL: i64 = 1 << 16;
+pub(crate) const IMMORTAL: i64 = 1 << 62;
 pub(crate) const POISON: i64 = 0xad;
 
 impl FnGen<'_, '_, '_> {
