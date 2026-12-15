@@ -24,6 +24,8 @@ use crate::packages;
 struct Analysis {
     prog: Program,
     checker: Checker,
+    /// Inferred effects (empty while the program has errors).
+    effects: marmot::effects::Effects,
 }
 
 struct State {
@@ -239,9 +241,10 @@ impl State {
         // missing permissions of marmot.json (E304), as `marmot check` reports them
         let policy = packages::manifest_for(&path)
             .and_then(|m| marmot::effects::Policy::parse(&m, &std::fs::read_to_string(&m).ok()?).ok());
-        if let (Some(policy), 0) = (policy, prog.error_count()) {
-            let found = marmot::effects::infer(&prog);
-            for (m, d) in marmot::effects::enforce(&prog, &found, &policy) {
+        let effects =
+            if prog.error_count() == 0 { marmot::effects::infer(&prog) } else { marmot::effects::Effects::default() };
+        if let Some(policy) = policy.filter(|_| prog.error_count() == 0) {
+            for (m, d) in marmot::effects::enforce(&prog, &effects, &policy) {
                 prog.diags[m].push(d);
             }
         }
@@ -249,7 +252,7 @@ impl State {
             marmot::diag::sort(diags);
             diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);
         }
-        Some(Analysis { prog, checker })
+        Some(Analysis { prog, checker, effects })
     }
 
     fn request(&mut self, req: Request) -> Response {
@@ -298,6 +301,20 @@ impl State {
         if let ExprKind::Call { name, .. } = &e.kind {
             if let Some((_, f)) = find_fn(&a.prog, name) {
                 text = format!("```ts\n{}\n```", fn_sig(f));
+                // what it does to the outside world (inferred)
+                if let Some(eff) = a.effects.fns.get(name) {
+                    let names: Vec<String> = f.params.iter().map(|p| p.name.clone()).collect();
+                    let mut shown: Vec<String> =
+                        eff.atoms.keys().map(|x| marmot::effects::show_atom(x, &names)).collect();
+                    shown.extend(
+                        eff.calls
+                            .keys()
+                            .map(|c| format!("calls {}", names.get(c.fparam as usize).map_or("?", |n| n.as_str()))),
+                    );
+                    shown.dedup();
+                    let shown = if shown.is_empty() { "(pure)".to_string() } else { shown.join(", ") };
+                    text.push_str(&format!("\n\neffects: {shown}"));
+                }
             }
         }
         Some(Hover {

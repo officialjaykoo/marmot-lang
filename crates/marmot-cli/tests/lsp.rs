@@ -122,6 +122,8 @@ fn language_server_checks_hovers_jumps_and_completes() {
     );
     let text = h["contents"]["value"].as_str().unwrap_or_default().to_string();
     assert!(text.contains("function Counter.inc(this: Counter): Counter"), "{text}");
+    // with its inferred effects
+    assert!(text.contains("effects: (pure)"), "{text}");
     let h = c.request(
         "textDocument/hover",
         json!({ "textDocument": { "uri": uri }, "position": { "line": 4, "character": 10 } }),
