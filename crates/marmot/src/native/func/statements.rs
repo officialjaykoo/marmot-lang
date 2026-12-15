@@ -127,6 +127,19 @@ impl FnGen<'_, '_, '_> {
     }
 
     pub(crate) fn stmt(&mut self, s: &Stmt, after: &Set) -> R<bool> {
+        // `for...of`, `switch` and `try` forget the range facts of what they assign (`ranges.rs`)
+        if !matches!(s.kind, StmtKind::ForOf { .. } | StmtKind::Switch { .. } | StmtKind::Try { .. }) {
+            return self.stmt_inner(s, after);
+        }
+        let mut names = BTreeSet::new();
+        super::ranges::assigned(std::slice::from_ref(s), &mut names);
+        self.ranges.retain(|k, _| !names.contains(k));
+        let r = self.stmt_inner(s, after);
+        self.ranges.retain(|k, _| !names.contains(k));
+        r
+    }
+
+    fn stmt_inner(&mut self, s: &Stmt, after: &Set) -> R<bool> {
         let j = self.jumps();
         match &s.kind {
             StmtKind::Let { name, value, .. } => {
@@ -135,6 +148,7 @@ impl FnGen<'_, '_, '_> {
                 self.set_ctx(&[value], &a);
                 let (v, t) = self.expr(value)?;
                 self.bind(name, v, t, true);
+                self.set_range(name, value);
                 Ok(false)
             }
             StmtKind::Assign { name, value, .. } => {
@@ -151,6 +165,7 @@ impl FnGen<'_, '_, '_> {
                     self.held.insert(name.clone());
                 }
                 self.b.def_var(var, v);
+                self.set_range(name, value);
                 Ok(false)
             }
             StmtKind::If { cond, then, els } => {
@@ -168,14 +183,21 @@ impl FnGen<'_, '_, '_> {
                 // what the branches that go on own at their end (a variable both set, as
                 // `errors::normalize` makes, is owned after the `if`)
                 let mut ends: Option<Set> = None;
+                let ranges0 = self.ranges.clone();
+                let mut range_ends: Option<BTreeMap<String, super::ranges::Rg>> = None;
                 for (blk, body, live) in [(tb, then, &lt), (eb, els, &le)] {
                     self.held = held0.clone();
+                    self.ranges = ranges0.clone();
                     self.b.switch_to_block(blk);
                     self.b.seal_block(blk);
                     self.drop_dead(live);
                     if !self.block(body, after)? {
                         self.b.ins().jump(mb, &[]);
                         done = false;
+                        range_ends = Some(match range_ends {
+                            None => self.ranges.clone(),
+                            Some(r) => Self::join_ranges(&r, &self.ranges),
+                        });
                         ends = Some(match ends {
                             None => self.held.clone(),
                             Some(h) => h.intersection(&self.held).cloned().collect(),
@@ -185,6 +207,7 @@ impl FnGen<'_, '_, '_> {
                 let mut held: Set = held0.intersection(after).cloned().collect();
                 held.extend(ends.unwrap_or_default().into_iter().filter(|x| after.contains(x)));
                 self.held = held;
+                self.ranges = range_ends.unwrap_or(ranges0);
                 self.b.switch_to_block(mb);
                 self.b.seal_block(mb);
                 if done {
@@ -202,6 +225,12 @@ impl FnGen<'_, '_, '_> {
                 self.drop_dead(&head);
                 let lb = live_block(body, &head, &super::super::live::loop_jumps(after, &head, &j));
                 let end_after: Set = lb.union(after).cloned().collect();
+                // inside the body: start <= var < end
+                let start_r = self.range_of(start);
+                self.loop_entry(body);
+                let entry = self.ranges.clone();
+                let end_hi = self.range_of(end).1;
+                let var_r = (start_r.0, end_hi.saturating_sub(1));
                 self.run_loop(
                     body,
                     after,
@@ -217,13 +246,22 @@ impl FnGen<'_, '_, '_> {
                     &mut |f: &mut Self| {
                         let i = f.b.use_var(iv);
                         let next = f.b.ins().iadd_imm_s(i, 1);
-                        // past 2^53 TS's `i++` stays put (the loop never ends): stop instead
-                        f.exact(next);
+                        // past 2^53 TS's `i++` stays put (the loop never ends): stop instead;
+                        // no check when `i < end <= 2^53` (`ranges.rs`)
+                        if end_hi > super::ranges::MAX {
+                            f.exact(next);
+                        }
                         f.b.def_var(iv, next);
                         Ok(())
                     },
-                    &mut |_| Ok(()),
+                    &mut |f: &mut Self| {
+                        if var_r.0 <= var_r.1 {
+                            f.ranges.insert(var.clone(), var_r);
+                        }
+                        Ok(())
+                    },
                 )?;
+                self.ranges = entry;
                 Ok(false)
             }
             StmtKind::ForOf { pat, iter, body } => {
@@ -290,13 +328,20 @@ impl FnGen<'_, '_, '_> {
                     f.set_ctx(&[cond], &cond_after);
                     Ok(f.expr(cond)?.0)
                 };
+                self.loop_entry(body);
+                let entry = self.ranges.clone();
                 if *do_while {
                     self.drop_dead(&lb);
                     self.run_do(body, after, &head, &lb, &mut test)?;
                 } else {
                     self.drop_dead(&head);
-                    self.run_loop(body, after, &head, &lb, None, &mut test, &mut |_| Ok(()), &mut |_| Ok(()))?;
+                    let mut guard = |f: &mut Self| {
+                        f.guard(cond);
+                        Ok(())
+                    };
+                    self.run_loop(body, after, &head, &lb, None, &mut test, &mut |_| Ok(()), &mut guard)?;
                 }
+                self.ranges = entry;
                 Ok(false)
             }
             StmtKind::Switch { on, cases, default } => self.switch(s, on, cases, default.as_ref(), after),

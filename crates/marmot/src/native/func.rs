@@ -21,6 +21,7 @@ use arrays::{IMMORTAL, POISON, RC_STRONG};
 mod calls;
 mod expressions;
 mod lambdas;
+mod ranges;
 mod statements;
 mod values;
 
@@ -180,6 +181,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             cond_depth: 0,
             jumps: Vec::new(),
             ret_target: None,
+            ranges: BTreeMap::new(),
         };
         let start = f.b.create_block();
         f.b.append_block_params_for_function_params(start);
@@ -253,6 +255,8 @@ struct FnGen<'g, 'p, 'b> {
     jumps: Vec<Jump>,
     /// Inside an inlined arrow function with a block body: where `return` goes.
     ret_target: Option<CBlock>,
+    /// What `int` locals hold here, where known (`ranges.rs`).
+    ranges: BTreeMap<String, ranges::Rg>,
 }
 
 impl FnGen<'_, '_, '_> {

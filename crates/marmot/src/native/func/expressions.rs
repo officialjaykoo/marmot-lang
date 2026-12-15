@@ -432,6 +432,15 @@ impl FnGen<'_, '_, '_> {
             let c = self.b.ins().icmp(cc, a, b);
             return Ok((self.bool_of(c), NTy::Bool));
         }
+        // proven to stay within ±2^53 (`ranges.rs`): no overflow or exactness check
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && lt == NTy::Int && self.arith_safe(op, l, r) {
+            let v = match op {
+                BinOp::Add => self.b.ins().iadd(a, b),
+                BinOp::Sub => self.b.ins().isub(a, b),
+                _ => self.b.ins().imul(a, b),
+            };
+            return Ok((v, NTy::Int));
+        }
         let v = match op {
             BinOp::Add => {
                 let (v, of) = self.b.ins().sadd_overflow(a, b);
