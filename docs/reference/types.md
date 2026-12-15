@@ -92,6 +92,22 @@ type Option<T> = { kind: "some"; value: T } | { kind: "none" }
 
 A value that may be missing: TS's `T | undefined` (what `Map.get`, `find`, `xs[i]` and `a?: T` give). Check it with `o !== undefined` (then `o` is the value), or `o ?? fallback`, `o?.field`; `o.kind === "some"` and `o.value` work too.
 
+## ProcError
+
+```ts
+type ProcError = "NOT_FOUND" | "IO_ERROR"
+```
+
+A `proc.run` error: the command was not found, or it could not be started.
+
+## ProcOutput
+
+```ts
+type ProcOutput = { code: int; stderr: string; stdout: string }
+```
+
+What `proc.run` gives back: the exit code (-1 when a signal ended it) and the output as UTF-8.
+
 ## Result
 
 ```ts

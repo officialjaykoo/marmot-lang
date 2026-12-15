@@ -106,6 +106,8 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "NetError",
     "NetResponse",
     "Option",
+    "ProcError",
+    "ProcOutput",
     "Result",
     "Table",
     "Worker",
@@ -129,6 +131,8 @@ pub fn std_type(name: &str) -> Option<Ty> {
         "DbError" => Ty::union(vec![Ty::lit("DUPLICATE_ID"), Ty::lit("NOT_FOUND")]),
         "NetError" => Ty::union(vec![Ty::lit("INVALID_URL"), Ty::lit("NETWORK_ERROR"), Ty::lit("TIMEOUT")]),
         "NetResponse" => rec(vec![("status", Ty::Int), ("body", Ty::Str)]),
+        "ProcOutput" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
+        "ProcError" => Ty::union(vec![Ty::lit("NOT_FOUND"), Ty::lit("IO_ERROR")]),
         "Cli" => rec(vec![("args", Ty::arr(Ty::Str)), ("flags", Ty::map(Ty::Str, Ty::Str))]),
         "Check" => rec(vec![("ok", Ty::Bool), ("message", Ty::Str), ("at", Ty::Str)]),
         "Exit" => rec(vec![("code", Ty::Int), ("stdout", Ty::Str), ("stderr", Ty::Str)]),
@@ -333,6 +337,10 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         // a line on stderr; the result (0) is there only because every call has a value
         (Cap::Log, "info" | "warn" | "error") => sig(0, vec![Ty::Str], Ty::Int),
         (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
+        (Cap::Env, "get") => sig(0, vec![Ty::Str], Ty::opt(Ty::Str)),
+        (Cap::Proc, "run") => {
+            sig(0, vec![Ty::Str, Ty::arr(Ty::Str)], Ty::res(Ty::named("ProcOutput"), Ty::named("ProcError")))
+        }
         // `start(f, …capabilities)`: the checker checks the call itself (`worker_start`);
         // this signature only documents it
         (Cap::Workers, "start") => sig(2, vec![Ty::fun(vec![v(0)], v(1))], worker()),

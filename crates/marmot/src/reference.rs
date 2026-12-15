@@ -242,6 +242,8 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Workers), "start", "f", "A worker `Worker<In, Out>` that calls the top-level function `f(msg: In, …capabilities): Out` on its own thread for every message. Pass the capabilities `f` uses here too. Messages and replies are data types only (values are copied).", "Instead of `new Worker(\"file.js\")`; no shared memory.", "workers.start(square)"),
     e(C(Cap::Workers), "postMessage", "worker, msg", "Sends a copy of `msg` to the worker and returns at once (value 0).", "The same meaning as the web `worker.postMessage(msg)` (structured clone).", "workers.postMessage(w, 7)"),
     e(C(Cap::Workers), "receive", "worker", "The reply to the oldest message not yet received (in sending order). `err` if no message is waiting or the worker stopped.", "Waits for the reply instead of an `onmessage` callback.", "workers.receive(w)"),
+    e(C(Cap::Env), "get", "name", "The value of the environment variable `name`, or `undefined` when it is not set (or not valid Unicode).", "A capability instead of the global `process.env.NAME`.", "env.get(\"HOME\")"),
+    e(C(Cap::Proc), "run", "command, args", "Runs a program and waits for it: its exit code and output (UTF-8). The command is found on PATH; `args` are passed as they are (no shell).", "A capability instead of `child_process.execFileSync`; synchronous.", "proc.run(\"git\", [\"--version\"])"),
     e(C(Cap::Net), "get", "url", "One HTTP GET (follows redirects, 10 second limit). 404 and the like are also `ok`.", "A capability instead of `fetch`; synchronous.", "net.get(\"https://example.com\")"),
 ];
 
@@ -283,6 +285,8 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "DbError" => ("", "A `db` error."),
         "NetError" => ("", "A `net` error."),
         "NetResponse" => ("", "The response of `net.get` (the body is UTF-8)."),
+        "ProcOutput" => ("", "What `proc.run` gives back: the exit code (-1 when a signal ended it) and the output as UTF-8."),
+        "ProcError" => ("", "A `proc.run` error: the command was not found, or it could not be started."),
         "HttpRequest" => ("", "An HTTP request (the argument of `handle`). Header names in `headers` are lower case; repeated names are joined with `, `."),
         "HttpResponse" => ("", "An HTTP response (the result of `handle`): like the web standard `Response`, `status`, `headers` and a text `body`. Made with `http.json`, `http.text` and `http.empty`."),
         _ => ("", ""),
@@ -418,7 +422,7 @@ pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
          function square(n: int): int {{\n  return n * n;\n}}\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers): int {{\n  \
+         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc): int {{\n  \
          const notes: Table<Note> = table(\"notes\");\n  const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
     )
 }
@@ -432,7 +436,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "Exact decimals `decimal` and `dec.*`."),
     ("json", "JSON", "`Json` values and `json.*`."),
     ("http", "HTTP", "The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`."),
-    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
+    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
     ("types", "Standard types", "Types used without import."),
 ];
 

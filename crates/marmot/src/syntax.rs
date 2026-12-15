@@ -62,7 +62,7 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
             format!("no global I/O: `{name}` does not exist"),
         )
         .ts("Globals such as console, process, fetch and Date talk to the outside world.")
-        .hint("Side effects go only through capability parameters the function receives (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand, log: Log). Output is the stdout of the Exit that main returns; logs are log.info(\"...\"), log.warn and log.error (stderr).")
+        .hint("Side effects go only through capability parameters the function receives (fs: Fs, db: Db, net: Net, clock: Clock, rand: Rand, log: Log, env: Env for process.env, proc: Proc to run programs). Output is the stdout of the Exit that main returns; logs are log.info(\"...\"), log.warn and log.error (stderr).")
         .fix("function main(cli: Cli, fs: Fs): Exit { ... return { code: 0, stdout: \"...\\n\", stderr: \"\" }; }"),
         "parseInt" | "parseFloat" | "Number" | "isNaN" | "isFinite" | "NaN" | "Infinity" => {
             Diagnostic::new("MARMOT-E108", span, format!("the TS global `{name}` does not exist"))

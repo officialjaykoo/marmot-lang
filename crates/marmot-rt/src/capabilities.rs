@@ -201,6 +201,43 @@ pub extern "C" fn marmot_cli_exit(e: V) -> i64 {
     code
 }
 
+// ---------- environment variables and other programs ----------
+
+/// `env.get(name)`: the environment variable `name`, `undefined` when it is not set or not
+/// valid Unicode (also for a name `std::env::var` refuses: empty, or with `=` or NUL). Borrows.
+#[no_mangle]
+pub extern "C" fn marmot_env_get(_e: V, name: V) -> V {
+    let n = s(name);
+    if n.is_empty() || n.contains(['=', '\0']) {
+        return none();
+    }
+    match std::env::var(n) {
+        Ok(v) => some(new_str(v), true),
+        Err(_) => none(),
+    }
+}
+
+/// `proc.run(command, args)`: runs the program (found on PATH, no shell) with no input and
+/// waits for it. `ProcOutput = { code, stderr, stdout }` (code -1 when a signal ended it,
+/// output as UTF-8, invalid bytes become U+FFFD). Borrows.
+#[no_mangle]
+pub extern "C" fn marmot_proc_run(_p: V, cmd: V, args: V) -> V {
+    let argv: Vec<&str> = arr(args).v.iter().map(|a| s(*a)).collect();
+    let out = std::process::Command::new(s(cmd)).args(&argv).stdin(std::process::Stdio::null()).output();
+    match out {
+        Ok(o) => {
+            let text = |b: &[u8]| new_str(String::from_utf8_lossy(b).into_owned());
+            let code = i64::from(o.status.code().unwrap_or(-1));
+            ok(
+                record(&[("code", code, false), ("stderr", text(&o.stderr), true), ("stdout", text(&o.stdout), true)]),
+                true,
+            )
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err(lit("NOT_FOUND"), true),
+        Err(_) => err(lit("IO_ERROR"), true),
+    }
+}
+
 // ---------- network (`net.get`: ureq + rustls) ----------
 
 #[no_mangle]

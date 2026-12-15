@@ -14,7 +14,7 @@
 | `if (record)`, `"a" + record`, `+s` | refused (always true / `[object Object]`); `toInt(s)` |
 | `decimal + decimal` | `dec.add(a, b)` and the like |
 | `JSON.parse`, `Object.keys` | `json.parse`, `map.keys(m)` (full table: `docs/builtins.md`). `String(x)`, `"n = " + x`, `Number(s)`, `parseInt(s, radix?)` and `parseFloat(s)` are as in TS (`toInt` and `str.toFloat` return an `Option` instead of NaN) |
-| `console`, `process`, `fetch`, `Date.now`, `Math.random` | capability parameters (section 5) |
+| `console`, `process`, `fetch`, `Date.now`, `Math.random` | capability parameters (section 5): `log`, `env`/`proc`, `net`, `clock`, `rand` |
 | `async`/`await`, `Promise` | none. I/O is written synchronously (`marmot fix` removes `async`, `await` and `Promise<…>`) |
 | npm packages | git packages (`marmot add`, section 1) |
 | `for...in` | `for (const x of array, Set, Map, string, m.keys(), m.values(), m.entries())` (a string by code point, as TS), `for (init; test; update)`, `while` |

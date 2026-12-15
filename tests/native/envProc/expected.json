@@ -1,0 +1,12 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "env": { "MARMOT_GOLDEN_WHO": "marmot" },
+      "stdout": "hello marmot unset\ngit ok\nNOT_FOUND\ncode nonzero true\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

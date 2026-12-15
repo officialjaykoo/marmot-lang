@@ -101,6 +101,10 @@ fn check(dir: &Path, base: &str, scratch: &Path) -> Vec<String> {
             }
             let mut cmd = Command::new(&exe);
             cmd.args(&args).current_dir(&ws).env("MARMOT_LEAK_CHECK", "1");
+            // `env`: environment variables of the run (for `env.get`)
+            for (k, v) in run["env"].as_object().into_iter().flatten() {
+                cmd.env(k, v.as_str().unwrap_or(""));
+            }
             if rc_check {
                 cmd.env("MARMOT_RC_CHECK", "1");
             }

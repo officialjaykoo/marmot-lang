@@ -282,6 +282,8 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Rand), "uuid") => simple("marmot_rand_uuid"),
             (NTy::Cap(Cap::Rand), "uuidV7") => simple("marmot_rand_uuid_v7"),
             (NTy::Cap(Cap::Net), "get") => simple("marmot_net_get"),
+            (NTy::Cap(Cap::Env), "get") => simple("marmot_env_get"),
+            (NTy::Cap(Cap::Proc), "run") => simple("marmot_proc_run"),
             (NTy::Cap(Cap::Db), "get" | "all" | "insert" | "update" | "delete" | "findBy") => {
                 // The row type's description goes along, to write and read rows as JSON.
                 let Some(Ty::Table(row)) = args.first().map(|a| subst_ty(&a.ty, &self.subst)) else {

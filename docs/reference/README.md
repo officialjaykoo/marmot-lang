@@ -12,5 +12,5 @@ Signatures, one-line descriptions, differences from TS and examples of the stand
 - [decimal](decimal.md) — Exact decimals `decimal` and `dec.*`.
 - [JSON](json.md) — `Json` values and `json.*`.
 - [HTTP](http.md) — The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`.
-- [Capabilities](capabilities.md) — Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`.
+- [Capabilities](capabilities.md) — Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`.
 - [Standard types](types.md) — Types used without import.
