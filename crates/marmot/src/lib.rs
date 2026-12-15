@@ -6,6 +6,7 @@ pub mod closures;
 pub mod decreases;
 pub mod diag;
 pub mod errors;
+pub mod explain;
 pub mod flow;
 pub mod ir;
 pub mod json;

@@ -33,8 +33,10 @@ impl Checker {
             i += 1;
             exits |= stmt_exits;
             let after = self.unassigned(after, &b[i..]);
-            if !after.is_empty() {
+            let facts = std::mem::take(&mut self.after_facts);
+            if !after.is_empty() || !facts.is_empty() {
                 self.narrow_frame(&after);
+                self.range_facts.extend(facts);
                 frames += 1;
             }
         }
@@ -526,13 +528,13 @@ impl Checker {
                 self.expect_cond(cond);
                 let (t_n, e_n) = self.cond_narrow(cond);
                 let t_in = self.unassigned(t_n.clone(), then);
-                self.narrow_frame(&t_in);
+                self.narrow_frame_cond(&t_in, cond, true);
                 let then_exits = self.check_block(then);
                 self.pop();
                 let else_exits = match els {
                     Some(e) => {
                         let e_in = self.unassigned(e_n.clone(), e);
-                        self.narrow_frame(&e_in);
+                        self.narrow_frame_cond(&e_in, cond, false);
                         let x = self.check_block(e);
                         self.pop();
                         x
@@ -540,8 +542,10 @@ impl Checker {
                     None => false,
                 };
                 let after = if then_exits && !else_exits {
+                    self.after_facts = self.cond_facts(cond, false);
                     e_n
                 } else if else_exits && !then_exits && els.is_some() {
+                    self.after_facts = self.cond_facts(cond, true);
                     t_n
                 } else {
                     vec![]
@@ -550,7 +554,10 @@ impl Checker {
             }
             StmtKind::Switch { on, cases, default } => (self.check_switch(span, on, cases, default), vec![]),
             StmtKind::ForOf { pat, iter, body } => {
-                let it = self.infer(iter, None);
+                let it = match self.lower_map_iter(iter, true) {
+                    Some(t) => t,
+                    None => self.infer(iter, None),
+                };
                 let rt = self.resolve(&it);
                 self.push();
                 match (pat.clone(), rt) {
@@ -572,6 +579,11 @@ impl Checker {
                                 .fix(format!("for (const [key, {n}] of m) {{ ... }}")),
                         );
                     }
+                    // TS iterates a string by code points: `str.chars(s)` does the same
+                    (ForPat::One(n), Ty::Str | Ty::StrLit(_)) => {
+                        wrap(iter, Ty::Array(Box::new(Ty::Str)), |v| std_call("str.chars", vec![v]));
+                        self.declare(&n, Ty::Str, VarKind::Loop, span);
+                    }
                     (_, Ty::Unknown) => {
                         if let ForPat::One(n) = pat {
                             self.declare(n, Ty::Unknown, VarKind::Loop, span);
@@ -579,18 +591,25 @@ impl Checker {
                     }
                     (_, other) => {
                         let hint = if other == Ty::Str {
-                            "Iterate over the characters of a string with str.chars(s)."
+                            "Iterate over the characters of a string with `for (const c of s)`; destructuring a character is not supported."
                         } else {
-                            "for...of iterates only over arrays, Maps and range(a, b)."
+                            "for...of iterates only over arrays, Sets, Maps and strings."
                         };
+                        // the loop names exist (with no type), so the body adds no E200 noise
+                        match pat {
+                            ForPat::One(n) => self.declare(n, Ty::Unknown, VarKind::Loop, span),
+                            ForPat::Pair(k, v) => {
+                                self.declare(k, Ty::Unknown, VarKind::Loop, span);
+                                self.declare(v, Ty::Unknown, VarKind::Loop, span);
+                            }
+                        }
                         self.err(
                             Diagnostic::new(
                                 "MARMOT-E402",
                                 iter.span,
                                 format!("cannot iterate over {} with for...of", other.show()),
                             )
-                            .hint(hint)
-                            .fix("for (const ch of str.chars(s)) { ... }"),
+                            .hint(hint),
                         );
                     }
                 }
@@ -623,7 +642,7 @@ impl Checker {
                     self.expect_cond(cond);
                     let (t_n, _) = self.cond_narrow(cond);
                     let t_n = self.unassigned(t_n, body);
-                    self.narrow_frame(&t_n);
+                    self.narrow_frame_cond(&t_n, cond, true);
                     self.check_block(body);
                     self.pop();
                 }

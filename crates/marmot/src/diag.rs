@@ -3,7 +3,7 @@
 use crate::json::{Json, JsonObj};
 
 /// Every error code the compiler can emit, with a one-line title.
-/// `docs/marmot-rules.md` must list exactly these codes (checked by a test).
+/// `docs/errors/README.md` must list exactly these codes (checked by a test).
 pub const CODES: &[(&str, &str)] = &[
     // E1xx: TS subset
     ("MARMOT-E100", "no any, unknown, never or object type"),
@@ -58,6 +58,11 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E405", "recursion not shown to end (warning; an error when no path ends)"),
     ("MARMOT-E406", "recursive type holding a function"),
 ];
+
+/// The one page that explains an error code: `docs/errors/E209.md`, printed by `marmot explain E209`.
+pub fn error_doc(code: &str) -> String {
+    format!("docs/errors/{}.md", code.trim_start_matches("MARMOT-"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct Span {
@@ -316,6 +321,11 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         } else if let Some(f) = &d.fix {
             out.push_str(&format!("{pad} = fix: {f}\n"));
         }
+        out.push_str(&format!(
+            "{pad} = explain: marmot explain {}  ({})\n",
+            d.code.trim_start_matches("MARMOT-"),
+            error_doc(d.code)
+        ));
         out.push('\n');
     }
     out
@@ -340,6 +350,7 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
             o.opt_str("ts_habit", d.ts_habit.as_deref());
             o.opt_str("hint", d.hint.as_deref());
             o.opt_str("fix", d.fix.as_deref());
+            o.str("docs", &error_doc(d.code));
             if let Some(e) = &d.edit {
                 let (line, column) = idx.pos(e.span.start);
                 let (end_line, end_column) = idx.pos(e.span.end);

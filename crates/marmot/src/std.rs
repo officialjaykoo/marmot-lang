@@ -249,7 +249,7 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" | "toString" => sig(0, vec![], Ty::Str),
             "startsWith" | "endsWith" | "includes" => opt(1, sig(0, vec![Ty::Str, Ty::Int], Ty::Bool)),
             "split" => sig(0, vec![Ty::union(vec![Ty::Str, Ty::Regex])], Ty::arr(Ty::Str)),
-            "replaceAll" | "replace" => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+            "replaceAll" | "replace" => sig(0, vec![Ty::union(vec![Ty::Str, Ty::Regex]), Ty::Str], Ty::Str),
             "at" => sig(0, vec![Ty::Int], Ty::opt(Ty::Str)),
             "charAt" => sig(0, vec![Ty::Int], Ty::Str),
             "codePointAt" => sig(0, vec![Ty::Int], Ty::opt(Ty::Int)),
@@ -284,7 +284,7 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
                 "includes" => opt(1, sig(0, vec![t.clone(), Ty::Int], Ty::Bool)),
                 "indexOf" | "lastIndexOf" => opt(1, sig(0, vec![t.clone(), Ty::Int], Ty::Int)),
                 "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
-                "slice" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
+                "slice" => opt(0, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
                 "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Float)], Ty::arr(t.clone()))),
                 "at" => sig(0, vec![Ty::Int], Ty::opt(t.clone())),
                 "find" | "findLast" => sig(0, vec![pred()], Ty::opt(t.clone())),
@@ -358,7 +358,7 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             )),
             "match" | "matchAll" | "search" => Some((
                 "MARMOT-E205",
-                "Regular expressions are used only by re.test(s) and s.split(re). To replace text use replace(a, b) or replaceAll(a, b) (string patterns).",
+                "Regular expressions are used in re.test(s), s.split(re), s.replace(re, t) and s.replaceAll(re /g, t) only. To read a match, test first and cut with indexOf and slice.",
                 "/^\\d+$/.test(s)",
             )),
             "localeCompare" | "normalize" | "toLocaleLowerCase" | "toLocaleUpperCase" => Some((

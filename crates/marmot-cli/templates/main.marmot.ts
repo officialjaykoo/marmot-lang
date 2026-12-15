@@ -1,5 +1,5 @@
 // marmot: TS syntax, no async/Promise/npm
-// Intent: see intent.md. Tests: main.test.marmot.ts. Receipt of the last verified build: VERIFIED.md.
+// Intent: see intent.md. Tests: main.test.marmot.ts.
 
 export function greet(name: string): string {
   return `Hello, ${name}!`;

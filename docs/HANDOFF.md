@@ -150,6 +150,19 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 하네스 버그 하나를 찾아 고침: 판정기가 경고(`"WARNING"`)를 오류로 셈 → marmot t6를 새 세션으로 다시 잼(무효 세션 기록은 `t6_docs_index.voided-harness-bug/`).
 - **다음 고칠 것(보고서 마지막 절, 순서대로):** (1) `string | null` 값과 문자열 리터럴의 `===`가 E209(문구도 레코드 얘기라 틀림) — TS와 뜻이 같으니 받기, (2) `Result`에 `.ok`를 쓰면 E205 "필드를 타입에 더하라"는 틀린 안내 + E206 연쇄 — 모양 설명과 기계 고치기, (3) 문자열 `for...of`가 E402 + E200 연쇄 — 코드 포인트 반복으로 받기, (4) `replace(정규식)` E201에 안내 없음, (5) `slice(0, s.length - 1)` 줄어듦 인식, (6) `marmot --version`, (7) 처음 읽을 문서 줄이기(최대 63k자를 읽음) 뒤 같은 하네스로 다시 재기(`harness/run-all.ts <새 id>`).
 
+## 끝난 일: AI가 올바른 코드에 닿는 시간 줄이기 (2026-12-15, 사용자 지시; 7과제 다시 재기는 **하지 않음**, 소유자가 따로 정함)
+
+보고서 "다음 고칠 것" 1~7과 같은 종류를 함께 고침. 다시 재는 방법: `run-all.ts <새 id> --model claude-opus-5-5`(README 참고), 이번 변경은 아직 안 잼.
+
+- **TS와 뜻이 같은 코드 받기:** `T | null`/`T | undefined`를 `T` 값과 `===`/`!==`(숫자·불·리터럴 합집합 포함, null과 undefined끼리는 계속 오류), 문자열 `for...of`와 `[...s]`(코드 포인트), `[...m.keys()]`·`[...m.values()]`·`for (… of m.keys()/values()/entries())`, `xs.slice()`·`[...xs].sort(cmp)`·`xs.slice().reverse()`(새 복사본이라 `toSorted`/`toReversed`로 바꿔 돌림), `s.replace(/re/, t)`·`replaceAll(/re/g, t)`(런타임 `marmot_re_replace`, `$1 $& $$ $\` $'`, 플래그는 `g`만, 이름 붙은 그룹은 E115), `slice(0, s.length - 1)` 줄어듦 인식(반복·재귀), `xs.length > 0 ? xs[0] : d`처럼 조건으로 범위가 보이는 `xs[i]`(`cond_facts`, 함수 안에서 안 바뀌는 `int`·배열만), 그 값에 `?? d`/`unwrapOr`를 써도 오류 아님.
+- **오류 문구·연쇄:** E209를 경우별로(null/undefined 섞임, 레코드 합집합, 레코드·배열), `Result`의 `.ok`/`.isErr`·Option의 `.some`은 E205가 모양을 말하고 `(r.kind === "ok")` 기계 고치기를 주며 같은 변수의 E206 연쇄를 없앰, 모르는 문자열 필드(`.error.message`)는 값 그대로 쓰라는 고치기, E402 뒤 E200 연쇄 없앰(루프 변수는 타입 없이 선언).
+- **고치기(edit):** 타입 불일치 E201에 정확한 고치기 — 숫자→문자열 템플릿, `ok(v)`/`err(e)`, 없을 수 있는 값은 `?? 기본값`(기본값은 짐작이라 "TS 동작이 달라짐" 표시), 리터럴 합집합은 허용 단어 목록. 모르는 메서드·함수는 가장 가까운 이름 제안, 인자 수 오류는 매개변수 목록. 고치기 없는 오류 105/317곳 중 고빈도만 고침; 나머지(드문 문법 오류 대부분)는 메시지 안내만.
+- **`marmot --version`**(커밋 12자리, 날짜 없음 — 같은 커밋이면 같은 글), **`marmot explain E209`**(오류 코드 한 쪽짜리 설명, `docs/errors/E###.md`, 손으로 쓴 15개는 나쁜/좋은 예제를 시험이 컴파일해 확인).
+- **문서 쪼개기:** `docs/marmot-rules.md`(48k자)는 목차가 되고 `docs/rules/01…07`로 나뉨, 오류 코드 표는 `docs/errors/README.md`(시험 `rules_sync`가 `diag::CODES`와 대조), `docs/builtins/`(string, array, math, number, …)와 `docs/syntax/`(accepted, refused)로 나뉨, 옛 이름은 목차로 남김. 각 오류는 끝에 `= explain: marmot explain E209 (docs/errors/E209.md)` 한 줄만.
+- **llms.txt 1.5k자, init의 AGENTS.md 1.2k자**(처음에 읽을 것 없음, 오류가 안내). **결정:** `marmot init`이 `VERIFIED.md`를 더는 만들지 않음(TS 풀이자는 안 하는 일이고 완료 증거는 두 명령의 종료 코드), 시험은 `intent.md`의 예제만 필수.
+- 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
+- **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
+
 ## 남은 일 (다음 세션)
 
 1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차: `numeric`(Go의 약 35배, 원인 미확인 — `Option` 박싱·경계 검사 의심, 프로파일 먼저), `recursion`·`counting`·`strings`(할당 많음 → mimalloc 시험 후보, 아직 안 바꿈).

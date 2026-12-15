@@ -21,8 +21,10 @@ check, build, run or test; --strict makes them errors.
   marmot doc [--out dir]                                             generate the API reference (default: docs/reference)
   marmot add <git url>@<tag> [--as name]                             add a package (marmot.json, marmot.lock)
   marmot fetch                                                       download the packages in marmot.lock (checks the content hash)
-  marmot init [dir]                                                  new project: main.marmot.ts, a test, AGENTS.md, intent.md, VERIFIED.md, marmot.json
+  marmot init [dir]                                                  new project: main.marmot.ts, a test, AGENTS.md, intent.md, marmot.json
   marmot lsp                                                         language server (standard input/output, started by the VS Code extension)
+  marmot explain <E209>                                              print the page of one error code (cause, fix, example)
+  marmot --version                                                   the version and the commit it was built from
 ";
 
 fn main() -> ExitCode {
@@ -44,6 +46,31 @@ fn main() -> ExitCode {
         "fetch" => packages::cmd_fetch(rest),
         "init" => init::cmd_init(rest),
         "lsp" => lsp::run(),
+        "explain" => match rest {
+            [code] => match marmot::explain::page(code) {
+                Some(page) => {
+                    print!("{page}");
+                    0
+                }
+                None => {
+                    eprintln!("no such error code: {code} (codes look like E209; the list is docs/errors/README.md)");
+                    2
+                }
+            },
+            _ => {
+                eprint!("{USAGE}");
+                2
+            }
+        },
+        "version" | "--version" | "-V" => {
+            println!(
+                "marmot {} (commit {}, {})",
+                env!("CARGO_PKG_VERSION"),
+                env!("MARMOT_COMMIT"),
+                env!("MARMOT_TARGET")
+            );
+            0
+        }
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             0

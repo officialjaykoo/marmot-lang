@@ -224,23 +224,23 @@ Splits the text. The separator is a string or a regular expression without flags
 ## s.replace
 
 ```ts
-s.replace(pattern: string, replacement: string): string
+s.replace(pattern: string | RegExp, replacement: string): string
 ```
 
-Replaces the first match only. Replacement patterns such as `$&` work as in JS.
+Replaces the first match. The pattern is a string, or a regular expression (with `$1`, `$&` in the replacement as in JS; with the `g` flag every match).
 
-- Differs from TS: The pattern is a string only (no regular expression).
+- Differs from TS: The replacement is text only (no function). Regular expressions: no named groups; the only flag is `g`.
 - Example: `"a-b-c".replace("-", "+")`
 
 ## s.replaceAll
 
 ```ts
-s.replaceAll(pattern: string, replacement: string): string
+s.replaceAll(pattern: string | RegExp, replacement: string): string
 ```
 
-Replaces every match.
+Replaces every match. The pattern is a string, or a regular expression with the `g` flag.
 
-- Differs from TS: The pattern is a string only.
+- Differs from TS: As in TS, a regular expression needs `g`.
 - Example: `"a-b-c".replaceAll("-", "+")`
 
 ## s.toString

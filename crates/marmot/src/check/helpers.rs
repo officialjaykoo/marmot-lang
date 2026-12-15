@@ -47,7 +47,7 @@ pub(crate) fn unknown_name(span: Span, name: &str) -> Diagnostic {
     let hint = match name {
         "Set" => "Instead of a Set use a Map<string, boolean> or includes on an array.",
         "Exit" | "Cli" => "Exit and Cli are types. Build values with record literals.",
-        _ => "This name is not declared. The standard functions are listed in docs/marmot-rules.md section 4.",
+        _ => "This name is not declared. The standard functions are listed in docs/rules/04-standard-functions.md.",
     };
     Diagnostic::new("MARMOT-E200", span, format!("unknown name: {name}")).hint(hint)
 }
@@ -471,4 +471,37 @@ pub(crate) fn for_each_edit(recv_ty: &Ty, recv: Span, args: &[Expr], stmt: Span)
         }
         LambdaBody::Block(_) => return None,
     })
+}
+
+impl Checker {
+    /// `m.keys()` / `m.values()` on a Map where TS wants something to iterate (a spread, a
+    /// `for...of`): the array `map.keys(m)` / `map.values(m)` holds the same values in the same
+    /// order. Returns the array type when `x` was rewritten.
+    pub(crate) fn lower_map_iter(&mut self, x: &mut Expr, for_of: bool) -> Option<Ty> {
+        let ExprKind::Method { recv, name, args, .. } = &mut x.kind else { return None };
+        if !(matches!(name.as_str(), "keys" | "values") || (for_of && name == "entries")) || !args.is_empty() {
+            return None;
+        }
+        let snap = self.snapshot();
+        let rt = self.infer(recv, None);
+        let (k, v) = match self.resolve(&rt) {
+            Ty::Map(k, v) if *v != Ty::Never => (*k, *v),
+            _ => {
+                self.restore(snap);
+                return None;
+            }
+        };
+        // `for (const [k, v] of m.entries())` iterates the Map itself
+        if name == "entries" {
+            let inner = std::mem::replace(&mut **recv, Expr::new(ExprKind::Int(0), x.span));
+            *x = inner;
+            return Some(rt);
+        }
+        let (std, el) = if name == "keys" { ("map.keys", k) } else { ("map.values", v) };
+        let arr = Ty::arr(el);
+        let inner = std::mem::replace(&mut **recv, Expr::new(ExprKind::Int(0), x.span));
+        x.kind = std_call(std, vec![inner]);
+        x.ty = arr.clone();
+        Some(arr)
+    }
 }

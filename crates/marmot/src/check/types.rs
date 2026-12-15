@@ -293,9 +293,19 @@ impl Checker {
 
     pub(crate) fn push(&mut self) {
         self.scopes.push(HashMap::new());
+        self.fact_marks.push(self.range_facts.len());
     }
     pub(crate) fn pop(&mut self) {
         self.scopes.pop();
+        if let Some(m) = self.fact_marks.pop() {
+            self.range_facts.truncate(m);
+        }
+    }
+    /// `narrow_frame`, and the integer facts the condition gives (`xs.length > 0`) while the frame is open.
+    pub(crate) fn narrow_frame_cond(&mut self, narrows: &[(String, Ty)], cond: &Expr, truth: bool) {
+        self.narrow_frame(narrows);
+        let facts = self.cond_facts(cond, truth);
+        self.range_facts.extend(facts);
     }
     pub(crate) fn lookup(&self, name: &str) -> Option<&VarInfo> {
         self.scopes.iter().rev().find_map(|s| s.get(name))

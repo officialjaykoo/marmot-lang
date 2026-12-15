@@ -125,6 +125,15 @@ pub struct Checker {
     range_facts: Vec<crate::linear::Lin<String>>,
     /// Names the function being checked changes anywhere (`index::changed_names`).
     changed_in_fn: BTreeSet<String>,
+    /// `fn\0name` of Option/Result variables whose status field was already refused (`.ok`):
+    /// later `.value` / `.error` reads of them add no second error.
+    kind_refused: BTreeSet<String>,
+    /// `range_facts.len()` when each open scope started (a scope's facts end with it).
+    fact_marks: Vec<usize>,
+    /// Set by `a ?? b` when `a` can never be missing: the expression becomes `a`.
+    or_is_left: bool,
+    /// Facts an `if` leaves for the rest of its block (`if (xs.length === 0) return …;`).
+    after_facts: Vec<crate::linear::Lin<String>>,
 }
 
 /// What a trial check may change, to put it back (`Checker::snapshot`).
@@ -353,6 +362,10 @@ impl Checker {
             filled: Vec::new(),
             range_facts: Vec::new(),
             changed_in_fn: BTreeSet::new(),
+            kind_refused: BTreeSet::new(),
+            fact_marks: Vec::new(),
+            or_is_left: false,
+            after_facts: Vec::new(),
         }
     }
 

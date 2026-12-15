@@ -24,7 +24,7 @@ The tasks, the hidden tests and the TS reference solutions come from the 2026-12
 
 Its work folder only (outside the repository, `%TEMP%/marmot-ai-bench/<run>/<lang>-<task>/`):
 
-- **marmot:** what `marmot init` creates (`AGENTS.md`, `intent.md`, `main.marmot.ts`, `main.test.marmot.ts`, `VERIFIED.md`, `marmot.json`), with `intent.md` replaced by the task text + `contract/marmot.md`; `llms.txt` and the documents it links to (`docs/marmot-rules.md`, `docs/ts-syntax.md`, `docs/builtins.md`, `docs/reference/`). `marmot` (release build of the current commit) is on `PATH`. Not the compiler source.
+- **marmot:** what `marmot init` creates (`AGENTS.md`, `intent.md`, `main.marmot.ts`, `main.test.marmot.ts`, `marmot.json`; runs before 2026-12-15 also had `VERIFIED.md`), with `intent.md` replaced by the task text + `contract/marmot.md`; `llms.txt` and the documents it links to (`docs/marmot-rules.md`, `docs/ts-syntax.md`, `docs/builtins.md`, `docs/reference/`). `marmot` (release build of the current commit) is on `PATH`. Not the compiler source.
 - **TypeScript:** `TASK.md` (the task text + `contract/ts.md`), a strict `tsconfig.json`, `package.json`, and `node_modules` with `typescript`, `@types/node`, `decimal.js`, `zod`, `hono` (`ts-env/`). Node 24.
 - **Both:** `run-tests.mjs`, which runs the hidden tests through `harness/judge.ts` and prints only the failing test names and messages (static-check errors first: `marmot check` + `marmot build`, or strict `tsc` + banned patterns `any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`).
 

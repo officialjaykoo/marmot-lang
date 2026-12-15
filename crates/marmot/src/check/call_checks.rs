@@ -302,7 +302,44 @@ impl Checker {
             _ => {}
         }
         for a in args {
-            if a.ty == Ty::Regex && !(name == "split" || name == "test") {
+            let allowed = matches!(name, "split" | "test" | "replace" | "replaceAll");
+            if let (true, Ty::Regex, ExprKind::Regex { pattern, flags }) = (allowed, &a.ty, &a.kind) {
+                let replace = matches!(name, "replace" | "replaceAll");
+                let global = flags.contains('g');
+                let named = pattern.contains("(?<")
+                    && pattern
+                        .match_indices("(?<")
+                        .any(|(i, _)| !matches!(pattern.as_bytes().get(i + 3), Some(b'=' | b'!')));
+                if global && !replace {
+                    // `/x/g.test(s)` remembers where it stopped in TS; `split` ignores the flag
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E115",
+                            a.span,
+                            format!("the flag `g` is only used with replace and replaceAll, not {name}"),
+                        )
+                        .ts("A /x/g regular expression remembers where its last match ended (lastIndex).")
+                        .hint("Remove the g: `re.test(s)` and `s.split(re)` look at the whole text each time.")
+                        .fix(format!("/{pattern}/")),
+                    );
+                } else if replace && name == "replaceAll" && !global {
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E115",
+                            a.span,
+                            "replaceAll with a regular expression needs the g flag (TS throws without it)",
+                        )
+                        .hint("Add g to replace every match, or use replace(/…/, …) for the first match only.")
+                        .fix(format!("/{pattern}/g")),
+                    );
+                } else if replace && named {
+                    self.err(
+                        Diagnostic::new("MARMOT-E115", a.span, "named groups are not supported in replace")
+                            .hint("Use numbered groups ( … ) and $1, $2 in the replacement.")
+                            .fix("s.replace(/(a)(b)/, \"$2$1\")"),
+                    );
+                }
+            } else if a.ty == Ty::Regex {
                 self.err(regex_pos(a.span));
             }
         }

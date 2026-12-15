@@ -22,8 +22,8 @@ fn init_makes_a_project_that_verifies() {
     let dir = fresh("proj");
     let (code, out) = marmot(&dir, &["init"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("6 created, 0 kept"), "{out}");
-    for f in ["AGENTS.md", "intent.md", "VERIFIED.md", "main.marmot.ts", "main.test.marmot.ts", "marmot.json"] {
+    assert!(out.contains("5 created, 0 kept"), "{out}");
+    for f in ["AGENTS.md", "intent.md", "main.marmot.ts", "main.test.marmot.ts", "marmot.json"] {
         assert!(dir.join(f).is_file(), "{f} missing");
     }
     let main = std::fs::read_to_string(dir.join("main.marmot.ts")).expect("main");
@@ -44,7 +44,7 @@ fn init_makes_a_project_that_verifies() {
     std::fs::write(dir.join("intent.md"), "mine\n").expect("write");
     let (code, out) = marmot(&dir, &["init"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("0 created, 6 kept"), "{out}");
+    assert!(out.contains("0 created, 5 kept"), "{out}");
     assert_eq!(std::fs::read_to_string(dir.join("intent.md")).expect("read"), "mine\n");
 }
 
@@ -53,7 +53,7 @@ fn init_is_deterministic_and_names_the_project_after_the_folder() {
     let (a, b) = (fresh("same-a"), fresh("same-b"));
     marmot(&a, &["init", "app"]);
     marmot(&b, &["init", "app"]);
-    for f in ["AGENTS.md", "intent.md", "VERIFIED.md", "main.marmot.ts", "main.test.marmot.ts", "marmot.json"] {
+    for f in ["AGENTS.md", "intent.md", "main.marmot.ts", "main.test.marmot.ts", "marmot.json"] {
         let (x, y) =
             (std::fs::read(a.join("app").join(f)).expect("a"), std::fs::read(b.join("app").join(f)).expect("b"));
         assert_eq!(x, y, "{f} differs between two runs");

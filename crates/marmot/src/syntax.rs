@@ -630,7 +630,7 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
             ("const g = (x: int) => x;", "MARMOT-E211"),
             ("function f(): int { const g = function h(): int { return 1; }; return 1; }", "MARMOT-E113"),
-            ("function f(): boolean { return /a/g.test(\"a\"); }", "MARMOT-E115"),
+            ("function f(): boolean { return /a/i.test(\"a\"); }", "MARMOT-E115"),
             ("function f<T extends string>(x: T): T { return x; }", "MARMOT-E116"),
             ("function f(: int {", "MARMOT-E199"),
             ("function f(): int { console.log(1); return 1; }", "MARMOT-E300"),

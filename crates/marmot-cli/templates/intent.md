@@ -22,4 +22,4 @@ What this program is for, in a few sentences (who runs it, what problem it solve
 ## Done when
 
 - Every row above is a test in `main.test.marmot.ts` (literal input, literal expected output).
-- `marmot check main.marmot.ts && marmot test` exits with code 0 and the output is pasted into `VERIFIED.md`.
+- `marmot check main.marmot.ts && marmot test` exits with code 0 (report the real output).

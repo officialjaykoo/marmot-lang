@@ -829,6 +829,23 @@ fn exact_edits_keep_the_ts_meaning() {
             "function f(m: Map<string, int>): int { const n = m; n.clear(); return n.size; }",
             "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
         ),
+        // the batch-3 refusals each carry an exact edit
+        (
+            "function f(r: Result<int, string>): int { if (!r.ok) { return 0; } return r.value; }",
+            "function f(r: Result<int, string>): int { if (!(r.kind === \"ok\")) { return 0; } return r.value; }",
+        ),
+        (
+            "function f(n: int): string { const s: string = n; return s; }",
+            "function f(n: int): string { const s: string = `${n}`; return s; }",
+        ),
+        (
+            "function f(n: int): Result<int, string> { return n; }",
+            "function f(n: int): Result<int, string> { return ok(n); }",
+        ),
+        (
+            "function f(s: string | undefined): string { const t: string = s; return t; }",
+            "function f(s: string | undefined): string { const t: string = s ?? \"\"; return t; }",
+        ),
     ];
     for (src, want) in cases {
         let diags = marmot::check_source("t.marmot.ts", src).diags;
@@ -908,4 +925,44 @@ fn exceptions_are_errors() {
          function g(xs: int[]): int[] { return xs.map((x) => f(x)); }",
         "MARMOT-E102",
     );
+}
+
+#[test]
+fn ts_valid_comparisons_and_loops_are_accepted() {
+    // `T | null` / `T | undefined` against a plain value (TS: false for the missing value)
+    for body in [
+        "function f(c: string | null): boolean { return c === \"A\"; }",
+        "function f(c: string | null): boolean { return c !== \"A\"; }",
+        "function f(c: number | undefined): boolean { return c === 3; }",
+        "function f(c: boolean | null): boolean { return true === c; }",
+        "function f(c: \"a\" | \"b\" | null, d: \"a\" | \"b\"): boolean { return c === d; }",
+        "function f(a: string | null, b: string | null): boolean { return a === b; }",
+        // a string is iterated by code point, as in TS
+        "function f(s: string): int { let n = 0; for (const c of s) { if (c === \"a\") { n += 1; } } return n; }",
+        "function f(s: string): string[] { return [...s]; }",
+        "function f(m: Map<string, int>): string[] { return [...m.keys()]; }",
+        "function f(m: Map<string, int>): int { let t = 0; for (const [k, v] of m.entries()) { t += v; } return t; }",
+        "function f(xs: int[]): int[] { return xs.slice().sort((a, b) => a - b); }",
+        "function f(xs: int[]): int[] { return [...xs].reverse(); }",
+        // regular expressions in replace
+        "function f(s: string): string { return s.replace(/\\/+$/, \"\"); }",
+        "function f(s: string): string { return s.replaceAll(/a+/g, \"b\"); }",
+        // bounds guards make `xs[i]` a plain value; `??` on it is accepted
+        "function f(xs: int[]): int { return xs.length > 0 ? xs[0] : 0; }",
+        "function f(xs: int[]): int { if (xs.length === 0) { return 0; } return xs[xs.length - 1]; }",
+        "function f(xs: string[], i: int): string { if (i >= 0 && i < xs.length) { return xs[i] ?? \"\"; } return \"\"; }",
+        "function f(s: string): string { let b = s; while (b.length > 1 && b.endsWith(\"/\")) { b = b.slice(0, b.length - 1); } return b; }",
+    ] {
+        assert_clean(body);
+    }
+    // still refused, each with its own message
+    let got = |src: &str| marmot::check_source("t.marmot.ts", src).diags;
+    let d = got("function f(c: string | null, d: string | undefined): boolean { return c === d; }");
+    assert!(d.iter().any(|x| x.code == "MARMOT-E209" && x.message.contains("cannot be compared")), "{d:?}");
+    let d = got("function f(r: Result<int, string>): int { if (!r.ok) { return 0; } return r.value + r.value; }");
+    assert_eq!(d.iter().map(|x| x.code).collect::<Vec<_>>(), vec!["MARMOT-E205"], "no E206 follow-on: {d:?}");
+    let d = got("function f(s: string): int { for (const [a, b] of s) { return a.length; } return 0; }");
+    assert_eq!(d.iter().map(|x| x.code).collect::<Vec<_>>(), vec!["MARMOT-E402"], "no E200 follow-on: {d:?}");
+    let d = got(&with_prelude("function f(p: Point, q: Point): boolean { return p === q; }"));
+    assert!(d.iter().any(|x| x.code == "MARMOT-E209" && x.message.contains("records")), "{d:?}");
 }

@@ -37,8 +37,72 @@ impl Checker {
             } else if want == &Ty::Decimal && *t == Ty::Int {
                 d = d.code_hint("MARMOT-E203", "Convert an int to decimal with dec.fromInt(n).", "dec.fromInt(n)");
             }
+            if d.edit.is_none() && e.span.start < e.span.end {
+                d = self.mismatch_edit(d, e, t, want);
+            }
             self.err(d);
         }
+    }
+
+    /// An exact replacement for a plain type mismatch, where one exists (text for a number,
+    /// `ok(..)` / `err(..)` for a Result, a default for a value that may be missing, the allowed
+    /// words for a literal union).
+    fn mismatch_edit(&mut self, d: Diagnostic, e: &Expr, t: &Ty, want: &Ty) -> Diagnostic {
+        let (rt, rw) = (self.resolve(t), self.resolve(want));
+        let strish = |t: &Ty| matches!(t, Ty::Str | Ty::StrLit(_));
+        if strish(&rw) && matches!(rt, Ty::Int | Ty::Float | Ty::Bool) {
+            return d
+                .hint("A number or boolean becomes text only through a template.")
+                .edit(Edit::new(e.span).t("`${").s(e.span).t("}`"));
+        }
+        if let Ty::Result(ok, er) = &rw {
+            let (ok, er) = (ok.clone(), er.clone());
+            if !matches!(rt, Ty::Result(..)) {
+                if self.sub(t, &ok) {
+                    return d.edit(Edit::new(e.span).t("ok(").s(e.span).t(")"));
+                }
+                if self.sub(t, &er) {
+                    return d.edit(Edit::new(e.span).t("err(").s(e.span).t(")"));
+                }
+            }
+        }
+        if let (Ty::Option(i) | Ty::Null(i), false) = (&rt, matches!(rw, Ty::Option(_) | Ty::Null(_))) {
+            let inner = self.resolve(i);
+            let dflt = match inner {
+                Ty::Int | Ty::Float if self.sub(&inner, &rw) => Some("0"),
+                Ty::Bool if self.sub(&inner, &rw) => Some("false"),
+                Ty::Str | Ty::StrLit(_) if self.sub(&inner, &rw) && strish(&rw) => Some("\"\""),
+                _ => None,
+            };
+            if let Some(dflt) = dflt {
+                return d
+                    .hint("This value may be missing (undefined/null). Give a fallback with ??, or check it first.")
+                    .edit(Edit::new(e.span).s(e.span).t(format!(" ?? {dflt}")).changing_ts(
+                        "the fallback is a guess: check it is the value you want when the value is missing",
+                    ));
+            }
+        }
+        if let (Ty::StrLit(got), Ty::StrLit(_) | Ty::Union(_)) = (&rt, &rw) {
+            let words: Vec<String> = match &rw {
+                Ty::StrLit(w) => vec![w.clone()],
+                Ty::Union(i) => {
+                    i.iter().filter_map(|x| if let Ty::StrLit(w) = x { Some(w.clone()) } else { None }).collect()
+                }
+                _ => Vec::new(),
+            };
+            if !words.is_empty() {
+                let list = words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" | ");
+                let near = words.iter().find(|w| w.starts_with(got.as_str()) || got.starts_with(w.as_str()));
+                let d = d.hint(format!(
+                    "The type allows only: {list}. For a Result test the kind (`r.kind === \"ok\"`), not the value."
+                ));
+                return match near {
+                    Some(w) => d.edit(Edit::new(e.span).t(format!("\"{w}\""))),
+                    None => d.fix(format!("one of {list}")),
+                };
+            }
+        }
+        d
     }
 
     pub fn infer(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
@@ -97,6 +161,21 @@ impl Checker {
 
     /// `null`, `undefined`, `x === null`, `a ?? b`, `a?.b` (lowered to `#nil.*`).
     pub(crate) fn nil_call(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
+        let t = self.nil_call_inner(e, want);
+        // `a ?? b` where `a` cannot be missing (an `xs[i]` known to exist): TS gives `a`
+        if self.or_is_left {
+            self.or_is_left = false;
+            if let ExprKind::StdCall { name, args, .. } = &mut e.kind {
+                if name == "#nil.or" && args.len() == 2 {
+                    let left = args.swap_remove(0);
+                    *e = left;
+                }
+            }
+        }
+        t
+    }
+
+    fn nil_call_inner(&mut self, e: &mut Expr, want: Option<&Ty>) -> Ty {
         let span = e.span;
         let ExprKind::StdCall { name, args, .. } = &mut e.kind else { return Ty::Unknown };
         let name = name.clone();
@@ -208,19 +287,9 @@ impl Checker {
                 let t = self.infer(a, None);
                 let t = self.flatten_nil(a, &t);
                 let Some((_, inner)) = self.nullable(&t) else {
-                    if t != Ty::Unknown {
-                        self.err(
-                            Diagnostic::new(
-                                "MARMOT-E201",
-                                a.span,
-                                format!("the left side of `??` is never null or undefined: its type is {}", t.show()),
-                            )
-                            .ts("?? would always give the left side.")
-                            .hint("Remove `?? ...`, or give the value a type written with `| undefined`.")
-                            .edit(Edit::new(Span::new(a.span.end, span.end))),
-                        );
-                    }
+                    // TS accepts it and gives the left side: so does marmot
                     self.lambda(b, &[], &Ty::Unknown);
+                    self.or_is_left = t != Ty::Unknown;
                     return t;
                 };
                 // the right side: of the same type (`a ?? 0`), or again missing (`a ?? b ?? 0`)
@@ -493,7 +562,16 @@ impl Checker {
                             elems.push(t);
                         }
                         ArrElem::Spread(x) => {
-                            let t = self.infer(x, want);
+                            let t = match self.lower_map_iter(x, false) {
+                                Some(t) => t,
+                                None => self.infer(x, want),
+                            };
+                            // `[...s]` of a string: its characters, by code point as in TS
+                            if matches!(self.resolve(&t), Ty::Str | Ty::StrLit(_)) {
+                                wrap(x, Ty::arr(Ty::Str), |v| std_call("str.chars", vec![v]));
+                                elems.push(Ty::Str);
+                                continue;
+                            }
                             // `[...s]` of a Set: its values in insertion order
                             if let Ty::Map(k, v) = self.resolve(&t) {
                                 if *v == Ty::Never {
@@ -605,13 +683,13 @@ impl Checker {
             ExprKind::Cond(c, a, b) => {
                 self.expect_cond(c);
                 let (tn, en) = self.cond_narrow(c);
-                self.narrow_frame(&tn);
+                self.narrow_frame_cond(&tn, c, true);
                 let ta = match want {
                     Some(w) => self.expect(a, w),
                     None => self.infer(a, None),
                 };
                 self.pop();
-                self.narrow_frame(&en);
+                self.narrow_frame_cond(&en, c, false);
                 let tb = match want {
                     Some(w) => self.expect(b, w),
                     None => self.infer(b, None),

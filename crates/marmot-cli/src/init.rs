@@ -6,7 +6,6 @@ use std::path::Path;
 /// (file name, content): every file `init` creates.
 const FILES: &[(&str, &str)] = &[
     ("AGENTS.md", include_str!("../templates/AGENTS.md")),
-    ("VERIFIED.md", include_str!("../templates/VERIFIED.md")),
     ("intent.md", include_str!("../templates/intent.md")),
     ("main.marmot.ts", include_str!("../templates/main.marmot.ts")),
     ("main.test.marmot.ts", include_str!("../templates/main.test.marmot.ts")),

@@ -126,6 +126,19 @@ impl Checker {
                     }
                     return f.ret;
                 }
+                // `unwrapOr(x, d)` where `x` can never be missing (an `xs[i]` known to exist) is `x`
+                if name == "unwrapOr" && args.len() == 2 {
+                    let snap = self.snapshot();
+                    let t = self.infer(&mut args[0], None);
+                    let plain = !matches!(self.resolve(&t), Ty::Option(_) | Ty::Null(_) | Ty::Unknown | Ty::Var(_));
+                    if plain && self.nullable(&t).is_none() {
+                        self.expect(&mut args[1], &t);
+                        let first = args.swap_remove(0);
+                        *e = first;
+                        return t;
+                    }
+                    self.restore(snap);
+                }
                 if let Some(sig) = stdlib::global_fn(&name) {
                     let explicit = targs.clone();
                     let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
@@ -186,16 +199,22 @@ impl Checker {
                             // reported where the call was rewritten
                         } else {
                             self.err(
-                                Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `{name}`"))
-                                    .hint("The standard functions are listed in docs/marmot-rules.md section 4."),
+                                match crate::reference::similar(None, f) {
+                                    Some(near) => Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `{name}`"))
+                                        .hint(format!("Did you mean `{ns}.{near}`? The standard functions are in docs/reference/README.md."))
+                                        .fix(format!("{ns}.{near}(...)")),
+                                    None => Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `{name}`"))
+                                        .hint("The standard functions are in docs/reference/README.md.")
+                                        .fix("pick one of the functions in docs/reference/README.md"),
+                                },
                             );
                         }
                         Ty::Unknown
                     }
                 }
             }
-            ExprKind::Method { recv, name, args, targs } => {
-                let name = name.clone();
+            ExprKind::Method { recv, name: name_slot, args, targs } => {
+                let mut name = name_slot.clone();
                 let explicit = targs.clone();
                 if let ExprKind::Var(_) = recv.kind {
                     self.allowed_cap = Some(recv.span);
@@ -226,6 +245,33 @@ impl Checker {
                     }
                 }
                 let r = self.resolve(&rt);
+                // `[...xs].sort(c)`, `xs.slice().reverse()`: the array is a fresh copy, so changing it
+                // in place and `toSorted` / `toReversed` give the same result as in TS
+                if let (Ty::Array(_), "sort" | "reverse") = (&r, name.as_str()) {
+                    let fresh = match &recv.kind {
+                        ExprKind::Array(_) => true,
+                        ExprKind::Method { name: m, .. } => {
+                            matches!(
+                                m.as_str(),
+                                "slice"
+                                    | "map"
+                                    | "filter"
+                                    | "concat"
+                                    | "toSorted"
+                                    | "toReversed"
+                                    | "toSpliced"
+                                    | "flat"
+                                    | "flatMap"
+                                    | "split"
+                            )
+                        }
+                        _ => false,
+                    };
+                    if fresh {
+                        name = if name == "sort" { "toSorted".into() } else { "toReversed".into() };
+                        *name_slot = name.clone();
+                    }
+                }
                 if r == Ty::Unknown {
                     for a in args.iter_mut() {
                         self.infer(a, None);
@@ -356,10 +402,24 @@ impl Checker {
                     }
                     self.err(d);
                 } else {
-                    self.err(
-                        Diagnostic::new("MARMOT-E205", span, format!("{} has no method .{name}()", rt.show()))
-                            .hint("The available methods are listed in docs/marmot-rules.md sections 4 and 5."),
-                    );
+                    let kind = match &r {
+                        Ty::Str | Ty::StrLit(_) => Some(crate::reference::Recv::Str),
+                        Ty::Array(_) => Some(crate::reference::Recv::Arr),
+                        Ty::Map(..) => Some(crate::reference::Recv::Map),
+                        Ty::Int => Some(crate::reference::Recv::Int),
+                        Ty::Float => Some(crate::reference::Recv::Float),
+                        _ => None,
+                    };
+                    let mut d = Diagnostic::new("MARMOT-E205", span, format!("{} has no method .{name}()", rt.show()));
+                    d = match kind.and_then(|k| crate::reference::similar(Some(k), &name)) {
+                        Some(near) => d
+                            .hint(format!("Did you mean `.{near}()`? The methods of {} are in docs/builtins.md.", rt.show()))
+                            .fix(format!("x.{near}(...)")),
+                        None => d
+                            .hint("This method does not exist for this type in marmot. TS built-ins are listed in docs/builtins.md, standard functions in docs/reference/README.md.")
+                            .fix("use a method from docs/builtins.md, or a function from docs/reference/README.md"),
+                    };
+                    self.err(d);
                 }
                 Ty::Unknown
             }
@@ -502,11 +562,16 @@ impl Checker {
                 } else {
                     format!("{}", sig.params.len())
                 };
-                self.err(Diagnostic::new(
-                    "MARMOT-E212",
-                    span,
-                    format!("{name} expects {want} arguments, got {}", args.len()),
-                ));
+                let shown: Vec<String> = sig.params.iter().map(|p| p.show()).collect();
+                self.err(
+                    Diagnostic::new(
+                        "MARMOT-E212",
+                        span,
+                        format!("{name} expects {want} arguments, got {}", args.len()),
+                    )
+                    .hint(format!("Parameters: ({}).", shown.join(", ")))
+                    .fix(format!("{name}({})", shown.join(", "))),
+                );
                 sig
             }
         };

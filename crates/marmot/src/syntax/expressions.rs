@@ -36,15 +36,22 @@ impl<'s> Lower<'s> {
                 ExprKind::Template { quasis, exprs }
             }
             a::Expression::RegExpLiteral(r) => {
-                if !r.regex.flags.is_empty() {
-                    self.err(
-                        Diagnostic::new("MARMOT-E115", span, "regular expression flags are not supported")
-                            .ts("Flags such as /x/g and /x/i.")
-                            .hint("Only regular expressions without flags. For case-insensitive matching call toLowerCase() first.")
-                            .fix("/^[a-z]+$/.test(s.toLowerCase())"),
-                    );
+                let flags = r.regex.flags.to_string();
+                if flags.chars().any(|c| c != 'g') {
+                    let others: String = flags.chars().filter(|c| *c != 'g').collect();
+                    let mut d = Diagnostic::new(
+                        "MARMOT-E115",
+                        span,
+                        format!("regular expression flag `{others}` is not supported (only `g`, in replace and replaceAll)"),
+                    )
+                    .ts("Flags such as /x/i, /x/m, /x/s, /x/u, /x/y change how the pattern matches.")
+                    .hint("For case-insensitive matching call toLowerCase() on the text first: /^[a-z]+$/.test(s.toLowerCase()).");
+                    if others == "i" || others == "gi" || others == "ig" {
+                        d = d.hint("For case-insensitive matching call toLowerCase() on the text first (and write the pattern in lower case).");
+                    }
+                    self.err(d.fix("/^[a-z]+$/.test(s.toLowerCase())"));
                 }
-                ExprKind::Regex { pattern: r.regex.pattern.text.as_str().to_string() }
+                ExprKind::Regex { pattern: r.regex.pattern.text.as_str().to_string(), flags }
             }
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();

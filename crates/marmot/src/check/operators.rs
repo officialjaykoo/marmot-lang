@@ -52,6 +52,9 @@ impl Checker {
                     _ => None,
                 })
                 .unwrap_or_else(|| format!("\"{kind}\""));
+            if self.kind_refused.contains(&format!("{}\0{name}", self.current_fn)) {
+                return Ty::union(out);
+            }
             self.err(
                 Diagnostic::new("MARMOT-E206", span, format!("`{name}` is read with .{f} before its kind is checked ({})", rt.show()))
                     .ts("Takes the value out trusting it is there (undefined if not).")
@@ -79,12 +82,72 @@ impl Checker {
             );
             return Ty::Unknown;
         }
-        self.err(
-            Diagnostic::new("MARMOT-E205", span, format!("{} has no field `{f}`", rt.show()))
-                .hint("Only the fields written in the record type can be read.")
-                .fix("Add the field to the type declaration or fix the name."),
-        );
+        // `r.ok`, `r.isOk`, `o.some` … on a Result or an Option: the shape is `kind`
+        if let Some(d) = self.status_field_error(&r, rt, f, span, recv) {
+            self.err(d);
+            return Ty::Unknown;
+        }
+        let mut d = Diagnostic::new("MARMOT-E205", span, format!("{} has no field `{f}`", rt.show()));
+        let names: Vec<String> = match &r {
+            Ty::Record(fs) => fs.iter().map(|(n, _)| n.clone()).collect(),
+            _ => Vec::new(),
+        };
+        let texty = |t: &Ty| {
+            matches!(t, Ty::Str | Ty::StrLit(_))
+                || matches!(t, Ty::Union(i) if i.iter().all(|x| matches!(x, Ty::StrLit(_))))
+        };
+        if texty(&r) && matches!(f, "message" | "code" | "name" | "reason" | "text") {
+            d = d
+                .hint(format!(
+                    "{} is plain text (one of a few fixed words), not a record: use the value itself.",
+                    rt.show()
+                ))
+                .edit(Edit::new(span).s(recv.span));
+        } else if names.is_empty() {
+            d = d.hint("Only the fields written in the type can be read.");
+        } else {
+            let near = names
+                .iter()
+                .find(|n| n.to_lowercase() == f.to_lowercase() || n.starts_with(f) || f.starts_with(n.as_str()));
+            d = d.hint(format!("The fields of {} are: {}.", rt.show(), names.join(", ")));
+            if let Some(n) = near {
+                d = d.edit(Edit::new(Span::new(span.end - f.len() as u32, span.end)).t(n.clone()));
+            } else {
+                d = d.fix(format!("use one of: {}", names.join(", ")));
+            }
+        }
+        self.err(d);
         Ty::Unknown
+    }
+
+    /// The error for a TS-library habit on a `Result` / `Option` (`.ok`, `.isErr`, `.some` …):
+    /// names the real shape and gives the exact `kind` test.
+    fn status_field_error(&mut self, r: &Ty, rt: &Ty, f: &str, span: Span, recv: &Expr) -> Option<Diagnostic> {
+        let (is_result, is_opt) = (matches!(r, Ty::Result(..)), matches!(r, Ty::Option(_) | Ty::Null(_)));
+        if !is_result && !is_opt {
+            return None;
+        }
+        let kind = match (f, is_result) {
+            ("ok" | "isOk" | "success" | "succeeded", true) => "ok",
+            ("isErr" | "isError" | "failed" | "failure", true) => "err",
+            ("some" | "isSome" | "has" | "present" | "exists", false) => "some",
+            ("none" | "isNone" | "empty", false) => "none",
+            _ => return None,
+        };
+        let ExprKind::Var(name) = &recv.kind else { return None };
+        self.kind_refused.insert(format!("{}\0{name}", self.current_fn));
+        let shape = if is_result {
+            "Result is { kind: \"ok\", value } | { kind: \"err\", error }"
+        } else {
+            "Option is { kind: \"some\", value } | { kind: \"none\" }"
+        };
+        // the method-call form `r.isOk()` is not this error (E205 on methods); here `r.ok`
+        Some(
+            Diagnostic::new("MARMOT-E205", span, format!("{} has no field `{f}`: a {shape}", rt.show()))
+                .ts("Libraries often return { ok, value, error }; marmot's Result has no `ok` field.")
+                .hint(format!("Test the kind: `{name}.kind === \"{kind}\"`. Inside that branch `.value` / `.error` are available."))
+                .edit(Edit::new(span).t(format!("({name}.kind === \"{kind}\")"))),
+        )
     }
 
     pub(crate) fn record_lit(&mut self, fields: &mut [RecField], want: Option<&Ty>, span: Span) -> Ty {
@@ -212,7 +275,7 @@ impl Checker {
             let word = if op == BinOp::And { "&&" } else { "||" };
             let lt = self.infer(l, Some(&Ty::Bool));
             let (tn, fn_) = self.cond_narrow(l);
-            self.narrow_frame(if op == BinOp::And { &tn } else { &fn_ });
+            self.narrow_frame_cond(if op == BinOp::And { &tn } else { &fn_ }, l, op == BinOp::And);
             let rt = self.infer(r, Some(&Ty::Bool));
             self.pop();
             for (x, t) in [(&*l, &lt), (&*r, &rt)] {
@@ -405,20 +468,53 @@ impl Checker {
                 if *a == Ty::Decimal || *b == Ty::Decimal {
                     self.err(dec_op(span, op.text()));
                 } else if !prim(a) || !prim(b) {
-                    self.err(
+                    let bad = if prim(a) { b } else { a };
+                    let bad_show = if prim(a) { rt.show() } else { lt.show() };
+                    let nullable = |t: &Ty| matches!(t, Ty::Option(_) | Ty::Null(_));
+                    let d = if nullable(a) && nullable(b) {
+                        Diagnostic::new(
+                            "MARMOT-E209",
+                            span,
+                            format!("{} and {} cannot be compared with {}", lt.show(), rt.show(), op.text()),
+                        )
+                        .ts("null === undefined is false, so the two missing values differ.")
+                        .hint("Compare each side with null / undefined on its own first.")
+                        .fix("a === null ? b === undefined : a === b")
+                    } else if nullable(bad) {
+                        let inner = match bad {
+                            Ty::Option(i) | Ty::Null(i) => self.resolve(i).show(),
+                            _ => String::new(),
+                        };
+                        Diagnostic::new(
+                            "MARMOT-E209",
+                            span,
+                            format!("{bad_show} can be compared with {} only against a {inner} or null/undefined", op.text()),
+                        )
+                        .hint("A value that may be missing is compared with a plain value of its own type (`x === \"a\"`), or with null/undefined.")
+                        .fix(format!("x {} <a {inner} value>", op.text()))
+                    } else if matches!(bad, Ty::Result(..)) || matches!(self.variants(bad).as_slice(), [_, _, ..]) {
+                        Diagnostic::new(
+                            "MARMOT-E209",
+                            span,
+                            format!("{bad_show} cannot be compared with {}: it is a union of records", op.text()),
+                        )
+                        .ts("=== on objects compares identity (same object), never the content.")
+                        .hint("Compare the `kind` field to tell the cases apart, then the fields you need.")
+                        .fix("a.kind === \"ok\"")
+                    } else {
                         Diagnostic::new(
                             "MARMOT-E209",
                             span,
                             format!(
-                                "{} cannot be compared with {}",
-                                if prim(a) { rt.show() } else { lt.show() },
+                                "{bad_show} cannot be compared with {}: records, arrays and maps have no value ===",
                                 op.text()
                             ),
                         )
                         .ts("=== on records and arrays compares identity (same object).")
-                        .hint("To compare values use equals(a, b); for a discriminated union compare the kind.")
-                        .fix("equals(a, b)  /  a.kind === \"some\""),
-                    );
+                        .hint("To compare values use equals(a, b); to compare one field use a.field === b.field.")
+                        .fix("equals(a, b)")
+                    };
+                    self.err(d);
                 } else if strish(a) && strish(b) {
                     let lits = |t: &Ty| -> Option<Vec<Ty>> {
                         match t {

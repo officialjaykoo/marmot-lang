@@ -896,8 +896,12 @@ fn len_arg(cx: &Ctx, c: &Call, arg: &Expr, needs: &mut Vec<Lin>) -> Option<Lin> 
             let k = match &args[..] {
                 [a] => lin_param(cx, &c.env, a)?.as_const().filter(|k| *k >= 0)?,
                 [a, b] if name == "slice" && lin_param(cx, &c.env, a)?.as_const() == Some(0) => {
-                    let e = lin_param(cx, &c.env, b)?.as_const().filter(|e| *e < 0)?;
-                    -e
+                    let e = lin_param(cx, &c.env, b)?;
+                    match e.as_const() {
+                        Some(c) if c < 0 => -c,
+                        // `s.slice(0, s.length - k)`
+                        _ => whole.add(&e, -1)?.as_const().filter(|k| *k >= 1)?,
+                    }
                 }
                 _ => return None,
             };

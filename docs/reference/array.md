@@ -175,10 +175,10 @@ The values joined into text (default `,`). Numbers and booleans are written as i
 ## xs.slice
 
 ```ts
-xs.slice(start: int, end?: int): T[]
+xs.slice(start??: int, end??: int): T[]
 ```
 
-A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end.
+A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end. `xs.slice()` is a copy.
 
 - Example: `[1, 2, 3].slice(1)`
 

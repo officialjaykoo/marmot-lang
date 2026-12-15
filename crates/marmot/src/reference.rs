@@ -127,8 +127,8 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Str), "toLowerCase", "", "To lower case (no locale).", "", "\"ÀB\".toLowerCase()"),
     e(M(Str), "toUpperCase", "", "To upper case (no locale; `ß` becomes `SS`).", "", "\"straße\".toUpperCase()"),
     e(M(Str), "split", "separator", "Splits the text. The separator is a string or a regular expression without flags.", "No limit argument.", "\"a,b\".split(\",\")"),
-    e(M(Str), "replace", "pattern, replacement", "Replaces the first match only. Replacement patterns such as `$&` work as in JS.", "The pattern is a string only (no regular expression).", "\"a-b-c\".replace(\"-\", \"+\")"),
-    e(M(Str), "replaceAll", "pattern, replacement", "Replaces every match.", "The pattern is a string only.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
+    e(M(Str), "replace", "pattern, replacement", "Replaces the first match. The pattern is a string, or a regular expression (with `$1`, `$&` in the replacement as in JS; with the `g` flag every match).", "The replacement is text only (no function). Regular expressions: no named groups; the only flag is `g`.", "\"a-b-c\".replace(\"-\", \"+\")"),
+    e(M(Str), "replaceAll", "pattern, replacement", "Replaces every match. The pattern is a string, or a regular expression with the `g` flag.", "As in TS, a regular expression needs `g`.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
     e(M(Str), "toString", "", "The same text.", "", "\"a\".toString()"),
     e(M(Regex), "test", "s", "Whether the text matches. Regular expressions are literals without flags (ECMAScript syntax).", "No flags; only in `test` and `split`.", "/^[0-9]+$/.test(\"42\")"),
     e(N("str"), "len", "s", "The number of code points (`str.len(\"😀\")` is 1). Use it for limits and checks on characters people see. Characters drawn together (flags, skin tone emoji) count as several.", "A different name from `s.length` (UTF-16). TS `[...s].length`.", "str.len(\"😀\")"),
@@ -160,7 +160,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Arr), "indexOf", "value, from", "The first position, or -1 (arrays of primitive values only).", "No start position argument.", "[1, 2, 1].indexOf(1)"),
     e(M(Arr), "lastIndexOf", "value, from", "The last position at or before `from` (default: the end), or -1 (arrays of primitive values only).", "", "[1, 2, 1].lastIndexOf(1, 1)"),
     e(M(Arr), "join", "separator", "The values joined into text (default `,`). Numbers and booleans are written as in a template.", "The same (arrays of records are refused: TS writes `[object Object]`).", "[\"a\", \"b\"].join(\"-\")"),
-    e(M(Arr), "slice", "start, end", "A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end.", "", "[1, 2, 3].slice(1)"),
+    e(M(Arr), "slice", "start?, end?", "A new array from `start` (inclusive) to `end` (exclusive); negative counts from the end. `xs.slice()` is a copy.", "", "[1, 2, 3].slice(1)"),
     e(M(Arr), "concat", "arrays", "A new array with the arrays joined.", "Array arguments only.", "[1].concat([2], [3, 4])"),
     e(M(ArrArr), "flat", "", "A new array flattened by one level (only for `T[][]`). `flat(n)` with a literal depth 0 to 8 is `flat()` n times.", "No `Infinity` or computed depth (the type depends on it).", "[[1], [2, 3]].flat()"),
     e(M(Arr), "flatMap", "f", "`map`, then flatten by one level. `f` returns an array.", "", "[1, 2].flatMap((x) => [x, x])"),
@@ -518,4 +518,40 @@ pub fn examples() -> Vec<(String, String)> {
         .filter(|x| !x.example.is_empty())
         .map(|x| (format!("{}{}", receiver(x.at), x.name), x.example.to_string()))
         .collect()
+}
+
+/// The documented name closest to `name` (one or two letters off, or the same in another case):
+/// for "did you mean" in an unknown-method or unknown-function error. `recv` picks the methods
+/// of that receiver type; `None` picks globals and namespace functions.
+pub fn similar(recv: Option<Recv>, name: &str) -> Option<&'static str> {
+    fn dist(a: &str, b: &str) -> usize {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut cur = vec![i];
+            for j in 1..=b.len() {
+                let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+                cur.push(sub.min(prev[j] + 1).min(cur[j - 1] + 1));
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+    let all = all_entries();
+    let mut best: Option<(usize, &'static str)> = None;
+    for x in ENTRIES.iter().chain(all.iter()) {
+        let hit = match (x.at, recv) {
+            (At::Method(r) | At::Prop(r), Some(want)) => r == want,
+            (At::Global | At::Ns(_), None) => true,
+            _ => false,
+        };
+        if !hit || x.name == name {
+            continue;
+        }
+        let d = dist(&x.name.to_lowercase(), &name.to_lowercase());
+        if d <= 2 && d < name.chars().count() && best.is_none_or(|(b, n)| (d, x.name) < (b, n)) {
+            best = Some((d, x.name));
+        }
+    }
+    best.map(|(_, n)| n)
 }

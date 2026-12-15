@@ -1,0 +1,6 @@
+# What is guaranteed and what is not
+
+- Guaranteed: types match, no null or undefined, no unhandled `Result`, no missing `switch` case, side effects only through the capabilities in the signature, functions that call each other must show a decreasing parameter (a warning otherwise), `for` has a fixed range. Termination: `while` loops and recursion the checker shows to end (a decreasing measure) end; the others are warnings (E400, E405), so a program that passes `--strict` ends, except an intended endless `while (true)` without `break` or `return`. Recursion with no path that returns without calling itself again is always an error.
+- Not guaranteed (the program stops at run time): an `int` result TS would round (beyond 2^53; also values made by `i++` in `for` and by `range`) or beyond 64 bits, division or remainder by zero (`intDiv`, `%`), running out of memory, recursion deeper than the stack, logic that differs from the requirements. "Ends" means it ends eventually, not quickly (exponential recursion such as `fib(90)` is accepted).
+- The one remaining difference from TS: `int` has no `-0`. `toFloat(0 * -1)` is `0`, so `1.0 / toFloat(0 * -1)` is `Infinity` (TS `-Infinity`) and `Math.atan2(0.0, toFloat(0 * -1))` is `0` (TS `π`); it shows only in the sign of a float zero.
+

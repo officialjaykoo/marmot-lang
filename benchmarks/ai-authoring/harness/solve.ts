@@ -195,7 +195,7 @@ export async function solve(lang: Lang, task: string, runId: string, model: stri
 
   const final = await judge(lang, task, work);
   writeFileSync(join(out, "final-judge.json"), `${JSON.stringify(final.result, null, 2)}\n`);
-  copySources(work, join(out, "solution"), lang === "marmot" ? [".marmot.ts", "VERIFIED.md"] : [".ts"]);
+  copySources(work, join(out, "solution"), lang === "marmot" ? [".marmot.ts", "VERIFIED.md"] /* VERIFIED.md: only runs made before init dropped it */ : [".ts"]);
   writeFileSync(join(out, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
   scrubDir(out); // no local user name in committed logs
   console.log(

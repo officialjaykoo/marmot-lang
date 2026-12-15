@@ -160,7 +160,7 @@ impl FnGen<'_, '_, '_> {
 
     pub(crate) fn method(&mut self, e: &Expr, recv: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
         // Regular expressions are literals where they are used: the pattern travels as bytes.
-        if let (ExprKind::Regex { pattern }, "test", [x]) = (&recv.kind, name, args) {
+        if let (ExprKind::Regex { pattern, .. }, "test", [x]) = (&recv.kind, name, args) {
             let (addr, len) = self.blob(pattern);
             let mut vals = vec![addr, len];
             let (v, _, owned) = self.borrow(x)?;
@@ -169,7 +169,13 @@ impl FnGen<'_, '_, '_> {
             self.release(v, owned);
             return Ok((r, NTy::Bool));
         }
-        if let ("split", [Expr { kind: ExprKind::Regex { pattern }, .. }]) = (name, args) {
+        if let ("replace" | "replaceAll", [Expr { kind: ExprKind::Regex { pattern, flags }, .. }, to]) = (name, args) {
+            let (addr, len) = self.blob(pattern);
+            let global = self.b.ins().iconst(I64, i64::from(flags.contains('g')));
+            let r = self.rt_borrowed_with("marmot_re_replace", &[recv, to], &[addr, len, global])?;
+            return Ok((r, self.ty_of(e)?));
+        }
+        if let ("split", [Expr { kind: ExprKind::Regex { pattern, .. }, .. }]) = (name, args) {
             let (addr, len) = self.blob(pattern);
             let r = self.rt_borrowed_with("marmot_re_split", &[recv], &[addr, len])?;
             return Ok((r, self.ty_of(e)?));
@@ -180,6 +186,11 @@ impl FnGen<'_, '_, '_> {
             return self.workers(e, name, args);
         }
         let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
+        if let (NTy::Arr(_), "slice", []) = (&rt, name, args) {
+            // `xs.slice()`: a copy
+            let (start, end) = (self.b.ins().iconst(I64, 0), self.b.ins().iconst(I64, i64::MAX));
+            return Ok((self.rt_borrowed_with("marmot_arr_slice", &all, &[start, end])?, t?));
+        }
         if let (NTy::Arr(_), "slice", [_]) = (&rt, name, args) {
             // `xs.slice(start)`: to the end
             let end = self.b.ins().iconst(I64, i64::MAX);

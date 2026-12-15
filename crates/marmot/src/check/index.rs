@@ -178,9 +178,10 @@ impl Checker {
             t if strish(t) => Some(2),
             _ => None,
         };
+        // `T | null` and `T | undefined` compare with a plain `T` the same way (`#nil.is` reads both)
         let part = |t: &Ty| -> Option<(bool, Ty)> {
             match t {
-                Ty::Option(i) => {
+                Ty::Option(i) | Ty::Null(i) => {
                     let i = self.resolve(i);
                     class(&i).map(|_| (true, i))
                 }
@@ -188,6 +189,10 @@ impl Checker {
             }
         };
         let (Some((lo, li)), Some((ro, ri))) = (part(a), part(b)) else { return false };
+        // `null === undefined` is false in TS: two missing-able sides must be the same flavour
+        if lo && ro && matches!(a, Ty::Null(_)) != matches!(b, Ty::Null(_)) {
+            return false;
+        }
         if !(lo || ro) || class(&li) != class(&ri) || (lo && !self.pure(l)) || (ro && !self.pure(r)) {
             return false;
         }
@@ -330,4 +335,77 @@ pub(crate) fn order_changed(b: &Block) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     walk(b, &mut out);
     out
+}
+
+impl Checker {
+    /// The integer facts (`f >= 0`) that hold where `cond` is `truth`: comparisons of integer
+    /// variables, constants and `xs.length` (`xs.length > 0`, `i < xs.length`, `n === 0`),
+    /// through `&&` (true), `||` (false) and `!`. A fact about a name the function changes
+    /// somewhere is left out (it may not hold any more).
+    pub(crate) fn cond_facts(&self, cond: &Expr, truth: bool) -> Vec<L> {
+        let mut out = Vec::new();
+        self.cond_facts_into(cond, truth, &mut out);
+        out.retain(|f| !f.terms.keys().any(|a| self.changed_in_fn.iter().any(|n| mentions(a, n))));
+        out
+    }
+
+    fn cond_facts_into(&self, cond: &Expr, truth: bool, out: &mut Vec<L>) {
+        let one = L::konst(1);
+        match &cond.kind {
+            ExprKind::Unary(UnOp::Not, x) => self.cond_facts_into(x, !truth, out),
+            ExprKind::Binary(BinOp::And, a, b) if truth => {
+                self.cond_facts_into(a, true, out);
+                self.cond_facts_into(b, true, out);
+            }
+            ExprKind::Binary(BinOp::Or, a, b) if !truth => {
+                self.cond_facts_into(a, false, out);
+                self.cond_facts_into(b, false, out);
+            }
+            // a length as a condition: true means at least 1
+            ExprKind::Field(_, f) if f == "length" && truth => {
+                if let Some(l) = self.lin_of(cond, None).and_then(|l| l.add(&one, -1)) {
+                    out.push(l);
+                }
+            }
+            ExprKind::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne), a, b) => {
+                let (Some(x), Some(y)) = (self.lin_of(a, None), self.lin_of(b, None)) else { return };
+                // the comparison as it holds: `x - y {>=,>} 0`, `y - x …`, or equality
+                let op = if truth {
+                    *op
+                } else {
+                    match op {
+                        BinOp::Lt => BinOp::Ge,
+                        BinOp::Le => BinOp::Gt,
+                        BinOp::Gt => BinOp::Le,
+                        BinOp::Ge => BinOp::Lt,
+                        BinOp::Eq => BinOp::Ne,
+                        _ => BinOp::Eq,
+                    }
+                };
+                let diff = |p: &L, q: &L, k: i64| p.add(q, -1).and_then(|d| d.add(&L::konst(k), -1));
+                match op {
+                    BinOp::Lt => out.extend(diff(&y, &x, 1)),
+                    BinOp::Le => out.extend(diff(&y, &x, 0)),
+                    BinOp::Gt => out.extend(diff(&x, &y, 1)),
+                    BinOp::Ge => out.extend(diff(&x, &y, 0)),
+                    BinOp::Eq => {
+                        out.extend(diff(&x, &y, 0));
+                        out.extend(diff(&y, &x, 0));
+                    }
+                    // a length is never negative: `xs.length !== 0` means at least 1
+                    _ => {
+                        for (len, other) in [(&x, &y), (&y, &x)] {
+                            if other.as_const() == Some(0)
+                                && len.terms.len() == 1
+                                && len.terms.keys().all(|a| is_len(a))
+                            {
+                                out.extend(diff(len, &L::konst(0), 1));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }

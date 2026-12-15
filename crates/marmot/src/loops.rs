@@ -245,6 +245,16 @@ impl Path {
                     let shorter = old.add(&Lin::konst(k), -1)?;
                     self.holds(&shorter).then_some(shorter)
                 }
+                // `s.slice(0, -k)` and `s.slice(0, s.length - k)`: shorter by `k` when it is at least that long
+                ("slice", [a, b]) if self.eval(a)?.as_const() == Some(0) => {
+                    let end = self.eval(b)?;
+                    let k = match end.as_const() {
+                        Some(c) if c < 0 => -c,
+                        _ => old.add(&end, -1)?.as_const().filter(|k| *k >= 1)?,
+                    };
+                    let shorter = old.add(&Lin::konst(k), -1)?;
+                    self.holds(&shorter).then_some(shorter)
+                }
                 _ => None,
             },
             _ => None,

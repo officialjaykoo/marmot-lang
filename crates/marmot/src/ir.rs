@@ -466,6 +466,8 @@ pub enum ExprKind {
     Bool(bool),
     Regex {
         pattern: String,
+        /// `"g"` or empty (the only flag marmot accepts, and only for `replace`/`replaceAll`).
+        flags: String,
     },
     Template {
         quasis: Vec<String>,
@@ -716,8 +718,11 @@ fn expr_json(e: &Expr) -> Json {
         ExprKind::Bool(b) => {
             o.str("expr", "bool").bool("value", *b);
         }
-        ExprKind::Regex { pattern } => {
+        ExprKind::Regex { pattern, flags } => {
             o.str("expr", "regex").str("pattern", pattern);
+            if !flags.is_empty() {
+                o.str("flags", flags);
+            }
         }
         ExprKind::Template { quasis, exprs } => {
             o.str("expr", "template");
