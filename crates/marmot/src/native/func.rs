@@ -69,7 +69,9 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
         _ => I64,
     };
     let mut csig = g.module.make_signature();
-    csig.params.extend(f.params.iter().skip(1).map(|p| AbiParam::new(cty(&p.ty))));
+    // capability parameters (`ffi` and the declared effects) are not passed to C
+    let to_c = |p: &&crate::ir::Param| !matches!(p.ty, Ty::Cap(_));
+    csig.params.extend(f.params.iter().filter(to_c).map(|p| AbiParam::new(cty(&p.ty))));
     csig.returns.push(AbiParam::new(cty(&f.ret)));
     let fail = |e: cranelift_module::ModuleError| format!("cannot declare the C function `{}`: {e}", f.name);
     let cid = g.module.declare_function(&f.name, Linkage::Import, &csig).map_err(fail)?;
@@ -95,7 +97,7 @@ fn compile_external(g: &mut Gen, id: FuncId, f: &crate::ir::FnDef) -> R<()> {
         };
         let mut args = Vec::new();
         let mut bufs = Vec::new();
-        for (p, v) in f.params.iter().zip(&ps).skip(1) {
+        for (p, v) in f.params.iter().zip(&ps).filter(|(p, _)| to_c(p)) {
             args.push(match p.ty {
                 Ty::Float => b.ins().bitcast(F64, MemFlagsData::new(), *v),
                 Ty::Bool => b.ins().ireduce(I8, *v),

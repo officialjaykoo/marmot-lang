@@ -291,17 +291,19 @@ impl Checker {
     /// In `*.test.marmot.ts`, functions named `test...` are tests: `function testName(): Check[]`.
     pub(crate) fn check_test_fn(&mut self, f: &FnDef) {
         let ret_ok = matches!(&f.ret, Ty::Array(x) if matches!(&**x, Ty::Named(n) if n == "Check"));
-        // The only capability a test may take is `db: Db`: a fresh in-memory database per test.
-        let params_ok = f.params.iter().all(|p| matches!(p.ty, Ty::Cap(Cap::Db)));
+        // A test may take `db: Db` (a fresh in-memory database per test), `clock: Clock` (fixed
+        // at 2026-01-01T00:00:00Z) and `rand: Rand` (seeded): fakes, so a test gives the same
+        // result every run (like Jest's fake timers and a fixed seed).
+        let params_ok = f.params.iter().all(|p| matches!(p.ty, Ty::Cap(Cap::Db | Cap::Clock | Cap::Rand)));
         if !params_ok || !ret_ok {
             self.err(
                 Diagnostic::new(
                     "MARMOT-E215",
                     f.span,
-                    format!("test function `{}` must take no parameters or a single `db: Db`, and return Check[]", f.name),
+                    format!("test function `{}` may take only `db: Db`, `clock: Clock` and `rand: Rand`, and returns Check[]", f.name),
                 )
                 .ts("Test functions throw through expect(...).")
-                .hint("Collect the Check values returned by assertEqual(actual, expected) and assertTrue(condition) into an array and return it. Take `db: Db` if you need a database (a fresh in-memory database for each test). Functions whose names do not start with test are helpers.")
+                .hint("Collect the Check values returned by assertEqual(actual, expected) and assertTrue(condition) into an array and return it. Take `db: Db` if you need a database (a fresh in-memory database for each test), `clock: Clock` for a clock fixed at 1767225600000 (2026-01-01T00:00:00Z) and `rand: Rand` for seeded randomness (the same ids every run). Functions whose names do not start with test are helpers.")
                 .fix(format!("function {}(): Check[] {{ return [assertEqual(add(1, 2), 3)]; }}", f.name)),
             );
         }
@@ -490,7 +492,9 @@ impl Checker {
     pub(crate) fn check_external(&mut self, f: &FnDef) {
         let c_value = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Str);
         let first_ffi = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Cap(Cap::Ffi)));
-        let rest_ok = f.params.iter().skip(1).all(|p| c_value(&p.ty));
+        // the other capabilities are what the C function does (its declared effects; not passed to C)
+        let declared = |t: &Ty| matches!(t, Ty::Cap(c) if !matches!(c, Cap::Ffi | Cap::Workers));
+        let rest_ok = f.params.iter().skip(1).all(|p| c_value(&p.ty) || declared(&p.ty));
         let ok = first_ffi && rest_ok && c_value(&f.ret) && f.tparams.is_empty();
         if !ok {
             self.err(
@@ -500,7 +504,7 @@ impl Checker {
                     format!("the C function declaration `{}` has the wrong shape", f.name),
                 )
                 .ts("declare function only states the type of a function defined elsewhere.")
-                .hint("The first parameter is the capability `ffi: Ffi` (calling C is a side effect); the other parameters and the result are int (int64_t), float (double), boolean (bool) or string (const char*). No generics.")
+                .hint("The first parameter is the capability `ffi: Ffi` (calling C is a side effect). Then the capabilities the C function uses, which declare its effects (fs: Fs if it touches files, net: Net …; they are not passed to C). The other parameters and the result are int (int64_t), float (double), boolean (bool) or string (const char*). No generics.")
                 .fix(format!("declare function {}(ffi: Ffi, x: float): float;", f.name)),
             );
         }

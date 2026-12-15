@@ -853,7 +853,9 @@ impl<'p> Gen<'p> {
                 let mut vals = Vec::new();
                 for a in &t.args {
                     match a {
-                        None => vals.push(b.ins().iconst(I64, 0)),
+                        // a capability: 0, or for a test (no result to print) the fake 1 (a fixed
+                        // clock and seeded randomness; `marmot-rt` `FAKE`)
+                        None => vals.push(b.ins().iconst(I64, i64::from(t.ret.is_none()))),
                         Some((name, desc)) => {
                             let (pa, pl) = bytes(&mut self, &mut b, name);
                             let (da, dl) = bytes(&mut self, &mut b, desc);

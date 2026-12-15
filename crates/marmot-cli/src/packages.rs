@@ -300,6 +300,21 @@ pub fn cmd_fetch(_args: &[String]) -> u8 {
     0
 }
 
+/// The `marmot.json` that governs `entry` (the nearest one at or above its folder), as a path
+/// relative to the current folder when it is below it, with `/` separators.
+pub fn manifest_for(entry: &str) -> Option<String> {
+    let start = Path::new(entry).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = project_dir(start)?;
+    let file = dir.join(MANIFEST);
+    let cwd = std::env::current_dir().ok().and_then(|c| std::fs::canonicalize(c).ok());
+    let shown = match cwd.as_ref().and_then(|c| file.strip_prefix(c).ok()) {
+        Some(rel) => rel.to_path_buf(),
+        None => file.clone(),
+    };
+    let s = shown.to_string_lossy().replace('\\', "/");
+    Some(s.strip_prefix("//?/").unwrap_or(&s).to_string())
+}
+
 /// Package folders for a program whose entry file is `entry`: name → folder, each checked
 /// against its hash in `marmot.lock`. Empty without `marmot.json`.
 pub fn resolve(entry: &str) -> Result<BTreeMap<String, PathBuf>, String> {

@@ -84,3 +84,40 @@ export function fail(n: int, ok: boolean): int {\n  if (n < 0) {\n    throw new 
     assert!(out.contains("catch gets an Error whose message is the text"), "{out}");
     assert_eq!(read(&file), after);
 }
+
+/// A missing permission (E304) is an edit of marmot.json: `marmot fix` adds every missing
+/// permission at once, as narrow as the checker sees the values, and the program then passes.
+#[test]
+fn marmot_fix_adds_missing_permissions_to_marmot_json() {
+    let dir = work("permissions");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("marmot.json"), "{\n  \"name\": \"app\"\n}\n").expect("manifest");
+    let main = dir.join("main.marmot.ts");
+    std::fs::write(
+        &main,
+        "export function main(cli: Cli, fs: Fs, clock: Clock, log: Log): Exit {\n  const r = fs.readText(`data/${cli.args[0] ?? \"a.txt\"}`);\n  log.info(`${clock.nowMs()}`);\n  return { code: 0, stdout: r.kind === \"ok\" ? r.value : \"\", stderr: \"\" };\n}\n",
+    )
+    .expect("main");
+    let path = main.to_string_lossy().into_owned();
+    let (code, out) = marmot(&["check", &path]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("error[MARMOT-E304]: `main` reads the file \"data/*\", which the permissions of this project in"),
+        "{out}"
+    );
+    assert!(out.contains("error[MARMOT-E304]: `main` reads the clock"), "{out}");
+    assert!(out.contains("marmot.json: add \"read\": [\"data\"] to \"permissions\" in"), "{out}");
+    // the JSON form names the file the edit is for
+    let (_, json) = marmot(&["check", "--format", "json", &path]);
+    assert!(json.contains("\"file\": \"") && json.contains("marmot.json\""), "{json}");
+
+    let (code, out) = marmot(&["fix", &path]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("added the missing permissions"), "{out}");
+    let expected = "{\n  \"name\": \"app\",\n  \"permissions\": {\n    \"clock\": true,\n    \"read\": [\n      \"data\"\n    ]\n  }\n}\n";
+    assert_eq!(read(&dir.join("marmot.json")), expected);
+    let (code, out) = marmot(&["check", "--effects", &path]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("main(cli, fs, clock, log): read \"data/*\", clock, log"), "{out}");
+}

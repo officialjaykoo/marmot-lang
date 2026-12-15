@@ -49,6 +49,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E301", "capability value escapes"),
     ("MARMOT-E302", "capability type in the wrong place"),
     ("MARMOT-E303", "C function declaration (declare function) shape"),
+    ("MARMOT-E304", "effect not allowed by the package's permissions in marmot.json"),
     // E4xx: termination
     ("MARMOT-E400", "loop not shown to end (warning)"),
     ("MARMOT-E401", "a worker started inside a call cycle"),
@@ -116,11 +117,21 @@ pub struct Edit {
     /// Set when the edited program does something different in TS than the original would
     /// (it picks marmot's meaning, e.g. a copy where TS shared the value): `marmot fix` says so.
     pub changes_ts: Option<&'static str>,
+    /// The edit is to another file (`marmot.json` for a missing permission, E304): `span` is in
+    /// that file's text `old`, and the parts are literal text.
+    pub other_file: Option<Box<OtherFile>>,
+}
+
+/// A file other than the diagnostic's own, and its text when it was checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherFile {
+    pub path: String,
+    pub old: String,
 }
 
 impl Edit {
     pub fn new(span: Span) -> Self {
-        Edit { span, parts: Vec::new(), resolves: &[], changes_ts: None }
+        Edit { span, parts: Vec::new(), resolves: &[], changes_ts: None, other_file: None }
     }
     /// Literal text.
     pub fn t(mut self, s: impl Into<String>) -> Self {
@@ -171,12 +182,31 @@ pub fn ts_changes(file: &str, src: &str, diags: &[Diagnostic]) -> Vec<String> {
         .collect()
 }
 
+/// The edits of `diags` to other files: (path, the file's text when checked, its new text), each
+/// once. `marmot fix` writes one only if the file still has that text.
+pub fn other_file_edits(diags: &[Diagnostic]) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for e in diags.iter().filter_map(|d| d.edit.as_ref()) {
+        if let Some(f) = &e.other_file {
+            let new = e.text(&f.old);
+            if !out.iter().any(|(p, _, _)| *p == f.path) {
+                out.push((f.path.clone(), f.old.clone(), new));
+            }
+        }
+    }
+    out
+}
+
 /// Applies the edits of `diags` to `src`, earliest first; an edit that overlaps one already
 /// taken waits for the next round (`marmot fix` checks again). Returns the new text and how many
 /// edits were applied. Deterministic: the order is the edits' spans, then their text.
 pub fn apply_edits(src: &str, diags: &[Diagnostic]) -> (String, usize) {
-    let mut edits: Vec<(Span, String)> =
-        diags.iter().filter_map(|d| d.edit.as_ref()).map(|e| (e.span, e.text(src))).collect();
+    let mut edits: Vec<(Span, String)> = diags
+        .iter()
+        .filter_map(|d| d.edit.as_ref())
+        .filter(|e| e.other_file.is_none())
+        .map(|e| (e.span, e.text(src)))
+        .collect();
     edits.sort();
     edits.dedup();
     let mut out = String::with_capacity(src.len());
@@ -304,7 +334,11 @@ pub fn render_text(file: &str, src: &str, diags: &[Diagnostic]) -> String {
         if let Some(h) = &d.hint {
             out.push_str(&format!("{pad} = in marmot: {h}\n"));
         }
-        if let Some(e) = &d.edit {
+        if let (Some(e), Some(f)) = (&d.edit, &d.edit.as_ref().and_then(|e| e.other_file.as_ref())) {
+            let summary = d.fix.as_deref().unwrap_or("rewrite it");
+            out.push_str(&format!("{pad} = fix (marmot fix): {}: {summary}\n", f.path));
+            let _ = e;
+        } else if let Some(e) = &d.edit {
             let old = src.get(e.span.start as usize..e.span.end as usize).unwrap_or("");
             let new = e.text(src);
             if old.contains('\n') || new.contains('\n') {
@@ -352,9 +386,14 @@ pub fn to_json(file: &str, src: &str, diags: &[Diagnostic]) -> Json {
             o.opt_str("fix", d.fix.as_deref());
             o.str("docs", &error_doc(d.code));
             if let Some(e) = &d.edit {
-                let (line, column) = idx.pos(e.span.start);
-                let (end_line, end_column) = idx.pos(e.span.end);
+                let other = e.other_file.as_ref().map(|f| LineIndex::new(&f.old));
+                let at = other.as_ref().unwrap_or(&idx);
+                let (line, column) = at.pos(e.span.start);
+                let (end_line, end_column) = at.pos(e.span.end);
                 let mut eo = JsonObj::new();
+                if let Some(f) = &e.other_file {
+                    eo.str("file", &f.path);
+                }
                 eo.int("line", line as i64);
                 eo.int("column", column as i64);
                 eo.int("end_line", end_line as i64);

@@ -27,7 +27,8 @@ fn error_pages_exist_and_their_examples_hold() {
         let page = marmot::explain::page(code).unwrap_or_else(|| panic!("no page for {code}")).replace("\r\n", "\n");
         assert!(page.starts_with(&format!("# {code}")), "{code}");
         let block = |tag: &str| -> Option<String> {
-            let start = page.find(&format!("```ts {tag}\n"))? + tag.len() + 7;
+            let open = if tag.contains(' ') { format!("```{tag}\n") } else { format!("```ts {tag}\n") };
+            let start = page.find(&open)? + open.len();
             let end = page[start..].find("\n```")?;
             Some(page[start..start + end].to_string())
         };
@@ -40,13 +41,20 @@ fn error_pages_exist_and_their_examples_hold() {
         let (Some(bad), Some(good)) = (bad, good) else {
             panic!("{code}: a written page needs a bad and a good example")
         };
-        let got = marmot::check_source("t.marmot.ts", &bad).diags;
+        // a page with a `json marmot.json` block checks its examples with those permissions
+        let policy =
+            block("json marmot.json").map(|m| marmot::effects::Policy::parse("marmot.json", &m).expect("policy"));
+        let check = |src: &str| {
+            let read = |p: &str| if p == "t.marmot.ts" { Ok(src.to_string()) } else { Err(p.to_string()) };
+            marmot::check_program_with("t.marmot.ts", &read, policy.as_ref()).expect("loads").diags.concat()
+        };
+        let got = check(&bad);
         assert!(
             got.iter().any(|d| d.code == *code),
             "{code}: bad example gives {:?}",
             got.iter().map(|d| d.code).collect::<Vec<_>>()
         );
-        let got = marmot::check_source("t.marmot.ts", &good).diags;
+        let got = check(&good);
         assert!(
             got.iter().all(|d| d.warning),
             "{code}: good example gives {:?}",
@@ -54,5 +62,5 @@ fn error_pages_exist_and_their_examples_hold() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 15, "the number of hand-written error pages changed: update this count");
+    assert_eq!(checked, 16, "the number of hand-written error pages changed: update this count");
 }

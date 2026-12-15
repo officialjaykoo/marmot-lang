@@ -760,6 +760,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "oxc_syntax",
+ "serde_json",
 ]
 
 [[package]]
@@ -778,6 +779,7 @@ dependencies = [
 name = "marmot-rt"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "form_urlencoded",
  "percent-encoding",
  "regress",

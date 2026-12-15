@@ -80,8 +80,34 @@ pub extern "C" fn marmot_fs_list(_fs: V, dir: V) -> V {
     ok(str_array(out), true)
 }
 
+/// The capability value a test function receives (`marmot test`; others get 0): its `clock`
+/// stands still at [`FAKE_NOW_MS`] and its `rand` is seeded, so a test gives the same result on
+/// every run (Jest's fake timers with a fixed `now`, and a fixed seed).
+pub(crate) const FAKE: V = 1;
+/// 2026-01-01T00:00:00.000Z.
+pub(crate) const FAKE_NOW_MS: i64 = 1_767_225_600_000;
+const FAKE_SEED: u64 = 0x6d61_726d_6f74; // "marmot"
+
+thread_local! {
+    /// Seeded randomness of a test's `rand` (each test runs in its own process; each thread
+    /// starts from the seed).
+    static FAKE_RAND: std::cell::RefCell<fastrand::Rng> =
+        const { std::cell::RefCell::new(fastrand::Rng::with_seed(FAKE_SEED)) };
+    /// How many version-7 ids a test's `rand` made (they sort in making order).
+    static FAKE_V7: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn fake_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    FAKE_RAND.with(|r| r.borrow_mut().fill(&mut b));
+    b
+}
+
 #[no_mangle]
-pub extern "C" fn marmot_clock_now(_c: V) -> i64 {
+pub extern "C" fn marmot_clock_now(c: V) -> i64 {
+    if c == FAKE {
+        return FAKE_NOW_MS;
+    }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -140,7 +166,10 @@ pub extern "C" fn marmot_log_error(_l: V, msg: V) -> i64 {
 
 /// `rand.uuid()`: a random version-4 UUID (`uuid` crate, operating-system randomness).
 #[no_mangle]
-pub extern "C" fn marmot_rand_uuid(_r: V) -> V {
+pub extern "C" fn marmot_rand_uuid(r: V) -> V {
+    if r == FAKE {
+        return new_str(uuid::Builder::from_random_bytes(fake_bytes()).into_uuid().to_string());
+    }
     new_str(uuid::Uuid::new_v4().to_string())
 }
 
@@ -152,8 +181,19 @@ thread_local! {
 /// `rand.uuidV7(clock)`: a version-7 UUID (RFC 9562): the clock's milliseconds first, then a
 /// counter and random bits, so later ids sort after earlier ones as text.
 #[no_mangle]
-pub extern "C" fn marmot_rand_uuid_v7(_r: V, clock: V) -> V {
+pub extern "C" fn marmot_rand_uuid_v7(r: V, clock: V) -> V {
     let ms = marmot_clock_now(clock).max(0) as u64;
+    if r == FAKE {
+        // after the time: a count (so ids of one millisecond keep their order), then seeded bits
+        let n = FAKE_V7.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
+        let mut bytes = [0u8; 10];
+        bytes[3..9].copy_from_slice(&n.to_be_bytes()[2..]);
+        bytes[9] = fake_bytes::<1>()[0];
+        return new_str(uuid::Builder::from_unix_timestamp_millis(ms, &bytes).into_uuid().to_string());
+    }
     let id = UUID7.with(|c| {
         let ts = uuid::Timestamp::from_unix(c, ms / 1000, ((ms % 1000) * 1_000_000) as u32);
         uuid::Uuid::new_v7(ts)

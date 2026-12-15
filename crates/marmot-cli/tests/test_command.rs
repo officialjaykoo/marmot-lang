@@ -24,7 +24,10 @@ fn marmot_test_reports_passes_failures_and_stops() {
     assert!(lines.contains(&"tests/test-command/math.test.marmot.ts:6:38  assertEqual: expected 5, got 4"), "{stdout}");
     assert!(lines.contains(&"fail  testStop"), "{stdout}");
     assert!(lines.iter().any(|l| l.starts_with("crashed: marmot: int result not exact as a TS number")), "{stdout}");
-    assert!(lines.contains(&"result: 3 passed, 2 failed, 0 files did not compile"), "{stdout}");
+    // a test's clock is fixed and its randomness seeded (tests/test-command/fakes.test.marmot.ts)
+    assert!(lines.contains(&"pass  testFixedClock"), "{stdout}");
+    assert!(lines.contains(&"pass  testSeededIds"), "{stdout}");
+    assert!(lines.contains(&"result: 5 passed, 2 failed, 0 files did not compile"), "{stdout}");
     assert!(!stdout.contains("memory error"), "{stdout}");
     assert_eq!(res.status.code(), Some(1));
 }

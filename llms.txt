@@ -3,7 +3,7 @@
 TypeScript syntax in `.marmot.ts` files, checked and built to a native executable by `marmot`. Write normal TypeScript: accepted syntax behaves exactly as in Node; anything that would differ is a compile error with an exact fix. Start files with `// marmot: TS syntax, no async/Promise/npm`.
 
 - Entry point: `export function main(cli: Cli, fs: Fs): Exit` returning `{ code, stdout, stderr }` (`cli.args`). HTTP: `handle(req: HttpRequest, db: Db): HttpResponse`.
-- Side effects only through capability parameters (`fs: Fs`, `net: Net`, `db: Db`, `clock: Clock`, `rand: Rand`, `log: Log`). No `console`, `process`, `fetch`, `Date`, `Math.random`.
+- Side effects only through capability parameters (`fs: Fs`, `net: Net`, `db: Db`, `clock: Clock`, `rand: Rand`, `log: Log`, `env: Env`, `proc: Proc`). No `console`, `process`, `fetch`, `Date`, `Math.random`. The checker infers each function's effects (`marmot check --effects`); with a `marmot.json`, its `"permissions"` (Deno names: `read`, `write`, `net`, `env`, `run`, `ffi`, `clock`, `rand`, `db`) must allow them (E304).
 - Refused: `async`/`Promise`, npm, `any`, `as`, `x!`, inheritance, `s[i]`, `==`.
 - Names TS lacks: `int`, `Result<T, E>` (`{ kind: "ok", value } | { kind: "err", error }`; `ok(v)`, `err("CODE")`; test `r.kind`), `equals(a, b)`, `decreases(n)` (recursion and `while` must be shown to end), `decimal`.
 - Tests: `function testX(): Check[]` with `assertEqual(actual, expected)` in `*.test.marmot.ts`.

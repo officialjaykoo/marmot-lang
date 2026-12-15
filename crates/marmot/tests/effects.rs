@@ -1,0 +1,320 @@
+//! Effects inferred by the compiler (`marmot check --effects`) and the permissions of
+//! `marmot.json` that bound them (MARMOT-E304).
+
+use marmot::effects::Policy;
+
+/// Checks a program of files (`name`, source); the first is the entry. `perms` is the JSON of
+/// marmot.json's "permissions" (None: no marmot.json).
+fn check(files: &[(&str, &str)], perms: Option<&str>) -> marmot::program::Program {
+    let read =
+        |p: &str| files.iter().find(|(n, _)| *n == p).map(|(_, s)| s.to_string()).ok_or_else(|| format!("no file {p}"));
+    let manifest = perms.map(|p| format!("{{\"name\": \"app\", \"permissions\": {p}}}"));
+    let policy = manifest.as_ref().map(|m| Policy::parse("marmot.json", m).expect("valid marmot.json"));
+    marmot::check_program_with(files[0].0, &read, policy.as_ref()).expect("loads")
+}
+
+fn effects(src: &str) -> String {
+    let prog = check(&[("main.marmot.ts", src)], None);
+    let errors: Vec<String> = prog.diags.iter().flatten().map(|d| format!("{} {}", d.code, d.message)).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    marmot::effects_report(&prog).into_iter().map(|(_, t)| t).collect()
+}
+
+/// Diagnostics as `code message`, every file.
+fn diags(prog: &marmot::program::Program) -> Vec<String> {
+    prog.diags.iter().flatten().map(|d| format!("{} {}", d.code, d.message)).collect()
+}
+
+fn e304(prog: &marmot::program::Program) -> Vec<String> {
+    prog.diags.iter().flatten().filter(|d| d.code == "MARMOT-E304").map(|d| d.message.clone()).collect()
+}
+
+#[test]
+fn effects_follow_calls_and_parameters() {
+    let out = effects(
+        r#"
+const DATA = "data/";
+function load(fs: Fs, name: string): string {
+  const r = fs.readText(`${DATA}${name}.txt`);
+  return r.kind === "ok" ? r.value : "";
+}
+function save(fs: Fs, dir: string, text: string): int {
+  const r = fs.writeText(dir + "/out.txt", text);
+  return r.kind === "ok" ? r.value : 0;
+}
+function slug(s: string): string { return s.toLowerCase(); }
+export function main(cli: Cli, fs: Fs, net: Net, env: Env, proc: Proc, clock: Clock, rand: Rand, db: Db, log: Log): Exit {
+  const a = load(fs, "a");
+  const b = load(fs, cli.args[0] ?? "x");
+  save(fs, "out", a + b);
+  const r = net.get("https://api.example.com/v1?q=" + a);
+  const home = env.get("HOME");
+  const g = proc.run("git", ["status"]);
+  log.info(rand.uuidV7(clock));
+  return { code: 0, stdout: slug(a), stderr: "" };
+}
+"#,
+    );
+    let expected = "\
+load(fs, name): read \"data/${name}.txt\"
+main(cli, fs, net, env, proc, clock, rand, db, log): read \"data/*\", read \"data/a.txt\", write \"out/out.txt\", net \"https://api.example.com/v1?q=*\", env \"HOME\", run \"git\", clock, rand, log
+save(fs, dir, text): write \"${dir}/out.txt\"
+slug(s): (pure)
+";
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn effects_flow_through_closures_and_higher_order_calls() {
+    let out = effects(
+        r#"
+function each(xs: string[], f: (x: string) => void): void {
+  for (const x of xs) { f(x); }
+}
+function inDir(dir: string, f: (p: string) => void): void { f(`${dir}/index.txt`); }
+function logger(log: Log, prefix: string): (msg: string) => void {
+  return (msg: string): void => { log.info(`${prefix}${msg}`); };
+}
+type Job = { run: () => int };
+export function main(cli: Cli, fs: Fs, log: Log, clock: Clock): Exit {
+  each(["a.txt"], (p: string): void => { const r = fs.writeText(p, ""); });
+  inDir("site", (p: string): void => { const r = fs.readText(p); });
+  const say = logger(log, "> ");
+  const jobs: Job[] = [{ run: (): int => clock.nowMs() }];
+  let n = 0;
+  for (const j of jobs) { n += j.run(); }
+  return { code: 0, stdout: "", stderr: "" };
+}
+function pure(cli: Cli): int { return cli.args.length; }
+"#,
+    );
+    // `each` and `inDir` call their parameter (an effect variable); `main` gets the effects of
+    // the arrow functions it passes, with the paths `inDir` builds; `j.run()` cannot be
+    // followed, so it may be any function value of no parameters (here: the clock)
+    let expected = "\
+each(xs, f): calls f
+inDir(dir, f): calls f
+logger(log, prefix): (pure)
+main(cli, fs, log, clock): read \"site/index.txt\", write *, clock
+pure(cli): (pure)
+";
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn recursion_and_workers_settle() {
+    let out = effects(
+        r#"
+function walk(fs: Fs, dir: string, depth: int): int {
+  if (depth <= 0) { return 0; }
+  const r = fs.readText(dir);
+  return walk(fs, `${dir}/sub`, depth - 1);
+}
+function work(n: int, clock: Clock): int { return n + clock.nowMs(); }
+export function main(cli: Cli, fs: Fs, workers: Workers, clock: Clock): Exit {
+  walk(fs, "root", 3);
+  const w = workers.start(work, clock);
+  return { code: 0, stdout: "", stderr: "" };
+}
+"#,
+    );
+    assert!(out.contains("walk(fs, dir, depth): read \"${dir}\""), "{out}");
+    assert!(out.contains("main(cli, fs, workers, clock): read \"root\""), "{out}");
+    assert!(out.contains("read \"root/*\""), "{out}");
+    assert!(out.contains("walk(fs, dir, depth): read \"${dir}\", read \"${dir}/*\""), "{out}");
+    assert!(out.contains(", clock"), "{out}");
+}
+
+#[test]
+fn c_functions_declare_their_effects_with_capabilities() {
+    let out = effects(
+        r#"
+declare function strlen(ffi: Ffi, s: string): int;
+declare function c_save(ffi: Ffi, fs: Fs, path: string): int;
+export function main(cli: Cli, ffi: Ffi, fs: Fs): Exit {
+  const n = strlen(ffi, "abc") + c_save(ffi, fs, "x");
+  return { code: 0, stdout: `${n}`, stderr: "" };
+}
+"#,
+    );
+    let expected = "\
+c_save(ffi, fs, path): read \"*\", write \"*\", ffi \"c_save\"
+main(cli, ffi, fs): read \"*\", write \"*\", ffi \"c_save\", ffi \"strlen\"
+strlen(ffi, s): ffi \"strlen\"
+";
+    assert_eq!(out.replace("read *", "read \"*\"").replace("write *", "write \"*\""), expected);
+}
+
+const APP: &str = r#"
+function load(fs: Fs, name: string): string {
+  const r = fs.readText(`data/${name}`);
+  return r.kind === "ok" ? r.value : "";
+}
+export function main(cli: Cli, fs: Fs, net: Net, clock: Clock, log: Log): Exit {
+  const a = load(fs, "a.json");
+  const b = load(fs, cli.args[0] ?? "b.json");
+  const r = net.get("https://api.example.com/items/" + a);
+  log.info(`${clock.nowMs()}`);
+  return { code: 0, stdout: a + b, stderr: "" };
+}
+"#;
+
+#[test]
+fn permissions_allow_what_is_declared() {
+    let ok =
+        check(&[("main.marmot.ts", APP)], Some(r#"{"read": ["data"], "net": ["api.example.com"], "clock": true}"#));
+    assert_eq!(diags(&ok), Vec::<String>::new());
+    // without marmot.json nothing is checked
+    assert_eq!(diags(&check(&[("main.marmot.ts", APP)], None)), Vec::<String>::new());
+}
+
+#[test]
+fn missing_permissions_are_errors_with_one_edit() {
+    let prog = check(&[("main.marmot.ts", APP)], Some(r#"{"read": ["data/a.json"]}"#));
+    let found = e304(&prog);
+    assert_eq!(
+        found,
+        vec![
+            "`main` reads the file \"data/*\", which the permissions of this project in marmot.json do not allow",
+            "`main` connects to \"https://api.example.com/items/*\", which the permissions of this project in marmot.json do not allow",
+            "`main` reads the clock, which the permissions of this project in marmot.json do not allow",
+        ],
+        "{found:#?}"
+    );
+    // every E304 carries the same edit of marmot.json: all missing permissions at once
+    let edits = marmot::diag::other_file_edits(&prog.diags.concat());
+    assert_eq!(edits.len(), 1);
+    let (path, _, text) = &edits[0];
+    assert_eq!(path, "marmot.json");
+    let expected = r#"{
+  "name": "app",
+  "permissions": {
+    "clock": true,
+    "net": [
+      "api.example.com"
+    ],
+    "read": [
+      "data",
+      "data/a.json"
+    ]
+  }
+}
+"#;
+    assert_eq!(text, expected);
+    // and with it the program passes
+    let again = check(&[("main.marmot.ts", APP)], Some(&text_permissions(text)));
+    assert_eq!(diags(&again), Vec::<String>::new());
+}
+
+fn text_permissions(manifest: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(manifest).expect("json");
+    v["permissions"].to_string()
+}
+
+#[test]
+fn scopes_follow_deno() {
+    let src = |body: &str| {
+        format!("export function main(cli: Cli, fs: Fs, net: Net, env: Env, proc: Proc): Exit {{\nconst r = {body}\nreturn {{ code: 0, stdout: \"\", stderr: \"\" }};\n}}\n")
+    };
+    let cases: &[(&str, &str, bool)] = &[
+        // folders: a path below an allowed folder, never a sibling with the same start
+        ("fs.readText(\"data/x/y.txt\");", r#"{"read": ["data"]}"#, true),
+        ("fs.readText(\"./data/y.txt\");", r#"{"read": ["data/"]}"#, true),
+        ("fs.readText(\"database.txt\");", r#"{"read": ["data"]}"#, false),
+        ("fs.readText(`data${cli.args[0]}`);", r#"{"read": ["data"]}"#, false),
+        ("fs.readText(`data/${cli.args[0]}`);", r#"{"read": ["data"]}"#, true),
+        ("fs.readText(cli.args[0] ?? \"\");", r#"{"read": ["data"]}"#, false),
+        ("fs.readText(cli.args[0] ?? \"\");", r#"{"read": true}"#, true),
+        ("fs.writeText(\"data/a\", \"\");", r#"{"read": true}"#, false),
+        ("fs.listFiles(\"\");", r#"{"read": ["."]}"#, true),
+        // hosts: the authority must be complete; any port unless the entry names one
+        ("net.get(\"https://API.example.com:8443/x\");", r#"{"net": ["api.example.com"]}"#, true),
+        ("net.get(\"https://api.example.com:8443/x\");", r#"{"net": ["api.example.com:443"]}"#, false),
+        ("net.get(\"https://api.example.com/x\");", r#"{"net": ["api.example.com:443"]}"#, true),
+        ("net.get(`https://api.example.com${cli.args[0]}`);", r#"{"net": ["api.example.com"]}"#, false),
+        ("net.get(\"https://user@evil.com/\");", r#"{"net": ["user"]}"#, false),
+        ("net.get(\"https://evil.com/?api.example.com\");", r#"{"net": ["api.example.com"]}"#, false),
+        // names: exact
+        ("env.get(\"HOME\");", r#"{"env": ["HOME"]}"#, true),
+        ("env.get(\"HOME2\");", r#"{"env": ["HOME"]}"#, false),
+        ("proc.run(\"git\", []);", r#"{"run": ["git"]}"#, true),
+        ("proc.run(cli.args[0] ?? \"git\", []);", r#"{"run": ["git"]}"#, false),
+    ];
+    let mut wrong = Vec::new();
+    for (body, perms, ok) in cases {
+        let p = check(&[("main.marmot.ts", &src(body))], Some(perms));
+        let all = diags(&p);
+        let other: Vec<&String> = all.iter().filter(|d| !d.starts_with("MARMOT-E304")).collect();
+        assert!(other.is_empty(), "{body}: {other:?}");
+        if e304(&p).is_empty() != *ok {
+            wrong.push(format!(
+                "{body} with {perms}: expected {}, got {:?}",
+                if *ok { "allowed" } else { "E304" },
+                e304(&p)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn packages_need_their_own_permissions() {
+    // a package's code passes the path through: it needs the permission too, and the project
+    // (whose main does it in the end) as well
+    let lib = r#"
+export function readAll(fs: Fs, path: string): string {
+  const r = fs.readText(path);
+  return r.kind === "ok" ? r.value : "";
+}
+export function stamp(clock: Clock): int { return clock.nowMs(); }
+export function each(xs: string[], f: (x: string) => void): void { for (const x of xs) { f(x); } }
+"#;
+    let app = r#"
+import { readAll, stamp, each } from "lib/main.marmot.ts";
+export function main(cli: Cli, fs: Fs, clock: Clock): Exit {
+  const t = readAll(fs, "data/a.txt");
+  const n = stamp(clock);
+  each(["x"], (p: string): void => { const w = fs.writeText(`out/${p}`, t); });
+  return { code: 0, stdout: t, stderr: "" };
+}
+"#;
+    let files = [("main.marmot.ts", app), ("marmot:lib/main.marmot.ts", lib)];
+    let p = check(&files, Some(r#"{"read": ["data"], "write": ["out"], "clock": true}"#));
+    let found = e304(&p);
+    assert_eq!(diags(&p).len(), found.len(), "{:?}", diags(&p));
+    // the callback's write is the project's own (effect polymorphism: `each` does not need it)
+    assert_eq!(
+        found,
+        vec![
+            "`main` reads the file \"data/a.txt\", which the permissions of package `lib` in marmot.json do not allow",
+            "`stamp` reads the clock, which the permissions of package `lib` in marmot.json do not allow",
+        ],
+        "{found:#?}"
+    );
+    let granted = r#"{"read": ["data"], "write": ["out"], "clock": true, "packages": {"lib": {"read": ["data"], "clock": true}}}"#;
+    assert_eq!(diags(&check(&files, Some(granted))), Vec::<String>::new());
+}
+
+#[test]
+fn test_files_use_fakes_and_need_no_permissions() {
+    let main = "export function now(clock: Clock): int { return clock.nowMs(); }\n";
+    let test = "import { now } from \"./main.marmot.ts\";\nfunction testNow(clock: Clock): Check[] { return [assertEqual(now(clock), 1767225600000)]; }\n";
+    let p = check(&[("main.test.marmot.ts", test), ("main.marmot.ts", main)], Some("{}"));
+    // the function under test still needs it
+    assert_eq!(
+        e304(&p),
+        vec!["`now` reads the clock, which the permissions of this project in marmot.json do not allow"]
+    );
+}
+
+#[test]
+fn bad_permissions_are_reported() {
+    let bad =
+        |perms: &str| Policy::parse("marmot.json", &format!("{{\"permissions\": {perms}}}")).err().unwrap_or_default();
+    assert_eq!(
+        bad(r#"{"fs": true}"#),
+        "marmot.json: permissions: unknown permission `fs` (known: clock, db, env, ffi, net, packages, rand, read, run, write)"
+    );
+    assert_eq!(bad(r#"{"clock": ["x"]}"#), "marmot.json: permissions.clock must be true or false");
+    assert_eq!(bad(r#"{"read": "data"}"#), "marmot.json: permissions.read must be true, false or a list of strings");
+}

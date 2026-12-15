@@ -5,6 +5,7 @@ pub mod check;
 pub mod closures;
 pub mod decreases;
 pub mod diag;
+pub mod effects;
 pub mod errors;
 pub mod explain;
 pub mod flow;
@@ -31,11 +32,31 @@ pub struct Checked {
 /// Loads `entry` and everything it imports through `read`, and runs every verification stage.
 /// Diagnostics end up in `Program::diags`, sorted, per file. `Err` if `entry` cannot be read.
 pub fn check_program(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Result<Program, String> {
+    check_program_with(entry, read, None)
+}
+
+/// [`check_program`], and with the permissions of `marmot.json` (`policy`), the effects every
+/// function has must be allowed for its package (MARMOT-E304).
+pub fn check_program_with(
+    entry: &str,
+    read: &dyn Fn(&str) -> Result<String, String>,
+    policy: Option<&effects::Policy>,
+) -> Result<Program, String> {
     let mut prog = program::load(entry, read)?;
     let mut checker = check::Checker::new();
     checker.check_program(&mut prog);
     for (m, d) in checker.diags {
         prog.diags[m].push(d);
+    }
+    // permissions only for a program the checker accepted (effects of code with errors would
+    // be guesses)
+    if let Some(policy) = policy {
+        if prog.error_count() == 0 {
+            let found = effects::infer(&prog);
+            for (m, d) in effects::enforce(&prog, &found, policy) {
+                prog.diags[m].push(d);
+            }
+        }
     }
     for diags in &mut prog.diags {
         diags.dedup();
@@ -73,29 +94,13 @@ pub fn check_source(file: &str, src: &str) -> Checked {
     }
 }
 
-/// `marmot check --effects`: each function's capabilities. Capabilities only arrive as parameters
-/// (no globals, no storing), so a function's parameter list is its complete effect set.
-pub fn effects_report(module: &ir::Module) -> String {
-    let mut lines: Vec<String> = module
-        .items
-        .iter()
-        .filter_map(|it| match it {
-            ir::Item::Fn(f) => {
-                let params = f.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
-                let caps = f
-                    .params
-                    .iter()
-                    .filter(|p| matches!(p.ty, ir::Ty::Cap(_)))
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>();
-                let caps = if caps.is_empty() { "(pure)".to_string() } else { caps.join(", ") };
-                Some(format!("{}({params}): {caps}\n", f.name))
-            }
-            _ => None,
-        })
-        .collect();
-    lines.sort();
-    lines.concat()
+/// `marmot check --effects`: the inferred effects of each function, per module.
+pub fn effects_report(prog: &Program) -> Vec<(String, String)> {
+    let found = effects::infer(prog);
+    (0..prog.modules.len())
+        .filter(|&m| effects::package_of(prog, m).is_some())
+        .map(|m| (prog.files[m].path.clone(), effects::report(prog, &found, m)))
+        .collect()
 }
 
 /// Native backend: the object file of a checked program (link it with the runtime library `marmot-rt`).

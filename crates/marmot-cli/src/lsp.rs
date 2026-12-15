@@ -236,6 +236,15 @@ impl State {
         for (m, d) in std::mem::take(&mut checker.diags) {
             prog.diags[m].push(d);
         }
+        // missing permissions of marmot.json (E304), as `marmot check` reports them
+        let policy = packages::manifest_for(&path)
+            .and_then(|m| marmot::effects::Policy::parse(&m, &std::fs::read_to_string(&m).ok()?).ok());
+        if let (Some(policy), 0) = (policy, prog.error_count()) {
+            let found = marmot::effects::infer(&prog);
+            for (m, d) in marmot::effects::enforce(&prog, &found, &policy) {
+                prog.diags[m].push(d);
+            }
+        }
         for diags in &mut prog.diags {
             marmot::diag::sort(diags);
             diags.dedup_by(|a, b| a.code == b.code && a.span == b.span);

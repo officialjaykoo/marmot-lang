@@ -513,7 +513,7 @@ fn local_changes_agree_with_ts() {
 }
 
 #[test]
-fn effects_report_lists_capabilities_per_function() {
+fn effects_report_lists_inferred_effects_per_function() {
     let src = r#"
 function pure(n: int): int {
   return n + 1;
@@ -525,10 +525,12 @@ export function main(cli: Cli, fs: Fs): Exit {
   return { code: pure(0), stdout: "", stderr: "" };
 }
 "#;
-    let checked = marmot::check_source("t.marmot.ts", src);
-    assert!(checked.diags.is_empty());
-    let report = marmot::effects_report(&checked.module);
-    assert_eq!(report, "main(cli, fs): fs\npure(n): (pure)\nsave(db, rand): db, rand\n");
+    let read = |_: &str| Ok(src.to_string());
+    let prog = marmot::check_program("t.marmot.ts", &read).expect("loads");
+    assert!(prog.diags.iter().all(|d| d.is_empty()));
+    // what the functions do, not which capabilities they hold: `db` and `fs` are unused
+    let report: String = marmot::effects_report(&prog).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(report, "main(cli, fs): (pure)\npure(n): (pure)\nsave(db, rand): rand\n");
 }
 
 #[test]

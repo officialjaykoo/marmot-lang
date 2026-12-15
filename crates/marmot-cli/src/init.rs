@@ -11,9 +11,10 @@ const FILES: &[(&str, &str)] = &[
     ("main.test.marmot.ts", include_str!("../templates/main.test.marmot.ts")),
 ];
 
-/// `marmot.json` with the project name (the folder's name).
+/// `marmot.json` with the project name (the folder's name) and no permissions yet (the
+/// checker says which ones the program needs, E304).
 fn manifest(name: &str) -> String {
-    let v = serde_json::json!({ "dependencies": {}, "name": name });
+    let v = serde_json::json!({ "dependencies": {}, "name": name, "permissions": {} });
     // keys in code point order, as `marmot add` writes it
     format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default())
 }

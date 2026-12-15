@@ -8,7 +8,7 @@ The rules are split by topic. Read only the file you need (an error message name
 - [2. Types](rules/02-types.md)
 - [3. Differences from TS](rules/03-differences-from-ts.md)
 - [4. Standard functions (argument order as written)](rules/04-standard-functions.md)
-- [5. Capabilities (the only way to side effects)](rules/05-capabilities.md)
+- [5. Capabilities, effects and permissions (the only way to side effects)](rules/05-capabilities.md)
 - [6. Entry points](rules/06-entry-points.md)
 - [7. What is guaranteed and what is not](rules/07-guarantees.md)
 - [Error codes](errors/README.md): one file per code, `marmot explain E209`

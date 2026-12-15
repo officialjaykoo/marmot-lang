@@ -6,5 +6,5 @@
 
 - One value: `export function main(): int` (or `boolean`) — computes a value without parameters and prints it on one line.
 - Stopping at run time (int overflow, division by zero, a `decimal` beyond the i128 range) writes `marmot: <reason>` to stderr and exits with code 101.
-- Tests: top-level functions whose names start with `test` in `*.test.marmot.ts` files, `function testName(): Check[]` (no parameters, or a single `db: Db` — a fresh in-memory database per test). `marmot test` finds and runs them and shows the line of every failed Check. Stopping at run time (int overflow and the like) is a failure too.
+- Tests: top-level functions whose names start with `test` in `*.test.marmot.ts` files, `function testName(): Check[]` (parameters only `db: Db` — a fresh in-memory database per test —, `clock: Clock` — fixed at 1767225600000, 2026-01-01T00:00:00Z, like Jest's fake timers with a fixed `now` — and `rand: Rand` — seeded, so `rand.uuid()` and `rand.uuidV7(clock)` give the same ids every run, the v7 ids in making order). `marmot test` finds and runs them and shows the line of every failed Check. Stopping at run time (int overflow and the like) is a failure too.
 

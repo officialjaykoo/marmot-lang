@@ -42,6 +42,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("MARMOT-E301", include_str!("../../../docs/errors/E301.md")),
     ("MARMOT-E302", include_str!("../../../docs/errors/E302.md")),
     ("MARMOT-E303", include_str!("../../../docs/errors/E303.md")),
+    ("MARMOT-E304", include_str!("../../../docs/errors/E304.md")),
     ("MARMOT-E400", include_str!("../../../docs/errors/E400.md")),
     ("MARMOT-E401", include_str!("../../../docs/errors/E401.md")),
     ("MARMOT-E402", include_str!("../../../docs/errors/E402.md")),

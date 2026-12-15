@@ -132,11 +132,26 @@ fn load(path: &str, strict: bool) -> Result<marmot::program::Program, u8> {
             return Err(2);
         }
     };
+    // the permissions of the project's marmot.json (none without one)
+    let policy = match packages::manifest_for(path) {
+        Some(m) => {
+            let text = std::fs::read_to_string(&m).map_err(|e| {
+                eprintln!("cannot read file: {m}: {e}");
+                2
+            })?;
+            Some(marmot::effects::Policy::parse(&m, &text).map_err(|e| {
+                eprintln!("{e}");
+                2
+            })?)
+        }
+        None => None,
+    };
     let mut prog =
-        marmot::check_program(&display_path(path), &|p: &str| packages::read(&packages, p)).map_err(|e| {
-            eprintln!("cannot read file: {path}: {e}");
-            2
-        })?;
+        marmot::check_program_with(&display_path(path), &|p: &str| packages::read(&packages, p), policy.as_ref())
+            .map_err(|e| {
+                eprintln!("cannot read file: {path}: {e}");
+                2
+            })?;
     if strict {
         prog.make_strict();
     }
@@ -272,12 +287,13 @@ fn cmd_check(args: &[String]) -> u8 {
                 println!("{}: no errors", prog.files[prog.entry].path);
             }
             if opts.effects {
-                let many = prog.modules.len() > 1;
-                for (file, module) in prog.files.iter().zip(prog.modules.iter()) {
+                let reports = marmot::effects_report(&prog);
+                let many = reports.len() > 1;
+                for (file, text) in reports {
                     if many {
-                        println!("[{}]", file.path);
+                        println!("[{file}]");
                     }
-                    print!("{}", marmot::effects_report(module));
+                    print!("{text}");
                 }
             }
         } else {
@@ -311,7 +327,20 @@ fn cmd_fix(args: &[String]) -> u8 {
                 Err(c) => return c,
             };
             let (file, diags) = (&prog.files[prog.entry], &prog.diags[prog.entry]);
-            let (text, n) = marmot::diag::apply_edits(&file.src, diags);
+            let (text, mut n) = marmot::diag::apply_edits(&file.src, diags);
+            // a missing permission (E304, in any file of the program) is an edit of marmot.json
+            let all: Vec<marmot::diag::Diagnostic> = prog.diags.iter().flatten().cloned().collect();
+            for (path, old, new) in marmot::diag::other_file_edits(&all) {
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(old.as_str()) {
+                    continue;
+                }
+                if let Err(e) = std::fs::write(&path, new) {
+                    eprintln!("cannot write file: {path}: {e}");
+                    return 2;
+                }
+                println!("{path}: added the missing permissions");
+                n += 1;
+            }
             if n == 0 {
                 break;
             }
