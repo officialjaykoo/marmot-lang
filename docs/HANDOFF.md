@@ -137,8 +137,8 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 
 ## 남은 일 (다음 세션)
 
-1. **성능 시험:** Node·Go와 비교하는 시험(08 8장 3단계 기준). 먼저 `s[i]`·`charAt`이 UTF-16 위치마다 문자열을 다시 훑어 O(n²)인 것을 고친다(런타임이 UTF-8이라 위치 → 바이트 변환이 선형; 위치 색인 캐시나 ASCII 빠른 길이 필요). `marmot-rt`의 `utf16()`·`byte_of_u16`·`marmot_str_slice16` 등.
-2. **큰 파일 쪼개기:** `check.rs`(약 5,600줄), `marmot-rt/src/lib.rs`(약 5,400줄), `syntax.rs`(약 3,700줄), `native/func.rs`(약 2,800줄). 동작을 바꾸지 말고 모듈로만 나눈다(검증 명령이 지켜 준다).
+1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차: `numeric`(Go의 약 35배, 원인 미확인 — `Option` 박싱·경계 검사 의심, 프로파일 먼저), `recursion`·`counting`·`strings`(할당 많음 → mimalloc 시험 후보, 아직 안 바꿈).
+2. **다음 단계 — 큰 파일 쪼개기(순수 이동):** `check.rs`(약 5,600줄), `marmot-rt/src/lib.rs`(약 5,400줄), `syntax.rs`(약 3,700줄), `native/func.rs`(약 2,800줄). 각각 기능별 파일로, 파일당 약 1000줄 이하가 되게. 동작을 바꾸지 말고 코드를 옮기기만 한다(검증 명령이 지켜 준다).
 3. 내장 함수 남은 것: 2^53 이상 수의 `toString(radix)`, `Number(x)`의 문자열 아닌 인자, `Object.keys` 같은 전역 도우미, 날짜, `flat(Infinity)`. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
 4. 서로 부르는 재귀 넓히기(함수마다 다른 자리·사전식 측정), 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드), LSP 코드 액션으로 `marmot fix`의 고치기를 편집기에서 적용.
 5. 아래 "남은 일 (순서)"의 2~6(다른 OS CI 확인, 크로스 컴파일 등).
