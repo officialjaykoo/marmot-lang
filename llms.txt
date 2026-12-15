@@ -1,0 +1,38 @@
+# MarmotLang
+
+> MarmotLang (`marmot`) is a language that verifies AI-written code before it runs. You write TypeScript syntax in `.marmot.ts` files; the Rust compiler `marmot` checks the program (types, missing values, side effects, termination) and builds one native executable. Any TS syntax it accepts gives the same result as Node; anything that would run differently is a compile error with an exact fix. There is no `async`/`Promise`, no event loop, no npm.
+
+Start every file with the line `// marmot: TS syntax, no async/Promise/npm`.
+
+## Write code like this
+
+- Plain TypeScript: `type`, `interface`, `enum`, `function`, arrow functions and closures, `class` without inheritance (`extends Error` is allowed), `try`/`catch`/`throw new Error(...)`, `switch`, `for...of`, `while`, destructuring, `?.`, `??`, template strings, `Map`, `Set`, and the usual string, array and `Math` methods with the same names and results as in Node.
+- Every function declares its parameter and return types. Top level has only `type`, `function`, `class`, `const`, `import`.
+- Numbers: `number` is the JS double. `int` is an integer that a JS number holds exactly (use it for counts, indexes and recursion measures).
+- A value that may be missing is `T | undefined` (or `T | null`), never both. `xs[i]` and `m.get(k)` may be undefined: use `?.`, `??` or check first.
+- Side effects only through capability parameters: `main(cli: Cli, fs: Fs, net: Net, db: Db, clock: Clock, rand: Rand, log: Log)`. There is no `console`, `process`, `fetch`, `Date`, `Math.random`. A program returns `{ code, stdout, stderr }` from `export function main(cli: Cli): Exit`.
+- Recursion and `while` loops must be shown to end: write a base case that returns first and let one argument get smaller (`n - 1`, `xs.slice(1)`, a child of a tree), or write `decreases(measure);` as the first statement. Functions that call each other need the same parameter position to shrink in all of them.
+- Refused (with a fix in the message): `any`, `unknown`, `as` that narrows, `x!`, `async`/`await`, `Promise`, `JSON.parse`, `Object.keys`, global I/O, npm imports, inheritance, labels, generators.
+
+## Commands
+
+- `marmot check file.marmot.ts [--format json] [--strict]`: check only. `--format json` gives every error with `code`, line and column, `message`, and an `edit` where a machine-applicable fix exists.
+- `marmot fix file.marmot.ts`: applies the exact edits the errors carry, then checks again. A fix that changes what TS would do says so.
+- `marmot run file.marmot.ts [args]`, `marmot build file.marmot.ts`, `marmot test [paths]` (functions named `test...` in `*.test.marmot.ts` returning `Check[]`, built with `assertEqual(actual, expected)`).
+- `marmot init [dir]`: scaffolds `main.marmot.ts`, `main.test.marmot.ts`, `AGENTS.md`, `intent.md`, `VERIFIED.md`, `marmot.json`.
+
+## Completion rule
+
+A change is done only when `marmot check` and `marmot test` print no errors and exit with code 0. Report the real output, not a summary. Warnings (E400, E405: termination not shown) do not fail the build; `--strict` makes them errors.
+
+## Reading an error
+
+`error[MARMOT-E201]: message` then the source line with a caret, then up to three lines: `in TS:` what a TS author expects, `in marmot:` how it works here, `fix:` a one-line replacement. Codes: E1xx syntax subset, E2xx types, E3xx side effects, E4xx termination. The table of all codes is in `docs/marmot-rules.md` section 8.
+
+## Documents
+
+- [Rules on one page](docs/marmot-rules.md): language rules, types, standard functions, capabilities, error codes.
+- [TS syntax table](docs/ts-syntax.md): what TS syntax is accepted and what it means, what is refused and its fix.
+- [Built-ins](docs/builtins.md): every TS string, array, Math, Number, Map and Set method: supported, forbidden or excluded.
+- [API reference](docs/reference/README.md): signatures and examples of the standard functions.
+- [Agent rules](AGENTS.md): working rules for this repository.

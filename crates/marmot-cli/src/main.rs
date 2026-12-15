@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod init;
 mod lsp;
 mod packages;
 
@@ -20,6 +21,7 @@ check, build, run or test; --strict makes them errors.
   marmot doc [--out dir]                                             generate the API reference (default: docs/reference)
   marmot add <git url>@<tag> [--as name]                             add a package (marmot.json, marmot.lock)
   marmot fetch                                                       download the packages in marmot.lock (checks the content hash)
+  marmot init [dir]                                                  new project: main.marmot.ts, a test, AGENTS.md, intent.md, VERIFIED.md, marmot.json
   marmot lsp                                                         language server (standard input/output, started by the VS Code extension)
 ";
 
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
         "doc" => cmd_doc(rest),
         "add" => packages::cmd_add(rest),
         "fetch" => packages::cmd_fetch(rest),
+        "init" => init::cmd_init(rest),
         "lsp" => lsp::run(),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
