@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 2b: 클로저·예외 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 2c (a) 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -116,6 +116,24 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 클로저: 붙잡기는 값 복사, 붙잡은 뒤 그 변수를 바꾸면 E218(그래서 TS와 결과가 같음). 함수를 담는 재귀 타입 E406. 구현은 `crates/marmot/src/closures.rs`(끌어올리기 `lift`, `finally` 풀기 `split_finally`).
 - 예외: `Error`와 하위 클래스만 던짐(E201), `catch (e)`는 `Error`, `instanceof`로 좁힘. 구현은 `crates/marmot/src/errors.rs`(표준 `Error`, 오류 클래스 준비, 던짐 분석, ANF 풀기)와 `native/func.rs`(부른 뒤 예외 칸 검사, `catch`로 점프), 런타임 `marmot_throw`·`marmot_exc_*`.
 - 2c로 남긴 것: 던지는 콜백을 받는 표준 함수(지금 E102), `finally`를 건너뛰는 `return`·`break`(E102), 오류 클래스 메서드·`stack`·`cause`, 던질 수 있는 조건의 `do...while`, 이름 붙은 함수 식(E113), `const` 클로저 직접 호출 최적화.
+
+## 끝난 묶음 2c (a): 남은 TS 내장 동작 (2026-12-15, 커밋 `a3b5bad`)
+
+모두 Node와 같은 결과이고 `tests/diff/`에 Node 대조 파일이 있다(`switch-enum`, `set-map`, `sort-order`, `closures-state`, `parse-number`).
+- 숫자 `switch`(`===`, NaN은 어느 `case`와도 안 맞음), `enum` 거꾸로 찾기(`Level[n]`), `String(x)`와 `"a" + undefined`(템플릿과 같은 ToString), `forEach`(그 자리에 쓴 화살표 함수; Array·Map·Set).
+- `Map<number, V>`와 `Set<T>`(= 값 없는 Map, `Map<T, never>`; SameValueZero: `-0`은 `0`, NaN은 한 키). 키는 `int`·`float`·`string`. `new Set()`은 E217에서 새 값으로 본다(`mutation.rs` `fresh`).
+- `Number(s)`·`parseInt(s, radix?)`·`parseFloat(s)`·`Number.parseInt/parseFloat`: 인자는 `string`(다른 타입은 E201), 결과는 `number`이고 실패하면 NaN, Node와 같다. 구현은 `syntax.rs` `call`이 `str.parseNumber`·`str.parseInt`·`str.parseFloat` 표준 호출로 바꾸고, 런타임 `marmot_str_to_number`·`marmot_parse_int`·`marmot_parse_float`. `toInt`·`str.toFloat`는 그대로 `Option`을 돌려준다.
+- 공유 가변 변수 클로저: `crates/marmot/src/cells.rs`가 붙잡힌 뒤 다시 대입되는 `let`을 칸(cell)으로 만든다. **`let count = 0; const inc = () => count++;`는 E218이 아니고 통과하며 TS와 같은 결과를 낸다**(2026-12-15 확인, `marmot run`이 `2` 출력). E218은 붙잡힌 변수를 제자리에서 바꿀 때(`xs.push`, `p.f = v`, `m.set`)와 함수 값을 담은 공유 변수에만 남는다.
+- 위 작업이 끝나기 전 상태(이전 세션이 한도에서 멈춤)로는 `cargo build`가 안 됐었다(`to_int32` 중복, `key_kind` 인자). 지금은 검증 명령 종료 코드 0.
+
+## 남은 일 — 묶음 2c (b) 이후 (다음 세션)
+
+1. **남은 내장 함수**(`docs/builtins.md`의 "제외" 줄): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, `isNaN`·`isFinite` 전역(지금 E108), `Number(x)`의 문자열 아닌 인자(boolean 등), `Object.keys` 같은 전역 도우미, 날짜. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`(`MARMOT_UPDATE_REFERENCE=1 cargo test -p marmot --test reference`로 `docs/reference/` 다시 만들기)를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
+2. **서로 부르는 재귀**(AGENTS.md가 1단계 밖으로 둔 것을 소유자가 2c에 넣었다): 줄어드는 인자 검사를 함수 묶음으로 넓히는 일. 08 Q3 확인.
+3. **`marmot fix` 고쳐 쓰기 늘리기**: 지금 기계가 적용하는 `edit`이 있는 오류는 일부뿐이다. 2a~2c에서 새로 만든 오류(E217·E218·E213 등)에 `edit`을 달고 `tests/fix/before|after`와 `crates/marmot-cli/tests/fix_command.rs`에 사례를 더한다.
+4. **`llms.txt`**: 에이전트가 읽는 한 장 요약(영어만). `docs/marmot-rules.md`·`docs/builtins.md` 위치와 검증 명령, 오류 코드 읽는 법. 저장소 루트와 README에서 가리키기.
+5. **`marmot init` 뼈대**: 새 프로젝트(`marmot.json`, `main.marmot.ts`, 시험 하나, `AGENTS.md`·`llms.txt` 복사)를 만든다. 출력은 결정적이어야 한다(하드 제약 5).
+6. 아래 "남은 일 (순서)"의 2~6은 그대로(다른 OS CI 확인, 크로스 컴파일 등). 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드)도 그대로다.
 
 ## 남은 일 (순서)
 
