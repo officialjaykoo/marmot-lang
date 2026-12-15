@@ -62,9 +62,41 @@ The "before" run at full size was stopped, since the quadratic cost is clear fro
 (about 17x the length means about 300x the work). The 125 ms "after" figure at the small size is
 mostly process start-up and the 20k appends, not the scan.
 
-## Allocator (mimalloc): not switched, what the numbers suggest
+## Batch 4: performance foundations (2026-12-16)
 
-Nothing was changed. Observations only:
+Same machine, same session, back to back; "before" is the compiler and runtime built from the
+commit before batch 4 (`67db506`, selected with `MARMOT` and `MARMOT_RT_LIB`), "after" is
+`9d91ab1`. Median of 7 runs, ms. The machine was about 1.8x slower than for the 2026-12-15 table
+(compare the Node column), so compare rows within this table only. All outputs identical.
+
+| program | marmot before | marmot after | speed-up | node | go |
+|---|---:|---:|---:|---:|---:|
+| strings | 460 | 214 | 2.1x | 195 | 97 |
+| sort | 315 | 276 | 1.1x | 440 | 78 |
+| counting | 314 | 254 | 1.2x | 249 | 96 |
+| recursion | 1519 | 782 | 1.9x | 497 | 188 |
+| numeric | 5504 | 282 | 19.5x | 526 | 93 |
+
+What did it (commits `22cad3b`, `f40370c`, `e49cf54`, `d0bfe1f`):
+
+- **mimalloc** as the runtime's global allocator (small objects allocated and freed at a high rate).
+- **Inline array access:** the array's vector has a fixed layout (`RVec {ptr, len, cap}`), so a
+  read at a proven position is one load, `xs[i] = v` and `push` on an array held once are one
+  store, and `xs[i]` used at once with `??`, `=== undefined` or as a condition is one bounds check
+  with no `Option` record. This is what fixed `numeric` (`if (flags[j])`).
+- **Inline reference counting:** `dup` and the common case of `drop` are a few instructions,
+  not a runtime call; records are one allocation.
+- **Overflow checks removed by range facts:** `int` additions, subtractions and multiplications
+  whose result range is shown to stay within ±2^53 (loop bounds, `while` tests, monotone
+  counters) are one machine instruction.
+
+What is left: `recursion` is mostly the tree, where every node's `Option` field is a separate
+`some` record (a nullable pointer instead is batch 5); `counting` and `strings` allocate a
+string per key or character.
+
+## Allocator (mimalloc): notes from before it was switched
+
+Observations made before batch 4 switched it on (kept as the record):
 
 - `recursion` (2^20 tree nodes), `counting` (a fresh key string per iteration) and `strings`
   (a new one-character string per `charAt`) allocate small objects at a high rate and are 2–4x

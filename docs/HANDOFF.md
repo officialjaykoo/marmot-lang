@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 3 효과 추론·패키지 권한 뒤)
+# 이어받기 문서 (2026-12-16, 묶음 4 성능 기초 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,14 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 4: 성능 기초 (2026-12-16, 사용자 지시)
+
+기록과 고른 이유는 08 8장 *성능 기초*, 규칙은 `docs/rules/04-standard-functions.md`(타입 배열·`simd`)·`05-capabilities.md`(`ffi`), 표는 `docs/builtins/typed-arrays.md`·`docs/builtins/simd.md`, 숫자는 `tests/perf/README.md` *Batch 4*. Windows에서만 시험(관련 시험만; 전체는 CI). 커밋 `22cad3b`(mimalloc), `f40370c`(배열 인라인·`none` 하나), `e49cf54`(참조 세기 인라인·레코드 할당 한 번), `d0bfe1f`(구간 분석으로 넘침 검사 없앰), `9d91ab1`(타입 배열·simd·FFI).
+- **한 것:** 런타임 할당기 mimalloc; 배열 읽기·쓰기·`push`와 `xs[i] ?? d`·`if (xs[i])`를 기계어 안에서(`RVec` 고정 배치); `dup`/`drop` 인라인; `int` 지역 변수 구간 분석(`native/func/ranges.rs`)으로 ±2^53 안이 보이는 `+ - *`는 검사 없이; 타입 배열 9종(TS/Node와 같은 결과, `tests/diff/typed-arrays`), `simd` 이름공간(4줄 고정 덧셈 순서), C 함수에 타입 배열 포인터. 지나가며: `new Map<K, V>()` 타입 인자가 키 규칙 검사를 안 거치던 구멍.
+- **숫자(같은 기계·같은 때, 중앙값 ms, 전→후):** strings 460→214, sort 315→276, counting 314→254, recursion 1519→782, numeric 5504→282(19.5배, 이제 Node 526보다 빠름). 이날 기계가 2026-12-15 표보다 약 1.8배 느렸다(Node 열 비교) — 같은 표 안에서만 비교.
+- **언박싱 범위:** 값은 원래 i64 워드(정수 그대로, `number`는 비트, 참거짓)라 지역 변수·필드·배열 원소의 `int`/`number`/`boolean`은 이미 박싱이 없었다. 남은 박싱은 `Option`(`T | undefined`)이 레코드인 것 — `xs[i]`의 즉시 사용은 이번에 레코드 없이 했고, 일반 `Option`/`T | null`의 널 포인터 표현은 묶음 5로.
+- **안 한 것 / 다음 후보(묶음 5):** `Option`·`T | null`을 널 포인터로(트리 `recursion`의 남은 시간 대부분), Perceus 빌림 추론(묶음 0–6 뒤로 미룸, 사용자 지시), 코드 생성 단계의 기호 범위 검사 제거(`i < xs.length` 사실 — 지금은 검사기의 선형 증명(`#arr.get`)과 즉시 사용 융합만), 타입 배열 콜백 메서드(`map` …)·`subarray` 뷰·워커 메시지·`json.decode`, C가 쓰는 버퍼, 레코드 256필드 이상에서 불멸 비트와 겹침(전부터), 다른 OS CI 확인.
 
 ## 끝난 묶음 3: 효과 추론과 패키지 권한 (2026-12-15, 소유자 결정)
 
@@ -174,7 +182,7 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 
 ## 남은 일 (다음 세션)
 
-1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차: `numeric`(Go의 약 35배, 원인 미확인 — `Option` 박싱·경계 검사 의심, 프로파일 먼저), `recursion`·`counting`·`strings`(할당 많음 → mimalloc 시험 후보, 아직 안 바꿈).
+1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차는 묶음 4에서 줄임(위 *끝난 묶음 4*): `numeric`은 `flags[j]`의 `Option` 경로가 원인이었고 고침, mimalloc 켬.
 2. ~~큰 파일 쪼개기~~ — **끝(2026-12-15, 순수 이동)**: 줄을 옮기고 `mod`/`use`/`pub(crate)`만 더했다(바뀐 줄은 `pub(crate)`와 rustfmt가 긴 시그니처를 접은 것뿐, 검증 명령·golden·Node 대조 그대로 통과). 주의: 시험 이름이 `rt_tests::tests::…`로 바뀌어 `stops("rt_tests::tests::…")` 문자열도 맞췄다. 파일 지도는 아래 "파일 지도".
 2b. **다음 단계 — 작은 TS 호환 세션, 그다음 AI 7과제 시험:** (a) `JSON.stringify`를 Node와 똑같이(지금은 키 순서가 달라 E108), (b) `for` 반복문의 `<=`·`i--`·`i += k` 모양, (c) `arr[i]`를 `??` 없이 쓸 수 있게 하되 TS와 결과가 같게(범위 밖이면 `undefined`가 되는 TS 결과를 지키는 방법을 08에서 먼저 정할 것). 문서(08·`docs/marmot-rules.md`·`docs/ts-syntax.md`)와 `tests/diff/`를 같은 변경에서 고친다. ~~끝나면 AI 7과제 시험~~ — **끝(2026-12-15)**, 위 *AI 7과제 시험 다시 재기*. 다음은 그 보고서의 "다음 고칠 것" 1~7.
    - **1000줄 가까운/넘는 다른 파일:** `crates/marmot/src/decreases.rs` 1012줄, `crates/marmot/src/native/mod.rs` 995줄(이번에 안 건드림), 시험 `crates/marmot/tests/check_errors.rs` 909줄. 나머지는 모두 900줄 아래.
