@@ -2031,7 +2031,14 @@ impl FnGen<'_, '_, '_> {
             ("flatMap", [lam]) => self.flat_map(e, recv, &et, lam),
             ("map" | "filter", [lam]) => self.list_map(e, name == "map", recv, &et, lam, true),
             ("some" | "every", [lam]) => self.some_every(recv, &et, lam, name == "some"),
-            ("toSorted", [lam]) => self.sorted(recv, &et, lam),
+            ("toSorted", [_]) => {
+                // V8's TimSort in the runtime, calling the compare function value
+                let r = self.rt_borrowed("marmot_arr_sort_fn", &all)?;
+                if self.g.throws.closures {
+                    self.check_exc();
+                }
+                Ok((r, self.ty_of(e)?))
+            }
             _ => Err(self.err(e.span, &format!("the method `.{name}`"))),
         }
     }
@@ -2056,6 +2063,64 @@ impl FnGen<'_, '_, '_> {
             self.release(p, owned);
             return Ok((hit, t));
         }
+        if let ("#nil.text", [x, flag]) = (name, args) {
+            // `${x}` of a value that may be missing: the value, or `undefined` / `null`
+            let missing = if matches!(flag.kind, ExprKind::Bool(true)) { "null" } else { "undefined" };
+            let (p, xt, owned) = self.borrow(x)?;
+            let inner = match self.res(&xt) {
+                NTy::Union(vs) => vs.iter().find_map(|v| match self.res(v) {
+                    NTy::Rec(fs) => fs.iter().find(|(n, _)| n == "value").map(|(_, t)| t.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            let f = match inner.map(|i| self.res(&i)) {
+                Some(NTy::Int) => "marmot_sb_int",
+                Some(NTy::Float) => "marmot_sb_float",
+                Some(NTy::Bool) => "marmot_sb_bool",
+                Some(NTy::Str) => "marmot_sb_str",
+                Some(NTy::Dec) => "marmot_sb_dec",
+                _ => return Err(self.err(x.span, "this template value")),
+            };
+            let sb = self.rt("marmot_sb_new", &[]);
+            let is_some = self.is_value_variant(p);
+            let (some_b, none_b, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+            self.b.ins().brif(is_some, some_b, &[], none_b, &[]);
+            self.b.switch_to_block(some_b);
+            self.b.seal_block(some_b);
+            let v = self.load(p, HEADER + 1);
+            self.rt(f, &[sb, v]);
+            self.b.ins().jump(join, &[]);
+            self.b.switch_to_block(none_b);
+            self.b.seal_block(none_b);
+            let (addr, len) = self.blob(missing);
+            self.rt("marmot_sb_lit", &[sb, addr, len]);
+            self.b.ins().jump(join, &[]);
+            self.b.switch_to_block(join);
+            self.b.seal_block(join);
+            self.release(p, owned);
+            return Ok((sb, t));
+        }
+        if let (crate::cells::CELL_SET, [cell, v]) = (name, args) {
+            // a captured variable's cell (`cells`): written in place, shared by its holders
+            let (nv, vt) = self.expr(v)?;
+            let (p, _, owned) = self.borrow(cell)?;
+            let old = self.load(p, HEADER);
+            self.b.ins().store(MemFlagsData::trusted(), nv, p, HEADER * 8);
+            if vt.heap() {
+                self.drop_val(old);
+            }
+            self.release(p, owned);
+            return Ok((self.variant("none", None), t));
+        }
+        if let ("str.parseInt", [text, rest @ ..]) = (name, args) {
+            // the radix is a double; NaN (as `undefined` converts) when the program gave none
+            let radix = match rest {
+                [r] => self.expr(r)?.0,
+                _ => self.b.ins().iconst(I64, f64::NAN.to_bits() as i64),
+            };
+            return Ok((self.rt_borrowed_with("marmot_parse_int", &[text], &[radix])?, t));
+        }
         let refs: Vec<&Expr> = args.iter().collect();
         let f = match name {
             "str.len" => Some("marmot_str_len"),
@@ -2065,6 +2130,8 @@ impl FnGen<'_, '_, '_> {
             "str.stripSuffix" => Some("marmot_str_strip_suffix"),
             "str.slice" => Some("marmot_str_slice"),
             "str.toFloat" => Some("marmot_str_to_float"),
+            "str.parseNumber" => Some("marmot_str_to_number"),
+            "str.parseFloat" => Some("marmot_parse_float"),
             "str.fromInt" => Some("marmot_str_from_int"),
             "str.fromFloat" => Some("marmot_str_from_float"),
             "dec.parse" => Some("marmot_dec_parse"),
@@ -2129,17 +2196,32 @@ impl FnGen<'_, '_, '_> {
                 self.release(x, owned);
                 Ok((r, t))
             }
-            ("map.empty", []) => {
+            ("map.empty" | "#set.new", []) => {
                 let NTy::Map(k, v) = self.res(&t) else {
                     return Err(self.err(e.span, "this Map"));
                 };
-                let sk = self.b.ins().iconst(I64, i64::from(*k == NTy::Str));
+                let sk = self.b.ins().iconst(I64, key_kind(&k));
                 let hv = self.b.ins().iconst(I64, i64::from(v.heap()));
                 Ok((self.rt("marmot_map_new", &[sk, hv]), t))
             }
             ("map.set", [m, k, v]) => {
                 let vals = self.owned_args(&[m, k, v])?;
                 Ok((self.rt("marmot_map_set", &vals), t))
+            }
+            ("#set.add", [m, k]) => {
+                let mut vals = self.owned_args(&[m, k])?;
+                vals.push(self.b.ins().iconst(I64, 0));
+                Ok((self.rt("marmot_map_set", &vals), t))
+            }
+            ("#set.from", [xs]) => {
+                let NTy::Map(k, _) = self.res(&t) else {
+                    return Err(self.err(e.span, "this Set"));
+                };
+                let kind = self.b.ins().iconst(I64, key_kind(&k));
+                let (a, _, owned) = self.borrow(xs)?;
+                let r = self.rt("marmot_set_from", &[a, kind]);
+                self.release(a, owned);
+                Ok((r, t))
             }
             ("#arr.assign", [xs, i, x]) => {
                 let vals = self.owned_args(&[xs, i, x])?;
@@ -2626,7 +2708,7 @@ impl FnGen<'_, '_, '_> {
                 let NTy::Map(_, ot) = self.res(&t) else {
                     return Err(self.err(e.span, name));
                 };
-                let sk = self.b.ins().iconst(I64, i64::from(*kt == NTy::Str));
+                let sk = self.b.ins().iconst(I64, key_kind(&kt));
                 let hv = self.b.ins().iconst(I64, i64::from(ot.heap()));
                 let empty = self.rt("marmot_map_new", &[sk, hv]);
                 self.b.def_var(acc, empty);
@@ -2683,129 +2765,6 @@ impl FnGen<'_, '_, '_> {
         self.release(mp, owned);
         Ok((self.b.use_var(acc), t))
     }
-
-    /// `xs.toSorted(cmp)`: a stable bottom-up merge sort with the comparator inlined.
-    fn sorted(&mut self, xs: &Expr, et: &NTy, lam: &Expr) -> R<(Value, NTy)> {
-        let t = NTy::Arr(Rc::new(et.clone()));
-        let (a, _, owned) = self.borrow(xs)?;
-        let src = self.b.declare_var(I64);
-        let dst = self.b.declare_var(I64);
-        let s0 = self.rt("marmot_arr_copy", &[a]);
-        let d0 = self.rt("marmot_arr_copy", &[a]);
-        self.release(a, owned);
-        self.b.def_var(src, s0);
-        self.b.def_var(dst, d0);
-        let n = self.rt("marmot_arr_len", &[s0]);
-        let width = self.b.declare_var(I64);
-        let one = self.b.ins().iconst(I64, 1);
-        self.b.def_var(width, one);
-        let et = et.clone();
-
-        // while (width < n)
-        let (wh, wb, wx) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-        self.b.ins().jump(wh, &[]);
-        self.b.switch_to_block(wh);
-        let w = self.b.use_var(width);
-        let c = self.b.ins().icmp(IntCC::SignedLessThan, w, n);
-        self.b.ins().brif(c, wb, &[], wx, &[]);
-        self.b.switch_to_block(wb);
-        self.b.seal_block(wb);
-        // for (i = 0; i < n; i += 2 * width)
-        let iv = self.b.declare_var(I64);
-        let zero = self.b.ins().iconst(I64, 0);
-        self.b.def_var(iv, zero);
-        let (ih, ib, ix) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-        self.b.ins().jump(ih, &[]);
-        self.b.switch_to_block(ih);
-        let i = self.b.use_var(iv);
-        let c = self.b.ins().icmp(IntCC::SignedLessThan, i, n);
-        self.b.ins().brif(c, ib, &[], ix, &[]);
-        self.b.switch_to_block(ib);
-        self.b.seal_block(ib);
-        let i = self.b.use_var(iv);
-        let w = self.b.use_var(width);
-        let iw = self.b.ins().iadd(i, w);
-        let mid = self.b.ins().smin(iw, n);
-        let w2 = self.b.ins().iadd(iw, w);
-        let hi = self.b.ins().smin(w2, n);
-        let (lv, rv, kv) = (self.b.declare_var(I64), self.b.declare_var(I64), self.b.declare_var(I64));
-        self.b.def_var(lv, i);
-        self.b.def_var(rv, mid);
-        self.b.def_var(kv, i);
-        // while (k < hi)
-        let (kh, kb, kx) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-        self.b.ins().jump(kh, &[]);
-        self.b.switch_to_block(kh);
-        let k = self.b.use_var(kv);
-        let c = self.b.ins().icmp(IntCC::SignedLessThan, k, hi);
-        self.b.ins().brif(c, kb, &[], kx, &[]);
-        self.b.switch_to_block(kb);
-        self.b.seal_block(kb);
-        let (l, r) = (self.b.use_var(lv), self.b.use_var(rv));
-        let s = self.b.use_var(src);
-        // take left when l < mid && (r >= hi || cmp(src[l], src[r]) <= 0)
-        let (chk_r, cmp_b, take_l, take_r, step) = (
-            self.b.create_block(),
-            self.b.create_block(),
-            self.b.create_block(),
-            self.b.create_block(),
-            self.b.create_block(),
-        );
-        let l_ok = self.b.ins().icmp(IntCC::SignedLessThan, l, mid);
-        self.b.ins().brif(l_ok, chk_r, &[], take_r, &[]);
-        self.b.switch_to_block(chk_r);
-        self.b.seal_block(chk_r);
-        let r_done = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, r, hi);
-        self.b.ins().brif(r_done, take_l, &[], cmp_b, &[]);
-        self.b.switch_to_block(cmp_b);
-        self.b.seal_block(cmp_b);
-        let x = self.rt("marmot_arr_get", &[s, l]);
-        let y = self.rt("marmot_arr_get", &[s, r]);
-        let order = self.lambda(lam, &[(x, et.clone()), (y, et.clone())])?;
-        let le = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, order, 0);
-        self.b.ins().brif(le, take_l, &[], take_r, &[]);
-        for (blk, from_left) in [(take_l, true), (take_r, false)] {
-            self.b.switch_to_block(blk);
-            self.b.seal_block(blk);
-            let (var, k) = (if from_left { lv } else { rv }, self.b.use_var(kv));
-            let pos = self.b.use_var(var);
-            let s = self.b.use_var(src);
-            let d = self.b.use_var(dst);
-            let v = self.rt("marmot_arr_get", &[s, pos]);
-            self.rt("marmot_arr_put", &[d, k, v]);
-            let next = self.b.ins().iadd_imm_s(pos, 1);
-            self.b.def_var(var, next);
-            self.b.ins().jump(step, &[]);
-        }
-        self.b.switch_to_block(step);
-        self.b.seal_block(step);
-        let k = self.b.use_var(kv);
-        let k1 = self.b.ins().iadd_imm_s(k, 1);
-        self.b.def_var(kv, k1);
-        self.b.ins().jump(kh, &[]);
-        self.b.seal_block(kh);
-        self.b.switch_to_block(kx);
-        self.b.seal_block(kx);
-        self.b.def_var(iv, hi);
-        self.b.ins().jump(ih, &[]);
-        self.b.seal_block(ih);
-        self.b.switch_to_block(ix);
-        self.b.seal_block(ix);
-        // swap buffers, double the width
-        let (s, d) = (self.b.use_var(src), self.b.use_var(dst));
-        self.b.def_var(src, d);
-        self.b.def_var(dst, s);
-        let w = self.b.use_var(width);
-        let w2 = self.b.ins().iadd(w, w);
-        self.b.def_var(width, w2);
-        self.b.ins().jump(wh, &[]);
-        self.b.seal_block(wh);
-        self.b.switch_to_block(wx);
-        self.b.seal_block(wx);
-        let d = self.b.use_var(dst);
-        self.drop_val(d);
-        Ok((self.b.use_var(src), t))
-    }
 }
 
 /// A record's heap-field mask: one header word up to 64 fields; past that the header word is 0
@@ -2821,5 +2780,14 @@ fn rec_masks(layout: &[(String, NTy)]) -> (i64, Vec<i64>) {
         (words[0], Vec::new())
     } else {
         (0, words)
+    }
+}
+
+/// How the runtime stores a Map's keys: 1 strings, 2 doubles (SameValueZero), 0 integers.
+fn key_kind(k: &NTy) -> i64 {
+    match k {
+        NTy::Str => 1,
+        NTy::Float => 2,
+        _ => 0,
     }
 }

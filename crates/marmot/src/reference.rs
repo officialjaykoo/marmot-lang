@@ -138,6 +138,9 @@ pub const ENTRIES: &[Entry] = &[
     e(N("str"), "stripSuffix", "s, suffix", "The rest before `suffix`, if the text ends with it.", "", "str.stripSuffix(\"a.txt\", \".txt\")"),
     e(N("str"), "slice", "s, start, end", "From code point `start` (inclusive) to `end` (exclusive); out-of-range bounds are clamped.", "A different name from `s.slice` (UTF-16).", "str.slice(\"😀ab\", 1, 2)"),
     e(N("str"), "toFloat", "s", "Text such as `-1.5` or `2e3` as a float.", "Instead of `parseFloat`.", "str.toFloat(\"2.5\")"),
+    e(N("str"), "parseNumber", "s", "`Number(s)`: white space around, then empty (0), `0x`/`0o`/`0b` digits or a signed decimal; anything else is NaN.", "Written `Number(s)`; the same result as TS.", "Number(\" 12.5 \")"),
+    e(N("str"), "parseFloat", "s", "`parseFloat(s)`: the longest decimal prefix after white space; NaN when there is none.", "Written `parseFloat(s)` or `Number.parseFloat(s)`; the same result as TS.", "parseFloat(\"3.5px\")"),
+    e(N("str"), "parseInt", "s, radix?", "`parseInt(s, radix)`: the digits at the start of the text; NaN when there are none or the radix is not 2 to 36.", "Written `parseInt(s)` or `Number.parseInt(s)`; the same result as TS.", "parseInt(\"ff\", 16)"),
     e(N("str"), "fromInt", "n", "An integer as text.", "", "str.fromInt(42)"),
     e(N("str"), "fromFloat", "x", "A float as text (the same form as JS).", "", "str.fromFloat(0.5)"),
     // ---- array
@@ -161,7 +164,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Arr), "concat", "arrays", "A new array with the arrays joined.", "Array arguments only.", "[1].concat([2], [3, 4])"),
     e(M(ArrArr), "flat", "", "A new array flattened by one level (only for `T[][]`).", "No depth argument.", "[[1], [2, 3]].flat()"),
     e(M(Arr), "flatMap", "f", "`map`, then flatten by one level. `f` returns an array.", "", "[1, 2].flatMap((x) => [x, x])"),
-    e(M(Arr), "toSorted", "compare", "A new sorted array (stable sort). Without a compare function only for `string[]` (UTF-16 order).", "Like `sort()`, but the original stays as it is (new array).", "[3, 1, 2].toSorted((a, b) => a - b)"),
+    e(M(Arr), "toSorted", "compare", "A new sorted array (stable sort). Without a compare function only for `string[]` (UTF-16 order). The compare function returns a number (NaN counts as 0) and is called exactly as Node calls it (V8's TimSort).", "Like `sort()`, but the original stays as it is (new array).", "[3, 1, 2].toSorted((a, b) => a - b)"),
     e(M(Arr), "toReversed", "", "A new reversed array.", "Instead of `reverse()`.", "[1, 2, 3].toReversed()"),
     e(M(Arr), "toSpliced", "start, deleteCount, items", "A new array with `deleteCount` elements removed at `start` and `items` inserted.", "Instead of `splice()`.", "[1, 2, 3].toSpliced(1, 1, 9)"),
     e(M(Arr), "with", "index, value", "A new array with only the element at `index` changed. Out of range stops the program (RangeError).", "The original stays as it is (`xs[i] = v` changes that variable).", "[1, 2, 3].with(0, 9)"),

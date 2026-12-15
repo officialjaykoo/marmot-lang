@@ -26,12 +26,22 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | passing a record with more fields where fewer are expected | TS structural typing (the value is copied; values are never shared, so the result is the same) |
 | `enum Dir { Up = "UP", Down = "DOWN" }` | `Dir` is `"UP" \| "DOWN"`; `Dir.Up` is `"UP"`; `case Dir.Up:` |
 | `enum Level { Low, Mid, High = 10 }` | integer members counting from 0; `Level` is `int` |
+| `Level[n]`, `Dir["Up"]` | the member's name, or `undefined` (TS's reverse mapping; `n` is a name or a number literal) / the member |
+| `switch (n) { case 1: … case -1: … case Level.High: … }` | a numeric `switch` compares with `===` (NaN matches nothing) |
+| `String(x)`, `"n = " + n`, `"a" + maybe` | as in TS (`undefined`, `null`, `true`, numbers as JS writes them) |
+| `Number(s)`, `parseInt(s, radix?)`, `parseFloat(s)`, `Number.parseInt/parseFloat` | `s` is a `string`; the result is a `number` exactly as in Node (white space, `0x`/`0o`/`0b`, `Infinity`, prefixes, `-0`, NaN; `parseInt` radix 2–36, `0x` stripped for 0 or 16) |
 | `[A, B]` tuple types | `t[0]` (literal index) is an `A`; `[a, b]` is a tuple where one is expected |
 | `x as T` (widening), `as const`, `satisfies T` | checked; no change at run time |
 | `const { a, b: c } = r;`, `const [x, y = 0] = t;` | destructuring (also in parameters, arrow parameters and `for (const { a } of xs)`) |
 | `[a, b] = [b, a];` | all right-hand values are read first |
 | `const f = (x: T): R => …;` at top level | a function |
 | `function` or `const f = (…): R => …` inside a function | a function value; it may use the variables around it (a closure) |
+| `let count = 0; const inc = () => count++;` | a closure that rebinds a captured `let`: the variable is shared, as in TS (it is not narrowed by `x !== undefined`) |
+| `function log(s: string): void { … }`, `(x: T) => void`, `return;` | `void` return type; the value is `undefined` |
+| `return x++;`, `const id = next++;`, `() => count++`, `() => (total += x)` | the value TS gives (old value for `x++`, new for `++x` and `x += v`) |
+| `xs.forEach((x, i) => { … });`, `m.forEach((v, k) => { … });` | the loop `for (const x of xs)`; `return` goes on with the next element; the body may change outer variables |
+| `xs.sort((a, b) => a.price - b.price)`, `toSorted(cmp)` | the comparison may return any number; it is called in exactly the order Node's TimSort calls it (counting calls or an inconsistent comparison gives Node's result) |
+| `` `${m.get(k)}` ``, `` `${x}` `` with `x: T \| null` | `undefined` / `null` when missing, as in TS |
 | arrow functions, `function (x: T): R { … }`, function types `(x: A) => R` | function values: stored, passed, returned and called (`f(x)`, `o.f(x)`, `make()(x)`) |
 | `xs.map(f)` with a named function or a variable | `xs.map((x, i) => f(x))`: `f` gets the arguments it takes |
 | `throw new Error("…")`, `try { … } catch (e) { … } finally { … }` | exceptions; `e` is an `Error` (`message`, `name`) |
@@ -49,7 +59,11 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | `import x from "lodash"` (npm) | E111 | `marmot add <git-url>@<tag>`, then `import { f } from "name/file.marmot.ts"` |
 | `import { f } from "./util"` | E111 | `marmot fix`: `"./util.marmot.ts"` |
 | `class B extends A` (A not an error class) | E119 | composition or a union |
-| a captured variable changed after the closure was made | E218 | copy it into a `const` and capture the copy |
+| a captured variable changed in place after the closure was made (`xs.push(x)`), or changed in place inside a function value | E218, E210 | rebind the `let`: `xs = [...xs, x]` |
+| a variable shared with a closure that holds a function value | E218 | return the new function instead |
+| an outer `let` rebound inside an arrow function given to `map`, `filter`, `reduce` … | E210 | `forEach`, `for…of` or `reduce` |
+| `x++` inside a larger expression (`f(i++)`, `xs[i++]`) | E106 | `const j = i++; f(j);` |
+| `void` as a parameter or variable type | E101 | `T \| undefined` |
 | `throw "text"`, `throw 1` | E201 | `throw new Error("text")` |
 | `catch (e: unknown)` | E110 | `catch (e)` (it is an `Error`) |
 | `return`/`break`/`continue` leaving a `try` that has `finally` | E102 | set a variable and act after the statement |

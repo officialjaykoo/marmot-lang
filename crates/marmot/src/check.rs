@@ -79,6 +79,13 @@ pub struct Checker {
     lambda_returns: Vec<Vec<Ty>>,
     /// Scope depth where each enclosing arrow function starts.
     lambda_floors: Vec<usize>,
+    /// Whether each enclosing arrow function is a function value (a closure), not one a
+    /// standard function runs in place.
+    lambda_values: Vec<bool>,
+    next_lambda_value: bool,
+    /// Names of the current function that may be kept in a cell (`cells::shared_names`):
+    /// never narrowed, since a closure may change them at any call.
+    shared: std::collections::BTreeSet<String>,
     current_fn: String,
     allowed_cap: Option<Span>,
     in_const_init: bool,
@@ -310,6 +317,9 @@ impl Checker {
             ret_stack: Vec::new(),
             lambda_returns: Vec::new(),
             lambda_floors: Vec::new(),
+            lambda_values: Vec::new(),
+            next_lambda_value: false,
+            shared: Default::default(),
             current_fn: String::new(),
             allowed_cap: None,
             in_const_init: false,
@@ -453,6 +463,11 @@ impl Checker {
     // ---------- types ----------
 
     /// Expands a named alias one level.
+    /// The body of the named type `n` (user or standard).
+    pub fn alias_body(&self, n: &str) -> Option<Ty> {
+        self.types.get(n).cloned().or_else(|| stdlib::std_type(n))
+    }
+
     pub fn resolve(&self, t: &Ty) -> Ty {
         let mut cur = t.clone();
         for _ in 0..MAX_DEPTH {
@@ -663,6 +678,12 @@ impl Checker {
                     .hint("Capabilities are received only as function parameters, so the signature alone shows the side effects.")
                     .fix(format!("function save({}: {}, ...): ...", c.name().to_lowercase(), c.name())),
             ),
+            Ty::Option(x) if **x == Ty::Never => self.err(
+                Diagnostic::new("MARMOT-E101", span, "`void` is only a return type")
+                    .ts("void as a parameter or variable type holds only undefined.")
+                    .hint("Use void only as the return type of a function or function type. Write `T | undefined` for a value that may be missing.")
+                    .fix("string | undefined"),
+            ),
             Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.validate_ty(x, span, false),
             Ty::Worker(a, b) => {
                 self.validate_ty(a, span, false);
@@ -670,15 +691,17 @@ impl Checker {
             }
             Ty::Map(a, b) => {
                 let ra = self.resolve(a);
-                if !matches!(ra, Ty::Str | Ty::Int | Ty::StrLit(_) | Ty::Unknown)
+                if !matches!(ra, Ty::Str | Ty::Int | Ty::Float | Ty::StrLit(_) | Ty::Unknown)
                     && !matches!(&ra, Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_))))
                 {
                     self.err(
                         Diagnostic::new(
                             "MARMOT-E201",
                             span,
-                            format!("Map keys are string or int (got {})", a.show()),
+                            format!("Map keys and Set values are strings or numbers (got {})", a.show()),
                         )
+                        .ts("A Map or Set compares objects by identity.")
+                        .hint("Use a string key made from the fields.")
                         .fix("Map<string, V>"),
                     );
                 }
@@ -712,9 +735,16 @@ impl Checker {
                 for p in ps.clone() {
                     self.validate_ty(&p, span, true);
                 }
-                self.validate_ty(&r.clone(), span, false);
+                self.validate_ret(&r.clone(), span);
             }
             _ => {}
+        }
+    }
+
+    /// A return type: `void` is allowed here.
+    fn validate_ret(&mut self, t: &Ty, span: Span) {
+        if !t.is_void() {
+            self.validate_ty(t, span, false);
         }
     }
 
@@ -747,6 +777,9 @@ impl Checker {
     /// `root\u{1}a\u{1}b` (`some_mark`) marks the path `root.a.b` as not null/undefined.
     fn narrow_frame(&mut self, narrows: &[(String, Ty)]) {
         self.push();
+        let shared = |n: &str| self.shared.contains(n.split(SOME_MARK).next().unwrap_or(n));
+        let narrows: Vec<(String, Ty)> = narrows.iter().filter(|(n, _)| !shared(n)).cloned().collect();
+        let narrows = &narrows[..];
         for (n, t) in narrows {
             if n.contains(SOME_MARK) {
                 continue;
@@ -1027,7 +1060,8 @@ impl Checker {
             for d in crate::mutation::check(f, &|t| self.resolve(t), &fresh) {
                 found.push((*m, d));
             }
-            for d in crate::closures::capture_changes(f) {
+            let has_fn = |t: &Ty| crate::cells::has_fn(t, &|n| self.alias_body(n));
+            for d in crate::closures::capture_changes(f, &has_fn) {
                 found.push((*m, d));
             }
         }
@@ -1149,12 +1183,13 @@ impl Checker {
             return;
         }
         self.push();
+        self.shared = crate::cells::shared_names(&f.body);
         for p in &f.params {
             self.validate_ty(&p.ty, p.span, true);
             self.declare(&p.name, p.ty.clone(), VarKind::Param, p.span);
         }
         let ret = f.ret.clone();
-        self.validate_ty(&ret, f.span, false);
+        self.validate_ret(&ret, f.span);
         if contains_cap(&ret) {
             self.err(cap_leak(f.span, "returned"));
         }
@@ -1186,7 +1221,11 @@ impl Checker {
             annotate_lets(&mut f.body, &widened);
         }
         self.pop();
-        if !exits && f.ret != Ty::Unknown {
+        if !exits && f.ret.is_void() {
+            // running off the end of a `void` function returns undefined
+            let end = Span::new(f.span.end.saturating_sub(1), f.span.end);
+            f.body.push(void_return(end));
+        } else if !exits && f.ret != Ty::Unknown {
             let end = Span::new(f.span.end.saturating_sub(1), f.span.end);
             self.err(missing_return(end, &format!("`{}`", f.name)));
         }
@@ -1227,6 +1266,12 @@ impl Checker {
         let mut exits = false;
         let mut i = 0;
         while i < b.len() {
+            if let Some(stmts) = self.lower_for_each(&b[i]) {
+                b.splice(i..=i, stmts);
+            }
+            if let Some(stmts) = self.lower_num_switch(&b[i]) {
+                b.splice(i..=i, stmts);
+            }
             self.lower_change(&mut b[i]);
             self.for_each_stmt = match &b[i].kind {
                 StmtKind::Expr(e) if matches!(&e.kind, ExprKind::Method { name, .. } if name == "forEach") => {
@@ -1251,6 +1296,166 @@ impl Checker {
         }
         self.pop();
         exits
+    }
+
+    /// `switch` on a number (`case 1:`, `case -2:`, `case Level.High:` of a numeric enum) as TS
+    /// runs it: `const #sw = on; if (#sw === 1 || …) { … } else if … else { default }` (cases
+    /// never fall through, so the order of the tests is TS's). A `break` that is not the end of
+    /// its case is refused (it would mean the loop around).
+    fn lower_num_switch(&mut self, s: &Stmt) -> Option<Vec<Stmt>> {
+        let span = s.span;
+        let StmtKind::Switch { on, cases, default } = &s.kind else { return None };
+        let numeric = |l: &str| l.starts_with(crate::syntax::NUM_LABEL);
+        let any_num = cases.iter().any(|c| c.labels.iter().any(|(l, _)| numeric(l)));
+        let on_t = self.trial_type(on);
+        let on_num = matches!(self.resolve(&on_t), Ty::Int | Ty::Float);
+        if !any_num && !on_num {
+            return None;
+        }
+        let tmp = format!("#sw{}", span.start);
+        let var = |at: Span| Expr::new(ExprKind::Var(tmp.clone()), at);
+        let mut out = vec![Stmt {
+            kind: StmtKind::Let { name: tmp.clone(), rebindable: false, ty: None, value: on.clone() },
+            span,
+        }];
+        let mut chain: Option<Block> = default.clone();
+        if let Some(d) = &chain {
+            if inner_break(d) {
+                self.err(mid_break(span));
+            }
+        }
+        for c in cases.iter().rev() {
+            let mut cond: Option<Expr> = None;
+            for (l, lspan) in &c.labels {
+                let value = if let Some(x) = l.strip_prefix(crate::syntax::NUM_LABEL) {
+                    let v: f64 = x.parse().unwrap_or(f64::NAN);
+                    if v.fract() == 0.0 && v.abs() < 9007199254740992.0 {
+                        ExprKind::Int(v as i64)
+                    } else {
+                        ExprKind::Float(v)
+                    }
+                } else if let Some((ty, m)) = l.strip_prefix(crate::syntax::ENUM_LABEL).and_then(|x| x.rsplit_once('.'))
+                {
+                    let found =
+                        self.enums.get(ty).and_then(|ms| ms.iter().find(|(n, _)| n == m)).map(|(_, v)| v.kind.clone());
+                    match found {
+                        Some(k @ (ExprKind::Int(_) | ExprKind::Float(_))) => k,
+                        _ => {
+                            self.err(Diagnostic::new(
+                                "MARMOT-E208",
+                                *lspan,
+                                "a case of a switch on a number takes a number or a member of a numeric enum",
+                            ));
+                            continue;
+                        }
+                    }
+                } else {
+                    self.err(
+                        Diagnostic::new("MARMOT-E208", *lspan, "a switch on a number takes number cases")
+                            .fix("case 1:"),
+                    );
+                    continue;
+                };
+                let test = Expr::new(
+                    ExprKind::Binary(BinOp::Eq, Box::new(var(*lspan)), Box::new(Expr::new(value, *lspan))),
+                    *lspan,
+                );
+                cond = Some(match cond {
+                    None => test,
+                    Some(c) => Expr::new(ExprKind::Binary(BinOp::Or, Box::new(c), Box::new(test)), *lspan),
+                });
+            }
+            if inner_break(&c.body) {
+                self.err(mid_break(c.span));
+            }
+            let Some(cond) = cond else { continue };
+            chain =
+                Some(vec![Stmt { kind: StmtKind::If { cond, then: c.body.clone(), els: chain.take() }, span: c.span }]);
+        }
+        if let Some(c) = chain {
+            out.extend(c);
+        }
+        if !on_num {
+            let t = on_t.show();
+            self.err(
+                Diagnostic::new("MARMOT-E208", on.span, format!("number cases on a switch over {t}"))
+                    .fix("switch (n) { case 1: … }  with n: number"),
+            );
+        }
+        Some(out)
+    }
+
+    /// `xs.forEach((x, i) => { … })` and `m.forEach((v, k) => { … })` as a statement, with an
+    /// arrow function written in place, run as the loop TS runs: `for (const x of xs) { … }`
+    /// with `return` as `continue` (an index counts up from 0). Changing `xs` in the body is
+    /// refused as for any `for…of` (E403), so the values the body sees are the ones TS sees.
+    fn lower_for_each(&mut self, s: &Stmt) -> Option<Vec<Stmt>> {
+        let span = s.span;
+        let StmtKind::Expr(e) = &s.kind else { return None };
+        let ExprKind::Method { recv, name, args, .. } = &e.kind else { return None };
+        let [f] = &args[..] else { return None };
+        let ExprKind::Lambda { params, body, .. } = &f.kind else { return None };
+        if name != "forEach" || params.len() > 2 {
+            return None;
+        }
+        let rt = self.trial_type(recv);
+        let (is_map, is_set) = match self.resolve(&rt) {
+            Ty::Array(_) => (false, false),
+            Ty::Map(_, v) => (true, *v == Ty::Never),
+            _ => return None,
+        };
+        let mut body = match body {
+            LambdaBody::Expr(x) => vec![Stmt { kind: StmtKind::Expr((**x).clone()), span: x.span }],
+            LambdaBody::Block(b) => b.clone(),
+        };
+        if !returns_to_continue(&mut body, false) {
+            return None;
+        }
+        let n = span.start;
+        let var = |v: &str| Expr::new(ExprKind::Var(v.to_string()), span);
+        let bind = |p: &LambdaParam, from: &str| Stmt {
+            kind: StmtKind::Let { name: p.name.clone(), rebindable: false, ty: p.ty.clone(), value: var(from) },
+            span: p.span,
+        };
+        let mut out = Vec::new();
+        let mut head = Vec::new();
+        let (el, idx) = (format!("#fe{n}"), format!("#fi{n}"));
+        let pat = if is_map {
+            let key = format!("#fk{n}");
+            // a Set gives the value twice, as TS does
+            if let Some(p) = params.first() {
+                head.push(bind(p, if is_set { &key } else { &el }));
+            }
+            if let Some(p) = params.get(1) {
+                head.push(bind(p, &key));
+            }
+            ForPat::Pair(key, el)
+        } else {
+            if let Some(p) = params.first() {
+                head.push(bind(p, &el));
+            }
+            if let Some(p) = params.get(1) {
+                out.push(Stmt {
+                    kind: StmtKind::Let {
+                        name: idx.clone(),
+                        rebindable: true,
+                        ty: None,
+                        value: Expr::new(ExprKind::Int(0), span),
+                    },
+                    span,
+                });
+                head.push(bind(p, &idx));
+                let next = Expr::new(
+                    ExprKind::Binary(BinOp::Add, Box::new(var(&idx)), Box::new(Expr::new(ExprKind::Int(1), span))),
+                    span,
+                );
+                head.push(Stmt { kind: StmtKind::Assign { name: idx.clone(), value: next, mutation: false }, span });
+            }
+            ForPat::One(el)
+        };
+        head.extend(body);
+        out.push(Stmt { kind: StmtKind::ForOf { pat, iter: (**recv).clone(), body: head }, span });
+        Some(out)
     }
 
     /// A TS change in place on a local array or Map, as a statement, becomes a rebinding of the
@@ -1303,7 +1508,12 @@ impl Checker {
                     (Ty::Array(_), "splice") => method(var(&v, at), "toSpliced", args),
                     (Ty::Array(_), "sort") => method(var(&v, at), "toSorted", args),
                     (Ty::Array(_), "reverse") => method(var(&v, at), "toReversed", args),
-                    (Ty::Map(..), "set") => std("map.set", [var(&v, at)].into_iter().chain(args).collect()),
+                    (Ty::Map(_, vt), "set") if **vt != Ty::Never => {
+                        std("map.set", [var(&v, at)].into_iter().chain(args).collect())
+                    }
+                    (Ty::Map(_, vt), "add") if **vt == Ty::Never && args.len() == 1 => {
+                        std("#set.add", [var(&v, at)].into_iter().chain(args).collect())
+                    }
                     (Ty::Map(..), "delete") => std("#map.delete", [var(&v, at)].into_iter().chain(args).collect()),
                     (Ty::Map(..), "clear") if args.is_empty() => std("map.empty", Vec::new()),
                     _ => return,
@@ -1400,10 +1610,10 @@ impl Checker {
                 let is_class = matches!(&declared, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));
                 match v.kind {
                     VarKind::Const | VarKind::Let if outer => self.err(
-                        Diagnostic::new("MARMOT-E210", span, format!("cannot change the outer variable `{name}` inside an arrow function"))
-                            .ts("A callback collects into an outer array.")
-                            .hint("Arrow functions only return values (how often and in what order they run may differ from JS). Collect with for...of, or with map and filter.")
-                            .fix(format!("for (const x of xs) {{ {name}.push(x); }}")),
+                        Diagnostic::new("MARMOT-E210", span, format!("cannot change the outer variable `{name}` in place inside an arrow function"))
+                            .ts("A callback changes an outer array or Map in place.")
+                            .hint("Another name may hold the same array in TS. Rebind the outer `let` to a new value (a function value may do that), use forEach or for...of, or build the result with map and filter.")
+                            .fix(format!("{name} = [...{name}, x];  (with `let {name}`)")),
                     ),
                     VarKind::Const | VarKind::Let if is_class => self.err(
                         Diagnostic::new("MARMOT-E106", span, format!("the fields of the class value `{name}` cannot be changed"))
@@ -1447,7 +1657,25 @@ impl Checker {
                     Some(v) => {
                         let depth = self.scopes.iter().rposition(|s| s.contains_key(&name)).unwrap_or(0);
                         let outer = self.lambda_floors.last().is_some_and(|f| depth < *f);
+                        // a function value may rebind a `let` around it (kept in a cell, as
+                        // TS shares the variable); one a standard function runs in place may
+                        // not (a sort comparison runs as often as the engine decides)
+                        let crossed = self.lambda_floors.iter().zip(&self.lambda_values).filter(|(f, _)| depth < **f);
+                        let in_values = crossed.clone().all(|(_, value)| *value);
+                        let declared = self.declared_ty(&name).unwrap_or(v.ty.clone());
+                        let holds_fn = crate::cells::has_fn(&declared, &|n| self.alias_body(n));
                         match v.kind {
+                            VarKind::Let if outer && in_values && holds_fn => self.err(
+                                Diagnostic::new(
+                                    "MARMOT-E218",
+                                    span,
+                                    format!("a function value cannot rebind `{name}`, which holds a function value"),
+                                )
+                                .ts("A closure may rebind any variable around it.")
+                                .hint("A variable shared with a closure cannot hold a function (the two would keep each other alive). Return the new function instead.")
+                                .fix(format!("const {name}2 = ...;")),
+                            ),
+                            VarKind::Let if outer && in_values => {}
                             VarKind::Let if outer => self.err(
                                 Diagnostic::new(
                                     "MARMOT-E210",
@@ -1527,6 +1755,13 @@ impl Checker {
                     (ForPat::Pair(k, v), Ty::Map(kt, vt)) => {
                         self.declare(&k, *kt, VarKind::Loop, span);
                         self.declare(&v, *vt, VarKind::Loop, span);
+                    }
+                    // a Set: its values, in insertion order
+                    (ForPat::One(n), Ty::Map(kt, vt)) if *vt == Ty::Never => {
+                        self.declare(&n, *kt, VarKind::Loop, span);
+                        let rest = format!("#sv{}", span.start);
+                        self.declare(&rest, Ty::Never, VarKind::Loop, span);
+                        *pat = ForPat::Pair(n, rest);
                     }
                     (ForPat::One(n), Ty::Map(..)) => {
                         self.err(
@@ -2212,6 +2447,8 @@ impl Checker {
         let ExprKind::StdCall { name, args, .. } = &mut e.kind else { return Ty::Unknown };
         let name = name.clone();
         match (name.as_str(), &mut args[..]) {
+            // already checked (a template part)
+            ("#nil.text", [_, _]) => Ty::Str,
             ("#nil.null" | "#nil.undefined", []) => {
                 let null = name == "#nil.null";
                 let word = if null { "null" } else { "undefined" };
@@ -2403,8 +2640,23 @@ impl Checker {
                 for x in exprs.iter_mut() {
                     let t = self.infer(x, None);
                     let r = self.resolve(&t);
-                    let ok = matches!(r, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::StrLit(_) | Ty::Unknown)
-                        || matches!(&r, Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_) | Ty::Str)));
+                    let prim = |c: &Self, t: &Ty| {
+                        let r = c.resolve(t);
+                        matches!(r, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::StrLit(_) | Ty::Unknown)
+                            || matches!(&r, Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_) | Ty::Str)))
+                    };
+                    // a value that may be missing is written as TS writes it: `undefined` or `null`
+                    if let Ty::Option(inner) | Ty::Null(inner) = &r {
+                        if prim(self, inner) && **inner != Ty::Never {
+                            let null = matches!(r, Ty::Null(_));
+                            let xspan = x.span;
+                            let v = std::mem::replace(x, Expr::new(ExprKind::Bool(false), xspan));
+                            let flag = Expr { kind: ExprKind::Bool(null), span: xspan, ty: Ty::Bool };
+                            *x = Expr { kind: std_call("#nil.text", vec![v, flag]), span: xspan, ty: Ty::Str };
+                            continue;
+                        }
+                    }
+                    let ok = prim(self, &r);
                     if !ok {
                         let fix = if r == Ty::Decimal {
                             "`${dec.toString(price)}`"
@@ -2567,6 +2819,14 @@ impl Checker {
                         }
                         ArrElem::Spread(x) => {
                             let t = self.infer(x, want);
+                            // `[...s]` of a Set: its values in insertion order
+                            if let Ty::Map(k, v) = self.resolve(&t) {
+                                if *v == Ty::Never {
+                                    wrap(x, Ty::arr((*k).clone()), |v| std_call("map.keys", vec![v]));
+                                    elems.push(*k);
+                                    continue;
+                                }
+                            }
                             match self.resolve(&t) {
                                 Ty::Array(inner) => {
                                     if let Some(w) = &elem_want {
@@ -2735,6 +2995,107 @@ impl Checker {
                         Ty::Unknown
                     }
                 }
+            }
+            // `Level[x]` (the rewriter made it `#enum.at(x)` of type `Level`): the member's name, or
+            // undefined, as TS's reverse mapping; `Dir["Up"]` is the member itself
+            ExprKind::StdCall { name, args, targs } if name == "#enum.at" => {
+                let (Some(Ty::Named(q)), Some(mut at)) = (targs.first().cloned(), args.first().cloned()) else {
+                    return Ty::Unknown;
+                };
+                let shown = q.rsplit(QUAL).next().unwrap_or(&q).to_string();
+                let Some(members) = self.enums.get(&q).cloned() else {
+                    self.err(
+                        Diagnostic::new("MARMOT-E201", span, format!("`{shown}` is a type, not a value"))
+                            .hint("Only enum types have members to read (E.A, E[n])."),
+                    );
+                    return Ty::Unknown;
+                };
+                if let ExprKind::Str(_) = &at.kind {
+                    e.kind = ExprKind::StdCall { name: "#enum".into(), args: vec![at], targs: vec![Ty::Named(q)] };
+                    return self.infer(e, want);
+                }
+                if members.iter().any(|(_, v)| matches!(v.kind, ExprKind::Str(_))) {
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E205",
+                            span,
+                            format!("`{shown}` is a string enum: it has no reverse lookup"),
+                        )
+                        .ts("A string enum has no member named by its value: the result is undefined.")
+                        .hint("Use the member (Dir.Up) or its value (the string itself)."),
+                    );
+                    return Ty::Unknown;
+                }
+                let t = self.infer(&mut at, None);
+                let rt = self.resolve(&t);
+                if !matches!(rt, Ty::Int | Ty::Float) {
+                    let shown_t = t.show();
+                    self.err(Diagnostic::new(
+                        "MARMOT-E201",
+                        at.span,
+                        format!("`{shown}[…]` needs a number, not {shown_t}"),
+                    ));
+                    return Ty::Unknown;
+                }
+                if !matches!(at.kind, ExprKind::Var(_) | ExprKind::Int(_) | ExprKind::Float(_)) {
+                    self.err(
+                        Diagnostic::new(
+                            "MARMOT-E205",
+                            at.span,
+                            format!("`{shown}[…]` takes a name or a number literal"),
+                        )
+                        .hint("Put the value in a const first.")
+                        .fix(format!("const k = …; {shown}[k]")),
+                    );
+                    return Ty::Unknown;
+                }
+                // the last member with a value wins, as TS assigns the reverse mapping in order
+                let mut seen: Vec<(i64, String)> = Vec::new();
+                for (m, v) in &members {
+                    if let ExprKind::Int(n) = v.kind {
+                        seen.retain(|(k, _)| *k != n);
+                        seen.push((n, m.clone()));
+                    }
+                }
+                let mut chain = Expr::new(
+                    ExprKind::StdCall { name: "#nil.undefined".into(), args: Vec::new(), targs: Vec::new() },
+                    span,
+                );
+                for (n, m) in seen.into_iter().rev() {
+                    let test = Expr::new(
+                        ExprKind::Binary(BinOp::Eq, Box::new(at.clone()), Box::new(Expr::new(ExprKind::Int(n), span))),
+                        span,
+                    );
+                    chain = Expr::new(
+                        ExprKind::Cond(Box::new(test), Box::new(Expr::new(ExprKind::Str(m), span)), Box::new(chain)),
+                        span,
+                    );
+                }
+                *e = chain;
+                let want = Ty::Option(Box::new(Ty::Str));
+                self.expect(e, &want);
+                want
+            }
+            // `new Set(x)`: the values of an array, or a copy of a Set
+            ExprKind::StdCall { name, args, .. } if name == "#set.new" && args.len() == 1 => {
+                let t = self.trial_type(&args[0]);
+                match self.resolve(&t) {
+                    Ty::Array(_) => *name = "#set.from".into(),
+                    Ty::Map(_, v) if *v == Ty::Never => *name = "#map.copy".into(),
+                    Ty::Unknown => {}
+                    other => {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("new Set(x) takes an array or a Set (got {})", other.show()),
+                            )
+                            .fix("new Set(xs)"),
+                        );
+                        return Ty::Unknown;
+                    }
+                }
+                self.infer(e, want)
             }
             ExprKind::StdCall { name, args, targs } if (name == "#as" || name == "#satisfies") && args.len() == 1 => {
                 let to = targs.first().cloned().unwrap_or(Ty::Unknown);
@@ -3055,6 +3416,19 @@ impl Checker {
                 let x = if strish(&a) { &mut *r } else { &mut *l };
                 wrap(x, Ty::Str, |v| ExprKind::Template { quasis: vec![String::new(), String::new()], exprs: vec![v] });
                 return Ty::Str;
+            }
+            // a value that may be missing: `undefined` or `null` when it is
+            if let Ty::Option(inner) | Ty::Null(inner) = other {
+                let inner = self.resolve(inner);
+                let prim = matches!(inner, Ty::Int | Ty::Float | Ty::Bool) || strish(&inner);
+                if prim {
+                    let null = matches!(other, Ty::Null(_));
+                    let x = if strish(&a) { &mut *r } else { &mut *l };
+                    let xspan = x.span;
+                    let flag = Expr { kind: ExprKind::Bool(null), span: xspan, ty: Ty::Bool };
+                    wrap(x, Ty::Str, |v| std_call("#nil.text", vec![v, flag]));
+                    return Ty::Str;
+                }
             }
         }
         // `a < b` on strings: TS compares UTF-16 code units, as `str.compare` does
@@ -3800,6 +4174,8 @@ impl Checker {
                     Ty::Fn(_, pr) if contains_var(pr) && self.resolve(&r) == Ty::Int => (**pr).clone(),
                     _ => *r,
                 };
+                // a sort comparison is a function value the runtime calls (V8's order of calls)
+                self.next_lambda_value = name == "toSorted";
                 let t = self.lambda(a, &ps, &r);
                 if let Ty::Fn(_, got_r) = &t {
                     if contains_var(&r) {
@@ -3817,8 +4193,8 @@ impl Checker {
                 args[*i] = a.clone();
             }
         }
-        // a generic function of the program gets function values
-        if user {
+        // a generic function of the program gets function values, and so does a sort
+        if user || name == "toSorted" {
             for (a, p) in args.iter_mut().zip(sig.params.iter()) {
                 if matches!(a.kind, ExprKind::Lambda { .. }) {
                     let pf = subst(p, &s);
@@ -3984,6 +4360,7 @@ impl Checker {
             self.err(arity(span, "the arrow function", ps.len(), params.len()));
         }
         self.lambda_floors.push(self.scopes.len());
+        self.lambda_values.push(std::mem::replace(&mut self.next_lambda_value, false));
         self.push();
         let mut ptys = Vec::new();
         for (p, want) in params.iter_mut().zip(ps.iter()) {
@@ -4013,7 +4390,23 @@ impl Checker {
             ptys.push(t.clone());
             self.declare(&p.name.clone(), t, VarKind::Param, p.span);
         }
-        let declared_ret = ret.clone().or_else(|| if contains_var(r) { None } else { Some(r.clone()) });
+        let mut declared_ret = ret.clone().or_else(|| if contains_var(r) { None } else { Some(r.clone()) });
+        // a block body that returns no value is a `void` function (TS infers `void`)
+        if let (None, LambdaBody::Block(b)) = (&declared_ret, &*body) {
+            if !returns_value(b) {
+                declared_ret = Some(Ty::void());
+            }
+        }
+        // a function that returns `void` may end with any expression (TS ignores its value)
+        if let (Some(rt), LambdaBody::Expr(x)) = (&declared_ret, &*body) {
+            if rt.is_void() && !matches!(&x.kind, ExprKind::StdCall { name, .. } if name == "#nil.undefined") {
+                let xspan = x.span;
+                let LambdaBody::Expr(x) = std::mem::replace(body, LambdaBody::Block(Vec::new())) else {
+                    unreachable!()
+                };
+                *body = LambdaBody::Block(vec![Stmt { kind: StmtKind::Expr(*x), span: xspan }]);
+            }
+        }
         let out_ret = match body {
             LambdaBody::Expr(x) => match &declared_ret {
                 Some(rt) => {
@@ -4031,7 +4424,9 @@ impl Checker {
                 let exits = self.check_block(b);
                 let rets = self.lambda_returns.pop().unwrap_or_default();
                 self.ret_stack.pop();
-                if !exits {
+                if !exits && declared_ret.as_ref().is_some_and(|t| t.is_void()) {
+                    b.push(void_return(Span::new(span.end.saturating_sub(1), span.end)));
+                } else if !exits {
                     self.err(missing_return(span, "the arrow function"));
                 }
                 match &declared_ret {
@@ -4042,6 +4437,7 @@ impl Checker {
         };
         self.pop();
         self.lambda_floors.pop();
+        self.lambda_values.pop();
         *ret = Some(out_ret.clone());
         Ty::fun(ptys, out_ret)
     }
@@ -4090,6 +4486,7 @@ impl Checker {
         let written_ret = ret.clone();
         // the body runs when the function is called, not where it is written
         let const_init = std::mem::replace(&mut self.in_const_init, false);
+        self.next_lambda_value = true;
         let t = self.lambda(e, &ps, &r);
         self.in_const_init = const_init;
         let Ty::Fn(got_ps, got_r) = &t else { return Ty::Unknown };
@@ -4505,6 +4902,8 @@ impl Checker {
         match t {
             Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Str | Ty::StrLit(_) => true,
             Ty::Array(x) | Ty::Option(x) | Ty::Null(x) => self.plain_data(x, seen),
+            // a Map with number keys or a Set has no JSON object form
+            Ty::Map(a, b) if self.resolve(a) == Ty::Float || **b == Ty::Never => false,
             Ty::Map(a, b) | Ty::Result(a, b) => self.plain_data(a, seen) && self.plain_data(b, seen),
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
@@ -4783,6 +5182,102 @@ pub fn cap_leak(span: Span, what: &str) -> Diagnostic {
         .ts("Dependencies are stored in objects or globals and used anywhere.")
         .hint("Take capabilities as parameters, and only call their methods or pass them on as capability parameters of other functions, so the signature shows every side effect.")
         .fix("function save(db: Db, note: Note): Result<Note, DbError> { return db.insert(notes, note); }")
+}
+
+/// The body of a `forEach` callback as a loop body: each `return` becomes `continue` (a
+/// returned call is still made). `false` when a `return` is inside a loop of the body, where
+/// `continue` would mean that loop.
+fn returns_to_continue(b: &mut Block, in_loop: bool) -> bool {
+    let mut i = 0;
+    while i < b.len() {
+        let span = b[i].span;
+        let ok = match &mut b[i].kind {
+            StmtKind::Return(v) => {
+                if in_loop {
+                    return false;
+                }
+                let call = matches!(
+                    v.kind,
+                    ExprKind::Call { .. } | ExprKind::Method { .. } | ExprKind::StdCall { .. } | ExprKind::Apply { .. }
+                ) && !matches!(&v.kind, ExprKind::StdCall { name, .. } if name == "#nil.undefined");
+                if call {
+                    let v = v.clone();
+                    b[i].kind = StmtKind::Expr(v);
+                    b.insert(i + 1, Stmt { kind: StmtKind::Continue, span });
+                    i += 1;
+                } else {
+                    b[i].kind = StmtKind::Continue;
+                }
+                true
+            }
+            StmtKind::If { then, els, .. } => {
+                returns_to_continue(then, in_loop) && els.as_mut().is_none_or(|e| returns_to_continue(e, in_loop))
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                // `continue` inside a `switch` continues the loop around it, as TS does
+                cases.iter_mut().all(|c| returns_to_continue(&mut c.body, in_loop))
+                    && default.as_mut().is_none_or(|d| returns_to_continue(d, in_loop))
+            }
+            StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                returns_to_continue(body, true)
+            }
+            StmtKind::Try { body, catch, finally } => {
+                returns_to_continue(body, in_loop)
+                    && catch.as_mut().is_none_or(|c| returns_to_continue(&mut c.body, in_loop))
+                    && finally.as_mut().is_none_or(|f| returns_to_continue(f, in_loop))
+            }
+            _ => true,
+        };
+        if !ok {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A `break` in `b` that leaves it (not inside a loop or `switch` of its own).
+fn inner_break(b: &[Stmt]) -> bool {
+    b.iter().any(|s| match &s.kind {
+        StmtKind::Break => true,
+        StmtKind::If { then, els, .. } => inner_break(then) || els.as_ref().is_some_and(|e| inner_break(e)),
+        StmtKind::Try { body, catch, finally } => {
+            inner_break(body)
+                || catch.as_ref().is_some_and(|c| inner_break(&c.body))
+                || finally.as_ref().is_some_and(|f| inner_break(f))
+        }
+        _ => false,
+    })
+}
+
+fn mid_break(span: Span) -> Diagnostic {
+    Diagnostic::new("MARMOT-E208", span, "a `break` before the end of a case in a switch on a number")
+        .hint("End the case there with an if / else instead of an early break.")
+        .fix("if (cond) { … } else { … }")
+}
+
+/// `return undefined;` (the end of a `void` function).
+fn void_return(span: Span) -> Stmt {
+    let value = Expr {
+        kind: ExprKind::StdCall { name: "#nil.undefined".into(), args: Vec::new(), targs: Vec::new() },
+        span,
+        ty: Ty::void(),
+    };
+    Stmt { kind: StmtKind::Return(value), span }
+}
+
+/// Whether a `return` in `b` (not in a nested arrow function) gives a value other than
+/// `undefined`.
+fn returns_value(b: &[Stmt]) -> bool {
+    let mut found = false;
+    crate::closures::for_each_stmt(b, &mut |s| {
+        if let StmtKind::Return(e) = &s.kind {
+            if !matches!(&e.kind, ExprKind::StdCall { name, .. } if name == "#nil.undefined") {
+                found = true;
+            }
+        }
+    });
+    found
 }
 
 fn missing_return(span: Span, name: &str) -> Diagnostic {

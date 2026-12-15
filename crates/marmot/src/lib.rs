@@ -1,5 +1,6 @@
 //! MarmotLang compiler library: parse (oxc) → Marmot IR → verify → native code (Cranelift).
 
+pub mod cells;
 pub mod check;
 pub mod closures;
 pub mod decreases;

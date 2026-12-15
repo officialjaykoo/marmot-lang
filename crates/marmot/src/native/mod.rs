@@ -352,7 +352,7 @@ impl<'p> Gen<'p> {
             Ty::Array(x) => NTy::Arr(Rc::new(self.nty_in(x, stack)?)),
             Ty::Map(k, v) => {
                 let k = self.nty_in(k, stack)?;
-                if !matches!(k, NTy::Int | NTy::Str) {
+                if !matches!(k, NTy::Int | NTy::Str | NTy::Float) {
                     return None;
                 }
                 NTy::Map(Rc::new(k), Rc::new(self.nty_in(v, stack)?))
@@ -395,6 +395,8 @@ impl<'p> Gen<'p> {
             Ty::Named(n) => self.alias(n, &[], stack)?,
             Ty::App(n, args) => self.alias(n, args, stack)?,
             Ty::Fn(ps, _) => NTy::Fn(ps.len()),
+            // the value of a `void` function is `undefined`: an Option that is never present
+            Ty::Never => NTy::Int,
             _ => return None,
         })
     }

@@ -43,7 +43,7 @@ fn names_and_types() {
         ("function f(a: string | undefined): boolean { return a || false; }", "MARMOT-E204"),
         ("function f(d: decimal): string { return `${d}`; }", "MARMOT-E204"),
         ("function f(p: Point): int { return p.z; }", "MARMOT-E205"),
-        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
+        ("function f(xs: int[]): int { const k = xs.keys(); return 0; }", "MARMOT-E205"),
         ("function f(o: Option<int>): int { return o.value; }", "MARMOT-E206"),
         ("function f(r: Result<int, string>): int { return r.value; }", "MARMOT-E206"),
         ("function f(s: Shape): float { return s.r; }", "MARMOT-E206"),
@@ -542,14 +542,14 @@ fn ts_builtins_forbidden_with_alternatives() {
         ("function f(xs: int[]): int[] { return xs.toSorted(); }", "MARMOT-E212"),
         // global I/O and parsers
         ("function f(): float { return Math.random(); }", "MARMOT-E300"),
-        ("function f(): int { return Number.parseInt(\"1\"); }", "MARMOT-E108"),
+        ("function f(): number { return Number.parseInt(1); }", "MARMOT-E201"),
         ("function f(): float { return Math.PI(); }", "MARMOT-E205"),
         ("function f(): float { return Math.TAU; }", "MARMOT-E205"),
         ("function f(): float { return Math.nope(1.0); }", "MARMOT-E205"),
         ("function f(): int { return Math.abs(\"x\"); }", "MARMOT-E201"),
         ("function f(s: string): string { return s.substr(1, 2); }", "MARMOT-E205"),
         ("function f(xs: int[]): int { return xs.flat().length; }", "MARMOT-E205"),
-        ("function f(xs: int[]): int { xs.forEach((x) => x); return 0; }", "MARMOT-E205"),
+        ("function f(xs: int[]): int { const k = xs.keys(); return 0; }", "MARMOT-E205"),
         ("function f(xs: int[][]): string { return xs.join(); }", "MARMOT-E204"),
     ];
     for (src, code) in cases {
@@ -585,13 +585,13 @@ fn immutability_is_enforced() {
         ("function f(m: Map<string, int>): Map<string, int> { m.delete(\"a\"); return m; }", "MARMOT-E106"),
         ("let counter = 0; function f(): int { return 0; }", "MARMOT-E106"),
         ("function f(): int { let a = 1; [a] = [2, 3]; return a; }", "MARMOT-E114"),
-        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => (n = x)); }", "MARMOT-E114"),
+        ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => (n = x)); }", "MARMOT-E210"),
         ("function f(p: Point): Point { Object.assign(p, { x: 2 }); return p; }", "MARMOT-E108"),
         ("function f(): int { var x = 1; return x; }", "MARMOT-E112"),
         // an arrow function returns a value; it cannot rebind a variable outside it
         ("function f(xs: int[]): int[] { let n = 0; return xs.map((x) => { n = n + x; return n; }); }", "MARMOT-E210"),
         (
-            "function f(xs: int[]): int[] { let c = 0; return xs.toSorted((a, b) => { c += 1; return a - b; }); }",
+            "function f(xs: int[]): int[] { let c = 0; return xs.filter((a) => { c += 1; return a > 0; }); }",
             "MARMOT-E210",
         ),
         // capabilities cannot be shared through other names
@@ -772,7 +772,6 @@ fn exact_edits_keep_the_ts_meaning() {
     // (source, text after one round of edits)
     let cases = [
         ("function f(a: int): boolean { return a != 1; }", "function f(a: int): boolean { return a !== 1; }"),
-        ("function f(a: int): string { return String(a); }", "function f(a: int): string { return `${a}`; }"),
         (
             "async function f(xs: int[]): Promise<int> { return await xs.length; }",
             "function f(xs: int[]): int { return xs.length; }",
@@ -786,10 +785,6 @@ fn exact_edits_keep_the_ts_meaning() {
             "function f(m: Map<string, int>): int { const n = m; n.clear(); return n.size; }",
             "function f(m: Map<string, int>): int { const n = new Map(m); n.clear(); return n.size; }",
         ),
-        (
-            "function f(xs: int[]): int { let t = 0; xs.forEach((x) => t += x); return t; }",
-            "function f(xs: int[]): int { let t = 0; for (const x of xs) { t += x; } return t; }",
-        ),
     ];
     for (src, want) in cases {
         let diags = marmot::check_source("t.marmot.ts", src).diags;
@@ -799,11 +794,7 @@ fn exact_edits_keep_the_ts_meaning() {
         assert_clean(&got);
     }
     // no edit where the operands are not written out or the meaning would change
-    let none = [
-        "function f(a: int): int { let t = 6; t /= a; return t; }",
-        "function f(xs: int[]): int { let t = 0; xs.forEach((x) => { if (x > 1) { return; } t += x; }); return t; }",
-        "function f(xs: int[]): int { let t = 0; xs.forEach((x, i) => t += i); return t; }",
-    ];
+    let none = ["function f(a: int): int { let t = 6; t /= a; return t; }"];
     for src in none {
         let diags = marmot::check_source("t.marmot.ts", src).diags;
         assert!(!diags.is_empty(), "{src}");
@@ -817,12 +808,36 @@ fn closures_capture_like_ts() {
         "function add(n: int): (x: int) => int { return (x: int): int => x + n; }\n\
          function use(xs: int[], k: int): int[] { const f = add(k); function g(x: int): int { return f(x) * k; } return xs.map(g); }",
     );
-    // a captured variable changed afterwards: TS would see the change
-    assert_code("function f(): int { let x = 1; const g = (): int => x; x = 2; return g(); }", "MARMOT-E218");
-    assert_code(
+    // a captured `let` rebound afterwards or inside a function value is shared, as in TS
+    assert_clean("function f(): int { let x = 1; const g = (): int => x; x = 2; return g(); }");
+    assert_clean(
         "function f(): int[] { let t = 0; const fs: (() => int)[] = []; for (const k of [1, 2]) { fs.push((): int => t + k); t += k; } return fs.map((g) => g()); }",
+    );
+    assert_clean("function f(): () => int { let n = 0; return () => n++; }");
+    assert_clean(
+        "function f(xs: int[]): int { let t = 0; xs.forEach((x, i) => { if (i > 1) { return; } t += x; }); return t; }",
+    );
+    assert_clean("function f(): () => void { let s = \"\"; return (): void => { s += \"x\"; }; }");
+    // changed in place after a capture: another name may hold the same array in TS
+    assert_code(
+        "function f(): int { let xs = [1]; const g = (): int => xs.length; xs.push(2); return g(); }",
         "MARMOT-E218",
     );
+    // a shared variable that holds a function value (a reference cycle)
+    assert_code(
+        "function f(): int { let h = (): int => 1; const g = (): int => h(); h = (): int => 2; return g(); }",
+        "MARMOT-E218",
+    );
+    assert_code(
+        "function f(): () => void { let h = (): int => 1; return (): void => { h = (): int => 2; }; }",
+        "MARMOT-E218",
+    );
+    // a sort comparison calls are Node's, but standard callbacks other than sort run in place
+    assert_code(
+        "function f(xs: int[]): int { let n = 0; xs.map((x) => { n += x; return x; }); return n; }",
+        "MARMOT-E210",
+    );
+    assert_code("function f(x: void): int { return 1; }", "MARMOT-E101");
     assert_code("function f(fs: Fs): () => string { return (): string => fs.read(\"x\"); }", "MARMOT-E301");
     assert_code("function f(g: () => int, h: () => int): boolean { return g === h; }", "MARMOT-E209");
     assert_code("function f(x: int | (() => int)): int { return 1; }", "MARMOT-E113");

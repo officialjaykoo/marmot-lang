@@ -174,6 +174,9 @@ struct Lower<'s> {
 
 /// Starts a switch label that names an enum member (`case Dir.Up:` is `\u{2}Dir.Up`).
 pub const ENUM_LABEL: char = '\u{2}';
+/// Marks a `case` label that is a number (`case 1:`, `case -2.5:`): the checker runs such a
+/// `switch` on a number as an `if` chain of `===`.
+pub const NUM_LABEL: char = '\u{3}';
 
 /// The operator of `x op= v`.
 #[derive(Clone, Copy)]
@@ -1090,7 +1093,7 @@ impl<'s> Lower<'s> {
             let params = self.params(&f.params, true);
             let defaults = std::mem::take(&mut self.defaults);
             let ret = match &f.return_type {
-                Some(t) => self.ty(&t.type_annotation),
+                Some(t) => self.ret_ty(&t.type_annotation),
                 None => {
                     self.err(
                         Diagnostic::new("MARMOT-E211", mspan, format!("method `{mname}` has no return type"))
@@ -1210,7 +1213,7 @@ impl<'s> Lower<'s> {
             None => Some(self.outer_fn.replace(name.clone())),
         };
         let ret = match &f.return_type {
-            Some(t) => self.ty(&t.type_annotation),
+            Some(t) => self.ret_ty(&t.type_annotation),
             None => {
                 self.err(
                     Diagnostic::new("MARMOT-E211", sp(id.span), format!("function `{name}` has no return type"))
@@ -1271,7 +1274,7 @@ impl<'s> Lower<'s> {
         let params = self.params(&f.params, true);
         let defaults = std::mem::take(&mut self.defaults);
         let ret = match &f.return_type {
-            Some(t) => self.ty(&t.type_annotation),
+            Some(t) => self.ret_ty(&t.type_annotation),
             None => {
                 let at = Span::new(f.params.span.end, f.params.span.end);
                 self.err(
@@ -1288,7 +1291,7 @@ impl<'s> Lower<'s> {
             a::ArrowFunctionBody::FunctionBody(b) => body.extend(self.block(&b.statements)),
             other => {
                 if let Some(x) = other.as_expression() {
-                    let x = self.expr(x);
+                    let x = self.value_of(x, &mut body);
                     let xspan = x.span;
                     body.push(Stmt { kind: StmtKind::Return(x), span: xspan });
                 }
@@ -1497,6 +1500,14 @@ impl<'s> Lower<'s> {
 
     // ---------- types ----------
 
+    /// A return type: `void` (a function that returns nothing) is allowed only here.
+    fn ret_ty(&mut self, t: &a::TSType) -> Ty {
+        match t {
+            a::TSType::TSVoidKeyword(_) => Ty::void(),
+            _ => self.ty(t),
+        }
+    }
+
     fn ty(&mut self, t: &a::TSType) -> Ty {
         let span = sp(t.span());
         match t {
@@ -1520,7 +1531,7 @@ impl<'s> Lower<'s> {
                 self.err(
                     Diagnostic::new("MARMOT-E101", span, format!("the `{}` type alone does not exist", self.text(span)))
                         .ts("void or a bare null/undefined type.")
-                        .hint("Write `T | null` or `T | undefined` for a value that may be missing. Every function returns a value.")
+                        .hint("Write `T | null` or `T | undefined` for a value that may be missing; `void` is only a return type.")
                         .fix("string | undefined"),
                 );
                 Ty::Unknown
@@ -1636,7 +1647,7 @@ impl<'s> Lower<'s> {
                         }
                     }
                 }
-                let r = self.ty(&ft.return_type.type_annotation);
+                let r = self.ret_ty(&ft.return_type.type_annotation);
                 Ty::fun(ps, r)
             }
             // `[A, B]`: a record with fields `0`, `1` (TS arrays of fixed length)
@@ -1742,7 +1753,8 @@ impl<'s> Lower<'s> {
             }
             "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
             "Result" | "Map" | "ReadonlyMap" | "Worker" => want(2),
-            "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Set" | "Promise" => {
+            "Set" | "ReadonlySet" => want(1),
+            "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Promise" => {
                 self.err(
                     Diagnostic::new("MARMOT-E110", span, format!("the `{name}<...>` type does not exist"))
                         .hint("A collection with open-ended keys is a Map<K, V>; a value with a fixed shape is a record type.")
@@ -1784,6 +1796,7 @@ impl<'s> Lower<'s> {
                 let k = next();
                 Ty::map(k, next())
             }
+            "Set" | "ReadonlySet" => Ty::map(next(), Ty::Never),
             "Worker" => {
                 let a = next();
                 Ty::Worker(Box::new(a), Box::new(next()))
@@ -1883,14 +1896,11 @@ impl<'s> Lower<'s> {
             }
             Statement::ReturnStatement(r) => match &r.argument {
                 Some(e) => {
-                    let e = self.expr(e);
+                    let e = self.value_of(e, out);
                     push(out, StmtKind::Return(e));
                 }
-                None => self.err(
-                    Diagnostic::new("MARMOT-E201", span, "`return` without a value does not exist")
-                        .hint("Every function returns a value.")
-                        .fix("return ok(value);"),
-                ),
+                // `return;` returns undefined (a `void` function)
+                None => push(out, StmtKind::Return(nil(span, "#nil.undefined", Vec::new()))),
             },
             Statement::BreakStatement(b) => {
                 if b.label.is_some() {
@@ -2011,8 +2021,51 @@ impl<'s> Lower<'s> {
                 );
                 continue;
             };
-            let value = self.expr(init);
+            let value = self.value_of(init, out);
             out.push(Stmt { kind: StmtKind::Let { name, rebindable, ty, value }, span: sp(d.span) });
+        }
+    }
+
+    /// The value of `e` where statements may go before it (a `return`, an initializer, an
+    /// arrow function's body): `x++` is `const #old = x; x = x + 1;` and then `#old`, `++x`
+    /// is `x = x + 1;` and then `x`, and `x += v` is `x = x + v;` and then `x`, as TS
+    /// evaluates them.
+    fn value_of(&mut self, e: &a::Expression, out: &mut Block) -> Expr {
+        match e.without_parentheses() {
+            a::Expression::UpdateExpression(u) => {
+                let a::SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else {
+                    return self.expr(e);
+                };
+                let span = sp(u.span);
+                let name = id.name.as_str().to_string();
+                let var = |n: &str| Expr::new(ExprKind::Var(n.to_string()), span);
+                let mut result = var(&name);
+                if !u.prefix {
+                    let old = format!("#old{}", span.start);
+                    out.push(Stmt {
+                        kind: StmtKind::Let { name: old.clone(), rebindable: false, ty: None, value: var(&name) },
+                        span,
+                    });
+                    result = var(&old);
+                }
+                let op = if u.operator == UpdateOperator::Increment { BinOp::Add } else { BinOp::Sub };
+                let target = Target::Var(name, sp(id.span));
+                if let Some(st) = self.assign_to(target, Some(CompOp::Bin(op)), Expr::new(ExprKind::Int(1), span), span)
+                {
+                    out.push(st);
+                }
+                result
+            }
+            a::Expression::AssignmentExpression(asg)
+                if matches!(&asg.left, a::AssignmentTarget::AssignmentTargetIdentifier(_)) =>
+            {
+                let a::AssignmentTarget::AssignmentTargetIdentifier(id) = &asg.left else { return self.expr(e) };
+                let span = sp(asg.span);
+                let name = id.name.as_str().to_string();
+                self.expr_stmt(e.without_parentheses(), span, out);
+                Expr::new(ExprKind::Var(name), sp(id.span))
+            }
+            _ => self.expr(e),
         }
     }
 
@@ -2474,6 +2527,15 @@ impl<'s> Lower<'s> {
                     Some(v) => pending.push((v.to_string(), sp(s.span))),
                     None => self.err(Diagnostic::new("MARMOT-E213", sp(s.span), "string with an unpaired surrogate")),
                 },
+                Some(a::Expression::NumericLiteral(x)) => pending.push((format!("{NUM_LABEL}{}", x.value), sp(x.span))),
+                Some(a::Expression::UnaryExpression(u))
+                    if u.operator == UnaryOperator::UnaryNegation
+                        && matches!(&u.argument, a::Expression::NumericLiteral(_)) =>
+                {
+                    if let a::Expression::NumericLiteral(x) = &u.argument {
+                        pending.push((format!("{NUM_LABEL}{}", -x.value), sp(u.span)));
+                    }
+                }
                 // `case Dir.Up:`: an enum member (the checker puts in its string)
                 Some(a::Expression::StaticMemberExpression(m)) if matches!(m.object, a::Expression::Identifier(_)) => {
                     let obj = self.text(sp(m.object.span())).to_string();
@@ -2647,6 +2709,19 @@ impl<'s> Lower<'s> {
                 let name = if args.is_empty() { "map.empty" } else { "#map.copy" };
                 ExprKind::StdCall { name: name.into(), args, targs }
             }
+            // `new Set<T>()`, `new Set(xs)` (an array), `new Set(s)` (a copy): the checker picks
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "Set")
+                    && n.arguments.len() <= 1
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let targs: Vec<Ty> = match &n.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                let args = self.args(&n.arguments);
+                ExprKind::StdCall { name: "#set.new".into(), args, targs }
+            }
             a::Expression::NewExpression(n) => {
                 let callee = self.text(sp(n.callee.span())).to_string();
                 let (hint, fix) = match callee.as_str() {
@@ -2654,10 +2729,7 @@ impl<'s> Lower<'s> {
                         "new Map() is an empty Map and new Map(m) is a copy; building one from an array of pairs is not supported.",
                         "const counts = new Map<string, int>();",
                     ),
-                    "Set" => (
-                        "Instead of a Set use a Map<string, boolean> or includes on an array.",
-                        "const seen: Map<string, boolean> = map.empty();",
-                    ),
+                    "Set" => ("new Set() is an empty Set, new Set(xs) holds the values of an array.", "const seen = new Set<string>();"),
                     "Date" => ("Get the time from the clock: Clock capability with clock.nowMs().", "const now = clock.nowMs();"),
                     "RegExp" => ("Write regular expressions as literals.", "/^[a-z]+$/.test(s)"),
                     _ => ("Build values as record literals.", "const p: Point = { x: 1, y: 2 };"),
@@ -3267,19 +3339,40 @@ impl<'s> Lower<'s> {
         let kind = match &c.callee {
             a::Expression::Identifier(id) => {
                 let name = id.name.as_str();
-                if FORBIDDEN_GLOBALS.contains(&name) {
-                    let mut d = global_diag(name, sp(id.span));
-                    // `String(x)` is the template `${x}` (both use ToString)
-                    if let (true, [arg]) = (name == "String", c.arguments.as_slice()) {
-                        if !matches!(arg, a::Argument::SpreadElement(_)) {
-                            d = d.edit(Edit::new(span).t("`${").s(sp(arg.span())).t("}`"));
-                        }
+                // `String(x)` is the template `${x}` (both use ToString)
+                if let (true, [arg], true) = (name == "String", args.as_slice(), targs.is_empty()) {
+                    if !matches!(c.arguments[0], a::Argument::SpreadElement(_)) {
+                        let kind =
+                            ExprKind::Template { quasis: vec![String::new(), String::new()], exprs: vec![arg.clone()] };
+                        return Expr::new(kind, span);
                     }
-                    self.err(d);
+                }
+                // `Number(s)`, `parseInt(s, radix?)`, `parseFloat(s)`: exact ECMAScript text-to-number
+                let conv = match name {
+                    "Number" => Some("str.parseNumber"),
+                    "parseInt" => Some("str.parseInt"),
+                    "parseFloat" => Some("str.parseFloat"),
+                    _ => None,
+                };
+                if let (Some(f), true) = (conv, targs.is_empty()) {
+                    if !c.arguments.iter().any(|a| matches!(a, a::Argument::SpreadElement(_))) {
+                        return Expr::new(ExprKind::StdCall { name: f.into(), args, targs }, span);
+                    }
+                }
+                if FORBIDDEN_GLOBALS.contains(&name) {
+                    self.err(global_diag(name, sp(id.span)));
                 }
                 ExprKind::Call { name: name.to_string(), args, targs }
             }
             a::Expression::StaticMemberExpression(m) => {
+                // `Number.parseInt` and `Number.parseFloat` are the globals
+                if let (a::Expression::Identifier(o), "parseInt" | "parseFloat") = (&m.object, m.property.name.as_str())
+                {
+                    if o.name == "Number" && targs.is_empty() {
+                        let f = format!("str.{}", m.property.name);
+                        return Expr::new(ExprKind::StdCall { name: f, args, targs }, span);
+                    }
+                }
                 let recv = self.expr(&m.object);
                 ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args, targs }
             }
@@ -3382,7 +3475,7 @@ impl<'s> Lower<'s> {
         }
         let params = self.params(&f.params, false);
         let prefix = std::mem::take(&mut self.defaults);
-        let ret = f.return_type.as_ref().map(|t| self.ty(&t.type_annotation));
+        let ret = f.return_type.as_ref().map(|t| self.ret_ty(&t.type_annotation));
         let saved = std::mem::replace(&mut self.this, This::Outside);
         let mut body = prefix;
         if let Some(b) = &f.body {
@@ -3419,10 +3512,22 @@ impl<'s> Lower<'s> {
         let params = self.params(&f.params, false);
         // `({ a, b }) => …`: unpacked at the top of the body
         let prefix = std::mem::take(&mut self.defaults);
-        let ret = f.return_type.as_ref().map(|t| self.ty(&t.type_annotation));
+        let ret = f.return_type.as_ref().map(|t| self.ret_ty(&t.type_annotation));
         let mut body = match &f.body {
             a::ArrowFunctionBody::FunctionBody(b) => LambdaBody::Block(self.block(&b.statements)),
             other => match other.as_expression() {
+                Some(x)
+                    if matches!(
+                        x.without_parentheses(),
+                        a::Expression::UpdateExpression(_) | a::Expression::AssignmentExpression(_)
+                    ) =>
+                {
+                    let mut b = Vec::new();
+                    let v = self.value_of(x, &mut b);
+                    let vspan = v.span;
+                    b.push(Stmt { kind: StmtKind::Return(v), span: vspan });
+                    LambdaBody::Block(b)
+                }
                 Some(x) => LambdaBody::Expr(Box::new(self.expr(x))),
                 None => LambdaBody::Block(Vec::new()),
             },
@@ -3524,7 +3629,7 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("function f(a: int): boolean { return a == 1; }", "MARMOT-E104"),
             ("function f(a: int[]): int { a.push(1); return 1; }", ""),
             ("type P = { x: int }; type Q = { p: P }; function f(q: Q): int { q.p.x = 1; return 1; }", "MARMOT-E106"),
-            ("function f(): int { return parseInt(\"1\"); }", "MARMOT-E108"),
+            ("function f(): int { return isNaN(1); }", "MARMOT-E108"),
             ("async function f(): int { return 1; }", "MARMOT-E109"),
             ("function f(): Promise<int> { return 1; }", "MARMOT-E109"),
             ("function f(): int { return 1; } async function g(): Promise<int> { return await f(); }", "MARMOT-E109"),

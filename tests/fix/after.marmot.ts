@@ -18,18 +18,18 @@ function deep(r: R): R {
 export function report(a: int, x: float, name: string | null, q: Q, ys: int[], m: Map<string, int>): string {
   let b = a;
   let t = 0;
-  for (const y of ys) {
+  ys.forEach((y) => {
     if (y > 0) {
       t += y;
     }
-  }
-  for (const [k, v] of m) { t += v; }
+  });
+  m.forEach((v, k) => t += v);
   const c = { ...q };
   c.p = { ...c.p, x: 5 };
   const zs = [...ys];
   zs.push(b);
   if (b === 2 || a !== 9007199254740992) {
-    return `${(a + 1) * x}`;
+    return String((a + 1) * x);
   }
   return `${avg(t, c.p.x)} ${zs.length} ${name ?? "-"} ${deep({ q }).q.p.x}`;
 }

@@ -450,6 +450,11 @@ pub fn inline_throws(p: &Program, t: &Throws) -> Vec<(usize, Diagnostic)> {
         };
         let mut seen = false;
         for a in args.iter() {
+            // a sort's compare function is a function value the runtime calls
+            let a = match &a.kind {
+                ExprKind::FnValue { lambda, .. } if name == "toSorted" => &**lambda,
+                _ => a,
+            };
             if let ExprKind::Lambda { .. } = &a.kind {
                 if !seen && t.expr(a) {
                     seen = true;

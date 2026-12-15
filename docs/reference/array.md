@@ -219,10 +219,10 @@ xs.flatMap<U>(f: (a0: T, a1: int) => U[]): U[]
 ## xs.toSorted
 
 ```ts
-xs.toSorted(compare?: (a0: T, a1: T) => int): T[]
+xs.toSorted(compare?: (a0: T, a1: T) => float): T[]
 ```
 
-A new sorted array (stable sort). Without a compare function only for `string[]` (UTF-16 order).
+A new sorted array (stable sort). Without a compare function only for `string[]` (UTF-16 order). The compare function returns a number (NaN counts as 0) and is called exactly as Node calls it (V8's TimSort).
 
 - Differs from TS: Like `sort()`, but the original stays as it is (new array).
 - Example: `[3, 1, 2].toSorted((a, b) => a - b)`

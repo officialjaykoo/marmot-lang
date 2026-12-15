@@ -29,7 +29,7 @@ fn marmot_fix_applies_every_edit_and_checks_again() {
 
     let (code, out) = marmot(&["fix", &path]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("applied 12 edits, no errors"), "{out}");
+    assert!(out.contains("applied 9 edits, no errors"), "{out}");
     assert_eq!(read(&file), read(&root.join("tests/fix/after.marmot.ts")));
     // the copy (`const zs = ys;`) and the field rewrites change what TS would do: said so
     assert!(out.contains("habits.marmot.ts:29: it copies"), "{out}");
@@ -43,9 +43,9 @@ fn marmot_fix_applies_every_edit_and_checks_again() {
 
 #[test]
 fn marmot_fix_leaves_what_has_no_exact_edit() {
-    // a `return` inside forEach means "next element": for...of would leave the function, so
-    // there is no edit; `==` next to it is still fixed
-    let src = "export function f(xs: int[]): int {\n  let t = 0;\n  xs.forEach((x) => {\n    if (x == 0) {\n      return;\n    }\n    t += x;\n  });\n  return t;\n}\n";
+    // an iterator object has no exact edit (the right loop depends on how it is used); `==`
+    // next to it is still fixed
+    let src = "export function f(xs: int[]): int {\n  const k = xs.keys();\n  if (xs.length == 0) {\n    return 0;\n  }\n  return 1;\n}\n";
     let file = work("partial.marmot.ts");
     std::fs::write(&file, src).expect("write");
     let path = file.to_string_lossy().into_owned();
@@ -53,7 +53,7 @@ fn marmot_fix_leaves_what_has_no_exact_edit() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("applied 1 edit; fix the remaining errors by hand"), "{out}");
     assert!(out.contains("MARMOT-E205"), "{out}");
-    assert_eq!(read(&file), src.replace("x == 0", "x === 0"));
+    assert_eq!(read(&file), src.replace("length == 0", "length === 0"));
 
     // the JSON report carries the edit for editors
     let (_, json) = marmot(&["check", "--format", "json", &path]);

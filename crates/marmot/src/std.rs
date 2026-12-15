@@ -173,6 +173,9 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("str", "stripPrefix") | ("str", "stripSuffix") => sig(0, vec![Ty::Str, Ty::Str], Ty::opt(Ty::Str)),
         ("str", "slice") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
         ("str", "toFloat") => sig(0, vec![Ty::Str], Ty::opt(Ty::Float)),
+        // ECMAScript text-to-number: NaN on failure, as in TS
+        ("str", "parseNumber" | "parseFloat") => sig(0, vec![Ty::Str], Ty::Float),
+        ("str", "parseInt") => opt(1, sig(0, vec![Ty::Str, Ty::Float], Ty::Float)),
         ("str", "fromInt") => sig(0, vec![Ty::Int], Ty::Str),
         ("str", "fromFloat") => sig(0, vec![Ty::Float], Ty::Str),
         ("list", "map") => sig(2, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], v(1))], Ty::arr(v(1))),
@@ -194,6 +197,10 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
         ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
         ("#map", "copy") => sig(2, vec![Ty::map(v(0), v(1))], Ty::map(v(0), v(1))),
+        // a Set is a Map with no values (`Map<T, never>`)
+        ("#set", "new") => sig(1, vec![], Ty::map(v(0), Ty::Never)),
+        ("#set", "from") => sig(1, vec![Ty::arr(v(0))], Ty::map(v(0), Ty::Never)),
+        ("#set", "add") => sig(1, vec![Ty::map(v(0), Ty::Never), v(0)], Ty::map(v(0), Ty::Never)),
         // number conversions the checker puts where TS has one number type (`check::coerce`)
         ("#num", "toInteger" | "index" | "ceil") => sig(0, vec![Ty::Float], Ty::Int),
         ("#num", "toFloats") => sig(0, vec![Ty::arr(Ty::Int)], Ty::arr(Ty::Float)),
@@ -277,7 +284,7 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
                 "indexOf" | "lastIndexOf" => sig(0, vec![t.clone()], Ty::Int),
                 "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
                 "slice" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
-                "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Int)], Ty::arr(t.clone()))),
+                "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Float)], Ty::arr(t.clone()))),
                 "at" => sig(0, vec![Ty::Int], Ty::opt(t.clone())),
                 "find" | "findLast" => sig(0, vec![pred()], Ty::opt(t.clone())),
                 "findIndex" | "findLastIndex" => sig(0, vec![pred()], Ty::Int),
@@ -295,7 +302,7 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             }
         }
         Ty::Map(k, val) => match name {
-            "get" => sig(0, vec![(**k).clone()], Ty::opt((**val).clone())),
+            "get" if **val != Ty::Never => sig(0, vec![(**k).clone()], Ty::opt((**val).clone())),
             "has" => sig(0, vec![(**k).clone()], Ty::Bool),
             _ => None,
         },
@@ -376,7 +383,11 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
                 "fill and copyWithin do not exist. Build a new array.",
                 "xs = xs.map(() => 0);",
             )),
-            "forEach" => Some(("MARMOT-E205", "Loop with for...of.", "for (const x of items) { ... }")),
+            "forEach" => Some((
+                "MARMOT-E205",
+                "forEach works as a statement with an arrow function written in place, `(x) => …` or `(x, i) => …`. Otherwise loop with for...of.",
+                "for (const x of items) { ... }",
+            )),
             "keys" | "entries" | "values" => Some((
                 "MARMOT-E205",
                 "Iterators do not exist. Loop over values with for (const x of xs), over positions with for (let i = 0; i < xs.length; i++).",
@@ -393,7 +404,7 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             )),
             "keys" | "values" | "entries" | "forEach" => Some((
                 "MARMOT-E205",
-                "Loop over a Map with for (const [k, v] of m), or get arrays with map.keys(m) and map.values(m).",
+                "Loop over a Map with for (const [k, v] of m) or the statement m.forEach((v, k) => { … });, or get arrays with map.keys(m) and map.values(m).",
                 "for (const [k, v] of m) { ... }",
             )),
             _ => None,
@@ -409,11 +420,6 @@ pub fn missing_ns_advice(ns: &str, name: &str) -> Option<(&'static str, &'static
             "MARMOT-E300",
             "Random numbers come only from the rand: Rand capability (no global I/O).",
             "function pick(rand: Rand): string { return rand.uuid(); }",
-        )),
-        ("Number", "parseInt" | "parseFloat") => Some((
-            "MARMOT-E108",
-            "parseInt and parseFloat return NaN on failure, so they do not exist. toInt(s) and str.toFloat(s) return an Option.",
-            "const n = toInt(text);",
         )),
         _ => None,
     }

@@ -222,6 +222,42 @@ pub fn for_each_stmt_expr<'a>(b: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
+/// Calls `f` on each statement of `b`, at any depth of blocks (not inside expressions).
+pub fn for_each_stmt<'a>(b: &'a [Stmt], f: &mut dyn FnMut(&'a Stmt)) {
+    for s in b {
+        f(s);
+        match &s.kind {
+            StmtKind::If { then, els, .. } => {
+                for_each_stmt(then, f);
+                if let Some(e) = els {
+                    for_each_stmt(e, f);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for c in cases {
+                    for_each_stmt(&c.body, f);
+                }
+                if let Some(d) = default {
+                    for_each_stmt(d, f);
+                }
+            }
+            StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                for_each_stmt(body, f)
+            }
+            StmtKind::Try { body, catch, finally } => {
+                for_each_stmt(body, f);
+                if let Some(c) = catch {
+                    for_each_stmt(&c.body, f);
+                }
+                if let Some(x) = finally {
+                    for_each_stmt(x, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Every name bound in `b` (variables, loop variables, `catch` names, arrow function
 /// parameters), at any depth.
 pub fn bound_names(b: &[Stmt], out: &mut BTreeSet<String>) {
@@ -325,10 +361,15 @@ struct Use {
     decl: usize,
     span: Span,
     loops: Vec<u32>,
+    /// a change in place (`xs.push(x)`), not a rebinding
+    in_place: bool,
+    /// the captured value may hold a function value
+    holds_fn: bool,
 }
 
 #[derive(Default)]
-struct Changes {
+struct Changes<'a> {
+    has_fn: Option<&'a dyn Fn(&Ty) -> bool>,
     decls: Vec<Decl>,
     scopes: Vec<BTreeMap<String, usize>>,
     loops: Vec<u32>,
@@ -337,11 +378,13 @@ struct Changes {
     changes: Vec<Use>,
 }
 
-/// MARMOT-E218: a variable a closure captured is changed (rebound or changed in place) after the
-/// closure was made, or in a loop that also makes the closure and that the variable lives
-/// outside of. TS's closure would see the new value; marmot's keeps the one it captured.
-pub fn capture_changes(f: &FnDef) -> Vec<Diagnostic> {
-    let mut c = Changes::default();
+/// MARMOT-E218: a variable a closure captured is changed in place after the closure was made,
+/// or in a loop that also makes the closure and that the variable lives outside of. TS's
+/// closure would see the changed array, and so would any other name holding it. A rebinding
+/// is fine: the variable is then kept in a cell both share (`cells`), unless it holds a
+/// function value (`has_fn`).
+pub fn capture_changes(f: &FnDef, has_fn: &dyn Fn(&Ty) -> bool) -> Vec<Diagnostic> {
+    let mut c = Changes { has_fn: Some(has_fn), ..Changes::default() };
     c.scopes.push(BTreeMap::new());
     for p in &f.params {
         c.declare(&p.name);
@@ -354,7 +397,8 @@ pub fn capture_changes(f: &FnDef) -> Vec<Diagnostic> {
                 && (ch.span.start >= cap.span.end
                     || cap.loops.iter().any(|l| ch.loops.contains(l) && !c.decls[cap.decl].loops.contains(l)))
         });
-        if hit.is_none() {
+        let Some(hit) = hit else { continue };
+        if !ch.in_place && !hit.holds_fn {
             continue;
         }
         let name = &c.decls[ch.decl].name;
@@ -374,7 +418,7 @@ pub fn capture_changes(f: &FnDef) -> Vec<Diagnostic> {
     out
 }
 
-impl Changes {
+impl Changes<'_> {
     fn declare(&mut self, name: &str) {
         self.decls.push(Decl { name: name.to_string(), loops: self.loops.clone() });
         let id = self.decls.len() - 1;
@@ -409,10 +453,11 @@ impl Changes {
                 self.declare(name);
                 self.expr(value);
             }
-            StmtKind::Assign { name, value, .. } => {
+            StmtKind::Assign { name, value, mutation } => {
                 self.expr(value);
                 if let Some(d) = self.find(name) {
-                    self.changes.push(Use { decl: d, span: s.span, loops: self.loops.clone() });
+                    let loops = self.loops.clone();
+                    self.changes.push(Use { decl: d, span: s.span, loops, in_place: *mutation, holds_fn: false });
                 }
             }
             StmtKind::If { cond, then, els } => {
@@ -479,9 +524,11 @@ impl Changes {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::FnValue { lambda, captures, .. } => {
-                for (n, _) in captures {
+                for (n, t) in captures {
                     if let Some(d) = self.find(n) {
-                        self.captures.push(Use { decl: d, span: e.span, loops: self.loops.clone() });
+                        let holds_fn = self.has_fn.is_none_or(|h| h(t));
+                        let loops = self.loops.clone();
+                        self.captures.push(Use { decl: d, span: e.span, loops, in_place: false, holds_fn });
                     }
                 }
                 self.expr(lambda);
@@ -510,6 +557,7 @@ impl Changes {
 /// `try … finally` becomes `try … catch` (see `split_finally`).
 pub fn lift(prog: &Program) -> Program {
     let mut p = prog.clone();
+    crate::cells::rewrite(&mut p);
     for m in 0..p.modules.len() {
         let file = p.files[m].id.clone();
         let mut lifted = Vec::new();

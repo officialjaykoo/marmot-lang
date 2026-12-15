@@ -344,6 +344,39 @@ Text such as `-1.5` or `2e3` as a float.
 - Differs from TS: Instead of `parseFloat`.
 - Example: `str.toFloat("2.5")`
 
+## str.parseNumber
+
+```ts
+str.parseNumber(s: string): float
+```
+
+`Number(s)`: white space around, then empty (0), `0x`/`0o`/`0b` digits or a signed decimal; anything else is NaN.
+
+- Differs from TS: Written `Number(s)`; the same result as TS.
+- Example: `Number(" 12.5 ")`
+
+## str.parseFloat
+
+```ts
+str.parseFloat(s: string): float
+```
+
+`parseFloat(s)`: the longest decimal prefix after white space; NaN when there is none.
+
+- Differs from TS: Written `parseFloat(s)` or `Number.parseFloat(s)`; the same result as TS.
+- Example: `parseFloat("3.5px")`
+
+## str.parseInt
+
+```ts
+str.parseInt(s: string, radix??: float): float
+```
+
+`parseInt(s, radix)`: the digits at the start of the text; NaN when there are none or the radix is not 2 to 36.
+
+- Differs from TS: Written `parseInt(s)` or `Number.parseInt(s)`; the same result as TS.
+- Example: `parseInt("ff", 16)`
+
 ## str.fromInt
 
 ```ts

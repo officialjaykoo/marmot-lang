@@ -517,6 +517,14 @@ impl Rewriter<'_> {
                 let arg = Expr::new(ExprKind::Str(m.clone()), x.span);
                 e.kind = ExprKind::StdCall { name: "#enum".into(), args: vec![arg], targs: vec![Ty::Named(q)] };
             }
+            // `Level[x]`: the name of a numeric enum's member (TS reverse mapping)
+            ExprKind::Index(x, i) if matches!(&x.kind, ExprKind::Var(n) if self.types.contains_key(n.as_str())) => {
+                let ExprKind::Var(n) = &x.kind else { return };
+                let q = self.types[n.as_str()].clone();
+                let mut i = (**i).clone();
+                self.expr(&mut i);
+                e.kind = ExprKind::StdCall { name: "#enum.at".into(), args: vec![i], targs: vec![Ty::Named(q)] };
+            }
             ExprKind::Field(x, _) | ExprKind::Unary(_, x) => self.expr(x),
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
                 self.expr(a);

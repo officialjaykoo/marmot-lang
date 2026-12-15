@@ -632,7 +632,7 @@ fn fresh(e: &Expr, fresh_fns: &BTreeSet<String>) -> bool {
         ExprKind::Array(_) | ExprKind::Record(_) => true,
         ExprKind::Method { name, .. } => FRESH_METHODS.contains(&name.as_str()),
         ExprKind::StdCall { name, .. } => {
-            ["map.", "list.", "str.", "json.", "#map.", "#arr."].iter().any(|p| name.starts_with(p))
+            ["map.", "list.", "str.", "json.", "#map.", "#set.", "#arr."].iter().any(|p| name.starts_with(p))
         }
         ExprKind::Call { name, .. } => name == "range" || fresh_fns.contains(name),
         ExprKind::Cond(_, a, b) => fresh(a, fresh_fns) && fresh(b, fresh_fns),

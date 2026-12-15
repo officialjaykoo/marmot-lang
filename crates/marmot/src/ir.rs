@@ -75,6 +75,14 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// TS `void`: the type of a function that returns nothing. It is `undefined` (an
+    /// `Option` that is never present), so `return;` returns `undefined`, as in TS.
+    pub fn void() -> Ty {
+        Ty::Option(Box::new(Ty::Never))
+    }
+    pub fn is_void(&self) -> bool {
+        matches!(self, Ty::Option(t) if **t == Ty::Never)
+    }
     pub fn record(mut fields: Vec<(String, Ty)>) -> Ty {
         fields.sort_by(|a, b| a.0.cmp(&b.0));
         Ty::Record(fields)
@@ -156,6 +164,8 @@ impl Ty {
                 Ty::Union(_) | Ty::Fn(..) => format!("({})[]", t.show()),
                 _ => format!("{}[]", t.show()),
             },
+            // a Set is a Map with no values (`never` cannot be written, so no Map is shown as one)
+            Ty::Map(k, v) if **v == Ty::Never => format!("Set<{}>", k.show()),
             Ty::Map(k, v) => format!("Map<{}, {}>", k.show(), v.show()),
             Ty::Record(fs) => {
                 if fs.is_empty() {
@@ -173,6 +183,7 @@ impl Ty {
             Ty::App(n, args) => {
                 format!("{}<{}>", local_name(n), args.iter().map(|a| a.show()).collect::<Vec<_>>().join(", "))
             }
+            Ty::Option(t) if **t == Ty::Never => "void".into(),
             Ty::Option(t) => format!("Option<{}>", t.show()),
             Ty::Null(t) => match **t {
                 Ty::Union(_) | Ty::Fn(..) => format!("({}) | null", t.show()),
