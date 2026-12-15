@@ -491,7 +491,7 @@ pub fn pages() -> Result<Vec<(String, String)>, String> {
     let mut summary = format!("# Summary\n\n{NOTE}\n- [API reference](README.md)\n");
     let mut readme = format!(
         "# API reference\n\n{NOTE}\nSignatures, one-line descriptions, differences from TS and examples of the standard functions, methods, capabilities and types. \
-         For supported, forbidden and excluded status and alternatives see the [TS built-ins table](../builtins.md) (Korean); for the language rules see the [one-page rules](../marmot-rules.md).\n\n"
+         For supported, forbidden and excluded status and alternatives see the [TS built-ins table](../builtins.md); for the language rules see the [one-page rules](../marmot-rules.md).\n\n"
     );
     for (page, title, intro) in PAGES {
         summary.push_str(&format!("  - [{title}]({page}.md)\n"));
