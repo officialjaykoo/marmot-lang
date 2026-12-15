@@ -252,3 +252,9 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - golden 만들기: `tests/native/<이름>/main.marmot.ts` + `expected.json`(`entry`, `runs[{args, stdout, stderr, code}]`). 근삿값 수학 함수(`sin`·`exp` …)는 엔진·OS마다 끝자리가 달라 `toFixed`로 자리를 정해 찍는다.
 - 커밋 작성자는 noreply 주소(`git -c user.name=officialjaykoo -c user.email=259229632+officialjaykoo@users.noreply.github.com commit`), 강제 푸시 금지, 기능마다 커밋·푸시, 짧게 보고.
 - 대화 용량이 85%를 넘으면 이 문서를 갱신하고 멈춘다.
+
+## CI 복구 (2026-12-16)
+
+- 실패 원인: 묶음 4 끝 이후 `ryu-js`·`memchr` 커밋(CI 49655684836)부터 `cargo clippy -D warnings`의 `sliced_string_as_bytes`가 `crates/marmot-rt/src/strings.rs` 168·430행에서 걸렸다(`x[a..].as_bytes()`). 묶음 5 커밋 3개(49668467769, 49669419329)는 같은 오류 때문에 빨갛게 보였을 뿐 다른 실패는 없었다.
+- 고침: `&x.as_bytes()[a..]`로 바꿈(같은 바이트, 같은 동작). 커밋 "Runtime: fix clippy sliced_string_as_bytes in string search". CI 49672294244 초록(fmt·clippy·build·test 모두 통과).
+- 성능(Go 포함, 7회 중앙값, ms; 이 기계가 이날 느렸음 — Node도 전보다 2배 느려 잡음 큼, 같은 실행끼리만 비교): strings 274/240/115, sort 392/537/99, counting 298/308/111, recursion 446/570/245, numeric 301/614/103 (marmot/Node/Go). 출력은 모두 같음.
