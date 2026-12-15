@@ -1254,19 +1254,45 @@ pub extern "C" fn marmot_str_upper(a: V) -> V {
     new_str(s(a).to_uppercase())
 }
 
-#[no_mangle]
-pub extern "C" fn marmot_str_starts(a: V, b: V) -> i64 {
-    i64::from(s(a).starts_with(s(b)))
+/// The byte offset of UTF-16 position `pos` (clamped to the string) and whether that position
+/// is at a character boundary (false: in the middle of a surrogate pair; the offset is the end
+/// of that character).
+fn byte_of_u16(x: &str, pos: i64) -> (usize, bool) {
+    let pos = pos.max(0) as u64;
+    let mut units = 0u64;
+    for (i, c) in x.char_indices() {
+        if units == pos {
+            return (i, true);
+        }
+        units += c.len_utf16() as u64;
+        if units > pos {
+            return (i + c.len_utf8(), false);
+        }
+    }
+    (x.len(), true)
 }
 
+/// `startsWith(search, position)`; `position` 0 when left out.
 #[no_mangle]
-pub extern "C" fn marmot_str_ends(a: V, b: V) -> i64 {
-    i64::from(s(a).ends_with(s(b)))
+pub extern "C" fn marmot_str_starts(a: V, b: V, pos: i64) -> i64 {
+    let (x, p) = (s(a), s(b));
+    let (at, whole) = byte_of_u16(x, pos);
+    i64::from(if whole { x[at..].starts_with(p) } else { p.is_empty() })
 }
 
+/// `endsWith(search, endPosition)`; `endPosition` is `i64::MAX` when left out.
 #[no_mangle]
-pub extern "C" fn marmot_str_includes(a: V, b: V) -> i64 {
-    i64::from(s(a).contains(s(b)))
+pub extern "C" fn marmot_str_ends(a: V, b: V, end: i64) -> i64 {
+    let (x, p) = (s(a), s(b));
+    let (at, whole) = byte_of_u16(x, end);
+    i64::from(if whole { x[..at].ends_with(p) } else { p.is_empty() })
+}
+
+/// `includes(search, position)`; `position` 0 when left out.
+#[no_mangle]
+pub extern "C" fn marmot_str_includes(a: V, b: V, pos: i64) -> i64 {
+    let x = s(a);
+    i64::from(x[byte_of_u16(x, pos).0..].contains(s(b)))
 }
 
 fn str_array(items: Vec<String>) -> V {
@@ -1469,15 +1495,26 @@ fn utf16_len(x: &str) -> i64 {
 }
 
 #[no_mangle]
-pub extern "C" fn marmot_str_index_of(a: V, b: V) -> i64 {
+pub extern "C" fn marmot_str_index_of(a: V, b: V, from: i64) -> i64 {
     let x = s(a);
-    x.find(s(b)).map_or(-1, |p| utf16_len(&x[..p]))
+    if s(b).is_empty() {
+        // an empty string is found at any position, also inside a surrogate pair
+        return from.clamp(0, utf16_len(x));
+    }
+    let at = byte_of_u16(x, from).0;
+    x[at..].find(s(b)).map_or(-1, |p| utf16_len(&x[..at + p]))
 }
 
 #[no_mangle]
-pub extern "C" fn marmot_str_last_index_of(a: V, b: V) -> i64 {
+pub extern "C" fn marmot_str_last_index_of(a: V, b: V, from: i64) -> i64 {
     let x = s(a);
-    x.rfind(s(b)).map_or(-1, |p| utf16_len(&x[..p]))
+    if s(b).is_empty() {
+        return from.clamp(0, utf16_len(x));
+    }
+    // the last match that starts at or before `from` (a position inside a pair counts as before)
+    let (at, whole) = byte_of_u16(x, from);
+    let limit = if whole { at } else { at - x[..at].chars().next_back().map_or(0, char::len_utf8) };
+    x.rmatch_indices(s(b)).map(|(p, _)| p).find(|p| *p <= limit).map_or(-1, |p| utf16_len(&x[..p]))
 }
 
 #[no_mangle]
@@ -1699,6 +1736,189 @@ pub extern "C" fn marmot_float_to_fixed(x: i64, digits: i64) -> V {
         out.push_str(std::str::from_utf8(&digs[k..]).unwrap_or(""));
     }
     new_str(out)
+}
+
+/// The first `n` significant decimal digits of a finite positive `x` (rounded half up on the
+/// exact value, as ECMAScript picks the larger candidate) and the decimal exponent `e` of the
+/// first digit (`x` is about `d.ddd × 10^e`).
+fn sig_digits(x: f64, n: usize) -> (Vec<u8>, i32) {
+    // `{:e}` with a long precision is the exact expansion (at most 767 significant digits)
+    let exact = format!("{:.800e}", x);
+    let (mant, exp) = exact.split_once('e').unwrap_or((&exact, "0"));
+    let mut e: i32 = exp.parse().unwrap_or(0);
+    let all: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).collect();
+    let mut digs: Vec<u8> = all.iter().copied().take(n).collect();
+    digs.resize(n, b'0');
+    if all.get(n).is_some_and(|c| *c >= b'5') {
+        let mut i = n;
+        loop {
+            if i == 0 {
+                // 99.9 → 100: one more digit before the point
+                digs.insert(0, b'1');
+                digs.pop();
+                e += 1;
+                break;
+            }
+            i -= 1;
+            if digs[i] == b'9' {
+                digs[i] = b'0';
+            } else {
+                digs[i] += 1;
+                break;
+            }
+        }
+    }
+    (digs, e)
+}
+
+fn exp_text(digs: &[u8], e: i32) -> String {
+    let d = std::str::from_utf8(digs).unwrap_or("0");
+    let sign = if e < 0 { '-' } else { '+' };
+    if d.len() == 1 {
+        format!("{d}e{sign}{}", e.abs())
+    } else {
+        format!("{}.{}e{sign}{}", &d[..1], &d[1..], e.abs())
+    }
+}
+
+/// `x.toExponential(digits)`; `digits` is -1 when left out (as many digits as it takes).
+#[no_mangle]
+pub extern "C" fn marmot_float_to_exponential(x: i64, digits: i64) -> V {
+    let x = fl(x);
+    if !(-1..=100).contains(&digits) {
+        panic_msg("RangeError: toExponential() argument must be between 0 and 100");
+    }
+    if !x.is_finite() {
+        return new_str(js_num(x));
+    }
+    let sign = if x < 0.0 { "-" } else { "" };
+    let a = x.abs();
+    let body = if a == 0.0 {
+        exp_text(&vec![b'0'; if digits < 0 { 1 } else { digits as usize + 1 }], 0)
+    } else if digits < 0 {
+        // the shortest digits that read back as the same number
+        let short = format!("{a:e}");
+        let (mant, exp) = short.split_once('e').unwrap_or((&short, "0"));
+        let digs: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).collect();
+        exp_text(&digs, exp.parse().unwrap_or(0))
+    } else {
+        let (digs, e) = sig_digits(a, digits as usize + 1);
+        exp_text(&digs, e)
+    };
+    new_str(format!("{sign}{body}"))
+}
+
+/// `x.toPrecision(p)`; `p` is -1 when left out (the same as `toString()`).
+#[no_mangle]
+pub extern "C" fn marmot_float_to_precision(x: i64, p: i64) -> V {
+    let x = fl(x);
+    if p == -1 || !x.is_finite() {
+        return new_str(js_num(x));
+    }
+    if !(1..=100).contains(&p) {
+        panic_msg("RangeError: toPrecision() argument must be between 1 and 100");
+    }
+    let n = p as usize;
+    let sign = if x < 0.0 { "-" } else { "" };
+    let a = x.abs();
+    if a == 0.0 {
+        return new_str(if n == 1 { "0".to_string() } else { format!("0.{}", "0".repeat(n - 1)) });
+    }
+    let (digs, e) = sig_digits(a, n);
+    let d = std::str::from_utf8(&digs).unwrap_or("0");
+    let body = if e < -6 || e >= p as i32 {
+        exp_text(&digs, e)
+    } else if e == p as i32 - 1 {
+        d.to_string()
+    } else if e >= 0 {
+        format!("{}.{}", &d[..e as usize + 1], &d[e as usize + 1..])
+    } else {
+        format!("0.{}{d}", "0".repeat((-(e + 1)) as usize))
+    };
+    new_str(format!("{sign}{body}"))
+}
+
+/// `x.toString(radix)` on a number, exactly V8's algorithm (`DoubleToRadixCString`): fraction
+/// digits only as far as the double's precision, rounded to even.
+fn to_radix(value: f64, radix: i64) -> String {
+    if !(2..=36).contains(&radix) {
+        panic_msg("RangeError: toString() radix must be between 2 and 36");
+    }
+    if radix == 10 || !value.is_finite() || value == 0.0 {
+        return js_num(value);
+    }
+    let radix = radix as u32;
+    const CHARS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let negative = value < 0.0;
+    let value = value.abs();
+    let mut integer = value.floor();
+    let mut fraction = value - integer;
+    // only the digits the double can tell apart
+    let mut delta = 0.5 * (f64::from_bits(value.to_bits() + 1) - value);
+    delta = delta.max(f64::from_bits(1));
+    let mut frac_digits: Vec<u8> = Vec::new();
+    if fraction >= delta {
+        loop {
+            fraction *= f64::from(radix);
+            delta *= f64::from(radix);
+            let digit = fraction as u32;
+            frac_digits.push(CHARS[digit as usize]);
+            fraction -= f64::from(digit);
+            if (fraction > 0.5 || (fraction == 0.5 && digit & 1 == 1)) && fraction + delta > 1.0 {
+                // round up, carrying back through the digits already written
+                loop {
+                    let Some(c) = frac_digits.pop() else {
+                        integer += 1.0;
+                        break;
+                    };
+                    let dv = if c > b'9' { u32::from(c - b'a') + 10 } else { u32::from(c - b'0') };
+                    if dv + 1 < radix {
+                        frac_digits.push(CHARS[dv as usize + 1]);
+                        break;
+                    }
+                }
+                break;
+            }
+            if fraction < delta {
+                break;
+            }
+        }
+    }
+    // integer digits; digits beyond the double's precision are zeros
+    let mut int_digits: Vec<u8> = Vec::new();
+    // V8 fills digits beyond the double's precision in a way a power-of-two radix does not
+    // meet (it is exact there); for other radixes stop instead of printing a different text
+    if integer >= 9007199254740992.0 && !radix.is_power_of_two() {
+        panic_msg("RangeError: toString(radix) of a number beyond 2^53 is supported only for radix 2, 4, 8, 16 and 32");
+    }
+    loop {
+        let rem = integer % f64::from(radix);
+        int_digits.push(CHARS[rem as usize]);
+        integer = (integer - rem) / f64::from(radix);
+        if integer <= 0.0 {
+            break;
+        }
+    }
+    let mut out = String::new();
+    if negative {
+        out.push('-');
+    }
+    out.extend(int_digits.iter().rev().map(|c| *c as char));
+    if !frac_digits.is_empty() {
+        out.push('.');
+        out.extend(frac_digits.iter().map(|c| *c as char));
+    }
+    out
+}
+
+#[no_mangle]
+pub extern "C" fn marmot_float_to_radix(x: i64, radix: i64) -> V {
+    new_str(to_radix(fl(x), radix))
+}
+
+#[no_mangle]
+pub extern "C" fn marmot_int_to_radix(x: i64, radix: i64) -> V {
+    new_str(to_radix(x as f64, radix))
 }
 
 /// TS `s.length`: UTF-16 code units.
@@ -2399,15 +2619,25 @@ pub extern "C" fn marmot_arr_at_js(a: V, i: i64) -> V {
 
 /// `indexOf` (`===`: a float NaN is never found) and `lastIndexOf`; `kind` as `includes`.
 #[no_mangle]
-pub extern "C" fn marmot_arr_index_of(a: V, x: V, kind: i64, last: i64) -> i64 {
+pub extern "C" fn marmot_arr_index_of(a: V, x: V, kind: i64, last: i64, from: i64) -> i64 {
     let same = |y: &V| match kind {
         1 => fl(*y) == fl(x),
         2 => s(*y) == s(x),
         _ => *y == x,
     };
     let v = &arr(a).v;
-    let found = if last != 0 { v.iter().rposition(same) } else { v.iter().position(same) };
-    found.map_or(-1, |i| i as i64)
+    let n = v.len() as i64;
+    if last != 0 {
+        // lastIndexOf(x, from): from counts back from the end when negative; default n - 1
+        let k = if from < 0 { n + from } else { from.min(n - 1) };
+        if k < 0 {
+            return -1;
+        }
+        v[..=k as usize].iter().rposition(same).map_or(-1, |i| i as i64)
+    } else {
+        let k = relative(from, v.len());
+        v[k..].iter().position(same).map_or(-1, |i| (i + k) as i64)
+    }
 }
 
 #[no_mangle]
@@ -2470,8 +2700,9 @@ pub extern "C" fn marmot_arr_join(a: V, sep: V) -> V {
 
 /// `includes` on primitives: kind 0 raw bits, 1 float, 2 string.
 #[no_mangle]
-pub extern "C" fn marmot_arr_includes(a: V, x: V, kind: i64) -> i64 {
-    i64::from(arr(a).v.iter().any(|y| match kind {
+pub extern "C" fn marmot_arr_includes(a: V, x: V, kind: i64, from: i64) -> i64 {
+    let v = &arr(a).v;
+    i64::from(v[relative(from, v.len())..].iter().any(|y| match kind {
         1 => {
             f64::from_bits(*y as u64) == f64::from_bits(x as u64)
                 || (f64::from_bits(*y as u64).is_nan() && f64::from_bits(x as u64).is_nan())

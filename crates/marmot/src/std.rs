@@ -247,13 +247,13 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
         // positions and lengths are UTF-16 code units, as in TS
         Ty::Str | Ty::StrLit(_) => match name {
             "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" | "toString" => sig(0, vec![], Ty::Str),
-            "startsWith" | "endsWith" | "includes" => sig(0, vec![Ty::Str], Ty::Bool),
+            "startsWith" | "endsWith" | "includes" => opt(1, sig(0, vec![Ty::Str, Ty::Int], Ty::Bool)),
             "split" => sig(0, vec![Ty::union(vec![Ty::Str, Ty::Regex])], Ty::arr(Ty::Str)),
             "replaceAll" | "replace" => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
             "at" => sig(0, vec![Ty::Int], Ty::opt(Ty::Str)),
             "charAt" => sig(0, vec![Ty::Int], Ty::Str),
             "codePointAt" => sig(0, vec![Ty::Int], Ty::opt(Ty::Int)),
-            "indexOf" | "lastIndexOf" => sig(0, vec![Ty::Str], Ty::Int),
+            "indexOf" | "lastIndexOf" => opt(1, sig(0, vec![Ty::Str, Ty::Int], Ty::Int)),
             "slice" | "substring" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::Str)),
             "padStart" | "padEnd" => opt(1, sig(0, vec![Ty::Int, Ty::Str], Ty::Str)),
             "repeat" => sig(0, vec![Ty::Int], Ty::Str),
@@ -261,12 +261,13 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             _ => None,
         },
         Ty::Int => match name {
-            "toString" => sig(0, vec![], Ty::Str),
+            "toString" => opt(0, sig(0, vec![Ty::Int], Ty::Str)),
             _ => None,
         },
         Ty::Float => match name {
-            "toString" => sig(0, vec![], Ty::Str),
+            "toString" => opt(0, sig(0, vec![Ty::Int], Ty::Str)),
             "toFixed" => sig(0, vec![Ty::Int], Ty::Str),
+            "toPrecision" | "toExponential" => opt(0, sig(0, vec![Ty::Int], Ty::Str)),
             _ => None,
         },
         Ty::Regex => match name {
@@ -280,8 +281,8 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
                 "map" => sig(1, vec![Ty::fun(vec![t.clone(), Ty::Int], v(0))], Ty::arr(v(0))),
                 "filter" => sig(0, vec![pred()], Ty::arr(t.clone())),
                 "some" | "every" => sig(0, vec![pred()], Ty::Bool),
-                "includes" => sig(0, vec![t.clone()], Ty::Bool),
-                "indexOf" | "lastIndexOf" => sig(0, vec![t.clone()], Ty::Int),
+                "includes" => opt(1, sig(0, vec![t.clone(), Ty::Int], Ty::Bool)),
+                "indexOf" | "lastIndexOf" => opt(1, sig(0, vec![t.clone(), Ty::Int], Ty::Int)),
                 "join" => opt(0, sig(0, vec![Ty::Str], Ty::Str)),
                 "slice" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::arr(t.clone()))),
                 "toSorted" => opt(0, sig(0, vec![Ty::fun(vec![t.clone(), t.clone()], Ty::Float)], Ty::arr(t.clone()))),

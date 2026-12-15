@@ -133,18 +133,17 @@ Combines from the back.
 ## xs.includes
 
 ```ts
-xs.includes(value: T): boolean
+xs.includes(value: T, from?: int): boolean
 ```
 
-Whether it contains the value (arrays of primitive values only).
+Whether it contains the value (arrays of primitive values only), searching from `from` (default 0).
 
-- Differs from TS: No start position argument.
-- Example: `[1, 2].includes(2)`
+- Example: `[1, 2].includes(2, 1)`
 
 ## xs.indexOf
 
 ```ts
-xs.indexOf(value: T): int
+xs.indexOf(value: T, from?: int): int
 ```
 
 The first position, or -1 (arrays of primitive values only).
@@ -155,13 +154,12 @@ The first position, or -1 (arrays of primitive values only).
 ## xs.lastIndexOf
 
 ```ts
-xs.lastIndexOf(value: T): int
+xs.lastIndexOf(value: T, from?: int): int
 ```
 
-The last position, or -1 (arrays of primitive values only).
+The last position at or before `from` (default: the end), or -1 (arrays of primitive values only).
 
-- Differs from TS: No start position argument.
-- Example: `[1, 2, 1].lastIndexOf(1)`
+- Example: `[1, 2, 1].lastIndexOf(1, 1)`
 
 ## xs.join
 
@@ -201,9 +199,9 @@ A new array with the arrays joined.
 rows.flat(): T[]
 ```
 
-A new array flattened by one level (only for `T[][]`).
+A new array flattened by one level (only for `T[][]`). `flat(n)` with a literal depth 0 to 8 is `flat()` n times.
 
-- Differs from TS: No depth argument.
+- Differs from TS: No `Infinity` or computed depth (the type depends on it).
 - Example: `[[1], [2, 3]].flat()`
 
 ## xs.flatMap

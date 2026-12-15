@@ -51,57 +51,52 @@ The code point at position `i`.
 ## s.indexOf
 
 ```ts
-s.indexOf(search: string): int
+s.indexOf(search: string, from?: int): int
 ```
 
-The first position, or -1.
+The first position at or after `from` (default 0), or -1.
 
-- Differs from TS: No start position argument.
-- Example: `"banana".indexOf("an")`
+- Example: `"banana".indexOf("an", 2)`
 
 ## s.lastIndexOf
 
 ```ts
-s.lastIndexOf(search: string): int
+s.lastIndexOf(search: string, from?: int): int
 ```
 
-The last position, or -1.
+The last position at or before `from` (default: the end), or -1.
 
-- Differs from TS: No start position argument.
-- Example: `"banana".lastIndexOf("an")`
+- Example: `"banana".lastIndexOf("an", 2)`
 
 ## s.includes
 
 ```ts
-s.includes(search: string): boolean
+s.includes(search: string, from?: int): boolean
 ```
 
-Whether it contains the text.
+Whether it contains the text (searching from `from`, default 0).
 
-- Differs from TS: No start position argument.
-- Example: `"banana".includes("nan")`
+- Example: `"banana".includes("nan", 1)`
 
 ## s.startsWith
 
 ```ts
-s.startsWith(prefix: string): boolean
+s.startsWith(prefix: string, from?: int): boolean
 ```
 
-Whether it starts with the text.
+Whether it starts with the text at `from` (default 0).
 
-- Differs from TS: No start position argument.
-- Example: `"banana".startsWith("ba")`
+- Example: `"banana".startsWith("na", 2)`
 
 ## s.endsWith
 
 ```ts
-s.endsWith(suffix: string): boolean
+s.endsWith(suffix: string, end?: int): boolean
 ```
 
-Whether it ends with the text.
+Whether it ends with the text when the string is cut at `end` (default: the length).
 
-- Differs from TS: No end position argument.
-- Example: `"banana".endsWith("na")`
+- Example: `"banana".endsWith("an", 4)`
 
 ## s.slice
 

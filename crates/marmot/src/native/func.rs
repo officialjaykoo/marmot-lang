@@ -1859,6 +1859,25 @@ impl FnGen<'_, '_, '_> {
                 Some(("marmot_str_pad", extra))
             }
             (NTy::Arr(_), "join", 0) => Some(("marmot_arr_join", vec![self.str_lit(",")])),
+            (NTy::Int, "toString", 1) => Some(("marmot_int_to_radix", Vec::new())),
+            (NTy::Float, "toString", 1) => Some(("marmot_float_to_radix", Vec::new())),
+            (NTy::Float, "toPrecision" | "toExponential", n) => {
+                let f = if name == "toPrecision" { "marmot_float_to_precision" } else { "marmot_float_to_exponential" };
+                Some((f, if n == 0 { vec![self.b.ins().iconst(I64, -1)] } else { Vec::new() }))
+            }
+            // the position arguments (`s.indexOf(t, from)`): 0 left out, the end for `endsWith`/`lastIndexOf`
+            (NTy::Str, "startsWith" | "includes" | "indexOf", 1) => {
+                let f = match name {
+                    "startsWith" => "marmot_str_starts",
+                    "includes" => "marmot_str_includes",
+                    _ => "marmot_str_index_of",
+                };
+                Some((f, vec![self.b.ins().iconst(I64, 0)]))
+            }
+            (NTy::Str, "endsWith" | "lastIndexOf", 1) => {
+                let f = if name == "endsWith" { "marmot_str_ends" } else { "marmot_str_last_index_of" };
+                Some((f, vec![self.b.ins().iconst(I64, i64::MAX)]))
+            }
             _ => None,
         };
         if let Some((f, extra)) = fill {
@@ -1956,7 +1975,7 @@ impl FnGen<'_, '_, '_> {
         };
         let et = (**et).clone();
         match (name, args) {
-            ("includes", [x]) => {
+            ("includes", [x, ..]) => {
                 let kind = match self.res(&et) {
                     NTy::Float => 1,
                     NTy::Str => 2,
@@ -1966,12 +1985,16 @@ impl FnGen<'_, '_, '_> {
                 let (a, _, oa) = self.borrow(recv)?;
                 let (v, _, ov) = self.borrow(x)?;
                 let k = self.b.ins().iconst(I64, kind);
-                let r = self.rt("marmot_arr_includes", &[a, v, k]);
+                let from = match args.get(1) {
+                    Some(f) => self.expr(f)?.0,
+                    None => self.b.ins().iconst(I64, 0),
+                };
+                let r = self.rt("marmot_arr_includes", &[a, v, k, from]);
                 self.release(a, oa);
                 self.release(v, ov);
                 Ok((r, NTy::Bool))
             }
-            ("indexOf" | "lastIndexOf", [x]) => {
+            ("indexOf" | "lastIndexOf", [x, ..]) => {
                 let kind = match self.res(&et) {
                     NTy::Float => 1,
                     NTy::Str => 2,
@@ -1982,7 +2005,11 @@ impl FnGen<'_, '_, '_> {
                 let (v, _, ov) = self.borrow(x)?;
                 let k = self.b.ins().iconst(I64, kind);
                 let last = self.b.ins().iconst(I64, i64::from(name == "lastIndexOf"));
-                let r = self.rt("marmot_arr_index_of", &[a, v, k, last]);
+                let from = match args.get(1) {
+                    Some(f) => self.expr(f)?.0,
+                    None => self.b.ins().iconst(I64, if name == "lastIndexOf" { i64::MAX } else { 0 }),
+                };
+                let r = self.rt("marmot_arr_index_of", &[a, v, k, last, from]);
                 self.release(a, oa);
                 self.release(v, ov);
                 Ok((r, NTy::Int))

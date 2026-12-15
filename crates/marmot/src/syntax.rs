@@ -3359,6 +3359,20 @@ impl<'s> Lower<'s> {
                         return Expr::new(ExprKind::StdCall { name: f.into(), args, targs }, span);
                     }
                 }
+                // `isNaN(x)` / `isFinite(x)` on a number are `Number.isNaN` / `Number.isFinite`
+                // (the globals convert their argument first; a non-number argument is E201)
+                if let (true, [_], true, false) = (
+                    matches!(name, "isNaN" | "isFinite"),
+                    args.as_slice(),
+                    targs.is_empty(),
+                    c.arguments.first().is_some_and(|a| matches!(a, a::Argument::SpreadElement(_))),
+                ) {
+                    let recv = Expr::new(ExprKind::Var("Number".into()), sp(id.span));
+                    return Expr::new(
+                        ExprKind::Method { recv: Box::new(recv), name: name.to_string(), args, targs },
+                        span,
+                    );
+                }
                 if FORBIDDEN_GLOBALS.contains(&name) {
                     self.err(global_diag(name, sp(id.span)));
                 }
@@ -3373,7 +3387,25 @@ impl<'s> Lower<'s> {
                         return Expr::new(ExprKind::StdCall { name: f, args, targs }, span);
                     }
                 }
-                let recv = self.expr(&m.object);
+                let mut recv = self.expr(&m.object);
+                // `xs.flat(2)` with a literal depth: `flat()` that many times (`flat(0)` is a copy)
+                if let ("flat", [Expr { kind: ExprKind::Int(depth @ 0..=8), .. }]) =
+                    (m.property.name.as_str(), args.as_slice())
+                {
+                    let call = |recv: Expr, name: &str, args: Vec<Expr>| {
+                        Expr::new(
+                            ExprKind::Method { recv: Box::new(recv), name: name.into(), args, targs: Vec::new() },
+                            span,
+                        )
+                    };
+                    if *depth == 0 {
+                        return call(recv, "slice", vec![Expr::new(ExprKind::Int(0), span)]);
+                    }
+                    for _ in 0..*depth {
+                        recv = call(recv, "flat", Vec::new());
+                    }
+                    return recv;
+                }
                 ExprKind::Method { recv: Box::new(recv), name: m.property.name.as_str().to_string(), args, targs }
             }
             a::Expression::Super(_) => {
@@ -3629,7 +3661,7 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("function f(a: int): boolean { return a == 1; }", "MARMOT-E104"),
             ("function f(a: int[]): int { a.push(1); return 1; }", ""),
             ("type P = { x: int }; type Q = { p: P }; function f(q: Q): int { q.p.x = 1; return 1; }", "MARMOT-E106"),
-            ("function f(): int { return isNaN(1); }", "MARMOT-E108"),
+            ("function f(): int { return isNaN(1, 2); }", "MARMOT-E108"),
             ("async function f(): int { return 1; }", "MARMOT-E109"),
             ("function f(): Promise<int> { return 1; }", "MARMOT-E109"),
             ("function f(): int { return 1; } async function g(): Promise<int> { return await f(); }", "MARMOT-E109"),

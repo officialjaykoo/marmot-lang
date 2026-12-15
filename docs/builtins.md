@@ -34,8 +34,8 @@ Positions and lengths are UTF-16 units, as in TS. To count code points use the d
 | `at(i)` | supported | `Option<string>` (JS `undefined` → `none`) |
 | `charAt(i)` | supported | out of range gives `""` |
 | `codePointAt(i)` | supported | `Option<int>` |
-| `indexOf(s)` / `lastIndexOf(s)` | supported | no start position argument (`s.slice(i).indexOf(t)`) |
-| `includes` / `startsWith` / `endsWith` | supported | no start position argument |
+| `indexOf(s, from?)` / `lastIndexOf(s, from?)` | supported | UTF-16 positions as in JS (`tests/diff/search-positions`) |
+| `includes(s, from?)` / `startsWith(s, from?)` / `endsWith(s, end?)` | supported | |
 | `slice(a, b?)` / `substring(a, b?)` | supported | negative and reversed ranges as in JS |
 | `padStart(n, s?)` / `padEnd(n, s?)` | supported | |
 | `repeat(n)` | supported | a negative count stops the program |
@@ -67,11 +67,11 @@ Methods that return a new array are in the table below; methods that change a lo
 | `find` / `findLast` | supported | `Option<T>` |
 | `findIndex` / `findLastIndex` | supported | -1 when not found |
 | `reduce` / `reduceRight` | supported | the initial value is required (so an empty array never gives a TypeError) |
-| `includes` / `indexOf` / `lastIndexOf` | supported | arrays of primitive values (numbers, strings, booleans) only. No start position argument |
+| `includes(x, from?)` / `indexOf(x, from?)` / `lastIndexOf(x, from?)` | supported | arrays of primitive values (numbers, strings, booleans) only |
 | `join(sep?)` | supported | `string[]`, `number[]`, `int[]`, `boolean[]` (each value as TS writes it) |
 | `slice(a?, b?)` | supported | |
 | `concat(...arrays)` | supported | array arguments only |
-| `flat()` | supported | `T[][]`, one level only |
+| `flat(depth?)` | supported | `T[][]`; a literal depth 0 to 8 is `flat()` repeated (the type needs a known depth) |
 | `flatMap(f)` | supported | `f` returns an array |
 | `toSorted(cmp?)` | supported | Without a compare function `string[]` only (UTF-16 order, the same as the JS default — this avoids the trap of sorting numbers as text). With one, the compare function returns any number (NaN counts as 0) and is called exactly as Node calls it: the runtime runs V8's TimSort (`array-sort.tq`, after CPython's `listsort`), so a compare function that counts its calls or is not a consistent order gives Node's result (`tests/diff/sort-order`) |
 | `toReversed()` / `toSpliced(...)` / `with(i, x)` | supported | ES2023 |
@@ -80,7 +80,6 @@ Methods that return a new array are in the table below; methods that change a lo
 | `forEach` | supported | as a statement with an arrow function written in place (`(x)`, `(x, i)`): it runs as `for (const x of xs)` (`return` goes on with the next element). Other forms are E205 |
 | `keys` / `values` / `entries` | forbidden E205 | `for...of`, `for (let i = 0; i < xs.length; i++)` |
 | `Array.from` / `Array.of` / `Array.isArray` / `new Array` | forbidden E108 | `range(a, b)`, `[...]`; the checker knows the type |
-| `flat(depth)` | excluded | one level only (`flat()`) |
 
 ## Math
 
@@ -106,10 +105,11 @@ Methods that return a new array are in the table below; methods that change a lo
 | `MAX_SAFE_INTEGER` `MIN_SAFE_INTEGER` | supported | int constants |
 | `EPSILON` `MAX_VALUE` `MIN_VALUE` `POSITIVE_INFINITY` `NEGATIVE_INFINITY` `NaN` | supported | float constants |
 | `x.toFixed(d)` | supported | `d` from 0 to 100, rounded on the exact decimal value (`(1.005).toFixed(2)` → `"1.00"`) |
-| `x.toString()` / `n.toString()` | supported | no radix argument |
-| `toPrecision` / `toExponential` / `toString(radix)` | excluded | |
+| `x.toString(radix?)` / `n.toString(radix?)` | supported | radix 2 to 36 with V8's digit algorithm (`tests/diff/number-format`); a float beyond 2^53 only in radix 2, 4, 8, 16, 32 (else the program stops: V8 fills the digits it cannot tell apart in a way not worth copying) |
+| `x.toPrecision(p?)` / `x.toExponential(d?)` | supported | float receivers; exact decimal value rounded half up |
 | `Number(s)`, `parseInt(s, radix?)`, `parseFloat(s)`, `Number.parseInt`, `Number.parseFloat` (`s` is a `string`) | supported | exactly as in Node (NaN on failure). `toInt(s)` and `str.toFloat(s)` return an `Option` instead |
-| `Number(x)` with a non-string, the globals `isNaN` `isFinite` | forbidden E108 / E201 | `toInt`, `toFloat`, `Number.isNaN`, `Number.isFinite` (`NaN` and `Infinity` themselves are supported) |
+| `isNaN(x)` / `isFinite(x)` | supported | for a number: `Number.isNaN` / `Number.isFinite` (JS first converts the argument; a string or boolean argument is E201) |
+| `Number(x)` with a non-string | forbidden E201 | `toInt`, `toFloat` (`NaN` and `Infinity` themselves are supported) |
 
 ## JSON · Map · Set · Object · Date
 

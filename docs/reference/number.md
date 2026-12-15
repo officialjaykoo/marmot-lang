@@ -7,24 +7,42 @@
 ## n.toString
 
 ```ts
-n.toString(): string
+n.toString(radix?: int): string
 ```
 
-An integer as text.
+An integer as text; `toString(radix)` with a radix from 2 to 36.
 
-- Differs from TS: No radix argument.
-- Example: `(42).toString()`
+- Example: `(255).toString(16)`
 
 ## x.toString
 
 ```ts
-x.toString(): string
+x.toString(radix?: int): string
 ```
 
-A float as text (the same form as JS).
+A float as text (the same form as JS); `toString(radix)` with a radix from 2 to 36 (V8's digits; beyond 2^53 only radix 2, 4, 8, 16, 32).
 
-- Differs from TS: No radix argument.
 - Example: `(0.1 + 0.2).toString()`
+
+## x.toPrecision
+
+```ts
+x.toPrecision(p?: int): string
+```
+
+Text with `p` significant digits (1 to 100; no argument is `toString()`); exponent form when the exponent is below -6 or at least `p`.
+
+- Example: `(123.456).toPrecision(4)`
+
+## x.toExponential
+
+```ts
+x.toExponential(digits?: int): string
+```
+
+Text like `1.23e+2` with `digits` fraction digits (0 to 100; no argument: as many as needed).
+
+- Example: `(123.456).toExponential(2)`
 
 ## x.toFixed
 

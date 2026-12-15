@@ -3874,8 +3874,7 @@ impl Checker {
                         }
                         // literal-union arrays accept any string to search for
                         if matches!(self.resolve(el), Ty::StrLit(_) | Ty::Union(_)) {
-                            sig.params = vec![Ty::Str];
-                            sig.min = 1;
+                            sig.params[0] = Ty::Str;
                         }
                     }
                     if let (Ty::Array(el), "join") = (&r, name.as_str()) {
