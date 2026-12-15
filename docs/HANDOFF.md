@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, AI 7과제 시험 뒤)
+# 이어받기 문서 (2026-12-15, 묶음 3 효과 추론·패키지 권한 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,14 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 3: 효과 추론과 패키지 권한 (2026-12-15, 소유자 결정)
+
+기록과 고른 이유는 08 8장 *효과 추론과 패키지 권한*, 규칙은 `docs/rules/05-capabilities.md` *Effects and permissions*, 오류 쪽 `docs/errors/E304.md`. Windows에서만 시험(관련 시험만; 전체는 CI). 커밋 `cf3b34d`~.
+- **한 것:** (1) 화살표 함수가 능력을 붙잡을 수 있음(전에는 E301 — 함수 값이 효과를 낼 길이 없었음), golden `capClosures`. (2) 새 능력 `env: Env`(`env.get`)·`proc: Proc`(`proc.run`, 셸 없음), golden `envProc`. (3) `crates/marmot/src/effects.rs`: 표시 없는 효과 추론(Koka식 고정점, 함수 타입 매개변수 = 효과 변수, 따라갈 수 없는 함수 값은 같은 매개변수 개수의 모든 함수 값으로 묶음), 경로·URL·이름을 글자 조각으로 추적(매개변수는 부르는 곳에서 채움, 재귀 묶음에서만 넓힘). `marmot check --effects`와 LSP hover가 보여 줌. (4) `marmot.json` `"permissions"`(Deno 이름 `read`·`write`·`net`·`env`·`run`·`ffi` + `clock`·`rand`·`db`, 패키지는 `"packages"`), 컴파일 때 검사, 빠지면 E304 + `marmot.json`을 고치는 기계 적용 고치기 하나(`Edit.other_file`, `marmot fix`가 씀). (5) C 선언은 `ffi` 뒤 능력 매개변수로 효과를 선언. (6) 시험 함수가 `clock`(2026-01-01T00:00:00Z에 고정)·`rand`(고정 시드, `fastrand`)를 받음 — 능력 값 1이 가짜 표시. (7) `marmot init`이 빈 `"permissions"`, `apps/todo-api/marmot.json`, llms.txt·init AGENTS.md·README·AGENTS.md 갱신.
+- **결정:** 능력 = 할 수 있는 권한(그대로), 추론 = 실제로 하는 일(더 잘게), 권한 = 패키지의 허락 목록. `marmot.json`이 없으면 검사 안 함, 있는데 `"permissions"`가 없으면 아무것도 허락 안 함. 권한은 프로젝트의 `marmot.json`에만(패키지가 스스로 못 줌). 효과는 프로젝트 + 인자가 정해지기 전에 거쳐 간 패키지의 권한이 필요, 콜백 효과는 콜백을 쓴 쪽 것. `log`는 권한 없음. 시험 파일은 권한 검사 밖. 런타임 샌드박스 없음.
+- **안 한 것 / 다음 후보:** 리다이렉트 검사(서버가 고름 — 문서에만), 레코드 필드 문자열 추적(`this.dir`은 모름), 함수 단위 권한(지금은 패키지 단위), 08 3.3.6의 "GET 처리 함수가 `db.write`면 오류" 같은 효과 규칙, `clock`을 시험에서 움직이기(`advance`; 지금은 멈춘 시계), `--effects`의 JSON 출력, 패키지가 자기 `marmot.json`에 필요한 권한을 적고 `marmot add`가 보여 주기(지금은 E304가 알려 줌), LSP 코드 액션으로 E304 고치기. 다른 OS CI 확인 안 함.
+- **로컬 주의:** 이 작업 폴더는 일부 파일이 CRLF로 체크아웃되어 있어 `init_command` 시험이 템플릿 줄바꿈 때문에 로컬에서만 실패했었다(인덱스는 LF, CI 무관) — 템플릿 두 파일을 LF로 바꿔 해결(내용 변화 없음).
 
 ## 끝난 묶음 0: 이름 `mmx` → `marmot`, 영어 진단 (2026-12-15, 소유자 결정 2026-12-14)
 
