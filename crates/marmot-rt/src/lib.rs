@@ -71,6 +71,10 @@ extern "C" {
 struct StrObj {
     tag: i64,
     s: String,
+    /// Index cache for UTF-16 positions: `None` inside means the text is ASCII (positions are
+    /// byte offsets); `Some(units)` holds its UTF-16 units. Filled on first use, cleared when
+    /// the builder appends.
+    view: std::cell::OnceCell<Option<Box<[u16]>>>,
 }
 
 #[repr(C)]
@@ -107,7 +111,7 @@ struct DecObj {
 impl Clone for StrObj {
     fn clone(&self) -> Self {
         live_add(1);
-        StrObj { tag: T_STR, s: self.s.clone() }
+        StrObj { tag: T_STR, s: self.s.clone(), view: Default::default() }
     }
 }
 
@@ -1031,7 +1035,7 @@ fn lit(s: &'static str) -> V {
 /// A string that is never freed (literals): `dup` and `drop` skip it, one extra reference
 /// keeps it from being updated in place, and it is not counted as live.
 fn immortal(s: String) -> V {
-    let p = Rc::into_raw(Rc::new(StrObj { tag: T_STR | IMMORTAL, s })) as V;
+    let p = Rc::into_raw(Rc::new(StrObj { tag: T_STR | IMMORTAL, s, view: Default::default() })) as V;
     // SAFETY: just made from `Rc::into_raw`.
     unsafe { Rc::increment_strong_count(p as *const StrObj) };
     p
@@ -1068,7 +1072,7 @@ fn s<'a>(p: V) -> &'a str {
 }
 
 fn new_str(s: String) -> V {
-    new_obj(StrObj { tag: T_STR, s })
+    new_obj(StrObj { tag: T_STR, s, view: Default::default() })
 }
 
 fn bytes<'a>(ptr: V, len: i64) -> &'a str {
@@ -1100,7 +1104,11 @@ pub extern "C" fn marmot_sb_new() -> V {
 fn sb<'a>(p: V) -> &'a mut String {
     live(p);
     // SAFETY: the builder is a fresh string with a single owner.
-    unsafe { &mut (*(p as *mut StrObj)).s }
+    unsafe {
+        let o = &mut *(p as *mut StrObj);
+        o.view = Default::default();
+        &mut o.s
+    }
 }
 
 #[no_mangle]
@@ -1438,6 +1446,38 @@ fn utf16(a: V) -> Vec<u16> {
     s(a).encode_utf16().collect()
 }
 
+/// UTF-16 positions of a string: ASCII text is indexed by byte, other text by its cached units.
+enum Units<'a> {
+    Ascii(&'a str),
+    Wide(&'a [u16]),
+}
+
+impl Units<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Units::Ascii(x) => x.len(),
+            Units::Wide(u) => u.len(),
+        }
+    }
+    /// The text of positions `from..to` (both within `0..=len`, `from <= to`).
+    fn piece(&self, from: usize, to: usize) -> V {
+        match self {
+            Units::Ascii(x) => new_str(x[from..to].to_string()),
+            Units::Wide(u) => from_utf16(&u[from..to]),
+        }
+    }
+}
+
+fn units<'a>(a: V) -> Units<'a> {
+    let x = s(a);
+    // SAFETY: a is a live string (checked by `s`); the cache lives as long as the string.
+    let cache = unsafe { &(*(a as *const StrObj)).view };
+    match cache.get_or_init(|| if x.is_ascii() { None } else { Some(x.encode_utf16().collect()) }) {
+        None => Units::Ascii(x),
+        Some(u) => Units::Wide(u),
+    }
+}
+
 fn from_utf16(u: &[u16]) -> V {
     new_str(String::from_utf16_lossy(u))
 }
@@ -1456,10 +1496,10 @@ pub extern "C" fn marmot_str_same(a: V) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
-    let u = utf16(a);
+    let u = units(a);
     let k = if i < 0 { i + u.len() as i64 } else { i };
     if k >= 0 && (k as usize) < u.len() {
-        some(from_utf16(&u[k as usize..k as usize + 1]), true)
+        some(u.piece(k as usize, k as usize + 1), true)
     } else {
         none()
     }
@@ -1467,9 +1507,9 @@ pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
-    let u = utf16(a);
+    let u = units(a);
     if i >= 0 && (i as usize) < u.len() {
-        from_utf16(&u[i as usize..i as usize + 1])
+        u.piece(i as usize, i as usize + 1)
     } else {
         new_str(String::new())
     }
@@ -1477,7 +1517,16 @@ pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_code_point_at(a: V, i: i64) -> V {
-    let u = utf16(a);
+    let u = match units(a) {
+        Units::Ascii(x) => {
+            return if i >= 0 && (i as usize) < x.len() {
+                some(i64::from(x.as_bytes()[i as usize]), false)
+            } else {
+                none()
+            }
+        }
+        Units::Wide(u) => u,
+    };
     if i < 0 || i as usize >= u.len() {
         return none();
     }
@@ -1519,17 +1568,17 @@ pub extern "C" fn marmot_str_last_index_of(a: V, b: V, from: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
-    let u = utf16(a);
+    let u = units(a);
     let (from, to) = (relative(start, u.len()), relative(end, u.len()));
-    from_utf16(if from < to { &u[from..to] } else { &[] })
+    u.piece(from, to.max(from))
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_str_substring(a: V, start: i64, end: i64) -> V {
-    let u = utf16(a);
+    let u = units(a);
     let clamp = |x: i64| x.clamp(0, u.len() as i64) as usize;
     let (p, q) = (clamp(start), clamp(end));
-    from_utf16(&u[p.min(q)..p.max(q)])
+    u.piece(p.min(q), p.max(q))
 }
 
 /// `padStart`/`padEnd`: `fill` repeated and cut to reach `len` UTF-16 units.
@@ -1924,7 +1973,7 @@ pub extern "C" fn marmot_int_to_radix(x: i64, radix: i64) -> V {
 /// TS `s.length`: UTF-16 code units.
 #[no_mangle]
 pub extern "C" fn marmot_str_utf16_len(a: V) -> i64 {
-    s(a).encode_utf16().count() as i64
+    units(a).len() as i64
 }
 
 #[no_mangle]
