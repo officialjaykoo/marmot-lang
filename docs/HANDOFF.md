@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-16, 묶음 4 성능 기초 뒤)
+# 이어받기 문서 (2026-12-16, 묶음 5 성능 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -188,6 +188,16 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - **CI가 한 번 깨졌다가 고침(744cbb5 → 다음 커밋):** 오류 설명 쪽의 `rules_sync` 시험이 줄바꿈이 CRLF인 내 작업 폴더에서 예시 블록을 못 찾고 **말없이 건너뜀** → CI(LF)에서 처음 검사되어 E204 예시(문자열끼리 `<`, 이제 `str.compare`로 바뀌어 오류 아님)가 틀린 게 드러남. 고침: 줄바꿈 무관하게 예시를 찾고, 손으로 쓴 쪽(15개)은 예시가 없으면 **실패**, 개수(15)도 고정. E204·E400 예시를 지금 동작에 맞게 고침. (`.gitattributes`에 이미 `* text=auto eol=lf`가 있음.)
 - 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
 - **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
+
+## 끝난 묶음 5: 성능 (2026-12-16, 커밋 `cbaa9fb` `5032cdb` `b240e95` `b70af2d`)
+
+- **IMMORTAL 비트 충돌 고침(`cbaa9fb`):** 불멸 표시를 16번 비트에서 62번 비트로 옮김. 필드 256개 이상인 레코드가 불멸으로 잘못 읽히던 문제(시험 `tests/native/wideRecord300`).
+- **빈 값이 있는 참조형(`T | null`, `Option`)을 포인터 하나로(`5032cdb`):** 힙 값의 Option은 값 자체이고, 없으면 프로세스 하나의 불멸 표지(`marmot_none_rec`)다. `int`/`float`/`bool`의 Option은 예전 `{kind,value}` 레코드 그대로. JSON 모양은 안 바뀜. **되돌림 규칙:** 프로그램이 Option 값의 `.kind`/`.value`를 직접 읽거나 Option을 겹치면 컴파일러가 처음부터 예전 레코드 방식으로 다시 만든다(`build_object` 재시도). 시험 `tests/native/nullableOption`, `tests/diff/nullable-option`.
+- **`Map.delete` O(1)(`b240e95`):** 지운 자리는 색인에서 바로 빼고 묘비로 남겼다가, 순서대로 읽을 때(또는 묘비가 절반을 넘을 때) 정리. 삽입 순서는 Node와 같음. 20만 번 지우기: Node 90초 → 1.2초(`tests/diff/map-delete`).
+- **빌림 추론(`b70af2d`, `native/borrow.rs`):** 읽기만 하는 매개변수는 참조 카운트 없이 넘긴다(Lean 4 방식 고정점). 읽기만 = 필드·색인 기준, `#nil.*` 읽기, 빌림 매개변수로 넘김. 진입 함수·값으로 쓰이는 함수·C 외부 함수는 소유. 레코드를 만드는 함수의 레코드 매개변수는 소유로 둠(메모리 재사용과 겹침). 시험 `tests/diff/borrowed-params`.
+- **안 한 것:** (3) 경계 검사 제거 — `numeric`이 이미 Node보다 빠르고 `xs[i]` 검사는 기계어 비교 한 번이라 이득 대비 흐름 분석 비용이 커서 미룸(설계 메모: `FnGen`에 `(xs, i)` 안쪽 사실을 `if`·`while` 조건에서 만들고 대입·루프에서 지움, `calls.rs`의 `index_parts` 빠른 경로와 `arr_assign`에서 씀). (5) AI 계산(gemm 계열, 텐서 모양 검사)은 시작하지 않음 — 언어 규칙·시험·문서가 크게 필요해 따로 한 묶음.
+- 성능(같은 기계·같은 실행, ms, 중앙값): recursion 318→182, 나머지는 잡음 안. `tests/perf/README.md` 참고.
+- 다른 OS 확인 안 함(CI는 Windows 하나). 데이터 심볼 `marmot_none_rec` 가져오기는 Linux PIC에서 처음 돈다.
 
 ## 남은 일 (다음 세션)
 

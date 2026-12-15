@@ -94,6 +94,22 @@ What is left: `recursion` is mostly the tree, where every node's `Option` field 
 `some` record (a nullable pointer instead is batch 5); `counting` and `strings` allocate a
 string per key or character.
 
+## Batch 5 (2026-12-16)
+
+Same machine, same run (before = binaries of commit 8c07519), median of 7, ms:
+
+| program | before | after | node |
+|---|---:|---:|---:|
+| strings | 104 | 108 | 101 |
+| sort | 145 | 145 | 205 |
+| counting | 112 | 112 | 122 |
+| recursion | 318 | 182 | 234 |
+| numeric | 138 | 140 | 264 |
+
+`recursion` gained from the nullable layout (an optional reference is the pointer itself, no
+`some` record). Borrow inference (reads-only parameters skip reference counting) is within noise
+on these five. `Map.delete` is O(1) now (not in these programs).
+
 ## Allocator (mimalloc): notes from before it was switched
 
 Observations made before batch 4 switched it on (kept as the record):
