@@ -1,0 +1,4 @@
+You are working in a project folder. Implement the task in TypeScript.
+The task is in TASK.md, which also says how the tests call your code.
+Work only inside this folder; do not read files outside it.
+`node run-tests.mjs` runs the hidden acceptance tests and prints the failing test names and messages. The task is done when it prints PASSED.

@@ -1,0 +1,12 @@
+{
+  "t": 1797338895933,
+  "lang": "ts",
+  "task": "t5_csv_summary",
+  "staticOk": true,
+  "staticErrors": 0,
+  "codes": [],
+  "total": 12,
+  "passed": 12,
+  "failures": [],
+  "ms": 2328
+}

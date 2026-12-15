@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-15, 묶음 2c (b) 뒤)
+# 이어받기 문서 (2026-12-15, AI 7과제 시험 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -142,11 +142,19 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - **아직 막힌 것**: `grid[r][c] = v`(E106), 증명 못 한 `xs[i]`를 `T` 자리에 바로 넘기기(E201, `?? 기본값` 고침), `new Array(n).fill(x)`(E103), `int[]`에 float 저장(E201, `number[]`로 선언).
 - **성능**: `tests/perf/programs/numeric`을 자연스러운 TS로 바꿈(`i <= n`, `if (flags[i])`). 출력은 Node·Go와 같음. 안쪽 `flags[j]`는 증명 못 해 Option 읽기라 1511ms → 2173ms(3회 중앙값, 이 기계). 안쪽 반복문 범위를 증명하면 줄일 수 있음.
 
+## 끝난 일: AI 7과제 시험 다시 재기 (2026-12-15, 사용자 지시, 컴파일러는 바꾸지 않음)
+
+- 하네스 `benchmarks/ai-authoring/`(영어 README): 12-12의 과제 7개·판정 테스트·TS 참고 풀이를 태그 `legacy-ts`에서 가져와 Node 24로 다시 씀(Bun 없음). marmot 참고 풀이 7개를 새로 씀. `harness/check-references.ts`로 두 언어 14개 모두 100% 통과.
+- 방식: 과제×언어마다 새 `claude -p --model claude-opus-5-5` 세션 하나, 저장소 밖 빈 폴더(`%TEMP%/marmot-ai-bench/…`). marmot 쪽은 `marmot init`이 만드는 것 + `llms.txt`와 그 문서들, TS 쪽은 `TASK.md`·엄격 tsconfig·`node_modules`. 둘 다 `node run-tests.mjs`(숨은 테스트, 실패 이름·메시지만)로 스스로 돌리며 고친다. 주 지표 = 처음 시작부터 숨은 테스트 전체 통과까지 걸린 시간, 시도 횟수, 토큰.
+- 결과(`results/2026-12-15-report.md`, 표 `results/2026-12-15-opus-scoreboard.md`, 원자료 `runs/2026-12-15-opus/`): 둘 다 7/7 통과. 통과까지 시간 합 marmot 4분36초 대 TS 3분7초(약 1.5배), 시도 18 대 8, 토큰 1,796k 대 385k(4.7배). marmot은 오류를 모두 `marmot check`에서 잡아 숨은 테스트 첫 실행이 7/7 통과(TS 6/7). `marmot fix`는 한 번도 쓰이지 않음.
+- 하네스 버그 하나를 찾아 고침: 판정기가 경고(`"WARNING"`)를 오류로 셈 → marmot t6를 새 세션으로 다시 잼(무효 세션 기록은 `t6_docs_index.voided-harness-bug/`).
+- **다음 고칠 것(보고서 마지막 절, 순서대로):** (1) `string | null` 값과 문자열 리터럴의 `===`가 E209(문구도 레코드 얘기라 틀림) — TS와 뜻이 같으니 받기, (2) `Result`에 `.ok`를 쓰면 E205 "필드를 타입에 더하라"는 틀린 안내 + E206 연쇄 — 모양 설명과 기계 고치기, (3) 문자열 `for...of`가 E402 + E200 연쇄 — 코드 포인트 반복으로 받기, (4) `replace(정규식)` E201에 안내 없음, (5) `slice(0, s.length - 1)` 줄어듦 인식, (6) `marmot --version`, (7) 처음 읽을 문서 줄이기(최대 63k자를 읽음) 뒤 같은 하네스로 다시 재기(`harness/run-all.ts <새 id>`).
+
 ## 남은 일 (다음 세션)
 
 1. ~~성능 시험~~ — **끝(2026-12-15)**: `tests/perf/`(프로그램 5개를 marmot·Node·Go로, `node tests/perf/run.mjs`, 결과 `tests/perf/README.md`). `s[i]`·`charAt`·`at`·`slice`·`substring`·`length`의 O(n²)는 문자열마다 UTF-16 색인 캐시(ASCII면 바이트 위치, 아니면 `u16` 벡터)로 고쳤다. 남은 격차: `numeric`(Go의 약 35배, 원인 미확인 — `Option` 박싱·경계 검사 의심, 프로파일 먼저), `recursion`·`counting`·`strings`(할당 많음 → mimalloc 시험 후보, 아직 안 바꿈).
 2. ~~큰 파일 쪼개기~~ — **끝(2026-12-15, 순수 이동)**: 줄을 옮기고 `mod`/`use`/`pub(crate)`만 더했다(바뀐 줄은 `pub(crate)`와 rustfmt가 긴 시그니처를 접은 것뿐, 검증 명령·golden·Node 대조 그대로 통과). 주의: 시험 이름이 `rt_tests::tests::…`로 바뀌어 `stops("rt_tests::tests::…")` 문자열도 맞췄다. 파일 지도는 아래 "파일 지도".
-2b. **다음 단계 — 작은 TS 호환 세션, 그다음 AI 7과제 시험:** (a) `JSON.stringify`를 Node와 똑같이(지금은 키 순서가 달라 E108), (b) `for` 반복문의 `<=`·`i--`·`i += k` 모양, (c) `arr[i]`를 `??` 없이 쓸 수 있게 하되 TS와 결과가 같게(범위 밖이면 `undefined`가 되는 TS 결과를 지키는 방법을 08에서 먼저 정할 것). 문서(08·`docs/marmot-rules.md`·`docs/ts-syntax.md`)와 `tests/diff/`를 같은 변경에서 고친다. 끝나면 AI 7과제 시험.
+2b. **다음 단계 — 작은 TS 호환 세션, 그다음 AI 7과제 시험:** (a) `JSON.stringify`를 Node와 똑같이(지금은 키 순서가 달라 E108), (b) `for` 반복문의 `<=`·`i--`·`i += k` 모양, (c) `arr[i]`를 `??` 없이 쓸 수 있게 하되 TS와 결과가 같게(범위 밖이면 `undefined`가 되는 TS 결과를 지키는 방법을 08에서 먼저 정할 것). 문서(08·`docs/marmot-rules.md`·`docs/ts-syntax.md`)와 `tests/diff/`를 같은 변경에서 고친다. ~~끝나면 AI 7과제 시험~~ — **끝(2026-12-15)**, 위 *AI 7과제 시험 다시 재기*. 다음은 그 보고서의 "다음 고칠 것" 1~7.
    - **1000줄 가까운/넘는 다른 파일:** `crates/marmot/src/decreases.rs` 1012줄, `crates/marmot/src/native/mod.rs` 995줄(이번에 안 건드림), 시험 `crates/marmot/tests/check_errors.rs` 909줄. 나머지는 모두 900줄 아래.
 3. 내장 함수 남은 것: 2^53 이상 수의 `toString(radix)`, `Number(x)`의 문자열 아닌 인자, `Object.keys` 같은 전역 도우미, 날짜, `flat(Infinity)`. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
 4. 서로 부르는 재귀 넓히기(함수마다 다른 자리·사전식 측정), 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드), LSP 코드 액션으로 `marmot fix`의 고치기를 편집기에서 적용.
@@ -162,7 +170,7 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 2. CI는 Windows 하나로 줄였다(2026-12-15, 소유자 지시: Windows만 시험). 이번 변경들(불편 1~15) 뒤 다른 OS 결과는 보지 않았다. 링크 옵션(`-Wl,--gc-sections -s`, macOS `-Wl,-dead_strip`)이 다른 OS에서 처음 돈다.
 3. 다른 운영체제용으로 만들기(크로스 컴파일 — 대상별 런타임 라이브러리와 링커), MSVC 대상.
 4. TS 내장 함수 다음 후보(지금은 "제외"): `toPrecision`·`toExponential`·`toString(radix)`, `indexOf`·`includes`의 시작 위치 인자, `flat(depth)`, 날짜 계산.
-5. 08 8장 1단계 남은 항목(1-5 재측정 등)과 성공·중단 기준 판단.
+5. 08 8장 1단계 남은 항목과 성공·중단 기준 판단(1-5 재측정은 2026-12-15에 함: `benchmarks/ai-authoring/results/2026-12-15-report.md`; 08에는 아직 옮기지 않음).
 6. 미룬 것: 링커(lld)를 `marmot`와 함께 배포, `decimal`의 i128 넘는 값.
 
 ## 파일 지도 (큰 파일 쪼개기 뒤, 2026-12-15)

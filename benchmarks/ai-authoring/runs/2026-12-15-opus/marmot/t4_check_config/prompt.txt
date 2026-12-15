@@ -1,0 +1,4 @@
+You are working in a project folder. Implement the task in MarmotLang (`.marmot.ts`).
+Start by reading AGENTS.md: it explains this project, its language (MarmotLang) and its tools. The task is in intent.md.
+Work only inside this folder; do not read files outside it.
+`node run-tests.mjs` runs the hidden acceptance tests and prints the failing test names and messages. The task is done when it prints PASSED.

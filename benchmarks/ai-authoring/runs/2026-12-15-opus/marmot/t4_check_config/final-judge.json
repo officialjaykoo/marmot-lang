@@ -1,0 +1,12 @@
+{
+  "t": 1797338746391,
+  "lang": "marmot",
+  "task": "t4_check_config",
+  "staticOk": true,
+  "staticErrors": 0,
+  "codes": [],
+  "total": 15,
+  "passed": 15,
+  "failures": [],
+  "ms": 4594
+}

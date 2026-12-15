@@ -1,0 +1,14 @@
+{
+  "name": "ai-authoring-ts-env",
+  "private": true,
+  "description": "Libraries a TypeScript solver may use (Node 24). node_modules is linked into every TS work folder.",
+  "dependencies": {
+    "decimal.js": "10.6.0",
+    "hono": "4.10.4",
+    "zod": "4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.0",
+    "typescript": "5.9.3"
+  }
+}

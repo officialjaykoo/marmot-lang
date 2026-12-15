@@ -1,0 +1,2 @@
+{"t":1797338878789,"lang":"ts","task":"t5_csv_summary","staticOk":true,"staticErrors":0,"codes":[],"total":12,"passed":11,"failures":[{"name":"--out writes to the given path and reports it","message":"exit code: expected 0, got 1"}],"ms":2027}
+{"t":1797338888228,"lang":"ts","task":"t5_csv_summary","staticOk":true,"staticErrors":0,"codes":[],"total":12,"passed":12,"failures":[],"ms":1997}
