@@ -708,6 +708,11 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 시험: `tests/diff/`의 `closures`·`exceptions`·`exceptions-flow`·`uncaught`(Node와 출력·종료 코드 비교, 누수·검사 모드), golden `tests/native/closures`·`tests/native/exceptions`, `check_errors.rs`의 `closures_capture_like_ts`·`exceptions_are_errors`.
 - 남긴 것(2c): 던지는 콜백을 받는 표준 함수, `finally`를 건너뛰는 `return`·`break`, 오류 클래스의 메서드·`toString`·`stack`·`cause`, 던질 수 있는 조건의 `do...while`, 붙잡기 없는 `const` 클로저의 직접 호출 최적화, 이름 붙은 함수 식, 남은 내장 함수·서로 부르는 재귀.
 
+*TS 호환 세션: `for`·`xs[i]`·`JSON.stringify` (사용자 지시 2026-12-15, AI 7과제 시험 전 마찰 줄이기)* — 규칙은 그대로: 받아들인 TS 문법은 Node와 같은 결과, 달라질 것은 한 줄 고침이 있는 컴파일 오류.
+- `for (init; test; update)`: 식은 무엇이든. 구문 단계(`syntax.rs` `for_stmt`)가 `if (true) { init; while (test) { body; update } }`로 풀어 쓴다(바깥 `if`는 `init`이 만든 이름의 범위). `continue`는 이 반복문의 것마다 `update`를 앞에 붙여 TS처럼 갱신을 거치게 한다; `finally`가 있는 `try` 안의 `continue`는 E402로 거부(TS는 `finally`가 갱신보다 먼저). `for (let i = a; i < b; i++)`(또는 `i += 1`)만 `ForRange`로 남기고, 검사기 `lower_range_loop`가 시작이 `number`(소수)이거나 본문이 `i`나 끝 식이 읽는 것을 바꾸면 일반 꼴로 되돌린다(E403 "반복 범위" 규칙은 없어짐: TS가 매 바퀴 끝을 다시 읽는 것을 일반 꼴이 그대로 한다). 끝 식의 `xs.length`는 본문이 `xs[i] = v`로만 바꾸고 그 자리가 반복 범위 안임이 증명되면 고정된 것으로 본다. 종료 검사는 `while`의 것 그대로(`i *= 2`·`i /= 2`처럼 못 보이는 모양은 경고 E400).
+- `xs[i]`: 반복문들(`ForRange`)의 사실 `시작 <= i`, `i < 끝`에서 `0 <= 위치 < xs.length`가 선형으로 따라 나오면(`linear::provable`, `check/index.rs`) 원소 그대로(`#arr.get`), 아니면 `Option<T>`. `Option<int|float>`이 산술·`<` 비교의 피연산자가 되면 `is(x) ? value(x) : NaN`(float), 조건에서는 `is(x) && 참거짓(value(x))`, `===`/`!==`는 `undefined`끼리만 같음. 모두 식을 두 번 읽으므로 호출 없는 식(`pure`)에만 적용. `grid[r][c]`처럼 행이 없을 수 있는 읽기는 TS가 `TypeError`를 던지는 자리라 런타임이 같은 글로 멈춘다(`#arr.row`, 종료 코드 101, 잡을 수 없음 — TS는 `catch`로 잡을 수 있으니 이것이 남은 차이). `xs[i] += v`·`xs[i]++`는 `xs[i] = xs[i] + v`(위치에 호출이 없을 때).
+- 시험: `tests/diff/for-loops.marmot.ts`, `tests/diff/index-reads.marmot.ts`(Node와 같은 출력), `tests/perf/programs/numeric.marmot.ts`는 자연스러운 TS 꼴(`i <= n`, `j += i`, `if (flags[i])`).
+
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
 - 7장 후보 중 하나를 골라 작은 실제 프로그램을 만든다. 같은 기능을 TS(또는 Go)+테스트로도 만든다.

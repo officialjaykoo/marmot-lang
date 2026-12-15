@@ -588,6 +588,17 @@ impl FnGen<'_, '_, '_> {
                 self.release(a, owned);
                 Ok((r, t))
             }
+            // `xs[i]` known to be a position (`#arr.get`), or read as a row (`#arr.row`: stops outside)
+            ("#arr.get" | "#arr.row", [xs, i]) => {
+                let (p, _, owned) = self.borrow(xs)?;
+                let iv = self.expr(i)?.0;
+                let v = self.rt(if name == "#arr.get" { "marmot_arr_get" } else { "marmot_arr_row" }, &[p, iv]);
+                if t.heap() {
+                    self.dup(v);
+                }
+                self.release(p, owned);
+                Ok((v, t))
+            }
             ("#arr.assign", [xs, i, x]) => {
                 let vals = self.owned_args(&[xs, i, x])?;
                 Ok((self.rt("marmot_arr_assign", &vals), t))

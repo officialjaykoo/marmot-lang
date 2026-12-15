@@ -321,7 +321,7 @@ fn async_diag(span: Span, name: &str) -> Diagnostic {
 }
 
 /// Every expression in `b`, outer before inner, lambda bodies included.
-fn walk_exprs(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+pub(crate) fn walk_exprs(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     fn expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         f(e);
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
@@ -465,6 +465,100 @@ fn stmt_returns(s: &Stmt) -> bool {
     }
 }
 
+/// `for (let i = a; i < b; i++)` (or `i += 1`) as a counted loop.
+fn range_shape(init: &Block, cond: &Option<Expr>, update: &Block, body: &Block) -> Option<StmtKind> {
+    let [Stmt { kind: StmtKind::Let { name, rebindable: true, ty: None, value: start }, .. }] = &init[..] else {
+        return None;
+    };
+    let Some(Expr { kind: ExprKind::Binary(BinOp::Lt, l, end), .. }) = cond else { return None };
+    if !matches!(&l.kind, ExprKind::Var(v) if v == name) {
+        return None;
+    }
+    let [Stmt { kind: StmtKind::Assign { name: u, value, mutation: false }, .. }] = &update[..] else { return None };
+    let ExprKind::Binary(BinOp::Add, a, b) = &value.kind else { return None };
+    if u != name || !matches!(&a.kind, ExprKind::Var(v) if v == name) || !matches!(b.kind, ExprKind::Int(1)) {
+        return None;
+    }
+    Some(StmtKind::ForRange { var: name.clone(), start: start.clone(), end: (**end).clone(), body: body.clone() })
+}
+
+/// `for (init; cond; update) body` written out: `if (true) { init; while (cond) { body; update } }`
+/// (the `if` is the scope of what `init` declares). TS runs `update` after a `continue` too, so
+/// it is put before each `continue` of this loop. `Err(span)`: a `continue` inside a `try` with
+/// `finally` (TS runs the `finally` before the update; not reproduced).
+pub(crate) fn for_as_while(
+    init: Block,
+    cond: Option<Expr>,
+    update: Block,
+    mut body: Block,
+    span: Span,
+) -> Result<Stmt, Span> {
+    continue_runs_update(&mut body, &update, false)?;
+    if !matches!(
+        body.last().map(|s| &s.kind),
+        Some(StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Throw(_))
+    ) {
+        body.extend(update);
+    }
+    let cond = cond.unwrap_or_else(|| Expr::new(ExprKind::Bool(true), span));
+    let mut then = init;
+    then.push(Stmt { kind: StmtKind::While { cond, body, do_while: false }, span });
+    Ok(Stmt { kind: StmtKind::If { cond: Expr::new(ExprKind::Bool(true), span), then, els: None }, span })
+}
+
+fn continue_runs_update(b: &mut Block, update: &Block, in_finally: bool) -> Result<(), Span> {
+    let mut i = 0;
+    while i < b.len() {
+        let span = b[i].span;
+        match &mut b[i].kind {
+            StmtKind::Continue => {
+                if in_finally {
+                    return Err(span);
+                }
+                let n = update.len();
+                for (k, u) in update.iter().enumerate() {
+                    b.insert(i + k, u.clone());
+                }
+                i += n;
+            }
+            StmtKind::If { then, els, .. } => {
+                continue_runs_update(then, update, in_finally)?;
+                if let Some(e) = els {
+                    continue_runs_update(e, update, in_finally)?;
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for c in cases.iter_mut() {
+                    continue_runs_update(&mut c.body, update, in_finally)?;
+                }
+                if let Some(d) = default {
+                    continue_runs_update(d, update, in_finally)?;
+                }
+            }
+            StmtKind::Try { body, catch, finally } => {
+                let fin = in_finally || finally.is_some();
+                continue_runs_update(body, update, fin)?;
+                if let Some(c) = catch {
+                    continue_runs_update(&mut c.body, update, fin)?;
+                }
+                if let Some(f) = finally {
+                    continue_runs_update(f, update, in_finally)?;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+pub(crate) fn continue_in_finally(at: Span) -> Diagnostic {
+    Diagnostic::new("MARMOT-E402", at, "`continue` inside `try … finally` in a `for` loop")
+        .ts("The finally block runs before the loop's update expression.")
+        .hint("Move the update into the body, or use a while loop.")
+        .fix("while (cond) { try { … } finally { … } i++; }")
+}
+
 pub fn block_exits(b: &Block) -> bool {
     b.iter().any(stmt_exits)
 }
@@ -540,7 +634,6 @@ export function g(p: Pet | null, pair: Pair, { name }: Named, n = 1): string {
             ("function f<T extends string>(x: T): T { return x; }", "MARMOT-E116"),
             ("function f(: int {", "MARMOT-E199"),
             ("function f(): int { console.log(1); return 1; }", "MARMOT-E300"),
-            ("function f(): int { for (let i = 0; i < 3; i += 2) {} return 1; }", "MARMOT-E402"),
         ];
         for (src, want) in cases {
             let got = codes(src);

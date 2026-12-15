@@ -21,7 +21,14 @@ impl Checker {
                 e.span,
                 format!("type mismatch: expected {}, got {}", want.show(), t.show()),
             );
-            if matches!(self.resolve(want), Ty::Option(_)) && !matches!(self.resolve(t), Ty::Option(_)) {
+            if matches!(e.kind, ExprKind::Index(..))
+                && matches!(self.resolve(t), Ty::Option(_))
+                && !matches!(self.resolve(want), Ty::Option(_))
+            {
+                d = d
+                    .hint("`xs[i]` is undefined outside the array, as in TS. Give a default, or loop with `i < xs.length` so the position is known to exist.")
+                    .fix("xs[i] ?? 0");
+            } else if matches!(self.resolve(want), Ty::Option(_)) && !matches!(self.resolve(t), Ty::Option(_)) {
                 d = d.hint("Where an Option<T> is expected, put some(value) or none().").fix("some(value)");
             } else if matches!(self.resolve(want), Ty::Result(..)) && !matches!(self.resolve(t), Ty::Result(..)) {
                 d = d.hint("Where a Result<T, E> is expected, put ok(value) or err(error).").fix("return ok(value);");
@@ -362,11 +369,19 @@ impl Checker {
             }
             ExprKind::Field(recv, f) => {
                 let f = f.clone();
-                let rt = self.infer(recv, None);
+                let mut rt = self.infer(recv, None);
+                if self.is_row_read(recv) {
+                    self.row_of(recv);
+                    rt = recv.ty.clone();
+                }
                 self.field_ty(&rt, &f, span, recv)
             }
             ExprKind::Index(recv, idx) => {
-                let rt = self.infer(recv, None);
+                let mut rt = self.infer(recv, None);
+                if self.is_row_read(recv) {
+                    self.row_of(recv);
+                    rt = recv.ty.clone();
+                }
                 let r = self.resolve(&rt);
                 // `pair[0]` on a tuple: its field `0`
                 if let (Some(items), ExprKind::Int(i)) = (r.tuple_items(), &idx.kind) {
@@ -384,6 +399,15 @@ impl Checker {
                     Ty::Array(t) => {
                         // `xs[1.5]` is undefined in TS (not an index)
                         self.expect_integer(idx, "#num.index");
+                        if self.in_range(&self.range_facts.clone(), recv, idx, None) {
+                            let (xs, i) = (
+                                std::mem::replace(&mut **recv, Expr::new(ExprKind::Int(0), span)),
+                                std::mem::replace(&mut **idx, Expr::new(ExprKind::Int(0), span)),
+                            );
+                            e.kind =
+                                ExprKind::StdCall { name: "#arr.get".into(), args: vec![xs, i], targs: Vec::new() };
+                            return *t;
+                        }
                         Ty::opt(*t)
                     }
                     Ty::Str | Ty::StrLit(_) => {

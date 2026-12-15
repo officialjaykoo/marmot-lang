@@ -35,8 +35,6 @@ enum ReadKind {
     Hold,
     /// Iterated by `for…of` (body statements `from..=to`).
     Iter(u32, u32),
-    /// In a counted loop's bounds (body statements `from..=to`).
-    Bound(u32, u32),
 }
 
 struct Read {
@@ -163,7 +161,7 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
         for r in rs {
             let hit = cs.iter().any(|c| match r.kind {
                 ReadKind::Hold => c.seq >= r.seq || c.loops.iter().any(|l| r.loops.contains(l)),
-                ReadKind::Iter(a, b) | ReadKind::Bound(a, b) => (a..=b).contains(&c.seq),
+                ReadKind::Iter(a, b) => (a..=b).contains(&c.seq),
             });
             if !hit {
                 continue;
@@ -187,16 +185,6 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
                 .ts("Elements added during the loop are visited too (it may never end) and removed ones are skipped.")
                 .hint("Iterate over a copy, or collect the changes and apply them after the loop.")
                 .fix(format!("for (const x of [...{name}]) {{ … }}")),
-                ReadKind::Bound(..) => Diagnostic::new(
-                    "MARMOT-E403",
-                    r.span,
-                    format!(
-                        "the loop range reads `{name}`, but the body changes `{name}`; TS reads the range again on every iteration"
-                    ),
-                )
-                .ts("for (let i = 0; i < xs.length; i++) reads xs.length again on every iteration.")
-                .hint("Fix the range in a const before the loop, and do not change it.")
-                .fix(format!("const n = {name}.length;  for (let i = 0; i < n; i++) {{ … }}")),
             });
         }
     }
@@ -405,15 +393,9 @@ impl Walk<'_> {
                 StmtKind::ForRange { start, end, body, .. } => {
                     self.expr(start, false);
                     self.expr(end, false);
-                    let from = self.seq + 1;
+                    // a counted loop whose body changes what its bound reads is run as a general
+                    // loop by the checker (`lower_range_loop`), so no change can reach the bound here
                     self.in_loop(|w| w.block(body));
-                    let mut names = Vec::new();
-                    for e in [start, end] {
-                        vars_in(e, &mut |x, span| names.push((x.to_string(), span)));
-                    }
-                    for (x, span) in names {
-                        self.read(&x, span, ReadKind::Bound(from, self.seq));
-                    }
                 }
                 // the condition runs again every round (in TS too, so a change in the body
                 // agrees): it only reads
@@ -638,12 +620,4 @@ fn fresh(e: &Expr, fresh_fns: &BTreeSet<String>) -> bool {
         ExprKind::Cond(_, a, b) => fresh(a, fresh_fns) && fresh(b, fresh_fns),
         _ => false,
     }
-}
-
-/// Every variable read in `e` (bounds of counted loops).
-fn vars_in(e: &Expr, f: &mut dyn FnMut(&str, Span)) {
-    if let ExprKind::Var(x) = &e.kind {
-        f(x, e.span);
-    }
-    children(e, &mut |c| vars_in(c, f));
 }

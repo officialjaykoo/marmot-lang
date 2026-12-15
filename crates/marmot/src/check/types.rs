@@ -310,6 +310,7 @@ impl Checker {
             );
             return;
         }
+        self.forget_facts(name);
         if let Some(s) = self.scopes.last_mut() {
             s.insert(name.to_string(), VarInfo { ty, kind, origin: None, some: Vec::new() });
         }

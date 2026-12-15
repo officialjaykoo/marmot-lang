@@ -2,20 +2,16 @@
 export function main(cli: Cli): Exit {
   const n = 5000000;
   const flags: boolean[] = [];
-  for (let i = 0; i < n + 1; i++) flags.push(true);
+  for (let i = 0; i <= n; i++) flags.push(true);
   let count = 0;
-  for (let i = 2; i < n + 1; i++) {
-    if (flags[i] ?? false) {
+  for (let i = 2; i <= n; i++) {
+    if (flags[i]) {
       count++;
-      let j = i * 2;
-      while (j <= n) {
-        flags[j] = false;
-        j += i;
-      }
+      for (let j = i * 2; j <= n; j += i) flags[j] = false;
     }
   }
   let x = 0.0;
-  for (let i = 1; i < 5000001; i++) {
+  for (let i = 1; i <= 5000000; i++) {
     x += 1 / (i * i);
   }
   const out = `primes ${count}\nbasel ${x.toFixed(9)}\n`;

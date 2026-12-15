@@ -10,6 +10,9 @@ impl Checker {
         let mut exits = false;
         let mut i = 0;
         while i < b.len() {
+            if let Some(st) = self.lower_range_loop(&b[i]) {
+                b[i] = st;
+            }
             if let Some(stmts) = self.lower_for_each(&b[i]) {
                 b.splice(i..=i, stmts);
             }
@@ -127,6 +130,68 @@ impl Checker {
             );
         }
         Some(out)
+    }
+
+    /// A counted `for (let i = a; i < b; i++)` the counted form cannot carry runs as the general
+    /// loop `if (true) { let i = a; while (i < b) { …; i++ } }`: `a` is a `number` with a fraction,
+    /// or the body changes `i` or something `b` reads (TS reads `b` again on every round).
+    pub(crate) fn lower_range_loop(&mut self, s: &Stmt) -> Option<Stmt> {
+        let StmtKind::ForRange { var, start, end, body } = &s.kind else { return None };
+        let start_ty = self.trial_type(start);
+        let general = if self.resolve(&start_ty) == Ty::Float {
+            true
+        } else {
+            let facts = self.range_facts_for(var, start, end);
+            let mut changed = assigned_names(body);
+            // `xs.push(x)` and the like only become assignments when the body is checked
+            let mut copy = body.clone();
+            let mut by_method = BTreeSet::new();
+            crate::syntax::walk_exprs(&mut copy, &mut |e| {
+                if let ExprKind::Method { recv, name, .. } = &e.kind {
+                    let mutator = [
+                        "push", "unshift", "pop", "shift", "splice", "sort", "reverse", "set", "add", "delete", "clear",
+                    ];
+                    if let (ExprKind::Var(v), true) = (&recv.kind, mutator.contains(&name.as_str())) {
+                        by_method.insert(v.clone());
+                    }
+                }
+            });
+            changed.extend(by_method.iter().cloned());
+            // an array stored into only at positions of the loop keeps its length: the bound
+            // `xs.length` stays what it was
+            let safe: BTreeSet<String> = changed
+                .iter()
+                .filter(|a| !by_method.contains(*a) && self.stores_in_range(body, a, &facts, var))
+                .cloned()
+                .collect();
+            let mut bound = end.clone();
+            strip_lengths(&mut bound, &safe);
+            let mut used = BTreeSet::new();
+            free_vars(&bound, &mut used);
+            used.insert(var.clone());
+            changed.retain(|n| n == var || !safe.contains(n));
+            changed.intersection(&used).next().is_some()
+        };
+        if !general {
+            return None;
+        }
+        let span = s.span;
+        let at = |k: ExprKind| Expr::new(k, span);
+        let init = vec![Stmt {
+            kind: StmtKind::Let { name: var.clone(), rebindable: true, ty: None, value: start.clone() },
+            span: start.span,
+        }];
+        let cond = at(ExprKind::Binary(BinOp::Lt, Box::new(at(ExprKind::Var(var.clone()))), Box::new(end.clone())));
+        let next =
+            at(ExprKind::Binary(BinOp::Add, Box::new(at(ExprKind::Var(var.clone()))), Box::new(at(ExprKind::Int(1)))));
+        let update = vec![Stmt { kind: StmtKind::Assign { name: var.clone(), value: next, mutation: false }, span }];
+        match crate::syntax::for_as_while(init, Some(cond), update, body.clone(), span) {
+            Ok(st) => Some(st),
+            Err(at) => {
+                self.err(crate::syntax::continue_in_finally(at));
+                None
+            }
+        }
     }
 
     /// `xs.forEach((x, i) => { … })` and `m.forEach((v, k) => { … })` as a statement, with an
@@ -543,25 +608,15 @@ impl Checker {
                 self.expect(start, &Ty::Int);
                 // `i < x` with a number x: the integers below ceil(x)
                 self.expect_integer(end, "#num.ceil");
-                let assigned = assigned_names(body);
-                let mut used = BTreeSet::new();
-                free_vars(end, &mut used);
-                for n in used.intersection(&assigned) {
-                    self.err(
-                        Diagnostic::new(
-                            "MARMOT-E403",
-                            end.span,
-                            format!("the loop range depends on `{n}`, which changes in the body"),
-                        )
-                        .ts("The n in i < n is evaluated again on every iteration.")
-                        .hint("The range must be fixed before the loop starts (so the loop ends).")
-                        .fix(format!("const end = {n}; for (let i = 0; i < end; i++) {{ ... }}")),
-                    );
-                }
+                // inside the body `start <= var < end`: positions of arrays that follow are known
+                let saved = self.range_facts.clone();
                 self.push();
                 self.declare(&var.clone(), Ty::Int, VarKind::Loop, span);
+                let facts = self.range_facts_for(var, start, end);
+                self.range_facts.extend(facts);
                 self.check_block(body);
                 self.pop();
+                self.range_facts = saved;
                 (false, vec![])
             }
             StmtKind::While { cond, body, do_while } => {
@@ -716,4 +771,15 @@ impl Checker {
             t.clone()
         }
     }
+}
+
+/// `end` without the `.length` of the arrays in `safe` (their length is fixed in the loop).
+fn strip_lengths(e: &mut Expr, safe: &BTreeSet<String>) {
+    if let ExprKind::Field(r, f) = &e.kind {
+        if f == "length" && matches!(&r.kind, ExprKind::Var(v) if safe.contains(v)) {
+            e.kind = ExprKind::Int(0);
+            return;
+        }
+    }
+    crate::check::for_each_child(e, &mut |c| strip_lengths(c, safe));
 }

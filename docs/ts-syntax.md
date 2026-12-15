@@ -47,7 +47,9 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | `throw new Error("…")`, `try { … } catch (e) { … } finally { … }` | exceptions; `e` is an `Error` (`message`, `name`) |
 | `class X extends Error { constructor(…) { super(…); … } }`, `e instanceof X` | error classes; `instanceof` narrows `e` |
 | an exception nothing catches | exit code 1, `marmot: uncaught exception: …` on stderr |
-| `while`, `do … while`, `break`, `continue`, `switch`, `for…of`, `for (let i = …; i < n; i++)` | as in TS (termination is checked; see the rules) |
+| `while`, `do … while`, `break`, `continue`, `switch`, `for…of`, `for (init; test; update)` (`i <= n`, `i--`, `i += k`, `i *= 2`, `i = i + 1`, `for (let i = 0, j = n; i < j; i++, j--)`) | as in TS (termination is checked; see the rules) |
+| `xs[i]` in a condition, a comparison or arithmetic (`if (xs[i])`, `!xs[i]`, `xs[i] > 3`, `xs[i + 1] + 1`, `xs[i] === 5`) | the TS result, `undefined` outside the array (`NaN`, false …); `xs[i]` is the element itself where the loops show `i` is a position; `grid[r][c]` with a missing row stops the program like TS's `TypeError` |
+| `xs[i] += v`, `xs[i]++` | as in TS (`xs[i] = xs[i] + v`; the position must have no calls) |
 | array, string, Map and Math built-ins | as in TS, with the differences listed in the rules (section 3) |
 
 ## Refused, with the fix
@@ -76,7 +78,7 @@ The table is checked: `tests/diff/*.marmot.ts` are plain TS programs that `crate
 | `null` where `T \| undefined` is declared (and the reverse) | E201 | `marmot fix` swaps it |
 | `x!` | E110 | `x ?? fallback`, or check `x !== undefined` |
 | `x as T` that narrows | E110 | check the value (`x.kind === …`, `x !== undefined`) |
-| `xs[i].f` (`xs[i]` may be undefined) | E206 | `marmot fix`: `xs[i]?.f` |
+| `xs[i].f` (`xs[i]` may be undefined) | E206 | `marmot fix`: `xs[i]?.f` (`grid[r].length`, `grid[r][c]`, `grid[r].map(…)` on a row that may be missing stop the program like TS's `TypeError`) |
 | `x.f` where `x` may be missing | E206 | `marmot fix`: `x?.f`, or check first |
 | named function expressions `function f() {}` as a value, `f?.()` | E113 | an arrow function in a `const`; check `f` first |
 | `a \|\| b`, `a && b` as a value with non-boolean operands | E204 | `a ?? b` or a ternary |

@@ -36,6 +36,20 @@ pub extern "C" fn marmot_arr_get(a: V, i: i64) -> V {
     arr(a).v[i as usize]
 }
 
+/// `xs[i]` read as a row (`grid[r][c]`, `grid[r].length`), borrowed. TS reads a property of
+/// `undefined` when `i` is not a position and throws a TypeError; the program stops here.
+#[no_mangle]
+pub extern "C" fn marmot_arr_row(a: V, i: i64) -> V {
+    let o = arr(a);
+    match o.v.get(i as usize) {
+        Some(x) if i >= 0 => *x,
+        _ => panic_msg(&format!(
+            "TypeError: Cannot read properties of undefined (position {i} of an array of length {})",
+            o.v.len()
+        )),
+    }
+}
+
 /// Consumes `a`: the same array when it is the only reference (reused), else a copy.
 pub(crate) fn unique_arr(a: V) -> V {
     make_mut::<ArrObj>(a)

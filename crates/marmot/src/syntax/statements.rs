@@ -51,11 +51,7 @@ impl<'s> Lower<'s> {
                     push(out, StmtKind::ForOf { pat, iter, body });
                 }
             }
-            Statement::ForStatement(f) => {
-                if let Some(kind) = self.for_range(f, span) {
-                    push(out, kind);
-                }
-            }
+            Statement::ForStatement(f) => self.for_stmt(f, span, out),
             Statement::ForInStatement(_) => self.err(
                 Diagnostic::new("MARMOT-E402", span, "`for...in` does not exist")
                     .ts("for (const key in obj) loops over object keys.")
@@ -393,14 +389,20 @@ impl<'s> Lower<'s> {
                 (root, Expr::new(rec, span), true)
             }
             Target::Index(root, at, index) => {
+                let mut rhs = rhs;
                 if op.is_some() {
-                    self.err(
-                        Diagnostic::new("MARMOT-E106", span, "`xs[i] += …` and `xs[i]++` are not supported")
-                            .ts("If xs[i] is undefined, NaN is stored.")
-                            .hint("Reading xs[i] gives an Option. Unwrap the value you read and store it with xs[i] = newValue;.")
-                            .fix("xs[i] = unwrapOr(xs[i], 0) + 1;"),
-                    );
-                    return None;
+                    // `xs[i] op= v` is `xs[i] = xs[i] op v`; the position is read twice
+                    if !simple_position(&index) {
+                        self.err(
+                            Diagnostic::new("MARMOT-E106", span, "`xs[f(x)] += …` reads the position twice")
+                                .ts("TS evaluates the position once.")
+                                .hint("Put the position in a const first.")
+                                .fix("const k = f(x); xs[k] += 1;"),
+                        );
+                        return None;
+                    }
+                    let old = Expr::new(ExprKind::Index(Box::new(var(&root, at)), Box::new(index.clone())), span);
+                    rhs = with_op(old, rhs);
                 }
                 let call = ExprKind::StdCall {
                     name: "#arr.assign".into(),
@@ -634,61 +636,49 @@ impl<'s> Lower<'s> {
         }
     }
 
-    pub(crate) fn for_range(&mut self, f: &a::ForStatement, span: Span) -> Option<StmtKind> {
-        let bad = |l: &mut Self| {
-            l.err(
-                Diagnostic::new("MARMOT-E402", span, "this for loop form is not supported (every loop must end)")
-                    .ts("for (init; condition; update) takes any expressions.")
-                    .hint("Only for (let i = start; i < end; i++) and for...of.")
-                    .fix("for (let i = 0; i < n; i++) { ... }  or  for (const i of range(0, n)) { ... }"),
-            );
-            None
-        };
-        let Some(a::ForStatementInit::VariableDeclaration(init)) = &f.init else { return bad(self) };
-        if init.kind != a::VariableDeclarationKind::Let || init.declarations.len() != 1 {
-            return bad(self);
-        }
-        let d = &init.declarations[0];
-        let a::BindingPattern::BindingIdentifier(id) = &d.id else { return bad(self) };
-        let var = id.name.as_str().to_string();
-        let Some(start) = &d.init else { return bad(self) };
-        let Some(a::Expression::BinaryExpression(test)) = &f.test else { return bad(self) };
-        if test.operator != BinaryOperator::LessThan {
-            return bad(self);
-        }
-        let a::Expression::Identifier(tl) = &test.left else { return bad(self) };
-        if tl.name.as_str() != var {
-            return bad(self);
-        }
-        let upd_ok = match &f.update {
-            Some(a::Expression::UpdateExpression(u)) => {
-                u.operator == UpdateOperator::Increment
-                    && matches!(&u.argument, a::SimpleAssignmentTarget::AssignmentTargetIdentifier(i) if i.name.as_str() == var)
-            }
-            Some(a::Expression::AssignmentExpression(asg)) => {
-                asg.operator == AssignmentOperator::Addition
-                    && matches!(&asg.left, a::AssignmentTarget::AssignmentTargetIdentifier(i) if i.name.as_str() == var)
-                    && matches!(&asg.right, a::Expression::NumericLiteral(n) if n.value == 1.0)
-            }
-            _ => false,
-        };
-        if !upd_ok {
-            return bad(self);
-        }
-        if let Some(t) = &d.type_annotation {
-            let ty = self.ty(&t.type_annotation);
-            if ty != Ty::Int && ty != Ty::Unknown {
-                self.err(
-                    Diagnostic::new("MARMOT-E201", sp(t.span), "the loop variable is an int")
-                        .fix(format!("let {var} = 0")),
-                );
+    /// `for (init; test; update) body`: every part is an ordinary expression, as in TS. The
+    /// counted shape `for (let i = a; i < b; i++)` (and `i += 1`) stays a `ForRange` (the
+    /// checker turns it back into the general form where `a` is not an `int` or the body changes
+    /// what the bound reads); every other loop is written out as `{ init; while (test) { body;
+    /// update } }`, with the update also run before each `continue` of this loop (as TS does).
+    pub(crate) fn for_stmt(&mut self, f: &a::ForStatement, span: Span, out: &mut Block) {
+        let mut init: Block = Vec::new();
+        match &f.init {
+            None => {}
+            Some(a::ForStatementInit::VariableDeclaration(v)) => self.var_decl(v, &mut init),
+            Some(other) => {
+                if let Some(e) = other.as_expression() {
+                    self.expr_seq(e, &mut init);
+                }
             }
         }
-        self.check_binding_name(&var, sp(id.span));
-        let start = self.expr(start);
-        let end = self.expr(&test.right);
+        let cond = f.test.as_ref().map(|t| self.expr(t));
+        let mut update: Block = Vec::new();
+        if let Some(u) = &f.update {
+            self.expr_seq(u, &mut update);
+        }
         let body = self.body(&f.body);
-        Some(StmtKind::ForRange { var, start, end, body })
+        if let Some(kind) = range_shape(&init, &cond, &update, &body) {
+            out.push(Stmt { kind, span });
+            return;
+        }
+        match for_as_while(init, cond, update, body, span) {
+            Ok(st) => out.push(st),
+            Err(at) => self.err(continue_in_finally(at)),
+        }
+    }
+
+    /// An expression statement; `a, b` is two.
+    pub(crate) fn expr_seq(&mut self, e: &a::Expression, out: &mut Block) {
+        match e {
+            a::Expression::SequenceExpression(s) => {
+                for x in &s.expressions {
+                    self.expr_seq(x, out);
+                }
+            }
+            a::Expression::ParenthesizedExpression(p) => self.expr_seq(&p.expression, out),
+            other => self.expr_stmt(other, sp(other.span()), out),
+        }
     }
 
     pub(crate) fn switch(&mut self, sw: &a::SwitchStatement) -> StmtKind {
@@ -837,5 +827,15 @@ impl<'s> Lower<'s> {
             }
         }
         out.push(Stmt { kind: StmtKind::Try { body, catch, finally }, span });
+    }
+}
+
+/// A position that may be evaluated twice: names, numbers and arithmetic on them.
+fn simple_position(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(_) | ExprKind::Int(_) => true,
+        ExprKind::Field(a, _) | ExprKind::Unary(_, a) => simple_position(a),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => simple_position(a) && simple_position(b),
+        _ => false,
     }
 }

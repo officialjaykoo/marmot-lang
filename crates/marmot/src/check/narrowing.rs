@@ -400,8 +400,16 @@ impl Checker {
                 if matches!(&inner, Ty::Union(items) if !items.iter().all(|i| matches!(i, Ty::StrLit(_)))) {
                     return Some(is);
                 }
-                // the value is read again after the check: only a variable or field path
-                ref_path(&raw)?;
+                // `xs[i]` and the like: present, and the value read again (no call in it)
+                if ref_path(&raw).is_none() {
+                    if !self.pure(&raw) {
+                        return None;
+                    }
+                    let is = typed(std_call("#nil.is", vec![raw.clone()]), Ty::Bool);
+                    let val = typed(std_call("#nil.value", vec![raw]), inner.clone());
+                    let test = if inner == Ty::Bool { val } else { self.truthy(&val, &inner)? };
+                    return Some(typed(ExprKind::Binary(BinOp::And, Box::new(is), Box::new(test)), Ty::Bool));
+                }
                 Some(mk(ExprKind::Binary(BinOp::And, Box::new(is), Box::new(raw))))
             }
             _ => None,

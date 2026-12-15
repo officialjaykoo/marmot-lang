@@ -86,8 +86,6 @@ fn effects_and_termination() {
         ("type Deps = { fs: Fs };", "MARMOT-E302"),
         ("function f(fs: Fs): Fs { return fs; }", "MARMOT-E301"),
         ("function f(fs: Fs): int[] { const xs = [fs]; return []; }", "MARMOT-E301"),
-        ("function f(): int { for (let i = 0; i < 3; i++) { i = 5; } return 0; }", "MARMOT-E403"),
-        ("function f(): int { let n = 3; for (let i = 0; i < n; i++) { n = n + 1; } return 0; }", "MARMOT-E403"),
         ("function f(x: int): int { if (x > 0) { return 1; } }", "MARMOT-E404"),
         ("function f(xs: int[]): int[] { return xs.map((x) => { if (x > 0) { return x; } }); }", "MARMOT-E404"),
         ("function f(fs: Fs): int { fs.writeText(\"a\", \"b\"); return 0; }", "MARMOT-E207"),
@@ -494,12 +492,10 @@ fn local_changes_agree_with_ts() {
         ("function f(): int { const xs: int[] = []; let ys: int[] = []; for (const i of range(0, 3)) { ys = id(xs); xs.push(i); } return ys.length; }", "MARMOT-E217", "after it was stored elsewhere"),
         ("function f(): int { const xs: int[] = []; let all: int[][] = []; for (const i of range(0, 3)) { xs.push(i); all = [...all, xs]; } return all.length; }", "MARMOT-E217", "after it was stored elsewhere"),
         ("function f(): int { const xs = [1, 2]; for (const x of xs) { xs.push(x); } return xs.length; }", "MARMOT-E403", "for (… of xs)"),
-        ("function f(): int { const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { xs.pop(); } return 0; }", "MARMOT-E403", "loop range"),
         ("function f(): int { const out: int[] = []; const ys = [1].map((x) => { out.push(x); return x; }); return ys.length; }", "MARMOT-E210", "outer variable `out`"),
         ("function f(): int { const xs = [3, 1]; const s = xs.sort(); return s.length; }", "MARMOT-E106", "sort"),
         ("function f(p: P): int { const q = { p }; q.p.x = 2; return 0; }", "MARMOT-E106", "two levels"),
         ("class C { n: int = 0; }\nfunction f(): int { const c = new C(); c.n = 2; return c.n; }", "MARMOT-E106", "class"),
-        ("function f(): int { const xs = [1]; xs[0] += 1; return 0; }", "MARMOT-E106", "xs[i] +="),
     ];
     for (src, code, words) in rejected {
         let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{base}{src}"))).diags;
@@ -617,7 +613,6 @@ fn immutability_is_enforced() {
             "function f(xs: int[]): int { let s = 0; for (const x of xs) { x = 1; s = s + x; } return s; }",
             "MARMOT-E403",
         ),
-        ("function f(): int { let s = 0; for (let i = 0; i < 3; i++) { i = 5; s = s + i; } return s; }", "MARMOT-E403"),
         ("function f(p: Point): Point { p.x = 1; return p; }", "MARMOT-E106"),
         ("function f(xs: int[][]): int[][] { xs[0][0] = 1; return xs; }", "MARMOT-E106"),
         ("function f(xs: int[]): int[] { xs.length = 0; return xs; }", "MARMOT-E106"),

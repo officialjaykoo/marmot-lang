@@ -18,7 +18,7 @@ marmot accepts only the TS built-ins **the checker can decide**, and what it acc
 | `xs.push(a, b)` / `xs.unshift(a, b)` | as in TS (statements only; no spread argument `push(...ys)` — `xs = [...xs, ...ys]`) | supported |
 | `xs.pop()` / `xs.shift()` | as in TS; the value is `Option<T>` (`const x = xs.pop();` or a statement) | supported |
 | `xs.sort(cmp)` / `xs.reverse()` / `xs.splice(i, n, ...ys)` | as in TS (statements only; for a value use `toSorted`, `toReversed`, `toSpliced`) | supported |
-| `xs[i] = x` | as in TS. `i === xs.length` appends, out of range stops the program (TS makes a hole). `xs[i] += …` is E106 | supported |
+| `xs[i] = x` | as in TS. `i === xs.length` appends, out of range stops the program (TS makes a hole). `xs[i] += …` and `xs[i]++` are `xs[i] = xs[i] + …` | supported |
 | `o.f = x` / `o.f += x` / `o.f++` | as in TS (one field level only; `q.p.x = …` is E106) | supported |
 | `new Map<K, V>()` / `new Map(m)` | an empty Map / a copy | supported |
 | `m.set(k, v)` / `m.delete(k)` / `m.clear()` | as in TS (statements only) | supported |
@@ -62,7 +62,7 @@ Methods that return a new array are in the table below; methods that change a lo
 |---|---|---|
 | `length` | supported | |
 | `at(i)` | supported | `Option<T>` |
-| `xs[i]` | supported | `Option<T>` (TS's `T \| undefined`) |
+| `xs[i]` | supported | `T` where the loops show `i` is a position, else `Option<T>` (TS's `T \| undefined`) that works in conditions, comparisons and arithmetic as in TS (rules, *Reading `xs[i]`*) |
 | `map` / `filter` / `some` / `every` | supported | the callback takes `(x, i)` |
 | `find` / `findLast` | supported | `Option<T>` |
 | `findIndex` / `findLastIndex` | supported | -1 when not found |

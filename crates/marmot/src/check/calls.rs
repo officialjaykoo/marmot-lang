@@ -201,8 +201,12 @@ impl Checker {
                     self.allowed_cap = Some(recv.span);
                 }
                 let before = self.diags.len();
-                let rt = self.infer(recv, None);
+                let mut rt = self.infer(recv, None);
                 self.allowed_cap = None;
+                if self.is_row_read(recv) {
+                    self.row_of(recv);
+                    rt = recv.ty.clone();
+                }
                 // a class method: `x.m(a)` → `P.m(x, a)`
                 if let Ty::Named(c) | Ty::App(c, _) = &rt {
                     let full = member_name(c, &name);

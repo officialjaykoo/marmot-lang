@@ -241,6 +241,26 @@ impl Checker {
         let rt = self.infer(r, want_r.as_ref());
         let (mut a, mut b) = (self.resolve(&lt), self.resolve(&rt));
         let (mut lt, mut rt) = (lt, rt);
+        // `xs[i]` that may be `undefined`, beside a number: NaN in arithmetic, false in `<` … (as in TS)
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
+            || matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+        {
+            let (nl, nr) = (self.numeric_option(l, &lt), self.numeric_option(r, &rt));
+            let num_side = |t: &Ty| matches!(t, Ty::Int | Ty::Float);
+            if (nl.is_some() || nr.is_some()) && (nl.is_some() || num_side(&a)) && (nr.is_some() || num_side(&b)) {
+                if let Some(inner) = nl {
+                    self.option_as_float(l, &inner);
+                    (lt, a) = (Ty::Float, Ty::Float);
+                }
+                if let Some(inner) = nr {
+                    self.option_as_float(r, &inner);
+                    (rt, b) = (Ty::Float, Ty::Float);
+                }
+            }
+        }
+        if matches!(op, BinOp::Eq | BinOp::Ne) && self.option_equality(l, r, &a, &b) {
+            return Ty::Bool;
+        }
         // TS has one number type (a double): an `int` beside a `number`, and both sides of
         // `/`, are computed as doubles (every `int` is an exact double, so nothing changes)
         let num = |t: &Ty| matches!(t, Ty::Int | Ty::Float);

@@ -13,6 +13,7 @@ mod call_checks;
 mod calls;
 mod expressions;
 mod helpers;
+mod index;
 mod lambdas;
 mod narrowing;
 mod operators;
@@ -116,6 +117,8 @@ pub struct Checker {
     /// Record literal fields `record_lit` filled with `undefined` (literal span, name, value):
     /// put into the literal by `infer`.
     filled: Vec<(Span, String, Expr)>,
+    /// Facts `f >= 0` from the counted loops around the expression being checked (`index.rs`).
+    range_facts: Vec<crate::linear::Lin<String>>,
 }
 
 /// What a trial check may change, to put it back (`Checker::snapshot`).
@@ -342,6 +345,7 @@ impl Checker {
             to_integer: false,
             raw: false,
             filled: Vec::new(),
+            range_facts: Vec::new(),
         }
     }
 
