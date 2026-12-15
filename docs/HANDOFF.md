@@ -160,6 +160,7 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - **`marmot --version`**(커밋 12자리, 날짜 없음 — 같은 커밋이면 같은 글), **`marmot explain E209`**(오류 코드 한 쪽짜리 설명, `docs/errors/E###.md`, 손으로 쓴 15개는 나쁜/좋은 예제를 시험이 컴파일해 확인).
 - **문서 쪼개기:** `docs/marmot-rules.md`(48k자)는 목차가 되고 `docs/rules/01…07`로 나뉨, 오류 코드 표는 `docs/errors/README.md`(시험 `rules_sync`가 `diag::CODES`와 대조), `docs/builtins/`(string, array, math, number, …)와 `docs/syntax/`(accepted, refused)로 나뉨, 옛 이름은 목차로 남김. 각 오류는 끝에 `= explain: marmot explain E209 (docs/errors/E209.md)` 한 줄만.
 - **llms.txt 1.5k자, init의 AGENTS.md 1.2k자**(처음에 읽을 것 없음, 오류가 안내). **결정:** `marmot init`이 `VERIFIED.md`를 더는 만들지 않음(TS 풀이자는 안 하는 일이고 완료 증거는 두 명령의 종료 코드), 시험은 `intent.md`의 예제만 필수.
+- **CI가 한 번 깨졌다가 고침(744cbb5 → 다음 커밋):** 오류 설명 쪽의 `rules_sync` 시험이 줄바꿈이 CRLF인 내 작업 폴더에서 예시 블록을 못 찾고 **말없이 건너뜀** → CI(LF)에서 처음 검사되어 E204 예시(문자열끼리 `<`, 이제 `str.compare`로 바뀌어 오류 아님)가 틀린 게 드러남. 고침: 줄바꿈 무관하게 예시를 찾고, 손으로 쓴 쪽(15개)은 예시가 없으면 **실패**, 개수(15)도 고정. E204·E400 예시를 지금 동작에 맞게 고침. (`.gitattributes`에 이미 `* text=auto eol=lf`가 있음.)
 - 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
 - **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
 

@@ -16,31 +16,43 @@ fn rules_summary_lists_exactly_the_verifier_codes() {
     assert_eq!(in_doc, in_code, "the error code table in docs/errors/README.md differs from diag::CODES");
 }
 
-/// Every code has a page, and each page's `bad` example gives that code while the `good` one is clean.
+/// Every code has a page, and each hand-written page's `bad` example gives that code while the
+/// `good` one is clean. A page that is not a stub must have both examples (never skipped).
 #[test]
 fn error_pages_exist_and_their_examples_hold() {
     assert_eq!(marmot::explain::PAGES.len(), marmot::diag::CODES.len());
+    let mut checked = 0;
     for (code, _) in marmot::diag::CODES {
-        let page = marmot::explain::page(code).unwrap_or_else(|| panic!("no page for {code}"));
+        // line endings do not matter (a Windows checkout has CRLF)
+        let page = marmot::explain::page(code).unwrap_or_else(|| panic!("no page for {code}")).replace("\r\n", "\n");
         assert!(page.starts_with(&format!("# {code}")), "{code}");
         let block = |tag: &str| -> Option<String> {
             let start = page.find(&format!("```ts {tag}\n"))? + tag.len() + 7;
             let end = page[start..].find("\n```")?;
             Some(page[start..start + end].to_string())
         };
-        if let (Some(bad), Some(good)) = (block("bad"), block("good")) {
-            let got = marmot::check_source("t.marmot.ts", &bad).diags;
-            assert!(
-                got.iter().any(|d| d.code == *code),
-                "{code}: bad example gives {:?}",
-                got.iter().map(|d| d.code).collect::<Vec<_>>()
-            );
-            let got = marmot::check_source("t.marmot.ts", &good).diags;
-            assert!(
-                got.iter().all(|d| d.warning),
-                "{code}: good example gives {:?}",
-                got.iter().map(|d| (d.code, &d.message)).collect::<Vec<_>>()
-            );
+        let stub = page.contains("**Fix.** Follow the `fix`");
+        let (bad, good) = (block("bad"), block("good"));
+        if stub {
+            assert!(bad.is_none() && good.is_none(), "{code}: a stub page has no examples");
+            continue;
         }
+        let (Some(bad), Some(good)) = (bad, good) else {
+            panic!("{code}: a written page needs a bad and a good example")
+        };
+        let got = marmot::check_source("t.marmot.ts", &bad).diags;
+        assert!(
+            got.iter().any(|d| d.code == *code),
+            "{code}: bad example gives {:?}",
+            got.iter().map(|d| d.code).collect::<Vec<_>>()
+        );
+        let got = marmot::check_source("t.marmot.ts", &good).diags;
+        assert!(
+            got.iter().all(|d| d.warning),
+            "{code}: good example gives {:?}",
+            got.iter().map(|d| (d.code, &d.message)).collect::<Vec<_>>()
+        );
+        checked += 1;
     }
+    assert_eq!(checked, 15, "the number of hand-written error pages changed: update this count");
 }
