@@ -707,6 +707,10 @@ impl<'s> Lower<'s> {
                 }
                 ExprKind::Call { name: name.to_string(), args, targs }
             }
+            a::Expression::StaticMemberExpression(m) if matches!((&m.object, m.property.name.as_str()), (a::Expression::Identifier(o), "stringify") if o.name == "JSON") =>
+            {
+                return self.json_stringify(c, args, span);
+            }
             a::Expression::StaticMemberExpression(m) => {
                 // `Number.parseInt` and `Number.parseFloat` are the globals
                 if let (a::Expression::Identifier(o), "parseInt" | "parseFloat") = (&m.object, m.property.name.as_str())
@@ -751,5 +755,59 @@ impl<'s> Lower<'s> {
             }
         };
         Expr::new(kind, span)
+    }
+}
+
+impl<'s> Lower<'s> {
+    /// `JSON.stringify(value)`, `JSON.stringify(value, null, space)` with a literal `space`:
+    /// `#js.stringify(value, gap)` (the checker adds the description of `value`).
+    fn json_stringify(&mut self, c: &a::CallExpression, mut args: Vec<Expr>, span: Span) -> Expr {
+        let nil_like = |e: &Expr| matches!(&e.kind, ExprKind::StdCall { name, .. } if name == "#nil.null" || name == "#nil.undefined");
+        let bad = |l: &mut Self, at: Span, msg: &str, fix: &str| {
+            l.err(
+                Diagnostic::new("MARMOT-E108", at, msg.to_string())
+                    .ts("JSON.stringify(value, replacer, space) takes a replacer and any space.")
+                    .hint("The replacer is always null here, and space is a number or string written in the call.")
+                    .fix(fix.to_string()),
+            );
+        };
+        if args.is_empty() || args.len() > 3 || c.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) {
+            bad(self, span, "JSON.stringify takes a value, then null and a space", "JSON.stringify(value, null, 2)");
+            return Expr::new(ExprKind::Str(String::new()), span);
+        }
+        if args.len() > 1 && !nil_like(&args[1]) {
+            bad(self, args[1].span, "a replacer for JSON.stringify is not supported", "JSON.stringify(value, null, 2)");
+        }
+        let gap = match args.get(2).map(|g| (&g.kind, g.span)) {
+            None => String::new(),
+            Some((ExprKind::Int(n), _)) => " ".repeat((*n).clamp(0, 10) as usize),
+            Some((ExprKind::Float(x), _)) if x.is_finite() => " ".repeat(x.trunc().clamp(0.0, 10.0) as usize),
+            Some((ExprKind::Str(s), _)) => {
+                let units: Vec<u16> = s.encode_utf16().take(10).collect();
+                String::from_utf16_lossy(&units)
+            }
+            Some((_, at)) if nil_like(&args[2]) => {
+                let _ = at;
+                String::new()
+            }
+            Some((_, at)) => {
+                bad(
+                    self,
+                    at,
+                    "the space of JSON.stringify must be a number or string written in the call",
+                    "JSON.stringify(value, null, 2)",
+                );
+                String::new()
+            }
+        };
+        let value = args.swap_remove(0);
+        Expr::new(
+            ExprKind::StdCall {
+                name: "#js.stringify".into(),
+                args: vec![value, Expr::new(ExprKind::Str(gap), span)],
+                targs: Vec::new(),
+            },
+            span,
+        )
     }
 }

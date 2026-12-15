@@ -115,7 +115,8 @@ Methods that return a new array are in the table below; methods that change a lo
 
 | Name | Status | Notes and alternatives |
 |---|---|---|
-| `JSON.parse` / `JSON.stringify` | forbidden E108 | `json.parse(text): Result<Json, string>`, `json.stringify(v)`, for records `json.encode(value)` |
+| `JSON.parse` | forbidden E108 | `json.parse(text): Result<Json, string>` |
+| `JSON.stringify(v, null, space?)` | as in Node (literal key order; E108 where the order is unknown) | for other records `json.encode(value)` |
 | `Map`: `get` `has` `size` | supported | `get` gives `Option<V>` |
 | `Map`: `for (const [k, v] of m)` | supported | insertion order |
 | `Map`: `set` `delete` `clear` | supported (local variables, statements only) | the table above |

@@ -34,7 +34,7 @@ json.encode<T>(value: T): Json
 
 Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{"done":…,"id":…,"title":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.parse` keep insertion order (as in JS).
 
-- Differs from TS: `JSON.stringify` uses the order the object was built in, so it differs; hence the name `json.encode`.
+- Differs from TS: `JSON.stringify` uses the order the object was built in (known only for literals), so it differs; hence the name `json.encode`.
 - Example: `json.encode({ id: "a", done: false })`
 
 ## json.decode

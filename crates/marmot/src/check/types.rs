@@ -312,7 +312,7 @@ impl Checker {
         }
         self.forget_facts(name);
         if let Some(s) = self.scopes.last_mut() {
-            s.insert(name.to_string(), VarInfo { ty, kind, origin: None, some: Vec::new() });
+            s.insert(name.to_string(), VarInfo { ty, kind, origin: None, some: Vec::new(), lit: None });
         }
     }
     /// Shadows `name` with a narrowed type in a new frame (caller pops). An entry
@@ -331,7 +331,7 @@ impl Checker {
                 None => (VarKind::Const, None, Vec::new()),
             };
             if let Some(s) = self.scopes.last_mut() {
-                s.insert(n.clone(), VarInfo { ty: t.clone(), kind, origin, some });
+                s.insert(n.clone(), VarInfo { ty: t.clone(), kind, origin, some, lit: None });
             }
         }
         for (n, _) in narrows {

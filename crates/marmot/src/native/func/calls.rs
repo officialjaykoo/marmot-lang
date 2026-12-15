@@ -548,6 +548,16 @@ impl FnGen<'_, '_, '_> {
                 self.release(x, owned);
                 Ok((r, t))
             }
+            ("#js.stringify", [v, d, gap]) => {
+                let ExprKind::Str(d) = &d.kind else { return Err(self.err(e.span, "this JSON.stringify")) };
+                let (x, _, owned) = self.borrow(v)?;
+                let (addr, len) = self.blob(d);
+                let (g, _, gowned) = self.borrow(gap)?;
+                let r = self.rt("marmot_js_stringify", &[x, addr, len, g]);
+                self.release(g, gowned);
+                self.release(x, owned);
+                Ok((r, t))
+            }
             ("json.decode", [text]) => {
                 let Ty::Result(want, _) = subst_ty(&e.ty, &self.subst) else {
                     return Err(self.err(e.span, "this json.decode"));

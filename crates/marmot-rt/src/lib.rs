@@ -184,6 +184,7 @@ mod records;
 mod regex;
 #[cfg(test)]
 mod rt_tests;
+mod stringify;
 mod strings;
 mod workers;
 

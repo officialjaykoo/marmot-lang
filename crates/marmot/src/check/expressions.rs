@@ -645,6 +645,7 @@ impl Checker {
             ExprKind::Closure { .. } => e.ty.clone(),
             ExprKind::Apply { .. } => self.apply_fn(e),
             ExprKind::StdCall { name, .. } if name.starts_with("#nil.") => self.nil_call(e, want),
+            ExprKind::StdCall { name, .. } if name == "#js.stringify" => self.js_stringify(e),
             // `Dir.Up` (the rewriter made it `#enum("Up")` of type `Dir`)
             ExprKind::StdCall { name, args, targs } if name == "#enum" => {
                 let (Some(Ty::Named(q)), Some(ExprKind::Str(m))) = (targs.first(), args.first().map(|a| &a.kind))

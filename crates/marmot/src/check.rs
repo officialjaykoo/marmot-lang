@@ -14,6 +14,7 @@ mod calls;
 mod expressions;
 mod helpers;
 mod index;
+mod json_out;
 mod lambdas;
 mod narrowing;
 mod operators;
@@ -42,6 +43,9 @@ pub(crate) struct VarInfo {
     /// Paths below this name known not to be `null`/`undefined` (`[]` is the name itself):
     /// reading one reads the value inside (`if (x !== null) x.a`).
     some: Vec<Vec<String>>,
+    /// The checked object or array literal a `const` was initialised with (the key order
+    /// `JSON.stringify` writes, `json_out.rs`); valid while the name is never changed.
+    lit: Option<Box<Expr>>,
 }
 
 #[derive(Clone, Debug)]
@@ -119,6 +123,8 @@ pub struct Checker {
     filled: Vec<(Span, String, Expr)>,
     /// Facts `f >= 0` from the counted loops around the expression being checked (`index.rs`).
     range_facts: Vec<crate::linear::Lin<String>>,
+    /// Names the function being checked changes anywhere (`index::changed_names`).
+    changed_in_fn: BTreeSet<String>,
 }
 
 /// What a trial check may change, to put it back (`Checker::snapshot`).
@@ -346,6 +352,7 @@ impl Checker {
             raw: false,
             filled: Vec::new(),
             range_facts: Vec::new(),
+            changed_in_fn: BTreeSet::new(),
         }
     }
 

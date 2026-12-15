@@ -142,20 +142,8 @@ impl Checker {
             true
         } else {
             let facts = self.range_facts_for(var, start, end);
+            let by_method = method_changed(body);
             let mut changed = assigned_names(body);
-            // `xs.push(x)` and the like only become assignments when the body is checked
-            let mut copy = body.clone();
-            let mut by_method = BTreeSet::new();
-            crate::syntax::walk_exprs(&mut copy, &mut |e| {
-                if let ExprKind::Method { recv, name, .. } = &e.kind {
-                    let mutator = [
-                        "push", "unshift", "pop", "shift", "splice", "sort", "reverse", "set", "add", "delete", "clear",
-                    ];
-                    if let (ExprKind::Var(v), true) = (&recv.kind, mutator.contains(&name.as_str())) {
-                        by_method.insert(v.clone());
-                    }
-                }
-            });
             changed.extend(by_method.iter().cloned());
             // an array stored into only at positions of the loop keeps its length: the bound
             // `xs.length` stays what it was
@@ -397,6 +385,12 @@ impl Checker {
                 if !written {
                     if let Some(v) = self.scopes.last_mut().and_then(|sc| sc.get_mut(&name)) {
                         v.origin = Some(span);
+                    }
+                }
+                if kind == VarKind::Const && matches!(value.kind, ExprKind::Record(_) | ExprKind::Array(_)) {
+                    let lit = Box::new(value.clone());
+                    if let Some(v) = self.scopes.last_mut().and_then(|sc| sc.get_mut(&name)) {
+                        v.lit = Some(lit);
                     }
                 }
                 (false, vec![])
@@ -782,4 +776,21 @@ fn strip_lengths(e: &mut Expr, safe: &BTreeSet<String>) {
         }
     }
     crate::check::for_each_child(e, &mut |c| strip_lengths(c, safe));
+}
+
+/// Names that `xs.push(x)` and the like change in `b`: they only become assignments when the
+/// statement is checked.
+pub(crate) fn method_changed(b: &Block) -> BTreeSet<String> {
+    let mut copy = b.clone();
+    let mut out = BTreeSet::new();
+    crate::syntax::walk_exprs(&mut copy, &mut |e| {
+        if let ExprKind::Method { recv, name, .. } = &e.kind {
+            let mutator =
+                ["push", "unshift", "pop", "shift", "splice", "sort", "reverse", "set", "add", "delete", "clear"];
+            if let (ExprKind::Var(v), true) = (&recv.kind, mutator.contains(&name.as_str())) {
+                out.insert(v.clone());
+            }
+        }
+    });
+    out
 }

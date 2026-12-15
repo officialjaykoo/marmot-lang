@@ -269,3 +269,65 @@ impl Checker {
         })
     }
 }
+
+/// Names whose value is replaced or has elements changed in `b`, other than by
+/// `p.f = v` / `p.f += v` with a plain number, string or boolean `v` (the keys of `p` stay in
+/// their place). `JSON.stringify` trusts the literal a `const` started as only for the others.
+pub(crate) fn order_changed(b: &Block) -> BTreeSet<String> {
+    fn plain(e: &Expr) -> bool {
+        matches!(
+            e.kind,
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Str(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Binary(..)
+                | ExprKind::Template { .. }
+        )
+    }
+    fn field_update(name: &str, value: &Expr) -> bool {
+        let ExprKind::Record(fs) = &value.kind else { return false };
+        matches!(fs.first(), Some(RecField::Spread(Expr { kind: ExprKind::Var(n), .. })) if n == name)
+            && fs.len() == 2
+            && matches!(&fs[1], RecField::Field(_, v) if plain(v))
+    }
+    fn walk(b: &Block, out: &mut BTreeSet<String>) {
+        for s in b {
+            match &s.kind {
+                StmtKind::Assign { name, value, mutation } => {
+                    if !(*mutation && field_update(name, value)) {
+                        out.insert(name.clone());
+                    }
+                }
+                StmtKind::If { then, els, .. } => {
+                    walk(then, out);
+                    if let Some(e) = els {
+                        walk(e, out);
+                    }
+                }
+                StmtKind::Switch { cases, default, .. } => {
+                    cases.iter().for_each(|c| walk(&c.body, out));
+                    if let Some(d) = default {
+                        walk(d, out);
+                    }
+                }
+                StmtKind::ForOf { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::While { body, .. } => {
+                    walk(body, out)
+                }
+                StmtKind::Try { body, catch, finally } => {
+                    walk(body, out);
+                    if let Some(c) = catch {
+                        walk(&c.body, out);
+                    }
+                    if let Some(f) = finally {
+                        walk(f, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(b, &mut out);
+    out
+}

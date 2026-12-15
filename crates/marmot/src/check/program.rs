@@ -209,8 +209,10 @@ impl Checker {
                     self.in_const_init = false;
                     c.ty = Some(ty.clone());
                     self.declare(&c.name.clone(), ty.clone(), VarKind::Global, c.span);
-                    globals[m]
-                        .insert(c.name.clone(), VarInfo { ty, kind: VarKind::Global, origin: None, some: Vec::new() });
+                    globals[m].insert(
+                        c.name.clone(),
+                        VarInfo { ty, kind: VarKind::Global, origin: None, some: Vec::new(), lit: None },
+                    );
                 }
             }
             // 4. function bodies
@@ -429,6 +431,8 @@ impl Checker {
         }
         self.push();
         self.shared = crate::cells::shared_names(&f.body);
+        self.changed_in_fn = index::order_changed(&f.body);
+        self.changed_in_fn.extend(statements::method_changed(&f.body));
         for p in &f.params {
             self.validate_ty(&p.ty, p.span, true);
             self.declare(&p.name, p.ty.clone(), VarKind::Param, p.span);
