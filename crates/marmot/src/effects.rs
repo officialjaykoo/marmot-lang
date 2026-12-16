@@ -184,6 +184,7 @@ pub enum Kind {
     DbRead,
     DbWrite,
     Log,
+    Io,
 }
 
 impl Kind {
@@ -200,6 +201,7 @@ impl Kind {
             Kind::DbRead => "db.read",
             Kind::DbWrite => "db.write",
             Kind::Log => "log",
+            Kind::Io => "io",
         }
     }
     /// The `marmot.json` permission that allows it (`log` needs none: like Deno's console,
@@ -215,7 +217,7 @@ impl Kind {
             Kind::Clock => Some("clock"),
             Kind::Rand => Some("rand"),
             Kind::DbRead | Kind::DbWrite => Some("db"),
-            Kind::Log => None,
+            Kind::Log | Kind::Io => None,
         }
     }
 }
@@ -841,8 +843,23 @@ impl<'a> Walk<'a> {
             }
         };
         match (c, name) {
-            (Cap::Fs, "readToString" | "listFiles" | "lines") => with(self, Kind::Read),
-            (Cap::Fs, "writeString" | "createWriter" | "appendWriter") => with(self, Kind::Write),
+            (Cap::Fs, "readToString" | "listFiles" | "lines" | "tryExists" | "metadata" | "readDir" | "readBytes") => {
+                with(self, Kind::Read)
+            }
+            (
+                Cap::Fs,
+                "writeString" | "createWriter" | "appendWriter" | "createDirAll" | "removeFile" | "removeDirAll"
+                | "writeBytes",
+            ) => with(self, Kind::Write),
+            // both paths change
+            (Cap::Fs, "renameTo") => {
+                for a in args.iter().take(2) {
+                    for v in self.str_alts(a) {
+                        self.emit(Kind::Write, Some(v), span);
+                    }
+                }
+            }
+            (Cap::Io, _) => self.emit(Kind::Io, None, span),
             (Cap::Net, "get") => with(self, Kind::Net),
             (Cap::Env, "get") => with(self, Kind::Env),
             (Cap::Proc, "run") => with(self, Kind::Run),
@@ -1059,6 +1076,7 @@ fn cap_kinds(c: Cap) -> &'static [Kind] {
         Cap::Rand => &[Kind::Rand],
         Cap::Db => &[Kind::DbRead, Kind::DbWrite],
         Cap::Log => &[Kind::Log],
+        Cap::Io => &[Kind::Io],
         Cap::Ffi | Cap::Workers => &[],
     }
 }
@@ -1349,6 +1367,7 @@ fn what(a: &Atom) -> String {
         (Kind::DbRead, _) => "reads the database".into(),
         (Kind::DbWrite, _) => "writes the database".into(),
         (Kind::Log, _) => "writes the log".into(),
+        (Kind::Io, _) => "uses standard input or output".into(),
     }
 }
 

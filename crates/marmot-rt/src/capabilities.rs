@@ -147,6 +147,7 @@ pub extern "C" fn marmot_ffi_str_out(p: i64) -> V {
 
 /// `log.info(message)` (and `warn`, `error`): one line `level: message` on stderr. Borrows.
 pub(crate) fn log_line(level: &str, msg: V) -> i64 {
+    crate::io::flush_stdout();
     let mut err = std::io::stderr().lock();
     let _ = writeln!(err, "{level}: {}", s(msg));
     0
@@ -235,6 +236,7 @@ pub extern "C" fn marmot_cli_exit(e: V) -> i64 {
     }
     // Exit = { code, stderr, stdout } in field order.
     let code = field(e, 0);
+    crate::io::flush_stdout();
     print!("{}", s(field(e, 2)));
     let _ = std::io::stdout().flush();
     eprint!("{}", s(field(e, 1)));
@@ -258,13 +260,18 @@ pub extern "C" fn marmot_env_get(_e: V, name: V) -> V {
     }
 }
 
-/// `proc.run(command, args)`: runs the program (found on PATH, no shell) with no input and
-/// waits for it. `ProcOutput = { code, stderr, stdout }` (code -1 when a signal ended it,
+/// `proc.run(command, args, input?)`: runs the program (found on PATH, no shell) with the
+/// input text on its standard input (none when left out) and waits for it. `ProcOutput = { code, stderr, stdout }` (code -1 when a signal ended it,
 /// output as UTF-8, invalid bytes become U+FFFD). Borrows.
 #[no_mangle]
-pub extern "C" fn marmot_proc_run(_p: V, cmd: V, args: V) -> V {
+pub extern "C" fn marmot_proc_run(_p: V, cmd: V, args: V, input: V) -> V {
     let argv: Vec<&str> = arr(args).v.iter().map(|a| s(*a)).collect();
-    let out = std::process::Command::new(s(cmd)).args(&argv).stdin(std::process::Stdio::null()).output();
+    crate::io::flush_stdout();
+    let mut c = std::process::Command::new(s(cmd));
+    c.args(&argv);
+    // `input` is 0 when the call gave none: the program reads an empty input
+    let out =
+        if input == 0 { c.stdin(std::process::Stdio::null()).output() } else { run_with_input(c, s(input).as_bytes()) };
     match out {
         Ok(o) => {
             let text = |b: &[u8]| new_str(String::from_utf8_lossy(b).into_owned());
@@ -277,6 +284,25 @@ pub extern "C" fn marmot_proc_run(_p: V, cmd: V, args: V) -> V {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => err(lit("NOT_FOUND"), true),
         Err(_) => err(lit("IO_ERROR"), true),
     }
+}
+
+/// Runs `c` with `input` on its standard input. The input is written from another thread, so a
+/// program that answers before it has read everything cannot block both sides; a program that
+/// stops reading early (a closed pipe) is not an error.
+fn run_with_input(mut c: std::process::Command, input: &[u8]) -> std::io::Result<std::process::Output> {
+    c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = c.spawn()?;
+    let mut stdin = child.stdin.take();
+    std::thread::scope(|sc| {
+        let w = sc.spawn(move || {
+            if let Some(mut si) = stdin.take() {
+                let _ = si.write_all(input);
+            }
+        });
+        let r = child.wait_with_output();
+        let _ = w.join();
+        r
+    })
 }
 
 // ---------- network (`net.get`: ureq + rustls) ----------

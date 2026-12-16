@@ -36,6 +36,14 @@ type Exit = { code: int; stderr: string; stdout: string }
 
 The exit code and output that `main` returns.
 
+## FsEntry
+
+```ts
+type FsEntry = { isDir: boolean; name: string }
+```
+
+One entry of `fs.readDir`: its `name` (not a path) and whether it is a folder.
+
 ## FsError
 
 ```ts
@@ -43,6 +51,14 @@ type FsError = "NOT_FOUND" | "NOT_A_DIR" | "OUTSIDE_ROOT" | "IO_ERROR"
 ```
 
 An `fs` error.
+
+## FsMetadata
+
+```ts
+type FsMetadata = { isDir: boolean; len: int; modifiedMs: int }
+```
+
+What `fs.metadata` gives: `isDir`, `len` (bytes) and `modifiedMs` (milliseconds since 1970, 0 when unknown).
 
 ## HttpRequest
 

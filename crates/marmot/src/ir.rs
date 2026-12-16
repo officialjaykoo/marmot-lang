@@ -16,14 +16,27 @@ pub enum Cap {
     Workers,
     Env,
     Proc,
+    Io,
 }
 
 impl Cap {
-    pub const ALL: [Cap; 10] =
-        [Cap::Clock, Cap::Db, Cap::Env, Cap::Ffi, Cap::Fs, Cap::Log, Cap::Net, Cap::Proc, Cap::Rand, Cap::Workers];
+    pub const ALL: [Cap; 11] = [
+        Cap::Clock,
+        Cap::Db,
+        Cap::Env,
+        Cap::Ffi,
+        Cap::Fs,
+        Cap::Io,
+        Cap::Log,
+        Cap::Net,
+        Cap::Proc,
+        Cap::Rand,
+        Cap::Workers,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Cap::Fs => "Fs",
+            Cap::Io => "Io",
             Cap::Db => "Db",
             Cap::Net => "Net",
             Cap::Rand => "Rand",

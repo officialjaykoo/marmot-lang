@@ -233,23 +233,43 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Fs), "createWriter", "path", "Opens a buffered writer (type `BufWriter`) on a file that it creates or empties (folders are created). `w.writeStr(text)` and `w.writeLine(text)` (adds `\\n`) return the number of bytes (UTF-8) and only fill a buffer that goes to the file in large chunks; `w.finish()` flushes and closes it and returns `ok(bytes written)` or `err`. A writer that was not ended is flushed when the program ends, before any `fs` read or write, and when `fs.createWriter` is called again on the same path. A failed write shows up in `finish()` (and as a message on stderr if `finish()` is never called).", "Not Node's `fs.createWriteStream` (no streams, callbacks or `drain`); like Rust's `BufWriter<File>`.", "fs.createWriter(\"out.jsonl\")"),
     e(C(Cap::Fs), "appendWriter", "path", "The same as `createWriter`, but the lines are added to the end of the file (flag `a`).", "Not in Node; like Rust's `OpenOptions::new().append(true)`.", "fs.appendWriter(\"log.jsonl\")"),
     e(C(Cap::Fs), "listFiles", "dir", "The `/`-separated relative paths of all files below (code point order).", "", "fs.listFiles(\"docs\")"),
+    e(C(Cap::Fs), "tryExists", "path", "`ok(true)` when something is at the path (a file or a folder), `ok(false)` when not; an `err` when that cannot be told (no permission to look).", "Rust's `Path::try_exists`. Not Node's `fs.exists` (deprecated, with a callback) or `existsSync` (swallows errors).", "fs.tryExists(\"notes.txt\")"),
+    e(C(Cap::Fs), "createDirAll", "path", "Makes the folder and every folder above it that is missing; nothing to do for a folder that exists. The value is 0.", "Rust's `fs::create_dir_all`; Node's `mkdir(path, { recursive: true })`.", "fs.createDirAll(\"out/reports\")"),
+    e(C(Cap::Fs), "removeFile", "path", "Deletes one file (`NOT_FOUND` when it is not there; a folder is an `IO_ERROR`). The value is 0.", "Rust's `fs::remove_file`; Node's `unlink`.", "fs.removeFile(\"out/old.txt\")"),
+    e(C(Cap::Fs), "removeDirAll", "path", "Deletes a folder with everything below it. The value is 0. Permission `write` for that path.", "Rust's `fs::remove_dir_all`; Node's `rm(path, { recursive: true })`.", "fs.removeDirAll(\"out/tmp\")"),
+    e(C(Cap::Fs), "renameTo", "from, to", "Moves or renames a file or folder (a file that is at `to` is replaced). Both paths need the `write` permission. The value is 0.", "Rust's `fs::rename`, under another name because Node's `fs.rename` takes a callback.", "fs.renameTo(\"a.txt\", \"b.txt\")"),
+    e(C(Cap::Fs), "metadata", "path", "`{ isDir, len, modifiedMs }`: whether it is a folder, the size in bytes, and the modification time in milliseconds since 1970 (0 when the system keeps none).", "Rust's `fs::metadata` (`len`, `modified`, `is_dir`); Node's `statSync`.", "fs.metadata(\"notes.txt\")"),
+    e(C(Cap::Fs), "readDir", "path", "The entries of one folder (not the ones below), each `{ isDir, name }`, in code point order of the name. `listFiles` goes through the whole tree.", "Rust's `fs::read_dir`; Node's `readdir` (whose order is not defined).", "fs.readDir(\"docs\")"),
+    e(C(Cap::Fs), "readBytes", "path", "A file as a `Uint8Array`.", "Node's `readFileSync(path)` gives a `Buffer`; this is the plain `Uint8Array`.", "fs.readBytes(\"image.png\")"),
+    e(C(Cap::Fs), "writeBytes", "path, bytes", "Writes the elements of a `Uint8Array` as a file (creates folders). The number of bytes written.", "", "fs.writeBytes(\"out.bin\", new Uint8Array(4))"),
+    e(C(Cap::Io), "readStdin", "", "Everything left on standard input as text (invalid UTF-8 becomes U+FFFD). An empty input gives `\"\"`. A test's `io` has an empty input.", "A capability instead of `fs.readFileSync(0, \"utf8\")`.", "io.readStdin()"),
+    e(C(Cap::Io), "readLine", "", "The next line of standard input without its `\\n` or `\\r\\n`; `undefined` at the end of the input. Waiting for a line first sends out what `io.writeStr` kept back, so a prompt is seen before the answer is waited for.", "Rust's `stdin().read_line`; Node has no synchronous equivalent.", "io.readLine()"),
+    e(C(Cap::Io), "writeStr", "text", "Writes text to standard output and returns the number of bytes (UTF-8). The output goes out in 64 KiB pieces as the program runs (at once when standard output is a terminal), before the program reads standard input or writes a `log` line, and when it ends. Not the `stdout` of the `Exit` that `main` returns, which is written at the end.", "A capability instead of `process.stdout.write`.", "io.writeStr(\"progress... \")"),
+    e(C(Cap::Io), "writeLine", "text", "As `writeStr`, followed by `\\n`.", "A capability instead of `console.log`.", "io.writeLine(\"done\")"),
+    e(C(Cap::Io), "flush", "", "Sends out what `writeStr` and `writeLine` still keep back. The value is 0.", "", "io.flush()"),
     e(C(Cap::Db), "get", "table, id", "One row by id.", "", "db.get(notes, \"n1\")"),
     e(C(Cap::Db), "all", "table", "All rows (id order).", "", "db.all(notes)"),
     e(C(Cap::Db), "insert", "table, row", "Inserts a row. `DUPLICATE_ID` if the id exists.", "", "db.insert(notes, { id: \"n1\", text: \"hi\" })"),
     e(C(Cap::Db), "update", "table, row", "Replaces a row. `NOT_FOUND` if it does not exist.", "", "db.update(notes, { id: \"n1\", text: \"bye\" })"),
     e(C(Cap::Db), "delete", "table, id", "Deletes one row by id. The deleted row, or `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
     e(C(Cap::Db), "findBy", "table, field, value", "The rows whose `field` equals `value` (id order). The field name is a literal, primitive fields only, and the checker verifies the value type. It reaches SQL only as a bound parameter.", "", "db.findBy(notes, \"text\", \"hi\")"),
+    e(N("paths"), "joinPath", "base, rel", "`rel` after `base` with one `/` between them. A `rel` that starts with `/` replaces `base`; an empty `base` gives `rel`.", "Rust's `Path::join` on `/` text; Node's `path.join` also removes `.` and `..` (this does not).", "paths.joinPath(\"out\", \"a.txt\")"),
+    e(N("paths"), "fileName", "path", "The last component (`a/b.txt` gives `b.txt`); `undefined` for `\"\"`, `\"/\"` and a path ending in `..`.", "Rust's `Path::file_name`; like Node's `path.basename` but with no `\"\"` result.", "paths.fileName(\"out/a.txt\")"),
+    e(N("paths"), "extension", "path", "The text after the last `.` of the file name (`a.tar.gz` gives `gz`, `a.` gives `\"\"`); `undefined` when there is none or the name starts with the only `.` (`.bashrc`).", "Rust's `Path::extension`; Node's `extname` keeps the dot.", "paths.extension(\"out/a.txt\")"),
+    e(N("paths"), "parent", "path", "Everything before the last component (`a/b` gives `a`, `a` gives `\"\"`); `undefined` for `\"\"` and `\"/\"`.", "Rust's `Path::parent`; like Node's `dirname` but with no `\".\"` result.", "paths.parent(\"out/a.txt\")"),
     e(N("crypto"), "randomUUID", "", "A random UUID v4 (operating-system randomness). Counts as the `rand` effect (permission `rand`).", "The same as `crypto.randomUUID()` in Node. Unlike a `rand: Rand` capability it is not seeded in tests.", "crypto.randomUUID()"),
     e(C(Cap::Rand), "uuidV7", "clock", "A UUID version 7 with the time first (RFC 9562). A later one also sorts later as text, so reading database rows in id order gives creation order (also within one millisecond).", "Not in TS (`crypto.randomUUID()` is v4); the time comes from the `clock` passed in.", "rand.uuidV7(clock)"),
     e(C(Cap::Log), "info", "message", "One line `info: message` on stderr. Write it as a statement (the returned 0 is not used).", "A capability instead of the global `console.info`.", "log.info(\"started\")"),
     e(C(Cap::Log), "warn", "message", "One line `warn: message` on stderr.", "Instead of `console.warn`.", "log.warn(\"slow\")"),
     e(C(Cap::Log), "error", "message", "One line `error: message` on stderr.", "Instead of `console.error`.", "log.error(\"failed\")"),
     e(C(Cap::Clock), "nowMs", "", "Milliseconds since 1970.", "A capability instead of `Date.now()`.", "clock.nowMs()"),
+    e(C(Cap::Clock), "sleepMs", "ms", "Waits for `ms` milliseconds (a test's clock stands still, so it does not wait). The value is 0.", "A capability instead of `setTimeout`/`Atomics.wait`; blocks the thread.", "clock.sleepMs(10)"),
+    e(C(Cap::Clock), "monotonicNs", "", "Nanoseconds from a clock that only moves forward (Rust's `Instant`), counted from the first call in the program: for measuring time, `clock.monotonicNs() - start`. Unlike `nowMs` it does not jump when someone sets the system time. A test's clock stands still at 0. Exact as an `int` for 104 days.", "A capability instead of `performance.now()` (which counts milliseconds as a float).", "clock.monotonicNs()"),
     e(C(Cap::Workers), "start", "f", "A worker `Worker<In, Out>` that calls the top-level function `f(msg: In, …capabilities): Out` on its own thread for every message. Pass the capabilities `f` uses here too. Messages and replies are data types only (values are copied).", "Instead of `new Worker(\"file.js\")`; no shared memory.", "workers.start(square)"),
     e(C(Cap::Workers), "postMessage", "worker, msg", "Sends a copy of `msg` to the worker and returns at once (value 0).", "The same meaning as the web `worker.postMessage(msg)` (structured clone).", "workers.postMessage(w, 7)"),
     e(C(Cap::Workers), "receive", "worker", "The reply to the oldest message not yet received (in sending order). `err` if no message is waiting or the worker stopped.", "Waits for the reply instead of an `onmessage` callback.", "workers.receive(w)"),
     e(C(Cap::Env), "get", "name", "The value of the environment variable `name`, or `undefined` when it is not set (or not valid Unicode).", "A capability instead of the global `process.env.NAME`.", "env.get(\"HOME\")"),
-    e(C(Cap::Proc), "run", "command, args", "Runs a program and waits for it: its exit code and output (UTF-8). The command is found on PATH; `args` are passed as they are (no shell).", "A capability instead of `child_process.execFileSync`; synchronous.", "proc.run(\"git\", [\"--version\"])"),
+    e(C(Cap::Proc), "run", "command, args, input", "Runs a program and waits for it: its exit code and output (UTF-8). The command is found on PATH; `args` are passed as they are (no shell). `input` (optional text) is what the program reads on its standard input (none when left out: an empty input); a program that stops reading early is not an error.", "A capability instead of `child_process.execFileSync(command, args, { input })`; synchronous.", "proc.run(\"git\", [\"--version\"])"),
     e(C(Cap::Net), "get", "url", "One HTTP GET (follows redirects, 10 second limit). 404 and the like are also `ok`.", "A capability instead of `fetch`; synchronous.", "net.get(\"https://example.com\")"),
 ];
 
@@ -283,6 +303,8 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "A result that may fail. Discarding it is an error."),
         "Table" => ("Table<T>", "A database table (`table<T>(name)`). `T` needs `id: string`."),
         "BufWriter" => ("", "A buffered file writer (made only by `fs.createWriter` or `fs.appendWriter`): `w.writeStr(text): int`, `w.writeLine(text): int` and `w.finish(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages)."),
+        "FsEntry" => ("", "One entry of `fs.readDir`: its `name` (not a path) and whether it is a folder."),
+        "FsMetadata" => ("", "What `fs.metadata` gives: `isDir`, `len` (bytes) and `modifiedMs` (milliseconds since 1970, 0 when unknown)."),
         "BitSet" => ("", "A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages)."),
         "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
         "Json" => ("", "A JSON value."),
@@ -340,6 +362,7 @@ fn page_of(at: At) -> &'static str {
         At::Ns("dec") => "decimal",
         At::Ns("json") => "json",
         At::Ns("http") => "http",
+        At::Ns("paths") => "paths",
         At::Cap(_) => "capabilities",
         _ => "number",
     }
@@ -430,7 +453,7 @@ pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
          function square(n: int): int {{\n  return n * n;\n}}\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc): int {{\n  \
+         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io): int {{\n  \
          const notes: Table<Note> = table(\"notes\");\n  const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
     )
 }
@@ -444,7 +467,8 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "Exact decimals `decimal` and `dec.*`."),
     ("json", "JSON", "`Json` values and `json.*`."),
     ("http", "HTTP", "The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`."),
-    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
+    ("paths", "Paths", "`paths.*`: text operations on `/`-separated paths (no access to the file system; no capability)."),
+    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
     ("types", "Standard types", "Types used without import."),
 ];
 

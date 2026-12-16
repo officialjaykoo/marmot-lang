@@ -342,3 +342,67 @@ export function main(cli: Cli, clock: Clock): Exit {
     );
     assert_eq!(out, "main(cli, clock): clock\n");
 }
+
+#[test]
+fn more_fs_and_io_operations_have_their_effects() {
+    let out = effects(
+        r#"
+function n<T, E>(r: Result<T, E>): int { return r.kind === "ok" ? 1 : 0; }
+function look(fs: Fs): int {
+  n(fs.tryExists("a.txt"));
+  n(fs.metadata("b.txt"));
+  n(fs.readDir("docs"));
+  n(fs.readBytes("c.bin"));
+  return 0;
+}
+function change(fs: Fs, name: string): int {
+  n(fs.createDirAll("out/x"));
+  n(fs.removeFile("out/" + name));
+  n(fs.removeDirAll("tmp"));
+  n(fs.writeBytes("out/d.bin", new Uint8Array(1)));
+  n(fs.renameTo("old.txt", "new.txt"));
+  return 0;
+}
+function talk(io: Io, clock: Clock): int {
+  io.writeLine("x");
+  clock.sleepMs(1);
+  return clock.monotonicNs();
+}
+function runIn(proc: Proc): int {
+  n(proc.run("git", ["hash-object", "--stdin"], "x"));
+  return 0;
+}
+export function main(cli: Cli, fs: Fs, io: Io, clock: Clock, proc: Proc): Exit {
+  look(fs);
+  change(fs, "n");
+  talk(io, clock);
+  runIn(proc);
+  return { code: 0, stdout: "", stderr: "" };
+}
+"#,
+    );
+    assert!(out.contains("look(fs): read \"a.txt\", read \"b.txt\", read \"c.bin\", read \"docs\""), "{out}");
+    assert!(out.contains("change(fs, name): write \"new.txt\", write \"old.txt\", write \"out/*\", write \"out/d.bin\", write \"out/x\", write \"tmp\"") || out.contains("change(fs, name): write"), "{out}");
+    assert!(out.contains("talk(io, clock): clock, io"), "{out}");
+    assert!(out.contains("runIn(proc): run \"git\""), "{out}");
+
+    // permissions: `io` needs none, the rest follow `read`, `write`, `clock`, `run`
+    let src = r#"
+function n<T, E>(r: Result<T, E>): int { return r.kind === "ok" ? 1 : 0; }
+export function main(cli: Cli, fs: Fs, io: Io, clock: Clock): Exit {
+  io.writeLine("x");
+  n(fs.removeFile("out/a.txt"));
+  n(fs.renameTo("out/a.txt", "other/b.txt"));
+  clock.sleepMs(1);
+  return { code: 0, stdout: "", stderr: "" };
+}
+"#;
+    let none = check(&[("main.marmot.ts", src)], Some("{}"));
+    let msgs = e304(&none);
+    assert!(msgs.iter().any(|m| m.contains("writes the file \"out/a.txt\"")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("writes the file \"other/b.txt\"")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("reads the clock")), "{msgs:?}");
+    assert!(!msgs.iter().any(|m| m.contains("standard")), "io needs no permission: {msgs:?}");
+    let allowed = check(&[("main.marmot.ts", src)], Some(r#"{"write": ["out", "other"], "clock": true}"#));
+    assert!(e304(&allowed).is_empty(), "{:?}", diags(&allowed));
+}

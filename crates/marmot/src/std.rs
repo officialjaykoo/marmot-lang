@@ -1,7 +1,7 @@
 //! Standard library surface: std types, global functions, namespace functions, methods.
 //! Must match `docs/marmot-rules.md` section 4–6 and the native runtime `crates/marmot-rt`.
 
-use crate::ir::{Cap, Ty};
+use crate::ir::{Cap, TaKind, Ty};
 
 /// A (possibly generic) signature. `Ty::Var(i)` for `i < vars` are its type parameters.
 #[derive(Clone, Debug)]
@@ -49,7 +49,8 @@ fn v(i: u32) -> Ty {
     Ty::Var(i)
 }
 
-pub const NAMESPACES: &[&str] = &["Math", "Number", "crypto", "dec", "http", "json", "list", "map", "simd", "str"];
+pub const NAMESPACES: &[&str] =
+    &["Math", "Number", "crypto", "dec", "http", "json", "list", "map", "paths", "simd", "str"];
 
 /// TS constants read as `Ns.NAME` (not called).
 pub fn ns_const(ns: &str, name: &str) -> Option<Ty> {
@@ -99,7 +100,9 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Cli",
     "DbError",
     "Exit",
+    "FsEntry",
     "FsError",
+    "FsMetadata",
     "HttpRequest",
     "HttpResponse",
     "Json",
@@ -130,6 +133,8 @@ pub fn std_type(name: &str) -> Option<Ty> {
         "FsError" => {
             Ty::union(vec![Ty::lit("NOT_FOUND"), Ty::lit("NOT_A_DIR"), Ty::lit("OUTSIDE_ROOT"), Ty::lit("IO_ERROR")])
         }
+        "FsEntry" => rec(vec![("isDir", Ty::Bool), ("name", Ty::Str)]),
+        "FsMetadata" => rec(vec![("isDir", Ty::Bool), ("len", Ty::Int), ("modifiedMs", Ty::Int)]),
         "DbError" => Ty::union(vec![Ty::lit("DUPLICATE_ID"), Ty::lit("NOT_FOUND")]),
         "NetError" => Ty::union(vec![Ty::lit("INVALID_URL"), Ty::lit("NETWORK_ERROR"), Ty::lit("TIMEOUT")]),
         "NetResponse" => rec(vec![("status", Ty::Int), ("body", Ty::Str)]),
@@ -174,6 +179,8 @@ pub fn global_fn(name: &str) -> Option<Sig> {
 pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
     let dec2 = || sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Decimal);
     match (ns, name) {
+        ("paths", "joinPath") => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+        ("paths", "fileName" | "extension" | "parent") => sig(0, vec![Ty::Str], Ty::opt(Ty::Str)),
         ("str", "charCount") => sig(0, vec![Ty::Str], Ty::Int),
         ("crypto", "randomUUID") => sig(0, vec![], Ty::Str),
         ("str", "chars") => sig(0, vec![Ty::Str], Ty::arr(Ty::Str)),
@@ -357,6 +364,17 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Fs, "createWriter" | "appendWriter") => sig(0, vec![Ty::Str], Ty::res(Ty::Writer, fs_err())),
         (Cap::Fs, "lines") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
         (Cap::Fs, "listFiles") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
+        (Cap::Fs, "tryExists") => sig(0, vec![Ty::Str], Ty::res(Ty::Bool, fs_err())),
+        (Cap::Fs, "createDirAll" | "removeFile" | "removeDirAll") => sig(0, vec![Ty::Str], Ty::res(Ty::Int, fs_err())),
+        (Cap::Fs, "renameTo") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
+        (Cap::Fs, "metadata") => sig(0, vec![Ty::Str], Ty::res(Ty::named("FsMetadata"), fs_err())),
+        (Cap::Fs, "readDir") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::named("FsEntry")), fs_err())),
+        (Cap::Fs, "readBytes") => sig(0, vec![Ty::Str], Ty::res(Ty::Typed(TaKind::Uint8), fs_err())),
+        (Cap::Fs, "writeBytes") => sig(0, vec![Ty::Str, Ty::Typed(TaKind::Uint8)], Ty::res(Ty::Int, fs_err())),
+        (Cap::Io, "readStdin") => sig(0, vec![], Ty::Str),
+        (Cap::Io, "readLine") => sig(0, vec![], Ty::opt(Ty::Str)),
+        (Cap::Io, "writeStr" | "writeLine") => sig(0, vec![Ty::Str], Ty::Int),
+        (Cap::Io, "flush") => sig(0, vec![], Ty::Int),
         (Cap::Db, "get") => sig(1, vec![table(), Ty::Str], Ty::opt(v(0))),
         (Cap::Db, "all") => sig(1, vec![table()], Ty::arr(v(0))),
         (Cap::Db, "insert") | (Cap::Db, "update") => sig(1, vec![table(), v(0)], Ty::res(v(0), db_err())),
@@ -364,14 +382,16 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         // the field name and the value's type are checked against the row type (`check_find_by`)
         (Cap::Db, "findBy") => sig(2, vec![table(), Ty::Str, v(1)], Ty::arr(v(0))),
         (Cap::Rand, "uuidV7") => sig(0, vec![Ty::Cap(Cap::Clock)], Ty::Str),
-        (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
+        (Cap::Clock, "nowMs" | "monotonicNs") => sig(0, vec![], Ty::Int),
+        (Cap::Clock, "sleepMs") => sig(0, vec![Ty::Int], Ty::Int),
         // a line on stderr; the result (0) is there only because every call has a value
         (Cap::Log, "info" | "warn" | "error") => sig(0, vec![Ty::Str], Ty::Int),
         (Cap::Net, "get") => sig(0, vec![Ty::Str], Ty::res(Ty::named("NetResponse"), Ty::named("NetError"))),
         (Cap::Env, "get") => sig(0, vec![Ty::Str], Ty::opt(Ty::Str)),
-        (Cap::Proc, "run") => {
-            sig(0, vec![Ty::Str, Ty::arr(Ty::Str)], Ty::res(Ty::named("ProcOutput"), Ty::named("ProcError")))
-        }
+        (Cap::Proc, "run") => opt(
+            2,
+            sig(0, vec![Ty::Str, Ty::arr(Ty::Str), Ty::Str], Ty::res(Ty::named("ProcOutput"), Ty::named("ProcError"))),
+        ),
         // `start(f, …capabilities)`: the checker checks the call itself (`worker_start`);
         // this signature only documents it
         (Cap::Workers, "start") => sig(2, vec![Ty::fun(vec![v(0)], v(1))], worker()),

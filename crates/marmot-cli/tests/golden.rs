@@ -109,7 +109,19 @@ fn check(dir: &Path, base: &str, scratch: &Path) -> Vec<String> {
                 cmd.env("MARMOT_RC_CHECK", "1");
             }
             let label = format!("{name} run {k} {args:?}{}", if rc_check { " (MARMOT_RC_CHECK)" } else { "" });
-            fails.extend(compare(&label, &cmd.output().expect("runs"), run, &ws));
+            // `stdin`: the text the program reads on standard input (none: empty)
+            let input = text(run, "stdin");
+            cmd.stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let mut child = cmd.spawn().expect("runs");
+            let mut si = child.stdin.take().expect("stdin");
+            let feeder = std::thread::spawn(move || {
+                let _ = si.write_all(input.as_bytes());
+            });
+            let output = child.wait_with_output().expect("finishes");
+            let _ = feeder.join();
+            fails.extend(compare(&label, &output, run, &ws));
         }
     }
     fails

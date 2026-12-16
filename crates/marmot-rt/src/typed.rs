@@ -705,3 +705,15 @@ pub extern "C" fn marmot_simd_reduce(a: V, max: i64) -> i64 {
     }
     acc.to_bits() as i64
 }
+
+/// A new `Uint8Array` holding a copy of `b` (for `fs.readBytes`, `TextEncoder`).
+pub(crate) fn u8_array(b: &[u8]) -> V {
+    let mut o = TaObj::new(Kind::U8, b.len());
+    o.bytes_mut().copy_from_slice(b);
+    new_ta(o)
+}
+
+/// The bytes of a `Uint8Array` (or any typed array: its raw bytes), borrowed.
+pub(crate) fn ta_bytes<'a>(p: V) -> &'a [u8] {
+    ta(p).bytes()
+}
