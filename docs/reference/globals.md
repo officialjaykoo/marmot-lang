@@ -123,6 +123,28 @@ Integer division rounding toward 0, the same value as TS `Math.trunc(a / b)` (al
 - Differs from TS: `int / int` does not exist.
 - Example: `intDiv(7, 2)`
 
+## wrapAdd
+
+```ts
+wrapAdd(a: int, b: int): int
+```
+
+`a + b` in 64 bits, wrapping around at the ends (Rust `wrapping_add`), where `+` stops the program. The result may be beyond 2^53: only meant for hashes and counters that stay in 64 bits.
+
+- Differs from TS: Not in TS (numbers there are doubles).
+- Example: `wrapAdd(1, 2)`
+
+## wrapMul
+
+```ts
+wrapMul(a: int, b: int): int
+```
+
+`a * b` in 64 bits, wrapping around at the ends (Rust `wrapping_mul`), where `*` stops the program. The result may be beyond 2^53.
+
+- Differs from TS: Not in TS (numbers there are doubles).
+- Example: `wrapMul(3, 4)`
+
 ## table
 
 ```ts

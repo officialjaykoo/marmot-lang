@@ -310,6 +310,7 @@ impl FnGen<'_, '_, '_> {
             }
             ("simd.scale", [a, k]) => self.rt_borrowed("marmot_simd_scale", &[a, k])?,
             ("simd.sum", [a]) => self.rt_borrowed("marmot_simd_sum", &[a])?,
+            ("simd.sumFast", [a]) => self.rt_borrowed("marmot_simd_sum_fast", &[a])?,
             ("simd.dot", [a, b]) => self.rt_borrowed("marmot_simd_dot", &[a, b])?,
             ("simd.amin" | "simd.amax", [a]) => {
                 let m = c(self, i64::from(name == "simd.amax"));

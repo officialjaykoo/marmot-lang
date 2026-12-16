@@ -159,6 +159,7 @@ pub fn global_fn(name: &str) -> Option<Sig> {
         "toInt" => sig(0, vec![Ty::Str], Ty::opt(Ty::Int)),
         "toFloat" => sig(0, vec![Ty::Int], Ty::Float),
         "floatToInt" => sig(0, vec![Ty::Float], Ty::opt(Ty::Int)),
+        "wrapAdd" | "wrapMul" => sig(0, vec![Ty::Int, Ty::Int], Ty::Int),
         "intDiv" => sig(0, vec![Ty::Int, Ty::Int], Ty::Int),
         "table" => sig(1, vec![Ty::Str], Ty::Table(Box::new(v(0)))),
         "assertEqual" => sig(1, vec![v(0), v(0)], Ty::named("Check")),

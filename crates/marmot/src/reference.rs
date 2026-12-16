@@ -101,6 +101,8 @@ pub const ENTRIES: &[Entry] = &[
     e(G, "toFloat", "n", "An integer as a float. `int` has no `-0`, so `toFloat(0 * -1)` is `0` (TS gives `-0`; the remaining difference, visible only through `1.0 / …` and `Math.atan2`).", "TS does not separate integers and floats.", "toFloat(3)"),
     e(G, "floatToInt", "x", "A float with an integer value as an integer. `none` if it has a fraction or is out of range.", "", "floatToInt(3.0)"),
     e(G, "intDiv", "a, b", "Integer division rounding toward 0, the same value as TS `Math.trunc(a / b)` (also beyond 2^53). Division by zero stops the program.", "`int / int` does not exist.", "intDiv(7, 2)"),
+    e(G, "wrapAdd", "a, b", "`a + b` in 64 bits, wrapping around at the ends (Rust `wrapping_add`), where `+` stops the program. The result may be beyond 2^53: only meant for hashes and counters that stay in 64 bits.", "Not in TS (numbers there are doubles).", "wrapAdd(1, 2)"),
+    e(G, "wrapMul", "a, b", "`a * b` in 64 bits, wrapping around at the ends (Rust `wrapping_mul`), where `*` stops the program. The result may be beyond 2^53.", "Not in TS (numbers there are doubles).", "wrapMul(3, 4)"),
     e(G, "table", "name", "A database table name. Write `Table<T>` on the variable; `T` needs `id: string`.", "", "table<Note>(\"notes\")"),
     e(G, "assertEqual", "actual, expected", "Test: the result of comparing with `equals`.", "", "assertEqual(1 + 1, 2)"),
     e(G, "assertTrue", "condition", "Test: whether the condition is true.", "", "assertTrue(1 < 2)"),

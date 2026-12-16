@@ -644,6 +644,44 @@ pub extern "C" fn marmot_simd_sum(a: V) -> i64 {
     r.to_bits() as i64
 }
 
+/// The vector sum of `simd.sumFast`: the widest vector unit of the CPU, four independent
+/// accumulators; the order of the additions depends on the vector width.
+struct SumFast<'a>(&'a [f64]);
+
+impl pulp::WithSimd for SumFast<'_> {
+    type Output = f64;
+    #[inline(always)]
+    fn with_simd<S: pulp::Simd>(self, simd: S) -> f64 {
+        let (head, tail) = S::as_simd_f64s(self.0);
+        let z = simd.splat_f64s(0.0);
+        let (mut a0, mut a1, mut a2, mut a3) = (z, z, z, z);
+        let mut groups = head.chunks_exact(4);
+        for c in &mut groups {
+            a0 = simd.add_f64s(a0, c[0]);
+            a1 = simd.add_f64s(a1, c[1]);
+            a2 = simd.add_f64s(a2, c[2]);
+            a3 = simd.add_f64s(a3, c[3]);
+        }
+        for v in groups.remainder() {
+            a0 = simd.add_f64s(a0, *v);
+        }
+        let all = simd.add_f64s(simd.add_f64s(a0, a1), simd.add_f64s(a2, a3));
+        simd.reduce_sum_f64s(all) + tail.iter().sum::<f64>()
+    }
+}
+
+/// `simd.sumFast(a)`: the sum with the CPU's vector width (a `number`). Not the order of the TS
+/// loop or of `simd.sum`: the last digits can differ between CPUs.
+#[no_mangle]
+pub extern "C" fn marmot_simd_sum_fast(a: V) -> i64 {
+    let x = ta(a);
+    let r = match f64s(x) {
+        Some(p) => pulp::Arch::new().dispatch(SumFast(p)),
+        None => sum4(x.len, |i| x.get(i)),
+    };
+    r.to_bits() as i64
+}
+
 /// `simd.dot(a, b)`: Σ a[i]·b[i], a `number`.
 #[no_mangle]
 pub extern "C" fn marmot_simd_dot(a: V, b: V) -> i64 {

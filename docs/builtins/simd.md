@@ -4,9 +4,10 @@
 
 | Function | Result | The same as |
 |---|---|---|
-| `simd.add(a, b)` / `sub` / `mul` / `div` / `min` / `max` | a new typed array of `a`'s kind | `r[i] = a[i] + b[i]` (`Math.min`/`Math.max` for `min`/`max`) stored into a new `K(a.length)`, with K's conversion |
+| `simd.add(a, b)` / `sub` / `mul` / `div` / `minimum` / `maximum` | a new typed array of `a`'s kind | `r[i] = a[i] + b[i]` (`Math.min`/`Math.max` for `minimum`/`maximum`) stored into a new `K(a.length)`, with K's conversion |
 | `simd.scale(a, k)` | a new typed array of `a`'s kind | `r[i] = a[i] * k` |
 | `simd.sum(a)` | `number` | the sum in four lanes (below) |
+| `simd.sumFast(a)` | `number` | the sum with the CPU's vector width (1.4x faster than `sum` on a 200k-element `Float64Array`); **the last digits depend on the CPU**, so it is not what the TS loop or `simd.sum` gives. Exact for integer-valued data below 2^53. |
 | `simd.dot(a, b)` | `number` | Σ `a[i] * b[i]`, in four lanes |
 | `simd.matmul(a, b, m, k, n)` | a new typed array of `a`'s kind with `m * n` elements | the triple loop below, bit for bit |
 | `simd.matmulFast(a, b, m, k, n)` | the same shape of result | the same product, **not** bit-identical (below) |

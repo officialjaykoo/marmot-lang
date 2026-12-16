@@ -29,6 +29,12 @@ impl FnGen<'_, '_, '_> {
         }
         let int = |f: &mut Self, x: &Expr| -> R<Value> { Ok(f.expr(x)?.0) };
         match (name, args) {
+            // wrapping 64-bit arithmetic (Rust `wrapping_add`/`wrapping_mul`)
+            ("wrapAdd" | "wrapMul", [a, b]) => {
+                let (a, b) = (int(self, a)?, int(self, b)?);
+                let r = if name == "wrapAdd" { self.b.ins().iadd(a, b) } else { self.b.ins().imul(a, b) };
+                Ok((r, NTy::Int))
+            }
             ("intDiv", [a, b]) => {
                 let (a, b) = (int(self, a)?, int(self, b)?);
                 let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
