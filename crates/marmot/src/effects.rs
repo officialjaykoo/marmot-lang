@@ -874,19 +874,6 @@ impl<'a> Walk<'a> {
             (Cap::Db, "get" | "all" | "findBy") => self.emit(Kind::DbRead, None, span),
             (Cap::Db, _) => self.emit(Kind::DbWrite, None, span),
             (Cap::Log, _) => self.emit(Kind::Log, None, span),
-            (Cap::Workers, "start") => {
-                // the worker runs `f` for every message (unknown arguments)
-                let target = match args.first().map(|a| &a.kind) {
-                    Some(ExprKind::Var(n)) => Some(n.clone()),
-                    Some(ExprKind::Call { name, .. }) => Some(name.clone()),
-                    _ => None,
-                };
-                if let Some(q) = target.and_then(|n| self.qualified_fn(&n)) {
-                    let k = self.fns.get(&q).map_or(0, |i| i.f.params.len());
-                    let abs: Vec<Arg> = (0..k).map(|_| Arg::Other).collect();
-                    self.instantiate(&q, &abs, span);
-                }
-            }
             _ => {}
         }
     }
@@ -941,6 +928,20 @@ impl<'a> Walk<'a> {
                     self.call_fn(name, args, e.span);
                 } else {
                     self.std_args(args);
+                }
+            }
+            ExprKind::StdCall { name, args, .. } if name == "#worker.new" => {
+                // the worker runs its module's `onmessage` for every message (unknown arguments)
+                for a in args.iter().skip(1) {
+                    self.expr(a);
+                }
+                if let Some(q) = args.first().and_then(|a| match &a.kind {
+                    ExprKind::Var(n) => self.qualified_fn(n),
+                    _ => None,
+                }) {
+                    let k = self.fns.get(&q).map_or(0, |i| i.f.params.len());
+                    let abs: Vec<Arg> = (0..k).map(|_| Arg::Other).collect();
+                    self.instantiate(&q, &abs, e.span);
                 }
             }
             ExprKind::StdCall { name, args, .. } => {
@@ -1079,7 +1080,7 @@ fn cap_kinds(c: Cap) -> &'static [Kind] {
         Cap::Db => &[Kind::DbRead, Kind::DbWrite],
         Cap::Log => &[Kind::Log],
         Cap::Io => &[Kind::Io],
-        Cap::Ffi | Cap::Workers => &[],
+        Cap::Ffi => &[],
     }
 }
 

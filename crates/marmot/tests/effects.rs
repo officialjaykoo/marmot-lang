@@ -104,26 +104,64 @@ pure(cli): (pure)
 
 #[test]
 fn recursion_and_workers_settle() {
-    let out = effects(
-        r#"
+    let prog = check(
+        &[
+            (
+                "main.marmot.ts",
+                r#"
 function walk(fs: Fs, dir: string, depth: int): int {
   if (depth <= 0) { return 0; }
   const r = fs.readToString(dir);
   return walk(fs, `${dir}/sub`, depth - 1);
 }
-function work(n: int, clock: Clock): int { return n + clock.nowMs(); }
-export function main(cli: Cli, fs: Fs, workers: Workers, clock: Clock): Exit {
+export function main(cli: Cli, fs: Fs, clock: Clock): Exit {
   walk(fs, "root", 3);
-  const w = workers.start(work, clock);
+  const w = new Worker(new URL("./work.marmot.ts", import.meta.url), { type: "module" }, clock, fs);
+  w.postMessage(1);
   return { code: 0, stdout: "", stderr: "" };
 }
 "#,
+            ),
+            (
+                "work.marmot.ts",
+                r#"
+export function onmessage(e: MessageEvent<int>, self: DedicatedWorkerGlobalScope<int>, clock: Clock, fs: Fs): void {
+  const r = fs.writeString("out/log.txt", "x");
+  self.postMessage(e.data + clock.nowMs());
+}
+"#,
+            ),
+        ],
+        None,
     );
+    assert!(diags(&prog).is_empty(), "{:?}", diags(&prog));
+    let out: String = marmot::effects_report(&prog).into_iter().map(|(_, t)| t).collect();
     assert!(out.contains("walk(fs, dir, depth): read \"${dir}\""), "{out}");
-    assert!(out.contains("main(cli, fs, workers, clock): read \"root\""), "{out}");
+    assert!(out.contains("main(cli, fs, clock): read \"root\""), "{out}");
     assert!(out.contains("read \"root/*\""), "{out}");
     assert!(out.contains("walk(fs, dir, depth): read \"${dir}\", read \"${dir}/*\""), "{out}");
-    assert!(out.contains(", clock"), "{out}");
+    // the worker's effects are the starter's: its file write and its clock
+    assert!(out.contains("write \"out/log.txt\""), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("main(") && l.contains("write \"out/log.txt\"") && l.contains("clock")),
+        "{out}"
+    );
+
+    // and the permissions of marmot.json bound them
+    let prog = check(
+        &[
+            (
+                "main.marmot.ts",
+                "export function main(cli: Cli, fs: Fs): Exit {\n  const w = new Worker(new URL(\"./w.marmot.ts\", import.meta.url), { type: \"module\" }, fs);\n  w.postMessage(1);\n  return { code: 0, stdout: \"\", stderr: \"\" };\n}\n",
+            ),
+            (
+                "w.marmot.ts",
+                "export function onmessage(e: MessageEvent<int>, fs: Fs): void {\n  const r = fs.writeString(\"secret.txt\", \"x\");\n}\n",
+            ),
+        ],
+        Some(r#"{"read": ["data"]}"#),
+    );
+    assert!(e304(&prog).iter().any(|m| m.contains("secret.txt")), "{:?}", diags(&prog));
 }
 
 #[test]

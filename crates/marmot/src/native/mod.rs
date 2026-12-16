@@ -150,6 +150,7 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
         Ty::Result(a, b) => Ty::Result(Box::new(f(a)), Box::new(f(b))),
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(f).collect(), Box::new(f(r))),
         Ty::Table(x) => Ty::Table(Box::new(f(x))),
+        Ty::WorkerScope(x) => Ty::WorkerScope(Box::new(f(x))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(f(a)), Box::new(f(b))),
         Ty::Coll(k, a, b) => Ty::Coll(*k, Box::new(f(a)), Box::new(f(b))),
         _ => t.clone(),
@@ -315,7 +316,7 @@ pub struct Gen<'p> {
     lits: BTreeMap<String, (DataId, DataId)>,
     /// Type description bytes for `equals`/`json.encode`.
     blobs: BTreeMap<String, DataId>,
-    /// Worker entries (`workers.start`): handler instance → (wrapper, parameter count), and
+    /// Worker entries (`new Worker`): `onmessage` instance → (wrapper, parameter count), and
     /// the wrappers still to define.
     wrappers: BTreeMap<FuncId, FuncId>,
     pending_wrappers: Vec<(FuncId, FuncId, usize)>,
@@ -408,7 +409,7 @@ impl<'p> Gen<'p> {
             // A table is its name; its row type travels with each `db` call.
             Ty::Table(_) => NTy::Str,
             // A worker is its number in the runtime's list; its types travel with each call.
-            Ty::Worker(..) => NTy::Int,
+            Ty::Worker(..) | Ty::WorkerScope(_) => NTy::Int,
             // a reader of JSON lines is its number in the runtime's list of readers
             Ty::Coll(CollKind::Lines, ..) => NTy::Int,
             Ty::Coll(k, a, b) => {
@@ -947,7 +948,8 @@ impl<'p> Gen<'p> {
     }
 
     /// The entry of a worker thread for `handler` (an instance with `nparams` parameters):
-    /// `fn(msg) -> answer`, calling `handler(msg, 0, …)` (capabilities are 0 at run time).
+    /// `fn(event) -> void`, calling `onmessage(event, 0, …)` (`self` and capabilities are 0 at
+    /// run time).
     fn worker_wrapper(&mut self, handler: FuncId, nparams: usize) -> Result<FuncId, String> {
         if let Some(w) = self.wrappers.get(&handler) {
             return Ok(*w);

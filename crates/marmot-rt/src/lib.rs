@@ -73,6 +73,21 @@ fn live_add(n: i64) {
     }
 }
 
+/// `n` values a crashed thread left allocated for good (its frames cannot be unwound): they
+/// leave the live count, so the leak check reports only real leaks.
+fn live_abandon(n: i64) {
+    if cfg!(test) || marmot_count_reuse.load(Ordering::Relaxed) != 0 {
+        LIVE.fetch_sub(n, Ordering::Relaxed);
+    }
+}
+
+/// Moves `n` values to this thread's live count (a message graph arriving, `n` > 0, or leaving).
+fn here_shift(n: i64) {
+    if cfg!(test) || marmot_count_reuse.load(Ordering::Relaxed) != 0 {
+        HERE_LIVE.with(|c| c.set(c.get() + n));
+    }
+}
+
 fn here_live() -> i64 {
     HERE_LIVE.with(std::cell::Cell::get)
 }
@@ -487,6 +502,7 @@ mod stringify;
 mod strings;
 mod text;
 mod threads;
+mod transfer;
 mod typed;
 mod workers;
 
@@ -507,5 +523,6 @@ use number::*;
 use records::*;
 use strings::*;
 use threads::*;
+use transfer::*;
 use typed::*;
 use workers::*;

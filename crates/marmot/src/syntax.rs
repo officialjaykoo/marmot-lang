@@ -17,6 +17,7 @@ mod functions;
 mod statements;
 mod toplevel;
 mod types;
+mod workers;
 
 /// Names that are TS/JS globals. They cannot be used or declared; each has its own advice.
 pub const FORBIDDEN_GLOBALS: &[&str] = &[
@@ -115,6 +116,7 @@ pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
         outer_fn: None,
         nested: Vec::new(),
         hoisted: Vec::new(),
+        worker_imports: Vec::new(),
     };
     if ret.fatal_error || !ret.diagnostics.is_empty() {
         for d in ret.diagnostics.iter() {
@@ -140,6 +142,7 @@ pub fn parse_and_lower(file: &str, src: &str) -> Lowered {
         }
         l.top(stmt, &mut items);
     }
+    imports.append(&mut l.worker_imports);
     Lowered { module: Module { file: file.to_string(), imports, items }, diags: l.diags }
 }
 
@@ -177,6 +180,8 @@ struct Lower<'s> {
     nested: Vec<(String, String)>,
     /// Hoisted functions, put after the item being lowered.
     hoisted: Vec<FnDef>,
+    /// Modules started as workers (`new Worker(new URL(…))`), loaded like imports.
+    worker_imports: Vec<Import>,
 }
 
 /// Starts a switch label that names an enum member (`case Dir.Up:` is `\u{2}Dir.Up`).

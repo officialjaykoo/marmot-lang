@@ -141,48 +141,6 @@ impl FnGen<'_, '_, '_> {
         }
     }
 
-    /// `workers.start(handler, …)` → the worker's number; `postMessage(w, msg)` copies `msg`
-    /// to the worker; `receive(w)` waits for the next answer (`Result<Out, string>`).
-    pub(crate) fn workers(&mut self, e: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
-        let heap_of = |f: &Self, t: &Ty| -> R<bool> {
-            Ok(f.ty(&subst_ty(t, &f.subst)).ok_or_else(|| f.err(e.span, "this worker message type"))?.heap())
-        };
-        match (name, args) {
-            ("start", [Expr { kind: ExprKind::Var(q), .. }, ..]) => {
-                let Some(&(_, f)) = self.g.fns.get(q.as_str()) else {
-                    return Err(self.err(e.span, "this worker function"));
-                };
-                let (nparams, ret) = (f.params.len(), f.ret.clone());
-                let handler = self.g.instance(q, &[], self.m, e.span)?;
-                let wrapper = self.g.worker_wrapper(handler, nparams)?;
-                let r = self.fref(wrapper);
-                let addr = self.b.ins().func_addr(I64, r);
-                let h = i64::from(heap_of(self, &ret)?);
-                let out_heap = self.b.ins().iconst(I64, h);
-                Ok((self.rt("marmot_worker_start", &[addr, out_heap]), NTy::Int))
-            }
-            ("postMessage", [w, msg]) => {
-                let h = i64::from(heap_of(self, &msg.ty)?);
-                let heap = self.b.ins().iconst(I64, h);
-                let (wv, _, _) = self.borrow(w)?;
-                let (mv, _, owned) = self.borrow(msg)?;
-                let r = self.rt("marmot_worker_post", &[wv, mv, heap]);
-                self.release(mv, owned);
-                Ok((r, NTy::Int))
-            }
-            ("receive", [w]) => {
-                let Ty::Worker(_, out) = subst_ty(&w.ty, &self.subst) else {
-                    return Err(self.err(e.span, "this worker type"));
-                };
-                let h = i64::from(heap_of(self, &out)?);
-                let heap = self.b.ins().iconst(I64, h);
-                let (wv, _, _) = self.borrow(w)?;
-                Ok((self.rt("marmot_worker_receive", &[wv, heap]), self.ty_of(e)?))
-            }
-            _ => Err(self.err(e.span, &format!("the method `workers.{name}`"))),
-        }
-    }
-
     pub(crate) fn method(&mut self, e: &Expr, recv: &Expr, name: &str, args: &[Expr]) -> R<(Value, NTy)> {
         // Regular expressions are literals where they are used: the pattern travels as bytes.
         if let (ExprKind::Regex { pattern, .. }, "test", [x]) = (&recv.kind, name, args) {
@@ -215,9 +173,6 @@ impl FnGen<'_, '_, '_> {
         }
         if matches!(rt, NTy::Coll(..)) {
             return self.coll_method(e, recv, name, args);
-        }
-        if rt == NTy::Cap(Cap::Workers) {
-            return self.workers(e, name, args);
         }
         let all: Vec<&Expr> = std::iter::once(recv).chain(args.iter()).collect();
         if let (NTy::Arr(_), "slice", []) = (&rt, name, args) {
@@ -535,6 +490,9 @@ impl FnGen<'_, '_, '_> {
             }
         }
         if let Some(r) = self.bit_std_call(e, name, args) {
+            return r;
+        }
+        if let Some(r) = self.worker_std_call(e, name, args) {
             return r;
         }
         if let Some(r) = self.coll_std_call(e, name, args) {

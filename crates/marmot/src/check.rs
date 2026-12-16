@@ -25,6 +25,7 @@ mod statements;
 mod text;
 mod typed;
 mod types;
+mod workers;
 
 pub use helpers::*;
 
@@ -85,8 +86,8 @@ pub struct Checker {
     used: BTreeSet<String>,
     /// (module, feature) pairs already reported as missing (E305): once per file.
     gated: BTreeSet<(usize, String)>,
-    /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
-    /// starts itself is not a self-call `decreases` can check (E401 even for itself).
+    /// Spans of `new Worker(…)`: an edge to the module's `onmessage` that is not a call, so a
+    /// handler that starts its own worker is not a self-call `decreases` can check (E401).
     worker_starts: HashSet<Span>,
     /// Statements to put after the one being checked (`const x = xs.pop();` then the pop).
     pending: Vec<Stmt>,
@@ -231,6 +232,7 @@ pub fn subst_params(t: &Ty, names: &[String], args: &[Ty]) -> Ty {
         Ty::Option(x) => Ty::opt(subst_params(x, names, args)),
         Ty::Null(x) => Ty::Null(Box::new(subst_params(x, names, args))),
         Ty::Table(x) => Ty::Table(Box::new(subst_params(x, names, args))),
+        Ty::WorkerScope(x) => Ty::WorkerScope(Box::new(subst_params(x, names, args))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(subst_params(a, names, args)), Box::new(subst_params(b, names, args))),
         Ty::Coll(k, a, b) => {
             Ty::Coll(*k, Box::new(subst_params(a, names, args)), Box::new(subst_params(b, names, args)))
@@ -268,7 +270,7 @@ pub fn contains_param(t: &Ty) -> bool {
     match t {
         Ty::Param(_) => true,
         Ty::App(_, xs) | Ty::Union(xs) => xs.iter().any(contains_param),
-        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_param(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => contains_param(x),
         Ty::Worker(a, b) | Ty::Coll(_, a, b) => contains_param(a) || contains_param(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_param(a) || contains_param(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_param(t)),
@@ -292,7 +294,7 @@ fn contains_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_var),
-        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_var(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => contains_var(x),
         Ty::Worker(a, b) | Ty::Coll(_, a, b) => contains_var(a) || contains_var(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_var(a) || contains_var(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_var(t)),
@@ -306,7 +308,7 @@ pub fn contains_cap(t: &Ty) -> bool {
     match t {
         Ty::Cap(_) => true,
         Ty::App(_, xs) => xs.iter().any(contains_cap),
-        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => contains_cap(x),
+        Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => contains_cap(x),
         Ty::Worker(a, b) | Ty::Coll(_, a, b) => contains_cap(a) || contains_cap(b),
         Ty::Map(a, b) | Ty::Result(a, b) => contains_cap(a) || contains_cap(b),
         Ty::Record(fs) => fs.iter().any(|(_, t)| contains_cap(t)),
@@ -335,6 +337,7 @@ fn subst(t: &Ty, s: &[Option<Ty>]) -> Ty {
         Ty::Option(x) => Ty::opt(subst(x, s)),
         Ty::Null(x) => Ty::Null(Box::new(subst(x, s))),
         Ty::Table(x) => Ty::Table(Box::new(subst(x, s))),
+        Ty::WorkerScope(x) => Ty::WorkerScope(Box::new(subst(x, s))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(subst(a, s)), Box::new(subst(b, s))),
         Ty::Coll(k, a, b) => Ty::Coll(*k, Box::new(subst(a, s)), Box::new(subst(b, s))),
         Ty::Map(a, b) => Ty::map(subst(a, s), subst(b, s)),

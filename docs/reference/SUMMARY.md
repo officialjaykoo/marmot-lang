@@ -12,4 +12,5 @@
   - [JSON](json.md)
   - [Paths](paths.md)
   - [Capabilities](capabilities.md)
+  - [Workers](workers.md)
   - [Standard types](types.md)

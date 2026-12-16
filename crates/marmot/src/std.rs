@@ -114,6 +114,9 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Result",
     "Table",
     "Worker",
+    "DedicatedWorkerGlobalScope",
+    "MessageEvent",
+    "ErrorEvent",
     "BufWriter",
     "BitSet",
     "VecDeque",
@@ -391,6 +394,18 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             _ => None,
         },
         Ty::Cap(c) => cap_method(*c, name),
+        // the checker checks worker calls itself (`check/workers.rs`); these document them
+        Ty::Worker(a, b) => match name {
+            "postMessage" => opt(1, sig(0, vec![(**a).clone(), Ty::arr(Ty::named("ArrayBuffer"))], Ty::void())),
+            "receive" => sig(0, vec![], Ty::opt(crate::ir::worker_events(b))),
+            "terminate" => sig(0, vec![], Ty::void()),
+            _ => None,
+        },
+        Ty::WorkerScope(o) => match name {
+            "postMessage" => opt(1, sig(0, vec![(**o).clone(), Ty::arr(Ty::named("ArrayBuffer"))], Ty::void())),
+            "close" => sig(0, vec![], Ty::void()),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -399,7 +414,6 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
     let fs_err = || Ty::named("FsError");
     let db_err = || Ty::named("DbError");
     let table = || Ty::Table(Box::new(v(0)));
-    let worker = || Ty::Worker(Box::new(v(0)), Box::new(v(1)));
     match (c, name) {
         (Cap::Fs, "readToString") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
         (Cap::Fs, "writeString") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
@@ -437,11 +451,6 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
             2,
             sig(0, vec![Ty::Str, Ty::arr(Ty::Str), Ty::Str], Ty::res(Ty::named("ProcOutput"), Ty::named("ProcError"))),
         ),
-        // `start(f, …capabilities)`: the checker checks the call itself (`worker_start`);
-        // this signature only documents it
-        (Cap::Workers, "start") => sig(2, vec![Ty::fun(vec![v(0)], v(1))], worker()),
-        (Cap::Workers, "postMessage") => sig(2, vec![worker(), v(0)], Ty::Int),
-        (Cap::Workers, "receive") => sig(2, vec![worker()], Ty::res(v(1), Ty::Str)),
         _ => None,
     }
 }

@@ -134,7 +134,7 @@ impl<'s> Lower<'s> {
                 }
             }
         }
-        Some(Import { names, from, span })
+        Some(Import { names, from, span, worker: false })
     }
 
     pub(crate) fn decl(&mut self, d: &a::Declaration, exported: bool, items: &mut Vec<Item>) {

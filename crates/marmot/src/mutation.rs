@@ -465,9 +465,11 @@ impl Walk<'_> {
         }
         // a copy, so the change stays in this variable (in TS too)
         let (open, close) = match (self.resolve)(&value.ty) {
-            Ty::Map(..) => ("new Map(", ")"),
-            Ty::Array(_) => ("[...", "]"),
-            _ => ("{ ...", " }"),
+            Ty::Map(_, v) if *v == Ty::Never => ("new Set(".to_string(), ")"),
+            Ty::Map(..) => ("new Map(".to_string(), ")"),
+            Ty::Typed(k) => (format!("new {}(", k.name()), ")"),
+            Ty::Array(_) => ("[...".to_string(), "]"),
+            _ => ("{ ...".to_string(), " }"),
         };
         let mut d = Diagnostic::new(
                 "MARMOT-E217",
@@ -478,7 +480,7 @@ impl Walk<'_> {
             .hint("Start a variable you change with a new value: a literal, a copy (`[...xs]`, `{ ...p }`, `new Map(m)`), or a method that returns a new array (map, filter, slice).")
             .fix(format!("const {name} = {open}…{close};"));
         if value.span.start < value.span.end {
-            d = d.edit(Edit::new(value.span).t(open).s(value.span).t(close).changing_ts(
+            d = d.edit(Edit::new(value.span).t(&open).s(value.span).t(close).changing_ts(
                 "it copies, so other places holding the original value no longer change (as always in marmot)",
             ));
         }

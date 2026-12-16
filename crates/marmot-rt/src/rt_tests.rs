@@ -340,11 +340,14 @@ pub(crate) mod tests {
         both(|| {
             let (ptr, len) = desc(NESTED);
             let v = nested();
-            let copy = from_plain(to_plain(v, true));
+            // the sender still holds `v`: the message is a deep copy
+            marmot_dup(v);
+            let copy = export_message(v, true).take();
             assert_eq!(marmot_equals(v, copy, ptr, len), 1);
             // nothing is shared between the two
             assert_eq!(strong(field(v, 0)), 1);
             assert_eq!(strong(field(copy, 0)), 1);
+            assert_ne!(field(v, 0), field(copy, 0));
             marmot_drop(v);
             let j = marmot_json_encode(copy, ptr, len);
             let t = marmot_json_stringify(j);
@@ -355,6 +358,53 @@ pub(crate) mod tests {
             assert_eq!(text(field(back, 0)), "ok");
             marmot_drop(t);
             marmot_drop(back);
+        });
+    }
+
+    #[test]
+    fn a_message_held_alone_moves_without_a_copy() {
+        both(|| {
+            let v = nested();
+            let m = field(v, 0);
+            // the last reference goes with the message: the same objects arrive
+            let got = export_message(v, true).take();
+            assert_eq!(got, v);
+            assert_eq!(field(got, 0), m);
+            marmot_drop(got);
+        });
+    }
+
+    #[test]
+    fn transfer_moves_the_elements_and_detaches() {
+        both(|| {
+            let t = marmot_ta_new(8, 4);
+            let p = ta(t).ptr_addr();
+            // `w.postMessage(t, [t.buffer])`: the variable and the message hold `t`
+            marmot_dup(t);
+            marmot_transfer_mark(t, 1);
+            let got = export_message(t, true).take();
+            assert!(ta(t).detached());
+            assert_eq!(ta(t).len, 0);
+            assert_eq!(ta(got).len, 4);
+            assert_eq!(ta(got).ptr_addr(), p);
+            let t = marmot_ta_detach(t);
+            assert!(ta(t).detached());
+            marmot_drop(t);
+            marmot_drop(got);
+            // another holder: the elements are copied and only the variable is detached
+            let t = marmot_ta_new(8, 4);
+            marmot_dup(t); // another name holds it
+            marmot_dup(t); // the message
+            marmot_transfer_mark(t, 1);
+            let got = export_message(t, true).take();
+            assert!(!ta(t).detached());
+            assert_eq!(ta(got).len, 4);
+            let v = marmot_ta_detach(t);
+            assert!(ta(v).detached());
+            assert_eq!(ta(t).len, 4);
+            marmot_drop(v);
+            marmot_drop(t);
+            marmot_drop(got);
         });
     }
 

@@ -45,6 +45,9 @@ impl Kind {
     }
 }
 
+/// Tag bit of a detached typed array (`TaObj::detached`).
+const DETACHED: i64 = 1 << 57;
+
 #[repr(C)]
 pub(crate) struct TaObj {
     tag: i64,
@@ -120,7 +123,35 @@ impl TaObj {
         self.tag = POISON;
     }
 
-    fn copy(&self) -> TaObj {
+    /// Whether its buffer was transferred away (`postMessage(msg, [t.buffer])`): length 0, and
+    /// transferring or sending it again is a `DataCloneError`, as in TS.
+    pub(crate) fn detached(&self) -> bool {
+        self.tag & DETACHED != 0
+    }
+
+    /// A detached typed array of `kind` (a new live value).
+    pub(crate) fn detached_of(kind: Kind) -> TaObj {
+        let mut o = TaObj::new(kind, 0);
+        o.tag |= DETACHED;
+        o
+    }
+
+    /// Moves the elements into a new typed array (counted as live); this one is left detached.
+    pub(crate) fn take_buffer(&mut self) -> TaObj {
+        live_add(1);
+        let out = TaObj { tag: T_TA, kind: self.kind, ptr: self.ptr, len: self.len, words: self.words };
+        let mut v = ManuallyDrop::new(Vec::<u64>::new());
+        (self.ptr, self.len, self.words) = (v.as_mut_ptr() as *mut u8, 0, 0);
+        self.tag |= DETACHED;
+        out
+    }
+
+    /// The address of the elements (tests: a transfer keeps it).
+    pub(crate) fn ptr_addr(&self) -> usize {
+        self.ptr as usize
+    }
+
+    pub(crate) fn copy(&self) -> TaObj {
         let mut o = TaObj::new(self.kind(), self.len);
         o.bytes_mut().copy_from_slice(self.bytes());
         o

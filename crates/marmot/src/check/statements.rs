@@ -19,7 +19,10 @@ impl Checker {
             if let Some(stmts) = self.lower_num_switch(&b[i]) {
                 b.splice(i..=i, stmts);
             }
-            self.lower_change(&mut b[i]);
+            if !self.lower_transfer(&mut b[i]) {
+                self.lower_change(&mut b[i]);
+            }
+            self.refuse_worker_handler(&mut b[i]);
             self.for_each_stmt = match &b[i].kind {
                 StmtKind::Expr(e) if matches!(&e.kind, ExprKind::Method { name, .. } if name == "forEach") => {
                     Some((e.span, b[i].span))

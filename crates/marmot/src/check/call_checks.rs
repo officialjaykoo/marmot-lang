@@ -132,7 +132,9 @@ impl Checker {
                 }
             }
             Ty::Fn(ps, r) => ps.iter().chain(std::iter::once(&**r)).any(|x| self.fn_reaches(x, me, seen, true)),
-            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.fn_reaches(x, me, seen, in_fn),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => {
+                self.fn_reaches(x, me, seen, in_fn)
+            }
             Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) | Ty::Coll(_, a, b) => {
                 self.fn_reaches(a, me, seen, in_fn) || self.fn_reaches(b, me, seen, in_fn)
             }
@@ -158,7 +160,7 @@ impl Checker {
             return true;
         }
         match t {
-            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.holds(x, hit, seen),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => self.holds(x, hit, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds(a, hit, seen) || self.holds(b, hit, seen),
             Ty::Record(fs) => fs.iter().any(|(_, x)| self.holds(x, hit, seen)),
             Ty::Union(xs) => xs.iter().any(|x| self.holds(x, hit, seen)),
@@ -198,7 +200,13 @@ impl Checker {
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
             Ty::Named(n) | Ty::App(n, _) if self.classes.contains(n) => false,
-            Ty::Worker(..) | Ty::Writer | Ty::BitSet | Ty::Coll(..) | Ty::TextEncoder | Ty::TextDecoder => false,
+            Ty::Worker(..)
+            | Ty::WorkerScope(_)
+            | Ty::Writer
+            | Ty::BitSet
+            | Ty::Coll(..)
+            | Ty::TextEncoder
+            | Ty::TextDecoder => false,
             Ty::Named(_) | Ty::App(..) => {
                 let key = t.show();
                 if seen.contains(&key) {
@@ -358,6 +366,7 @@ impl Checker {
                             | Ty::Regex
                             | Ty::Table(_)
                             | Ty::Worker(..)
+                            | Ty::WorkerScope(_)
                             | Ty::Writer
                             | Ty::BitSet
                             | Ty::Coll(..)

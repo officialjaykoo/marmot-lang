@@ -262,6 +262,7 @@ impl Checker {
             }
             ExprKind::StdCall { name, .. } if name.starts_with("#ta.") => self.typed_std(e),
             ExprKind::StdCall { name, .. } if name.starts_with("#bits.") => self.bit_std(e),
+            ExprKind::StdCall { name, .. } if name.starts_with("#worker.") => self.worker_std(e),
             ExprKind::StdCall { name, .. } if name.starts_with("#text.") => self.text_std(e),
             ExprKind::StdCall { name, .. } if name.starts_with("simd.") => self.simd_call(e),
             ExprKind::StdCall { name, args, targs } => {
@@ -395,8 +396,11 @@ impl Checker {
                         return self.apply_fn(e);
                     }
                 }
-                if r == Ty::Cap(Cap::Workers) && name == "start" {
-                    return self.worker_start(args, span);
+                if matches!(r, Ty::Worker(..) | Ty::WorkerScope(_)) {
+                    let recv = std::mem::replace(recv, Box::new(Expr::new(ExprKind::Int(0), span)));
+                    let (name, args) = (name.clone(), std::mem::take(args));
+                    self.diags.truncate(before);
+                    return self.worker_method(e, &r, *recv, &name, args);
                 }
                 // a union of string literals is a string (as in TS)
                 let r = if is_str_union(&r) { Ty::Str } else { r };
@@ -545,85 +549,6 @@ impl Checker {
             }
             _ => Ty::Unknown,
         }
-    }
-
-    /// `workers.start(handler, …capabilities)`: `handler` is a top-level function
-    /// `(msg: In, …capabilities): Out` run on its own thread for each message. Messages and
-    /// answers are copied between threads, so `In` and `Out` must be plain data (as for
-    /// `json.decode`: no capabilities, functions, tables, workers or classes). The handler's
-    /// capabilities are passed here, so the caller must hold them.
-    pub(crate) fn worker_start(&mut self, args: &mut [Expr], span: Span) -> Ty {
-        let shape = |d: Diagnostic| {
-            d.ts("new Worker(\"worker.js\") starts another file and onmessage receives its replies.")
-                .hint("A worker is one top-level function: it takes one message and returns one reply. Pass the capabilities that function uses to start as well.")
-                .fix("const w = workers.start(square);  workers.postMessage(w, 7);  const r = workers.receive(w);")
-        };
-        let f = match args.first() {
-            Some(Expr { kind: ExprKind::Var(q), .. })
-                if self.fns.contains_key(q) && self.lookup(local_name(q)).is_none() =>
-            {
-                q.clone()
-            }
-            _ => {
-                for a in args.iter_mut() {
-                    self.infer(a, None);
-                }
-                self.err(shape(Diagnostic::new(
-                    "MARMOT-E113",
-                    span,
-                    "workers.start takes the name of a top-level function",
-                )));
-                return Ty::Unknown;
-            }
-        };
-        let sig = self.fns[&f].clone();
-        let name = local_name(&f).to_string();
-        let caps: Vec<Ty> = sig.params.iter().skip(1).cloned().collect();
-        let plain = |c: &Self, t: &Ty| c.plain_data(t, &mut Vec::new());
-        let ok_shape = sig.tparams.is_empty()
-            && !sig.params.is_empty()
-            && caps.iter().all(|t| matches!(t, Ty::Cap(_)))
-            && args.len() == sig.params.len();
-        if !ok_shape {
-            self.err(shape(Diagnostic::new(
-                "MARMOT-E113",
-                span,
-                format!(
-                    "worker function `{name}` must not be generic and must take (message, …capabilities), and start must get those capabilities (got {} arguments for {} parameters)",
-                    args.len().saturating_sub(1),
-                    sig.params.len().saturating_sub(1)
-                ),
-            )));
-        }
-        for (a, want) in args.iter_mut().skip(1).zip(caps.iter()) {
-            if let ExprKind::Var(_) = a.kind {
-                self.allowed_cap = Some(a.span);
-            }
-            self.expect(a, want);
-            self.allowed_cap = None;
-        }
-        let (msg, out) = (sig.params.first().cloned().unwrap_or(Ty::Unknown), sig.ret.clone());
-        for (what, t) in [("message", &msg), ("reply", &out)] {
-            if !matches!(t, Ty::Unknown) && !plain(self, t) {
-                self.err(
-                    Diagnostic::new(
-                        "MARMOT-E201",
-                        span,
-                        format!("the worker {what} type {} cannot be copied between threads", t.show()),
-                    )
-                    .ts("postMessage copies values by structured cloning (functions and class instance methods are lost).")
-                    .hint("Messages and replies must be data types (numbers, strings, booleans, decimal, arrays, Map, records, unions).")
-                    .fix("type Job = { id: string; n: int };"),
-                );
-            }
-        }
-        // the caller depends on the handler (effects, recursion)
-        self.facts.calls.entry(self.current_fn.clone()).or_default().push((f, span));
-        self.worker_starts.insert(span);
-        if self.in_const_init {
-            self.err(Diagnostic::new("MARMOT-E114", span, "module-level const cannot start a worker"));
-        }
-        Ty::Worker(Box::new(msg), Box::new(out))
     }
 
     /// Generic application: bind from the expected type, then arguments, then lambdas.
@@ -886,7 +811,8 @@ impl Checker {
                     (Ty::Option(a), Ty::Option(b))
                     | (Ty::Null(a), Ty::Null(b))
                     | (Ty::Array(a), Ty::Array(b))
-                    | (Ty::Table(a), Ty::Table(b)) => self.bind_from(a, b, s, d + 1),
+                    | (Ty::Table(a), Ty::Table(b))
+                    | (Ty::WorkerScope(a), Ty::WorkerScope(b)) => self.bind_from(a, b, s, d + 1),
                     (Ty::Option(a), Ty::Null(b)) | (Ty::Null(a), Ty::Option(b)) => self.bind_from(a, b, s, d + 1),
                     (Ty::Result(a1, b1), Ty::Result(a2, b2))
                     | (Ty::Map(a1, b1), Ty::Map(a2, b2))
@@ -969,7 +895,8 @@ impl Checker {
                     (Ty::Option(a), Ty::Option(b))
                     | (Ty::Null(a), Ty::Null(b))
                     | (Ty::Array(a), Ty::Array(b))
-                    | (Ty::Table(a), Ty::Table(b)) => self.unify(a, b, s),
+                    | (Ty::Table(a), Ty::Table(b))
+                    | (Ty::WorkerScope(a), Ty::WorkerScope(b)) => self.unify(a, b, s),
                     (Ty::Result(a1, b1), Ty::Result(a2, b2))
                     | (Ty::Map(a1, b1), Ty::Map(a2, b2))
                     | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => self.unify(a1, a2, s) && self.unify(b1, b2, s),

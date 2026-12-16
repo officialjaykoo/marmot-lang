@@ -32,6 +32,8 @@ pub enum Recv {
     Map,
     TextEncoder,
     TextDecoder,
+    Worker,
+    WorkerScope,
 }
 
 impl Recv {
@@ -47,6 +49,8 @@ impl Recv {
             Recv::Map => Ty::map(Ty::Param("K".into()), Ty::Param("V".into())),
             Recv::TextEncoder => Ty::TextEncoder,
             Recv::TextDecoder => Ty::TextDecoder,
+            Recv::Worker => Ty::Worker(Box::new(Ty::Param("In".into())), Box::new(Ty::Param("Out".into()))),
+            Recv::WorkerScope => Ty::WorkerScope(Box::new(Ty::Param("Out".into()))),
         }
     }
     fn var(self) -> &'static str {
@@ -60,6 +64,8 @@ impl Recv {
             Recv::Map => "m",
             Recv::TextEncoder => "enc",
             Recv::TextDecoder => "dec",
+            Recv::Worker => "w",
+            Recv::WorkerScope => "self",
         }
     }
 }
@@ -273,9 +279,11 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Clock), "nowMs", "", "Milliseconds since 1970.", "A capability instead of `Date.now()`.", "clock.nowMs()"),
     e(C(Cap::Clock), "sleepMs", "ms", "Waits for `ms` milliseconds (a test's clock stands still, so it does not wait). The value is 0.", "A capability instead of `setTimeout`/`Atomics.wait`; blocks the thread.", "clock.sleepMs(10)"),
     e(C(Cap::Clock), "monotonicNs", "", "Nanoseconds from a clock that only moves forward (Rust's `Instant`), counted from the first call in the program: for measuring time, `clock.monotonicNs() - start`. Unlike `nowMs` it does not jump when someone sets the system time. A test's clock stands still at 0. Exact as an `int` for 104 days.", "A capability instead of `performance.now()` (which counts milliseconds as a float).", "clock.monotonicNs()"),
-    e(C(Cap::Workers), "start", "f", "A worker `Worker<In, Out>` that calls the top-level function `f(msg: In, …capabilities): Out` on its own thread for every message. Pass the capabilities `f` uses here too. Messages and replies are data types only (values are copied).", "Instead of `new Worker(\"file.js\")`; no shared memory.", "workers.start(square)"),
-    e(C(Cap::Workers), "postMessage", "worker, msg", "Sends a copy of `msg` to the worker and returns at once (value 0).", "The same meaning as the web `worker.postMessage(msg)` (structured clone).", "workers.postMessage(w, 7)"),
-    e(C(Cap::Workers), "receive", "worker", "The reply to the oldest message not yet received (in sending order). `err` if no message is waiting or the worker stopped.", "Waits for the reply instead of an `onmessage` callback.", "workers.receive(w)"),
+    e(M(Recv::Worker), "postMessage", "message, transfer", "Sends `message` to the worker (its `onmessage` gets it as `e.data`) and returns at once. The worker gets a copy (structured clone; a value the sender holds alone moves instead). As a statement, `w.postMessage(t, [t.buffer])` (or `{ transfer: [t.buffer] }`) transfers typed arrays named by local variables: the elements move without a copy and `t` is left detached (length 0). Posting to a worker that ended does nothing.", "The same as TS (only typed arrays' `.buffer` can be transferred; transferring a detached buffer stops the program with `DataCloneError`).", "w.postMessage(7)"),
+    e(M(Recv::Worker), "receive", "", "The worker's next event: a `MessageEvent` (`e.type === \"message\"`, the value in `e.data`) for each `self.postMessage`, in order, or an `ErrorEvent` (`e.type === \"error\"`, `e.message`, `e.filename`, `e.lineno`, `e.colno`) when the worker stopped with an error (then it has ended). Waits while a posted message is being handled; `undefined` once every posted message has been handled and its events read, or after `terminate`, so it never waits forever.", "Not in TS: a parent has no event loop to call `w.onmessage` and `w.onerror`, so it reads events itself.", "w.receive()"),
+    e(M(Recv::Worker), "terminate", "", "Ends the worker: queued messages are dropped and `receive` gives `undefined`. A message being handled runs to its end, but what it sends is dropped.", "TS stops the running message at once too.", "w.terminate()"),
+    e(M(Recv::WorkerScope), "postMessage", "message, transfer", "In a worker's `onmessage`: sends `message` to the parent (an event of its `w.receive()`). Any number per message, so a worker can stream results. Transfer as for `w.postMessage`.", "The same as `self.postMessage` in a TS worker.", "self.postMessage(7)"),
+    e(M(Recv::WorkerScope), "close", "", "The worker ends after the message it is handling (what it sent arrives); queued messages are dropped.", "The same as `self.close()` in a TS worker.", "self.close()"),
     e(C(Cap::Env), "get", "name", "The value of the environment variable `name`, or `undefined` when it is not set (or not valid Unicode).", "A capability instead of the global `process.env.NAME`.", "env.get(\"HOME\")"),
     e(C(Cap::Proc), "run", "command, args, input", "Runs a program and waits for it: its exit code and output (UTF-8). The command is found on PATH; `args` are passed as they are (no shell). `input` (optional text) is what the program reads on its standard input (none when left out: an empty input); a program that stops reading early is not an error.", "A capability instead of `child_process.execFileSync(command, args, { input })`; synchronous.", "proc.run(\"git\", [\"--version\"])"),
     e(C(Cap::Net), "get", "url", "One HTTP GET (follows redirects, 10 second limit). 404 and the like are also `ok`.", "A capability instead of `fetch`; synchronous.", "net.get(\"https://example.com\")"),
@@ -320,7 +328,10 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "BTreeMap" => ("", "A map sorted by key (marmot extra, Rust's `BTreeMap`): `new BTreeMap<K, V>()` with `K` a `string` (UTF-16 order, as `<` on strings), `int` or `number`. `m.length`, the statements `m.set(k, v)`, `m.delete(k)`, `m.popFirst()`, `m.popLast()` and `m.clear()`, and the reads `m.get(k)`, `m.has(k)`, `m.firstEntry()`, `m.lastEntry()` (`[K, V] | undefined`), `m.keys()`, `m.values()`, `m.entries()`, `m.range(lo, hi)` (`lo <= key < hi`) and `m.clone()`. A value like an array (E217); not data."),
         "JsonLines" => ("JsonLines<T>", "A lazy JSON Lines reader (made only by `fs.jsonLines<T>(path)`): `r.next()` gives `undefined` at the end, else `Result<T, string>` for the next non-blank line. Not data."),
         "BitSet" => ("", "A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages)."),
-        "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
+        "Worker" => ("Worker<In, Out>", "A worker (made only by `new Worker`): takes messages `In` and sends `Out` (`workers.md`)."),
+        "DedicatedWorkerGlobalScope" => ("DedicatedWorkerGlobalScope<Out>", "A worker's `self` (the second parameter of its module's `onmessage`): `self.postMessage(out)` and `self.close()`."),
+        "MessageEvent" => ("{ data: T; type: \"message\" }", "A message: what a worker's `onmessage` gets, and what `w.receive()` gives for each `self.postMessage`. `MessageEvent<T>` in a type."),
+        "ErrorEvent" => ("", "A worker's error as its parent receives it: `{ colno: int; filename: string; lineno: int; message: string; type: \"error\" }` (`message` is `Uncaught Error: …` for an exception)."),
         "Json" => ("", "A JSON value."),
         "Cli" => ("", "The command line arguments and `--name value` flags that `main` receives."),
         "Exit" => ("", "The exit code and output that `main` returns."),
@@ -376,6 +387,7 @@ fn page_of(at: At) -> &'static str {
         At::Ns("json") => "json",
         At::Ns("paths") => "paths",
         At::Cap(_) => "capabilities",
+        At::Method(Recv::Worker | Recv::WorkerScope) => "workers",
         _ => "number",
     }
 }
@@ -461,8 +473,8 @@ pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
          function square(n: int): int {{\n  return n * n;\n}}\n\
-         export function ex(fs: Fs, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io, out: BufWriter): int {{\n  \
-         const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
+         export function ex(fs: Fs, net: Net, rand: Rand, clock: Clock, log: Log, w: Worker<int, int>, self: DedicatedWorkerGlobalScope<int>, env: Env, proc: Proc, io: Io, out: BufWriter): int {{\n  \
+         const v = {example};\n  return 0;\n}}\n"
     )
 }
 
@@ -475,7 +487,8 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("decimal", "decimal", "Exact decimals `decimal` and `dec.*`."),
     ("json", "JSON", "`Json` values and `json.*`."),
     ("paths", "Paths", "`paths.*`: text operations on `/`-separated paths (no access to the file system; no capability)."),
-    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`. The `Db` capability comes from the official package `sqlite` (`marmot add`, docs/rules/10-packages.md)."),
+    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`. The `Db` capability comes from the official package `sqlite` (`marmot add`, docs/rules/10-packages.md)."),
+    ("workers", "Workers", "`new Worker(new URL(\"./w.marmot.ts\", import.meta.url), { type: \"module\" }, …capabilities)` runs a module on its own thread; the module exports `function onmessage(e: MessageEvent<In>, self: DedicatedWorkerGlobalScope<Out>, …capabilities): void`, called once per message. Nothing is shared: messages are copied or moved (`../rules/11-workers.md`)."),
     ("types", "Standard types", "Types used without import."),
 ];
 

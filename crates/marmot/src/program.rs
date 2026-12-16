@@ -75,6 +75,9 @@ impl Program {
     }
 }
 
+/// The function a worker module exports to handle its messages.
+pub const ONMESSAGE: &str = "onmessage";
+
 /// Lexically normalized `/` path (`a/./b/../c` → `a/c`).
 pub fn normalize(p: &str) -> String {
     let p = p.replace('\\', "/");
@@ -166,9 +169,9 @@ impl Loader<'_> {
         self.diags.push(lowered.diags);
         self.by_path.insert(path.to_string(), idx);
         self.stack.push(idx);
-        let imports: Vec<(usize, String, Span)> =
-            self.modules[idx].imports.iter().enumerate().map(|(k, i)| (k, i.from.clone(), i.span)).collect();
-        for (k, from, span) in imports {
+        let imports: Vec<(usize, String, Span, bool)> =
+            self.modules[idx].imports.iter().enumerate().map(|(k, i)| (k, i.from.clone(), i.span, i.worker)).collect();
+        for (k, from, span, worker) in imports {
             let target = match import_target(path, &from) {
                 Ok(t) => t,
                 Err(e) => {
@@ -177,7 +180,9 @@ impl Loader<'_> {
                 }
             };
             if let Some(&t) = self.by_path.get(&target) {
-                if let Some(pos) = self.stack.iter().position(|&s| s == t) {
+                // a worker module runs on its own thread: starting one is not an import cycle
+                // (a worker that starts its own module is recursion, E401)
+                if let Some(pos) = self.stack.iter().position(|&s| s == t).filter(|_| !worker) {
                     let mut cycle: Vec<String> = self.stack[pos..].iter().map(|&m| self.paths[m].clone()).collect();
                     cycle.push(target.clone());
                     self.diags[idx].push(
@@ -312,6 +317,13 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
         let imports = p.modules[m].imports.clone();
         for (k, imp) in imports.iter().enumerate() {
             let Some(&t) = targets.get(&(m, k)) else { continue };
+            if imp.worker && !matches!(own[t].get(ONMESSAGE), Some((NameKind::Fn, true))) {
+                p.diags[m].push(
+                    Diagnostic::new("MARMOT-E118", imp.span, format!("the worker module {} does not export function onmessage", imp.from))
+                        .ts("A worker module sets onmessage to handle the messages it gets.")
+                        .fix("export function onmessage(e: MessageEvent<int>, self: DedicatedWorkerGlobalScope<int>): void { self.postMessage(e.data * 2); }"),
+                );
+            }
             for (name, span) in &imp.names {
                 let d = match own[t].get(name) {
                     None => Some(
@@ -389,7 +401,15 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
                 map.entry(crate::tensor::TENSOR.to_string()).or_insert_with(|| p.qualify(tm, crate::tensor::TENSOR));
             }
         }
-        let mut rw = Rewriter { types: &map, fns: &fns, locals: BTreeSet::new() };
+        // `new Worker(new URL("./w.marmot.ts", …))`: that module's `onmessage`
+        let workers: HashMap<String, String> = p.modules[m]
+            .imports
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| i.worker)
+            .filter_map(|(k, i)| targets.get(&(m, k)).map(|t| (i.from.clone(), p.qualify(*t, ONMESSAGE))))
+            .collect();
+        let mut rw = Rewriter { types: &map, fns: &fns, workers: &workers, locals: BTreeSet::new() };
         rw.module(&mut p.modules[m]);
     }
 }
@@ -398,6 +418,8 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
 struct Rewriter<'a> {
     types: &'a HashMap<String, String>,
     fns: &'a HashMap<String, String>,
+    /// Worker module paths (as written) → their `onmessage`.
+    workers: &'a HashMap<String, String>,
     /// Names bound anywhere in the function being rewritten: they hide functions of the same
     /// name (a local function value `f` is called as `f(x)` too).
     locals: BTreeSet<String>,
@@ -417,7 +439,7 @@ impl Rewriter<'_> {
                 }
                 args.iter_mut().for_each(|a| self.ty(a));
             }
-            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.ty(x),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => self.ty(x),
             Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) | Ty::Coll(_, a, b) => {
                 self.ty(a);
                 self.ty(b);
@@ -542,20 +564,21 @@ impl Rewriter<'_> {
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::Method { recv, args, targs, name } => {
-                // `workers.start(handler, …)`: the handler is a function name
-                if name == "start" {
-                    if let Some(Expr { kind: ExprKind::Var(f), .. }) = args.first_mut() {
-                        if let Some(q) = self.fns.get(f.as_str()) {
-                            *f = q.clone();
-                        }
-                    }
-                }
+            ExprKind::Method { recv, args, targs, .. } => {
                 self.expr(recv);
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::StdCall { args, targs, .. } => {
+            ExprKind::StdCall { name, args, targs } => {
+                if name == "#worker.new" {
+                    if let Some(first) = args.first_mut() {
+                        if let ExprKind::Str(from) = &first.kind {
+                            if let Some(q) = self.workers.get(from) {
+                                first.kind = ExprKind::Var(q.clone());
+                            }
+                        }
+                    }
+                }
                 targs.iter_mut().for_each(|t| self.ty(t));
                 args.iter_mut().for_each(|a| self.expr(a));
             }

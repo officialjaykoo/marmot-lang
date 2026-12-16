@@ -27,6 +27,7 @@ mod ranges;
 mod statements;
 mod typed;
 mod values;
+mod workers;
 
 type R<T> = Result<T, String>;
 
@@ -65,6 +66,7 @@ const VOID: &[&str] = &[
     "marmot_arr_put",
     "marmot_note_reuse",
     "marmot_int_exact",
+    "marmot_transfer_mark",
 ];
 
 /// The wrapper of a C function (`declare function name(ffi: Ffi, …): T;`): converts the values

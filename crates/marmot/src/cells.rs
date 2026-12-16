@@ -437,7 +437,7 @@ pub fn has_fn(t: &Ty, alias: &dyn Fn(&str) -> Option<Ty>) -> bool {
                 }
                 alias(n).is_none_or(|b| go(&b, alias, seen))
             }
-            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => go(x, alias, seen),
+            Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) | Ty::WorkerScope(x) => go(x, alias, seen),
             Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) | Ty::Coll(_, a, b) => {
                 go(a, alias, seen) || go(b, alias, seen)
             }

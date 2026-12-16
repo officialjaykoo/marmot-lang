@@ -38,8 +38,7 @@ pub(crate) fn handler_crashed(msg: &str) {
         report(msg);
         end_thread();
     }
-    if let Some(tx) = WORKER_CRASH.with(|c| c.borrow_mut().take()) {
-        let _ = tx.send(Err(msg.to_string()));
+    if worker_crashed(msg) {
         end_thread();
     }
 }

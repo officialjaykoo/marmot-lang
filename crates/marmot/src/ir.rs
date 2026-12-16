@@ -13,26 +13,14 @@ pub enum Cap {
     Clock,
     Log,
     Ffi,
-    Workers,
     Env,
     Proc,
     Io,
 }
 
 impl Cap {
-    pub const ALL: [Cap; 11] = [
-        Cap::Clock,
-        Cap::Db,
-        Cap::Env,
-        Cap::Ffi,
-        Cap::Fs,
-        Cap::Io,
-        Cap::Log,
-        Cap::Net,
-        Cap::Proc,
-        Cap::Rand,
-        Cap::Workers,
-    ];
+    pub const ALL: [Cap; 10] =
+        [Cap::Clock, Cap::Db, Cap::Env, Cap::Ffi, Cap::Fs, Cap::Io, Cap::Log, Cap::Net, Cap::Proc, Cap::Rand];
     pub fn name(self) -> &'static str {
         match self {
             Cap::Fs => "Fs",
@@ -43,7 +31,6 @@ impl Cap {
             Cap::Clock => "Clock",
             Cap::Log => "Log",
             Cap::Ffi => "Ffi",
-            Cap::Workers => "Workers",
             Cap::Env => "Env",
             Cap::Proc => "Proc",
         }
@@ -193,9 +180,12 @@ pub enum Ty {
     /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
     Typed(TaKind),
     Table(Box<Ty>),
-    /// A worker thread taking messages `In` and answering `Out` (`workers.start`); made only
-    /// by the runtime, so it cannot be forged.
+    /// A worker thread taking messages `In` and sending `Out` (`new Worker`); made only by the
+    /// runtime, so it cannot be forged.
     Worker(Box<Ty>, Box<Ty>),
+    /// `DedicatedWorkerGlobalScope<Out>`: inside a worker, `self` (`self.postMessage(out)`,
+    /// `self.close()`); given only to a worker module's `onmessage`.
+    WorkerScope(Box<Ty>),
     /// Inference variable (std signatures only).
     Var(u32),
     Never,
@@ -355,6 +345,7 @@ impl Ty {
             Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),
+            Ty::WorkerScope(a) => format!("DedicatedWorkerGlobalScope<{}>", a.show()),
             Ty::Var(i) => format!("T{i}"),
             Ty::Never => "never".into(),
             Ty::Unknown => "?".into(),
@@ -369,12 +360,38 @@ pub struct Module {
     pub items: Vec<Item>,
 }
 
-/// `import { a, b } from "./other.marmot.ts";`
+/// `import { a, b } from "./other.marmot.ts";`, or (`worker`) the module a `new Worker` runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import {
     pub names: Vec<(String, Span)>,
     pub from: String,
     pub span: Span,
+    pub worker: bool,
+}
+
+/// TS's `MessageEvent<T>` as marmot keeps it: `{ data: T; type: "message" }`.
+pub fn message_event(data: Ty) -> Ty {
+    Ty::record(vec![("data".into(), data), ("type".into(), Ty::lit("message"))])
+}
+
+/// TS's `ErrorEvent` (a worker's error, as the parent receives it).
+pub fn error_event() -> Ty {
+    Ty::record(vec![
+        ("colno".into(), Ty::Int),
+        ("filename".into(), Ty::Str),
+        ("lineno".into(), Ty::Int),
+        ("message".into(), Ty::Str),
+        ("type".into(), Ty::lit("error")),
+    ])
+}
+
+/// What `w.receive()` gives for a worker sending `out` (without the `undefined`).
+pub fn worker_events(out: &Ty) -> Ty {
+    if *out == Ty::Never {
+        error_event()
+    } else {
+        Ty::union(vec![message_event(out.clone()), error_event()])
+    }
 }
 
 /// Separates a module id from a top-level name in qualified names (`lib/a.marmot.ts#Line`).
@@ -724,6 +741,9 @@ impl Module {
                 io.str("from", &i.from);
                 io.put("names", Json::Arr(i.names.iter().map(|(n, _)| Json::Str(n.clone())).collect()));
                 io.put("span", span_json(i.span));
+                if i.worker {
+                    io.bool("worker", true);
+                }
                 io.build()
             })
             .collect();

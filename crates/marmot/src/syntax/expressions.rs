@@ -87,6 +87,10 @@ impl<'s> Lower<'s> {
                 );
                 ExprKind::Var("this".into())
             }
+            // `new Worker(new URL("./w.marmot.ts", import.meta.url), { type: "module" }, …)`
+            a::Expression::NewExpression(n) if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "Worker") => {
+                self.new_worker(n, span)
+            }
             // `new Int32Array(n | xs | t)`: the checker picks by the argument's type
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id)

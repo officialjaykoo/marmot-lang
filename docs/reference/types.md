@@ -114,7 +114,31 @@ A result that may fail. Discarding it is an error.
 type Worker = Worker<In, Out>
 ```
 
-A worker (made only by `workers.start`): takes `In` and replies with `Out`.
+A worker (made only by `new Worker`): takes messages `In` and sends `Out` (`workers.md`).
+
+## DedicatedWorkerGlobalScope
+
+```ts
+type DedicatedWorkerGlobalScope = DedicatedWorkerGlobalScope<Out>
+```
+
+A worker's `self` (the second parameter of its module's `onmessage`): `self.postMessage(out)` and `self.close()`.
+
+## MessageEvent
+
+```ts
+type MessageEvent = { data: T; type: "message" }
+```
+
+A message: what a worker's `onmessage` gets, and what `w.receive()` gives for each `self.postMessage`. `MessageEvent<T>` in a type.
+
+## ErrorEvent
+
+```ts
+type ErrorEvent = 
+```
+
+A worker's error as its parent receives it: `{ colno: int; filename: string; lineno: int; message: string; type: "error" }` (`message` is `Uncaught Error: …` for an exception).
 
 ## BufWriter
 

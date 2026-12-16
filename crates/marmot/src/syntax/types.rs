@@ -323,7 +323,7 @@ impl<'s> Lower<'s> {
                 self.err(d);
                 return args.into_iter().next().unwrap_or(Ty::Unknown);
             }
-            "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
+            "Option" | "Array" | "ReadonlyArray" | "Table" | "MessageEvent" | "DedicatedWorkerGlobalScope" => want(1),
             "Result" | "Map" | "ReadonlyMap" | "Worker" | "BTreeMap" => want(2),
             "Set" | "ReadonlySet" | "VecDeque" | "BinaryHeap" | "JsonLines" => want(1),
             "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Promise" => {
@@ -386,6 +386,9 @@ impl<'s> Lower<'s> {
                 let a = next();
                 Ty::Worker(Box::new(a), Box::new(next()))
             }
+            "MessageEvent" => crate::ir::message_event(next()),
+            "ErrorEvent" => crate::ir::error_event(),
+            "DedicatedWorkerGlobalScope" => Ty::WorkerScope(Box::new(next())),
             n => match Cap::from_name(n) {
                 Some(c) => Ty::Cap(c),
                 None => Ty::named(n),

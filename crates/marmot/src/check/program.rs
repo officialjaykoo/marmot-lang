@@ -498,7 +498,7 @@ impl Checker {
         let c_value = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Str);
         let first_ffi = matches!(f.params.first().map(|p| &p.ty), Some(Ty::Cap(Cap::Ffi)));
         // the other capabilities are what the C function does (its declared effects; not passed to C)
-        let declared = |t: &Ty| matches!(t, Ty::Cap(c) if !matches!(c, Cap::Ffi | Cap::Workers));
+        let declared = |t: &Ty| matches!(t, Ty::Cap(c) if !matches!(c, Cap::Ffi));
         let rest_ok =
             f.params.iter().skip(1).all(|p| c_value(&p.ty) || declared(&p.ty) || matches!(p.ty, Ty::Typed(_)));
         let ok = first_ffi && rest_ok && c_value(&f.ret) && f.tparams.is_empty();
