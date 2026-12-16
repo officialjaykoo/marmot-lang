@@ -8,6 +8,7 @@ pub mod diag;
 pub mod effects;
 pub mod errors;
 pub mod explain;
+pub mod fill;
 pub mod flow;
 pub mod ir;
 pub mod json;

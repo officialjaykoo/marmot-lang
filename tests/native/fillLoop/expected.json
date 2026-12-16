@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "flags 8 8\nnone 0\nzeros 9,0,0,0,0,0\nhalves 0.5,0.5,0.5\noff true,false,false,false,false,false\nbase 1,2 copy 1,2\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

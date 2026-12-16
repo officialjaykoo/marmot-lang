@@ -683,6 +683,11 @@ impl FnGen<'_, '_, '_> {
                 let vals = self.owned_args(&[xs, i, x])?;
                 Ok((self.arr_assign(vals[0], vals[1], vals[2], &et), t))
             }
+            // `for (...) xs.push(literal)` as one fill (`fill.rs`)
+            ("#arr.pushN", [xs, x, n]) => {
+                let vals = self.owned_args(&[xs, x, n])?;
+                Ok((self.rt("marmot_arr_push_n", &vals), t))
+            }
             ("#arr.pop" | "#arr.shift", [xs]) => {
                 let a = self.owned_args(&[xs])?[0];
                 let first = self.b.ins().iconst(I64, i64::from(name == "#arr.shift"));

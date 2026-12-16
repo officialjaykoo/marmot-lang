@@ -170,6 +170,7 @@ fn build_object_with(prog: &Program, tests: bool, nullable: bool) -> Result<Vec<
     let throws = crate::errors::analyze(&lifted);
     crate::errors::normalize(&mut lifted, &throws)
         .map_err(|w| format!("native code generation does not support {w} yet"))?;
+    crate::fill::rewrite(&mut lifted);
     let prog = &lifted;
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;

@@ -92,6 +92,36 @@ pub extern "C" fn marmot_arr_push(a: V, x: V) -> V {
     a
 }
 
+/// `#arr.pushN(a, x, n)`: `n` copies of the scalar `x` added at the end (the loop
+/// `for (...) xs.push(x)` of `fill.rs`); one resize, a `memset` for booleans. Consumes `a`.
+#[no_mangle]
+pub extern "C" fn marmot_arr_push_n(a: V, x: V, n: i64) -> V {
+    let a = unique_arr(a);
+    if n <= 0 {
+        return a;
+    }
+    live(a);
+    // SAFETY: `a` is held alone (`unique_arr`).
+    let o = unsafe { &mut *(a as *mut ArrObj) };
+    if o.heap == PACKED {
+        let mut bytes = std::mem::take(&mut o.v).into_bytes();
+        if x == 0 && bytes.is_empty() {
+            // zeroed memory straight from the allocator (pages the program never reads are not touched)
+            bytes = vec![0u8; n as usize];
+        } else {
+            bytes.resize(bytes.len() + n as usize, u8::from(x != 0));
+        }
+        o.v = RVec::from_bytes(bytes);
+        return a;
+    }
+    if x == 0 && o.v.len == 0 {
+        o.v = vec![0 as V; n as usize].into();
+        return a;
+    }
+    o.v.with(|v| v.resize(v.len() + n as usize, x));
+    a
+}
+
 /// `xs[i] = x` on a local array (value semantics): consumes `a` and `x`. As in TS, `i` may be
 /// the length (the value is added at the end); any other position outside the array stops the
 /// program (TS would leave holes, or set a property for a negative `i`).
