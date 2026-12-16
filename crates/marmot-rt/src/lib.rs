@@ -102,11 +102,78 @@ struct StrObj {
     /// The text is ASCII exactly when this equals the byte length. Reset when the builder
     /// changes the text, kept up to date when an append extends it.
     len16: std::cell::Cell<usize>,
-    s: String,
+    s: Text,
     /// The index of a non-ASCII string, made when a position is first needed (null: none; ASCII
     /// text never gets one, its positions are byte offsets). An owned `Box<StrIndex>`, freed when
     /// the string is, replaced or cleared when the builder changes the text.
     index: std::cell::Cell<*mut StrIndex>,
+}
+
+/// Tag bit of a string that is a view into another string (zero-copy substring, `strings.rs`
+/// "String views"): `s` is a `Text` that borrows the root's bytes (capacity 0, never
+/// freed or grown) and `index` holds the parent string (a `V`), which the view keeps alive.
+const VIEW: i64 = 1 << 60;
+/// Tag bit of a view whose `StrIndex` lives in the side table (`strings.rs`).
+const VIEW_INDEXED: i64 = 1 << 59;
+
+/// The text of a string: the three words of a `String` (pointer, length, capacity), owning its
+/// bytes when the capacity is not 0. A capacity of 0 owns nothing (the empty string, or the bytes
+/// of a view, which borrow their root's), so dropping it frees nothing.
+struct Text {
+    ptr: *mut u8,
+    len: usize,
+    cap: usize,
+}
+
+impl Text {
+    fn new(s: String) -> Text {
+        let mut s = ManuallyDrop::new(s);
+        Text { ptr: s.as_mut_ptr(), len: s.len(), cap: s.capacity() }
+    }
+
+    /// The `len` bytes at `ptr` (UTF-8, owned by someone else who outlives the text).
+    ///
+    /// # Safety
+    /// The bytes must stay valid and unchanged for as long as the text lives.
+    unsafe fn borrowed(ptr: *const u8, len: usize) -> Text {
+        Text { ptr: ptr as *mut u8, len, cap: 0 }
+    }
+
+    /// Appends to an owned text (never a view's: the caller checks).
+    fn push_str(&mut self, add: &str) {
+        debug_assert!(self.cap != 0 || self.len == 0, "append to a borrowed text");
+        // SAFETY: the three words came from a `String` (`new`) and nothing else owns them.
+        let mut s = unsafe { String::from_raw_parts(self.ptr, self.len, self.cap) };
+        s.push_str(add);
+        // SAFETY: the old words were handed to `s` above (it may have moved the buffer), so the old
+        // value must not be dropped: write the new one over it.
+        unsafe { std::ptr::write(self, Text::new(s)) };
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+    fn deref(&self) -> &str {
+        // SAFETY: `ptr` points to `len` bytes of valid UTF-8 (an empty `String`'s dangling pointer
+        // for length 0).
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.ptr, self.len)) }
+    }
+}
+
+impl std::fmt::Write for Text {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.push_str(s);
+        Ok(())
+    }
+}
+
+impl Drop for Text {
+    fn drop(&mut self) {
+        if self.cap != 0 {
+            // SAFETY: an owned text holds the words of a `String` (`new`).
+            drop(unsafe { String::from_raw_parts(self.ptr, self.len, self.cap) });
+        }
+    }
 }
 
 /// What a non-ASCII string keeps for UTF-16 positions, each part made when first used.
@@ -123,10 +190,14 @@ struct StrIndex {
 
 impl StrObj {
     fn new(tag: i64, s: String) -> StrObj {
-        StrObj { tag, len16: Default::default(), s, index: std::cell::Cell::new(std::ptr::null_mut()) }
+        StrObj { tag, len16: Default::default(), s: Text::new(s), index: std::cell::Cell::new(std::ptr::null_mut()) }
     }
 
-    /// Forgets everything derived from the text (it changed).
+    fn is_view(&self) -> bool {
+        self.tag & VIEW != 0
+    }
+
+    /// Forgets everything derived from the text (it changed). Owned strings only.
     fn reset_caches(&self) {
         self.len16.set(0);
         let p = self.index.replace(std::ptr::null_mut());
@@ -302,7 +373,7 @@ struct DecObj {
 impl Clone for StrObj {
     fn clone(&self) -> Self {
         live_add(1);
-        StrObj::new(T_STR, self.s.clone())
+        StrObj::new(T_STR, self.s.to_string())
     }
 }
 
@@ -336,7 +407,11 @@ impl Clone for MapObj {
 impl Drop for StrObj {
     fn drop(&mut self) {
         live_add(-1);
-        self.reset_caches();
+        if self.is_view() {
+            self.release_view();
+        } else {
+            self.reset_caches();
+        }
     }
 }
 

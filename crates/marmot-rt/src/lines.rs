@@ -204,6 +204,22 @@ pub extern "C" fn marmot_fs_read_lines(_fs: V, path: V) -> V {
     };
     let Ok(text) = std::str::from_utf8(bytes) else { return fs_err("IO_ERROR") };
     let mut lines: Vec<V> = Vec::with_capacity(memchr::memchr_iter(b'\n', bytes).count() + 1);
+    if text.len() <= crate::strings::KEEP_BULK {
+        // the file's text once, and every line a view of it (one allocation per line, no copy)
+        let root = new_str(text.to_string());
+        let cut = crate::strings::Cutter::new(root, true);
+        let end_of = |start: usize, end: usize| if end > start && bytes[end - 1] == b'\r' { end - 1 } else { end };
+        let mut start = 0;
+        for end in memchr::memchr_iter(b'\n', bytes) {
+            lines.push(cut.cut(start, end_of(start, end)));
+            start = end + 1;
+        }
+        if start < text.len() {
+            lines.push(cut.cut(start, end_of(start, text.len())));
+        }
+        marmot_drop(root);
+        return ok(new_arr(1, lines), true);
+    }
     let mut start = 0;
     for end in memchr::memchr_iter(b'\n', bytes) {
         lines.push(new_str(line_at(text, start, end).to_string()));

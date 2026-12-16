@@ -36,7 +36,7 @@ pub extern "C" fn marmot_str_concat(a: V, b: V) -> V {
 /// nobody else holds `a` (Perceus reuse), else a new string and `a` released.
 #[no_mangle]
 pub extern "C" fn marmot_str_append(a: V, b: V) -> V {
-    if !is_immortal(a) && strong(a) == 1 && a != b {
+    if !is_immortal(a) && strong(a) == 1 && a != b && !obj(a).is_view() {
         let add = s(b);
         live(a);
         // SAFETY: `a` is a live string held by one reference, so nobody else reads it now.
@@ -64,7 +64,7 @@ pub extern "C" fn marmot_sb_new() -> V {
     new_str(String::new())
 }
 
-pub(crate) fn sb<'a>(p: V) -> &'a mut String {
+pub(crate) fn sb<'a>(p: V) -> &'a mut Text {
     live(p);
     // SAFETY: the builder is a fresh string with a single owner.
     unsafe {
@@ -146,7 +146,21 @@ pub(crate) fn js_space(c: char) -> bool {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_trim(a: V) -> V {
-    new_str(s(a).trim_matches(js_space).to_string())
+    trimmed(a, |x| x.trim_matches(js_space))
+}
+
+/// `a` cut to `f(a)`, a part of it, as a view (or `a` itself when nothing was cut).
+fn trimmed(a: V, f: impl Fn(&str) -> &str) -> V {
+    let x = s(a);
+    let t = f(x);
+    if t.is_empty() {
+        return empty_str();
+    }
+    let from = t.as_ptr() as usize - x.as_ptr() as usize;
+    if t.len() < VIEW_MIN {
+        return small_copy(x, from, from + t.len());
+    }
+    Cutter::new(a, false).cut(from, from + t.len())
 }
 
 #[no_mangle]
@@ -345,17 +359,23 @@ pub extern "C" fn marmot_str_split(a: V, sep: V) -> V {
         // one element per UTF-16 unit, as in JS; JS cuts a character past U+FFFF into two lone
         // surrogates, which a marmot string cannot hold: stop instead of differing silently
         cut_pair_check(x, "s.split(\"\")");
-        return str_array(x.chars().map(String::from).collect());
+        let parts =
+            x.chars().map(|c| if c.is_ascii() { ascii_char(c as u8) } else { new_str(c.to_string()) }).collect();
+        return new_arr(1, parts);
     }
     // memmem: a vectorised substring search (the empty separator was handled above)
     let (hay, finder) = (x.as_bytes(), memchr::memmem::Finder::new(p.as_bytes()));
-    let (mut parts, mut from) = (Vec::new(), 0);
+    let cutter = Cutter::new(a, true);
+    // one pass to count the parts (a single byte is counted at memory speed), so the array of
+    // parts is allocated once
+    let n = if p.len() == 1 { memchr::memchr_iter(p.as_bytes()[0], hay).count() } else { 0 };
+    let (mut parts, mut from) = (Vec::with_capacity(n + 1), 0);
     for at in finder.find_iter(hay) {
-        parts.push(x[from..at].to_string());
+        parts.push(cutter.cut(from, at));
         from = at + p.len();
     }
-    parts.push(x[from..].to_string());
-    str_array(parts)
+    parts.push(cutter.cut(from, x.len()));
+    new_arr(1, parts)
 }
 
 /// JS `replaceAll(string, string)`, including the `$$`, `$&`, `` $` ``, `$'` replacement patterns.
@@ -511,6 +531,9 @@ fn index<'a>(a: V) -> &'a StrIndex {
     // SAFETY: a is a live string (checked by the caller's `s`); the index lives as long as the
     // text and is replaced only through `&mut` access (builder), never while a reader holds it.
     let o = unsafe { &*(a as *const StrObj) };
+    if o.is_view() {
+        return view_index(a);
+    }
     let mut p = o.index.get();
     if p.is_null() {
         p = Box::into_raw(Box::new(StrIndex {
@@ -561,6 +584,20 @@ pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
     }
 }
 
+/// The shared empty string (never freed, like a literal).
+fn empty_str() -> V {
+    static EMPTY: std::sync::atomic::AtomicI64 = AtomicI64::new(0);
+    let p = EMPTY.load(Ordering::Acquire);
+    if p != 0 {
+        return p;
+    }
+    let made = immortal(String::new());
+    match EMPTY.compare_exchange(0, made, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => made,
+        Err(other) => other,
+    }
+}
+
 /// The shared one-character string for an ASCII byte: made on first use, never freed (like a
 /// literal), so `charAt` on ASCII text allocates nothing.
 fn ascii_char(b: u8) -> V {
@@ -603,7 +640,7 @@ fn code_point(a: V, i: i64) -> Option<i64> {
         return if i >= 0 { b.get(i as usize).map(|&b| i64::from(b)) } else { None };
     }
     // SAFETY: the index pointer is null or the box this string owns.
-    let u = if let Some(u) = unsafe { o.index.get().as_ref() }.and_then(|ix| ix.units.get()) {
+    let u = if let Some(u) = existing_index(a, o).and_then(|ix| ix.units.get()) {
         u
     } else {
         match units(a) {
@@ -661,37 +698,12 @@ pub extern "C" fn marmot_str_last_index_of(a: V, b: V, from: i64) -> i64 {
     memchr::memmem::rfind(&x.as_bytes()[..end], needle.as_bytes()).map_or(-1, |p| m.u16_of(p) as i64)
 }
 
-/// Byte offset of UTF-16 position `pos` by scanning from the start, and whether it is at a
-/// character boundary (false: inside a surrogate pair).
-fn scan_byte_of(x: &str, pos: usize) -> (usize, bool) {
-    let mut units = 0usize;
-    for (i, c) in x.char_indices() {
-        if units == pos {
-            return (i, true);
-        }
-        units += c.len_utf16();
-        if units > pos {
-            return (i, false);
-        }
-    }
-    (x.len(), true)
-}
-
-/// `a.slice(start, end)` of a short non-ASCII string that has no index yet: cut by scanning, so
-/// no table of its units is built for one slice. `None`: not that case (or the cut is inside a
-/// surrogate pair), use the index.
-fn slice_short(a: V, start: i64, end: i64, substring: bool) -> Option<V> {
-    let x = s(a);
-    // SAFETY: a is a live string (checked by `s`).
-    let o = unsafe { &*(a as *const StrObj) };
-    // SAFETY: the index pointer is null or owned by the string.
-    let indexed = unsafe { o.index.get().as_ref() }.is_some_and(|i| i.units.get().is_some());
-    if indexed || x.len() > SHORT {
-        return None;
-    }
-    // ASCII text is cut by byte, and no index is made for it either
-    let ascii = x.is_ascii();
-    let n = if ascii { x.len() } else { count16(x) };
+/// `a.slice(start, end)` (or `substring`, which clamps and swaps) as a cut of the text by byte
+/// offsets: a view or a short copy (see "String views"). `None` when a cut falls inside a
+/// surrogate pair: the caller builds the text from UTF-16 units (a lone half becomes U+FFFD).
+fn cut_units(a: V, start: i64, end: i64, substring: bool) -> Option<V> {
+    let o = obj(a);
+    let n = len16_of(o);
     let (from, to) = if substring {
         let clamp = |v: i64| v.clamp(0, n as i64) as usize;
         let (p, q) = (clamp(start), clamp(end));
@@ -700,16 +712,31 @@ fn slice_short(a: V, start: i64, end: i64, substring: bool) -> Option<V> {
         let (f, t) = (relative(start, n), relative(end, n));
         (f, t.max(f))
     };
-    if ascii {
-        return Some(new_str(x[from..to].to_string()));
+    if n == o.s.len() {
+        // ASCII: a position is a byte offset
+        if to - from < VIEW_MIN {
+            return Some(small_copy(&o.s, from, to));
+        }
+        return Some(Cutter::new(a, false).cut(from, to));
     }
-    let ((bf, wf), (bt, wt)) = (scan_byte_of(x, from), scan_byte_of(x, to));
-    (wf && wt).then(|| new_str(x[bf..bt].to_string()))
+    let m = marks(a);
+    let ((bf, wf), (bt, wt)) = (m.byte_of(from as i64), m.byte_of(to as i64));
+    (wf && wt).then(|| Cutter::new(a, false).cut(bf, bt))
+}
+
+/// A cut too short to be a view: the shared empty or one-character string, else a copy.
+#[inline]
+fn small_copy(x: &str, from: usize, to: usize) -> V {
+    match to - from {
+        0 => empty_str(),
+        1 if x.as_bytes()[from] < 128 => ascii_char(x.as_bytes()[from]),
+        _ => new_str(x[from..to].to_string()),
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
-    if let Some(r) = slice_short(a, start, end, false) {
+    if let Some(r) = cut_units(a, start, end, false) {
         return r;
     }
     let u = units(a);
@@ -719,13 +746,174 @@ pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_substring(a: V, start: i64, end: i64) -> V {
-    if let Some(r) = slice_short(a, start, end, true) {
+    if let Some(r) = cut_units(a, start, end, true) {
         return r;
     }
     let u = units(a);
     let clamp = |x: i64| x.clamp(0, u.len() as i64) as usize;
     let (p, q) = (clamp(start), clamp(end));
     u.piece(p.min(q), p.max(q))
+}
+
+// ---------- String views (zero-copy substrings) ----------
+//
+// `slice`, `substring`, `trim*`, `split` and the lines of a file cut a string without copying
+// it (Go's string slicing, Roc's seamless slices, Swift's Substring): the result is a small
+// `StrObj` tagged `VIEW` whose text is a range of the bytes of the *root* string (a view of a
+// view points at the root, so chains stay one step deep) and which owns one reference to that
+// root. Perceus counts the view like any string; the root's bytes stay put while a view lives
+// (an in-place `+=` needs a unique root, and a view's reference makes it shared).
+//
+// Retention (a tiny view keeping a huge root alive) decides when a cut copies instead:
+//   * a cut shorter than `VIEW_MIN` (64) bytes is copied: measured, a view of a 35-byte tail is no
+//     faster than a copy (one reference to the root against a small allocation and a memcpy), and
+//     it pins the root; `split` parts and lines (`VIEW_MIN_BULK`, 16) are viewed, since they save
+//     one of the two allocations of every part;
+//   * a root of at most `KEEP_SMALL` (64 KiB) is always viewed: the most a view can pin is 64 KiB;
+//   * a cut of a bigger root is viewed only when it holds at least 1/8 of it, so waste is at most
+//     8x of what the program holds (a one-line `slice` of a 100 MB text is copied);
+//   * `split` and file lines (all the parts together cover the root, so the root is not wasted
+//     while the parts live) view for roots up to `KEEP_BULK` (64 MiB).
+
+/// Cuts shorter than this are copied.
+const VIEW_MIN: usize = 64;
+/// Parts of a `split` or of a file's lines (all alive together, one allocation each instead of
+/// two) are viewed from this length.
+const VIEW_MIN_BULK: usize = 16;
+/// A root up to this size is always viewed.
+const KEEP_SMALL: usize = 64 * 1024;
+/// `split` / lines view roots up to this size.
+pub(crate) const KEEP_BULK: usize = 64 << 20;
+
+thread_local! {
+    /// The `StrIndex` of a view (the `index` word of a view holds its root), by the address of the
+    /// view; made on the first position query of a long non-ASCII view, freed with it.
+    static VIEW_INDEX: std::cell::RefCell<HashMap<V, *mut StrIndex>> = std::cell::RefCell::new(HashMap::default());
+}
+
+/// The index of non-ASCII view `a` (see `VIEW_INDEX`).
+fn view_index<'a>(a: V) -> &'a StrIndex {
+    let p = VIEW_INDEX.with(|m| {
+        *m.borrow_mut().entry(a).or_insert_with(|| {
+            Box::into_raw(Box::new(StrIndex {
+                units: Default::default(),
+                marks: Default::default(),
+                hint: Default::default(),
+            }))
+        })
+    });
+    // SAFETY: the tag word of a live string is ours to set (a flag for `release_view`).
+    unsafe { *(a as *mut i64) |= VIEW_INDEXED };
+    // SAFETY: `p` is the live box owned by the table entry of this view.
+    unsafe { &*p }
+}
+
+/// The index of `a` when it has one already (no index is made).
+fn existing_index<'a>(a: V, o: &StrObj) -> Option<&'a StrIndex> {
+    if o.is_view() {
+        if o.tag & VIEW_INDEXED == 0 {
+            return None;
+        }
+        return Some(view_index(a));
+    }
+    // SAFETY: the index pointer is null or the box this string owns.
+    unsafe { o.index.get().as_ref() }
+}
+
+impl StrObj {
+    /// Gives back what a view holds (its root, its index) and makes it an empty owned string.
+    pub(crate) fn release_view(&mut self) {
+        let me = self as *const StrObj as V;
+        if self.tag & VIEW_INDEXED != 0 {
+            if let Some(p) = VIEW_INDEX.with(|m| m.borrow_mut().remove(&me)) {
+                // SAFETY: made by `Box::into_raw` in `view_index`, owned by the table entry.
+                drop(unsafe { Box::from_raw(p) });
+            }
+        }
+        let root = self.index.replace(std::ptr::null_mut()) as V;
+        // the text borrowed the root's bytes (capacity 0): nothing to free
+        self.s = Text::new(String::new());
+        self.len16.set(0);
+        self.tag &= !(VIEW | VIEW_INDEXED);
+        // a root is a plain string: its last reference frees it (`Rc`), a literal is immortal
+        if rc_check() || is_immortal(root) {
+            marmot_drop(root);
+        } else {
+            // SAFETY: `root` is a live string and this view owned one reference to it.
+            unsafe { Rc::decrement_strong_count(root as *const StrObj) };
+        }
+    }
+}
+
+/// Cuts pieces out of one string by byte offset (at character boundaries): a view of the root,
+/// the string itself for the whole text, a shared one-character string, or a short copy.
+pub(crate) struct Cutter {
+    a: V,
+    root: V,
+    base: *const u8,
+    len: usize,
+    /// A cut of this length or longer is viewed (else copied).
+    min_len: usize,
+    /// The root is a literal (never counted).
+    immortal: bool,
+}
+
+impl Cutter {
+    /// `bulk`: the cuts together cover the text (`split`, lines), see the retention rules above.
+    pub(crate) fn new(a: V, bulk: bool) -> Cutter {
+        let o = obj(a);
+        let x: &str = &o.s;
+        let root = if o.is_view() { o.index.get() as V } else { a };
+        let root_len = if root == a { x.len() } else { obj(root).s.len() };
+        let min_len = if bulk {
+            if root_len <= KEEP_BULK {
+                VIEW_MIN_BULK
+            } else {
+                usize::MAX
+            }
+        } else if root_len <= KEEP_SMALL {
+            VIEW_MIN
+        } else {
+            VIEW_MIN.max(root_len / 8)
+        };
+        Cutter { a, root, base: x.as_ptr(), len: x.len(), min_len, immortal: is_immortal(root) }
+    }
+
+    pub(crate) fn cut(&self, from: usize, to: usize) -> V {
+        let len = to - from;
+        if len == self.len {
+            marmot_dup(self.a);
+            return self.a;
+        }
+        if len == 0 {
+            return empty_str();
+        }
+        // SAFETY: `from..to` lies inside the text of `a`, which the caller keeps alive.
+        let bytes = unsafe { std::slice::from_raw_parts(self.base.add(from), len) };
+        if len == 1 && bytes[0] < 128 {
+            return ascii_char(bytes[0]);
+        }
+        if len < self.min_len {
+            // SAFETY: a cut at character boundaries of a valid string.
+            return new_str(unsafe { std::str::from_utf8_unchecked(bytes) }.to_string());
+        }
+        if !self.immortal {
+            // SAFETY: `root` is a live string; the view takes one reference to it.
+            unsafe { Rc::increment_strong_count(self.root as *const StrObj) };
+        }
+        // SAFETY: the view borrows the root's bytes, and owns a reference to the root, so they
+        // outlive it (and nothing changes a string held by two references).
+        let text = unsafe { Text::borrowed(bytes.as_ptr(), len) };
+        let o = StrObj {
+            tag: T_STR | VIEW,
+            // an ASCII root (its UTF-16 length is its byte length; counted once, kept on the
+            // string): its cuts know their own length, and compiled `.length` is one load
+            len16: std::cell::Cell::new(if len16_of(obj(self.a)) == self.len { len } else { 0 }),
+            s: text,
+            index: std::cell::Cell::new(self.root as *mut StrIndex),
+        };
+        new_obj(o)
+    }
 }
 
 /// `padStart`/`padEnd`: `fill` repeated and cut to reach `len` UTF-16 units.
@@ -752,10 +940,10 @@ pub extern "C" fn marmot_str_repeat(a: V, n: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_trim_start(a: V) -> V {
-    new_str(s(a).trim_start_matches(js_space).to_string())
+    trimmed(a, |x| x.trim_start_matches(js_space))
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_str_trim_end(a: V) -> V {
-    new_str(s(a).trim_end_matches(js_space).to_string())
+    trimmed(a, |x| x.trim_end_matches(js_space))
 }

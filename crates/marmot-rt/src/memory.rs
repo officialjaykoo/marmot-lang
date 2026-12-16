@@ -765,7 +765,10 @@ pub(crate) fn poison(p: V) {
                 w[0] = POISON;
             }),
             T_STR => contents(p as *const StrObj, |o| {
-                o.s = String::new();
+                if o.is_view() {
+                    o.release_view();
+                }
+                o.s = Text::new(String::new());
                 // compiled `s.length` reads `len16`: 0 sends it to the runtime, which stops
                 o.reset_caches();
                 o.tag = POISON;
