@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "missing 0 | found 0 | found 1 | missing 4 | found 4 | found 6 | missing 7\nmissing 0\nfound 0\nmissing 1\nmissing 0 | found 0 | found 1 | missing 2 | found 2 | found 4 | missing 5\nmissing 0 | found 0 | missing 1 | found 2 | found 3 | found 4 | missing 3\n[a,b] [c,d] [e]\n[a,b,c,d,e]\n[a,b,c,d,e]\n[a] [b] [c] [d] [e]\n0\n[a,b,c] [b,c,d] [c,d,e]\n[a,b,c,d,e]\n0 5\n[1,2] [2,3] [3,4]\n[1,2,3] [4,5,6] [7]\n3 2 1 5\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

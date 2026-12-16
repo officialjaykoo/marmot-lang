@@ -26,6 +26,94 @@ A `Json` value as JSON text.
 - Differs from TS: Instead of `JSON.stringify`.
 - Example: `json.toString(json.encode(1))`
 
+## json.toStringPretty
+
+```ts
+json.toStringPretty(v: Json): string
+```
+
+A `Json` value as indented text: two spaces per level, `"key": value`, empty arrays and objects as `[]` and `{}` (serde_json's `to_string_pretty`).
+
+- Differs from TS: `JSON.stringify(v, null, 2)`, for a `Json` value (whose key order is known).
+- Example: `json.toStringPretty(json.encode({ a: 1 }))`
+
+## json.toWriter
+
+```ts
+json.toWriter<T>(w: BufWriter, value: T): int
+```
+
+Writes the JSON of any data value into a `BufWriter`'s buffer, as `json.toString(json.encode(value))` would write it (the same text, byte for byte), but from the value itself: no `Json` tree and no string. Returns the number of bytes added (no line ending: `w.writeStr("\n")` ends a JSONL line).
+
+- Differs from TS: serde_json's `to_writer`; not in TS.
+- Example: `json.toWriter(out, { id: "a", done: false })`
+
+## json.asStr
+
+```ts
+json.asStr(v: Json): Option<string>
+```
+
+The text of a string value, `undefined` for any other.
+
+- Differs from TS: serde_json's `Value::as_str`.
+- Example: `json.asStr(json.encode("x"))`
+
+## json.asF64
+
+```ts
+json.asF64(v: Json): Option<float>
+```
+
+The number of a number value, `undefined` for any other.
+
+- Differs from TS: serde_json's `Value::as_f64`.
+- Example: `json.asF64(json.encode(1.5))`
+
+## json.asBool
+
+```ts
+json.asBool(v: Json): Option<boolean>
+```
+
+The boolean of a boolean value, `undefined` for any other.
+
+- Differs from TS: serde_json's `Value::as_bool`.
+- Example: `json.asBool(json.encode(true))`
+
+## json.asArray
+
+```ts
+json.asArray(v: Json): Option<Json[]>
+```
+
+The items of an array value, `undefined` for any other.
+
+- Differs from TS: serde_json's `Value::as_array`.
+- Example: `json.asArray(json.encode([1, 2]))`
+
+## json.asObject
+
+```ts
+json.asObject(v: Json): Option<Map<string, Json>>
+```
+
+The entries of an object value as a `Map<string, Json>` (insertion order), `undefined` for any other.
+
+- Differs from TS: serde_json's `Value::as_object`.
+- Example: `json.asObject(json.encode({ a: 1 }))`
+
+## json.isNull
+
+```ts
+json.isNull(v: Json): boolean
+```
+
+Whether the value is `null`.
+
+- Differs from TS: serde_json's `Value::is_null`.
+- Example: `json.isNull(json.encode(1))`
+
 ## json.encode
 
 ```ts

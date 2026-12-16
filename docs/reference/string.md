@@ -253,6 +253,28 @@ The same text.
 
 - Example: `"a".toString()`
 
+## enc.encode
+
+```ts
+enc.encode(text?: string): Uint8Array
+```
+
+The UTF-8 bytes of the text as a `Uint8Array` (`new TextEncoder()`; without an argument, the bytes of `""`). Also available: `fs.writeBytes(path, bytes)` writes them to a file.
+
+- Differs from TS: The same as TS. Not supported: `encodeInto` and the `encoding` property.
+- Example: `new TextEncoder().encode("héllo")`
+
+## dec.decode
+
+```ts
+dec.decode(bytes?: Uint8Array): string
+```
+
+Reads UTF-8 bytes (a `Uint8Array`) as text. A leading byte order mark is dropped (kept with `new TextDecoder("utf-8", { ignoreBOM: true })`); every maximal invalid sequence becomes one U+FFFD. Without an argument the result is `""`.
+
+- Differs from TS: The same as TS for UTF-8. Not supported: other encodings, `{ fatal: true }` (it throws in TS), `{ stream: true }`, the properties.
+- Example: `new TextDecoder().decode(new Uint8Array(2))`
+
 ## re.test
 
 ```ts

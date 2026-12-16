@@ -198,7 +198,7 @@ impl Checker {
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
             Ty::Named(n) | Ty::App(n, _) if self.classes.contains(n) => false,
-            Ty::Worker(..) | Ty::Writer | Ty::BitSet => false,
+            Ty::Worker(..) | Ty::Writer | Ty::BitSet | Ty::TextEncoder | Ty::TextDecoder => false,
             Ty::Named(_) | Ty::App(..) => {
                 let key = t.show();
                 if seen.contains(&key) {
@@ -225,6 +225,22 @@ impl Checker {
                     );
                 }
             }
+            "list.binarySearch" => {
+                let elem = args.first().map(|a| self.resolve(&a.ty));
+                if let Some(Ty::Array(el)) = elem {
+                    if !matches!(self.resolve(&el), Ty::Int | Ty::Float | Ty::Str | Ty::StrLit(_) | Ty::Unknown) {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("list.binarySearch needs an array of int, number or string (got {})", el.show()),
+                            )
+                            .hint("Search an array of records by building the array of keys first: list.binarySearch(xs.map((x) => x.id), id).")
+                            .fix("list.binarySearch(ids, id)"),
+                        );
+                    }
+                }
+            }
             "list.sortByKey" => {
                 if let Some(ExprKind::Lambda { ret: Some(key), .. }) = args.get(1).map(|f| &f.kind) {
                     if !matches!(self.resolve(key), Ty::Int | Ty::Float | Ty::Str | Ty::Unknown) {
@@ -240,9 +256,10 @@ impl Checker {
                     }
                 }
             }
-            "json.encode" => {
+            "json.encode" | "json.toWriter" => {
                 self.typed_data(name, args, span);
-                if args.first().is_some_and(|a| self.holds_fn(&a.ty, &mut BTreeSet::new())) {
+                let value = if name == "json.toWriter" { args.get(1) } else { args.first() };
+                if value.is_some_and(|a| self.holds_fn(&a.ty, &mut BTreeSet::new())) {
                     self.err(
                         Diagnostic::new("MARMOT-E201", span, format!("{name} cannot take a function value"))
                             .ts("JSON.stringify leaves functions out.")
@@ -250,7 +267,7 @@ impl Checker {
                             .fix("json.encode({ name: x.name })"),
                     );
                 }
-                if args.first().is_some_and(|a| contains_param(&a.ty)) {
+                if value.is_some_and(|a| contains_param(&a.ty)) {
                     self.err(
                         Diagnostic::new(
                             "MARMOT-E201",
@@ -337,7 +354,14 @@ impl Checker {
                 if let Some(a) = args.first() {
                     if matches!(
                         self.resolve(&a.ty),
-                        Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..) | Ty::Writer | Ty::BitSet
+                        Ty::Fn(..)
+                            | Ty::Regex
+                            | Ty::Table(_)
+                            | Ty::Worker(..)
+                            | Ty::Writer
+                            | Ty::BitSet
+                            | Ty::TextEncoder
+                            | Ty::TextDecoder
                     ) {
                         self.err(Diagnostic::new("MARMOT-E201", span, "equals compares only data values"));
                     }

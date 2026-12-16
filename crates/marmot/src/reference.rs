@@ -30,6 +30,8 @@ pub enum Recv {
     Arr,
     ArrArr,
     Map,
+    TextEncoder,
+    TextDecoder,
 }
 
 impl Recv {
@@ -43,6 +45,8 @@ impl Recv {
             Recv::Arr => Ty::arr(t()),
             Recv::ArrArr => Ty::arr(Ty::arr(t())),
             Recv::Map => Ty::map(Ty::Param("K".into()), Ty::Param("V".into())),
+            Recv::TextEncoder => Ty::TextEncoder,
+            Recv::TextDecoder => Ty::TextDecoder,
         }
     }
     fn var(self) -> &'static str {
@@ -54,6 +58,8 @@ impl Recv {
             Recv::Arr => "xs",
             Recv::ArrArr => "rows",
             Recv::Map => "m",
+            Recv::TextEncoder => "enc",
+            Recv::TextDecoder => "dec",
         }
     }
 }
@@ -83,7 +89,7 @@ const fn e(
 }
 
 use At::{Cap as C, Const as K, Global as G, Method as M, Ns as N, Prop as P};
-use Recv::{Arr, ArrArr, Float, Int, Map, Regex, Str};
+use Recv::{Arr, ArrArr, Float, Int, Map, Regex, Str, TextDecoder, TextEncoder};
 
 const UTF16: &str = "Positions are UTF-16 units, as in TS.";
 
@@ -132,6 +138,8 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Str), "replace", "pattern, replacement", "Replaces the first match. The pattern is a string, or a regular expression (with `$1`, `$&` in the replacement as in JS; with the `g` flag every match).", "The replacement is text only (no function). Regular expressions: no named groups; the only flag is `g`.", "\"a-b-c\".replace(\"-\", \"+\")"),
     e(M(Str), "replaceAll", "pattern, replacement", "Replaces every match. The pattern is a string, or a regular expression with the `g` flag.", "As in TS, a regular expression needs `g`.", "\"a-b-c\".replaceAll(\"-\", \"+\")"),
     e(M(Str), "toString", "", "The same text.", "", "\"a\".toString()"),
+    e(M(TextEncoder), "encode", "text", "The UTF-8 bytes of the text as a `Uint8Array` (`new TextEncoder()`; without an argument, the bytes of `\"\"`). Also available: `fs.writeBytes(path, bytes)` writes them to a file.", "The same as TS. Not supported: `encodeInto` and the `encoding` property.", "new TextEncoder().encode(\"héllo\")"),
+    e(M(TextDecoder), "decode", "bytes", "Reads UTF-8 bytes (a `Uint8Array`) as text. A leading byte order mark is dropped (kept with `new TextDecoder(\"utf-8\", { ignoreBOM: true })`); every maximal invalid sequence becomes one U+FFFD. Without an argument the result is `\"\"`.", "The same as TS for UTF-8. Not supported: other encodings, `{ fatal: true }` (it throws in TS), `{ stream: true }`, the properties.", "new TextDecoder().decode(new Uint8Array(2))"),
     e(M(Regex), "test", "s", "Whether the text matches. Regular expressions are literals without flags (ECMAScript syntax).", "No flags; only in `test` and `split`.", "/^[0-9]+$/.test(\"42\")"),
     e(N("str"), "charCount", "s", "The number of code points (`str.charCount(\"😀\")` is 1). Use it for limits and checks on characters people see. Characters drawn together (flags, skin tone emoji) count as several.", "A different name from `s.length` (UTF-16). TS `[...s].length`.", "str.charCount(\"😀\")"),
     e(N("str"), "chars", "s", "An array of texts, one code point each.", "Like `[...s]`.", "str.chars(\"héllo\")"),
@@ -174,6 +182,9 @@ pub const ENTRIES: &[Entry] = &[
     e(N("list"), "filter", "xs, f", "The namespace form of `xs.filter`.", "", "list.filter([1, 2], (x) => x > 1)"),
     e(N("list"), "sortByKey", "xs, key", "A new array sorted by the key of each element (`int`, `number` or `string`; strings in UTF-16 order, numbers with -0 before +0 and NaN last). Stable: equal keys keep their order. `key` runs once per element, so it is faster than `toSorted` with a compare function.", "Not in TS: `toSorted((a, b) => key(a) - key(b))` runs the key function about n log n times.", "list.sortByKey([\"pear\", \"fig\"], (w) => w.length)"),
     e(N("list"), "fold", "xs, initial, f", "Combines from the front.", "", "list.fold([1, 2], 0, (acc, x) => acc + x)"),
+    e(N("list"), "binarySearch", "xs, x", "Binary search in an array sorted by `<` (`int`, `number` or `string`; strings in UTF-16 order). `ok(i)`: `i` is the first position holding `x`; `err(i)`: `x` is not there and would go at position `i` (so `xs.slice(0, i)` are the elements below it). An array that is not sorted gives an unspecified position, and so does a `NaN`.", "Not in TS. Rust's `slice::binary_search`, except that the first of equal elements is always the one found.", "list.binarySearch([1, 3, 5, 7], 5)"),
+    e(N("list"), "chunks", "xs, n", "Pieces of `n` elements in order; the last one is shorter when `n` does not divide the length. An empty array gives no pieces; `n` of 0 or less stops the program.", "Not in TS. Rust's `chunks`.", "list.chunks([1, 2, 3, 4, 5], 2)"),
+    e(N("list"), "windows", "xs, n", "Every run of `n` neighbours, overlapping: `[1, 2, 3]` with `n = 2` gives `[1, 2]` and `[2, 3]`. None when the array has fewer than `n` elements; `n` of 0 or less stops the program.", "Not in TS. Rust's `windows`.", "list.windows([1, 2, 3, 4], 3)"),
     e(N("list"), "get", "xs, i", "The element at `i` (`none` out of range). The same as `xs[i]`.", "", "list.get([1, 2], 5)"),
     e(N("list"), "set", "xs, i, value", "A new array with the element at `i` changed (`none` out of range).", "The original stays as it is; does not stop out of range.", "list.set([1, 2], 0, 9)"),
     // ---- map
@@ -218,6 +229,14 @@ pub const ENTRIES: &[Entry] = &[
     // ---- json
     e(N("json"), "fromStr", "text", "JSON text as a `Json` value.", "`Result` instead of the exception of `JSON.parse`.", "json.fromStr(\"[1, 2]\")"),
     e(N("json"), "toString", "value", "A `Json` value as JSON text.", "Instead of `JSON.stringify`.", "json.toString(json.encode(1))"),
+    e(N("json"), "toStringPretty", "v", "A `Json` value as indented text: two spaces per level, `\"key\": value`, empty arrays and objects as `[]` and `{}` (serde_json's `to_string_pretty`).", "`JSON.stringify(v, null, 2)`, for a `Json` value (whose key order is known).", "json.toStringPretty(json.encode({ a: 1 }))"),
+    e(N("json"), "toWriter", "w, value", "Writes the JSON of any data value into a `BufWriter`'s buffer, as `json.toString(json.encode(value))` would write it (the same text, byte for byte), but from the value itself: no `Json` tree and no string. Returns the number of bytes added (no line ending: `w.writeStr(\"\\n\")` ends a JSONL line).", "serde_json's `to_writer`; not in TS.", "json.toWriter(out, { id: \"a\", done: false })"),
+    e(N("json"), "asStr", "v", "The text of a string value, `undefined` for any other.", "serde_json's `Value::as_str`.", "json.asStr(json.encode(\"x\"))"),
+    e(N("json"), "asF64", "v", "The number of a number value, `undefined` for any other.", "serde_json's `Value::as_f64`.", "json.asF64(json.encode(1.5))"),
+    e(N("json"), "asBool", "v", "The boolean of a boolean value, `undefined` for any other.", "serde_json's `Value::as_bool`.", "json.asBool(json.encode(true))"),
+    e(N("json"), "asArray", "v", "The items of an array value, `undefined` for any other.", "serde_json's `Value::as_array`.", "json.asArray(json.encode([1, 2]))"),
+    e(N("json"), "asObject", "v", "The entries of an object value as a `Map<string, Json>` (insertion order), `undefined` for any other.", "serde_json's `Value::as_object`.", "json.asObject(json.encode({ a: 1 }))"),
+    e(N("json"), "isNull", "v", "Whether the value is `null`.", "serde_json's `Value::is_null`.", "json.isNull(json.encode(1))"),
     e(N("json"), "encode", "value", "Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{\"done\":…,\"id\":…,\"title\":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.fromStr` keep insertion order (as in JS).", "`JSON.stringify` uses the order the object was built in (known only for literals), so it differs; hence the name `json.encode`.", "json.encode({ id: \"a\", done: false })"),
     e(N("json"), "decode", "text", "Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`\"home\" | \"work\"`) are checked too.", "Instead of the unchecked assertion `JSON.parse(text) as T`.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
     e(N("json"), "get", "value, key", "A field of an object.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
@@ -305,6 +324,8 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "BufWriter" => ("", "A buffered file writer (made only by `fs.createWriter` or `fs.appendWriter`): `w.writeStr(text): int`, `w.writeLine(text): int` and `w.finish(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages)."),
         "FsEntry" => ("", "One entry of `fs.readDir`: its `name` (not a path) and whether it is a folder."),
         "FsMetadata" => ("", "What `fs.metadata` gives: `isDir`, `len` (bytes) and `modifiedMs` (milliseconds since 1970, 0 when unknown)."),
+        "TextEncoder" => ("", "`new TextEncoder()`: `enc.encode(text): Uint8Array` (UTF-8). A TS built-in."),
+        "TextDecoder" => ("", "`new TextDecoder(label?, { ignoreBOM? })`: `dec.decode(bytes): string` (UTF-8, as the WHATWG decoder). A TS built-in."),
         "BitSet" => ("", "A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages)."),
         "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
         "Json" => ("", "A JSON value."),
@@ -356,7 +377,9 @@ fn all_entries() -> Vec<Entry> {
 fn page_of(at: At) -> &'static str {
     match at {
         At::Global => "globals",
-        At::Ns("str") | At::Method(Recv::Str | Recv::Regex) | At::Prop(Recv::Str) => "string",
+        At::Ns("str")
+        | At::Method(Recv::Str | Recv::Regex | Recv::TextEncoder | Recv::TextDecoder)
+        | At::Prop(Recv::Str) => "string",
         At::Ns("list") | At::Method(Recv::Arr | Recv::ArrArr) | At::Prop(Recv::Arr) => "array",
         At::Ns("map") | At::Method(Recv::Map) | At::Prop(Recv::Map) => "map",
         At::Ns("dec") => "decimal",
@@ -453,7 +476,7 @@ pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
          function square(n: int): int {{\n  return n * n;\n}}\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io): int {{\n  \
+         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io, out: BufWriter): int {{\n  \
          const notes: Table<Note> = table(\"notes\");\n  const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
     )
 }

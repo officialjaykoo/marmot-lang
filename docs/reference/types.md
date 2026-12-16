@@ -163,3 +163,19 @@ type BitSet =
 ```
 
 A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages).
+
+## TextDecoder
+
+```ts
+type TextDecoder = 
+```
+
+`new TextDecoder(label?, { ignoreBOM? })`: `dec.decode(bytes): string` (UTF-8, as the WHATWG decoder). A TS built-in.
+
+## TextEncoder
+
+```ts
+type TextEncoder = 
+```
+
+`new TextEncoder()`: `enc.encode(text): Uint8Array` (UTF-8). A TS built-in.

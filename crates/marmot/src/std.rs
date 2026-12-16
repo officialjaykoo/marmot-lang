@@ -116,6 +116,8 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Worker",
     "BufWriter",
     "BitSet",
+    "TextDecoder",
+    "TextEncoder",
 ];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
@@ -197,6 +199,8 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("list", "filter") => sig(1, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], Ty::Bool)], Ty::arr(v(0))),
         ("list", "fold") => sig(2, vec![Ty::arr(v(0)), v(1), Ty::fun(vec![v(1), v(0)], v(1))], v(1)),
         ("list", "sortByKey") => sig(2, vec![Ty::arr(v(0)), Ty::fun(vec![v(0)], v(1))], Ty::arr(v(0))),
+        ("list", "binarySearch") => sig(1, vec![Ty::arr(v(0)), v(0)], Ty::res(Ty::Int, Ty::Int)),
+        ("list", "chunks" | "windows") => sig(1, vec![Ty::arr(v(0)), Ty::Int], Ty::arr(Ty::arr(v(0)))),
         ("list", "get") => sig(1, vec![Ty::arr(v(0)), Ty::Int], Ty::opt(v(0))),
         ("list", "set") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::opt(Ty::arr(v(0)))),
         ("dec", "parse") => sig(0, vec![Ty::Str], Ty::opt(Ty::Decimal)),
@@ -235,7 +239,14 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("map", "map") => sig(3, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], v(2))], Ty::map(v(0), v(2))),
         ("map", "fold") => sig(3, vec![Ty::map(v(0), v(1)), v(2), Ty::fun(vec![v(2), v(0), v(1)], v(2))], v(2)),
         ("json", "fromStr") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
-        ("json", "toString") => sig(0, vec![Ty::named("Json")], Ty::Str),
+        ("json", "toString" | "toStringPretty") => sig(0, vec![Ty::named("Json")], Ty::Str),
+        ("json", "toWriter") => sig(1, vec![Ty::Writer, v(0)], Ty::Int),
+        ("json", "asStr") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::Str)),
+        ("json", "asF64") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::Float)),
+        ("json", "asBool") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::Bool)),
+        ("json", "asArray") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::arr(Ty::named("Json")))),
+        ("json", "asObject") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::map(Ty::Str, Ty::named("Json")))),
+        ("json", "isNull") => sig(0, vec![Ty::named("Json")], Ty::Bool),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "decode") => sig(1, vec![Ty::Str], Ty::res(v(0), Ty::Str)),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
@@ -296,6 +307,14 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "clone" => sig(0, vec![], Ty::BitSet),
             _ => None,
         },
+        Ty::TextEncoder => match name {
+            "encode" => opt(0, sig(0, vec![Ty::Str], Ty::Typed(TaKind::Uint8))),
+            _ => None,
+        },
+        Ty::TextDecoder => match name {
+            "decode" => opt(0, sig(0, vec![Ty::Typed(TaKind::Uint8)], Ty::Str)),
+            _ => None,
+        },
         Ty::Writer => match name {
             "writeStr" | "writeLine" => sig(0, vec![Ty::Str], Ty::Int),
             "finish" => sig(0, vec![], Ty::res(Ty::Int, Ty::named("FsError"))),
@@ -344,6 +363,13 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             }
         }
         Ty::Map(k, val) => match name {
+            // the ES2025 Set methods (a Set is a Map without values)
+            "union" | "intersection" | "difference" | "symmetricDifference" if **val == Ty::Never => {
+                sig(0, vec![recv.clone()], recv.clone())
+            }
+            "isSubsetOf" | "isSupersetOf" | "isDisjointFrom" if **val == Ty::Never => {
+                sig(0, vec![recv.clone()], Ty::Bool)
+            }
             "get" if **val != Ty::Never => sig(0, vec![(**k).clone()], Ty::opt((**val).clone())),
             "has" => sig(0, vec![(**k).clone()], Ty::Bool),
             _ => None,

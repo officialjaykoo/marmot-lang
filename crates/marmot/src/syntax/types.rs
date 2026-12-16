@@ -359,6 +359,8 @@ impl<'s> Lower<'s> {
             "RegExp" => Ty::Regex,
             "BufWriter" => Ty::Writer,
             "BitSet" => Ty::BitSet,
+            "TextEncoder" => Ty::TextEncoder,
+            "TextDecoder" => Ty::TextDecoder,
             n if crate::ir::TaKind::from_name(n).is_some() => Ty::Typed(crate::ir::TaKind::from_name(n).expect("kind")),
             "Option" => Ty::opt(next()),
             "Array" | "ReadonlyArray" => Ty::arr(next()),

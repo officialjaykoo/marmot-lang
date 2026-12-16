@@ -320,6 +320,16 @@ pub(crate) fn push_int(n: i64, out: &mut String) {
     }
 }
 
+/// The slots of a Json object's entries in the order JS writes them: array-index keys
+/// ascending, then the rest in insertion order.
+pub(crate) fn object_order(m: &MapObj) -> Vec<usize> {
+    let idx: Vec<usize> = (0..m.keys.len()).collect();
+    let (mut a, b): (Vec<usize>, Vec<usize>) = idx.into_iter().partition(|i| array_index(s(m.keys[*i])).is_some());
+    a.sort_by_key(|i| array_index(s(m.keys[*i])));
+    a.extend(b);
+    a
+}
+
 pub(crate) fn stringify(j: V, out: &mut String) {
     match j_kind(j) {
         "null" => out.push_str("null"),
@@ -341,12 +351,8 @@ pub(crate) fn stringify(j: V, out: &mut String) {
         }
         _ => {
             let m = map(field(j, 0));
-            let mut idx: Vec<usize> = (0..m.keys.len()).collect();
-            let (mut a, b): (Vec<usize>, Vec<usize>) =
-                idx.drain(..).partition(|i| array_index(s(m.keys[*i])).is_some());
-            a.sort_by_key(|i| array_index(s(m.keys[*i])));
             out.push('{');
-            for (n, i) in a.into_iter().chain(b).enumerate() {
+            for (n, i) in object_order(m).into_iter().enumerate() {
                 if n > 0 {
                     out.push(',');
                 }

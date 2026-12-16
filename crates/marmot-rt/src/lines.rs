@@ -109,20 +109,30 @@ pub extern "C" fn marmot_fs_create_append(_fs: V, path: V) -> V {
     open_writer(path, true)
 }
 
-fn put(h: V, text: &str, newline: bool) -> i64 {
+/// Appends to the buffer of write stream `h` (the callback adds bytes) and returns how many it
+/// added; the buffer goes to the file when it holds a chunk.
+pub(crate) fn writer_append(h: V, add: impl FnOnce(&mut Vec<u8>)) -> i64 {
     let mut ws = writers();
     let Some(Some(w)) = usize::try_from(h - 1).ok().and_then(|i| ws.get_mut(i)) else {
         drop(ws);
         panic_msg("write to a write stream that was ended")
     };
-    w.buf.extend_from_slice(text.as_bytes());
-    if newline {
-        w.buf.push(b'\n');
-    }
+    let before = w.buf.len();
+    add(&mut w.buf);
+    let added = (w.buf.len() - before) as i64;
     if w.buf.len() >= CHUNK {
         w.flush();
     }
-    (text.len() + usize::from(newline)) as i64
+    added
+}
+
+fn put(h: V, text: &str, newline: bool) -> i64 {
+    writer_append(h, |buf| {
+        buf.extend_from_slice(text.as_bytes());
+        if newline {
+            buf.push(b'\n');
+        }
+    })
 }
 
 #[no_mangle]

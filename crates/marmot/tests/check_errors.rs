@@ -1038,3 +1038,32 @@ fn typed_arrays_refuse_what_differs() {
          }",
     );
 }
+
+/// `TextEncoder`/`TextDecoder` accept what TS runs the same and refuse what would differ.
+#[test]
+fn text_codecs_refuse_what_differs() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { const e = new TextEncoder(\"utf-16\"); return 0; }", "MARMOT-E205"),
+        ("function f(): int { const d = new TextDecoder(\"latin1\"); return 0; }", "MARMOT-E205"),
+        ("function f(l: string): int { const d = new TextDecoder(l); return 0; }", "MARMOT-E205"),
+        ("function f(): int { const d = new TextDecoder(\"utf-8\", { fatal: true }); return 0; }", "MARMOT-E205"),
+        ("function f(): int { const d = new TextDecoder(\"utf-8\", { stream: true }); return 0; }", "MARMOT-E205"),
+        (
+            "function f(): int { const e = new TextEncoder(); e.encodeInto(\"a\", new Uint8Array(1)); return 0; }",
+            "MARMOT-E205",
+        ),
+        ("function f(a: TextEncoder, b: TextEncoder): boolean { return equals(a, b); }", "MARMOT-E201"),
+        ("function f(): int { const d = new TextDecoder(); return d.decode(new Uint8Array(1)); }", "MARMOT-E201"),
+        ("function f(): Uint8Array { return new TextEncoder().encode(1); }", "MARMOT-E201"),
+    ];
+    for (src, code) in cases {
+        assert_code(src, code);
+    }
+    assert_clean(
+        "function f(s: string): string {
+           const enc = new TextEncoder();
+           const dec = new TextDecoder(\"UTF-8\", { ignoreBOM: true, fatal: false });
+           return dec.decode(enc.encode(s)) + new TextDecoder().decode();
+         }",
+    );
+}

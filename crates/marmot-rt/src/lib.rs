@@ -367,6 +367,7 @@ impl Drop for MapObj {
     }
 }
 
+mod arrayops;
 mod bits;
 mod capabilities;
 mod collections;
@@ -379,6 +380,7 @@ mod fsops;
 mod http;
 mod io;
 mod json;
+mod jsonout;
 mod lines;
 mod memory;
 mod number;
@@ -386,8 +388,10 @@ mod records;
 mod regex;
 #[cfg(test)]
 mod rt_tests;
+mod setops;
 mod stringify;
 mod strings;
+mod text;
 mod typed;
 mod workers;
 

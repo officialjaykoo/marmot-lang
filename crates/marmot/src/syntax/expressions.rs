@@ -98,6 +98,18 @@ impl<'s> Lower<'s> {
                 let args = self.args(&n.arguments);
                 ExprKind::StdCall { name: "#ta.new".into(), args, targs: vec![Ty::Typed(kind)] }
             }
+            // `new TextEncoder()`, `new TextDecoder(label?, options?)`: the checker validates them
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id) if matches!(id.name.as_str(), "TextEncoder" | "TextDecoder"))
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let name = match &n.callee {
+                    a::Expression::Identifier(id) if id.name.as_str() == "TextEncoder" => "#text.encoder",
+                    _ => "#text.decoder",
+                };
+                let args = self.args(&n.arguments);
+                ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }
+            }
             // `new BitSet(n, initial)`
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "BitSet")

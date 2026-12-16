@@ -39,6 +39,10 @@ const FRESH_METHODS: &[&str] = &[
     "flat",
     "split",
     "clone",
+    "union",
+    "intersection",
+    "difference",
+    "symmetricDifference",
 ];
 
 #[derive(Clone, Copy, PartialEq)]

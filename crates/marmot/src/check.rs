@@ -22,6 +22,7 @@ mod operators;
 mod program;
 mod shapes;
 mod statements;
+mod text;
 mod typed;
 mod types;
 

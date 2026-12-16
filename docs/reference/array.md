@@ -299,6 +299,39 @@ Combines from the front.
 
 - Example: `list.fold([1, 2], 0, (acc, x) => acc + x)`
 
+## list.binarySearch
+
+```ts
+list.binarySearch<T>(xs: T[], x: T): Result<int, int>
+```
+
+Binary search in an array sorted by `<` (`int`, `number` or `string`; strings in UTF-16 order). `ok(i)`: `i` is the first position holding `x`; `err(i)`: `x` is not there and would go at position `i` (so `xs.slice(0, i)` are the elements below it). An array that is not sorted gives an unspecified position, and so does a `NaN`.
+
+- Differs from TS: Not in TS. Rust's `slice::binary_search`, except that the first of equal elements is always the one found.
+- Example: `list.binarySearch([1, 3, 5, 7], 5)`
+
+## list.chunks
+
+```ts
+list.chunks<T>(xs: T[], n: int): T[][]
+```
+
+Pieces of `n` elements in order; the last one is shorter when `n` does not divide the length. An empty array gives no pieces; `n` of 0 or less stops the program.
+
+- Differs from TS: Not in TS. Rust's `chunks`.
+- Example: `list.chunks([1, 2, 3, 4, 5], 2)`
+
+## list.windows
+
+```ts
+list.windows<T>(xs: T[], n: int): T[][]
+```
+
+Every run of `n` neighbours, overlapping: `[1, 2, 3]` with `n = 2` gives `[1, 2]` and `[2, 3]`. None when the array has fewer than `n` elements; `n` of 0 or less stops the program.
+
+- Differs from TS: Not in TS. Rust's `windows`.
+- Example: `list.windows([1, 2, 3, 4], 3)`
+
 ## list.get
 
 ```ts

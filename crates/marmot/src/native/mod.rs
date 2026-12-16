@@ -461,6 +461,8 @@ impl<'p> Gen<'p> {
             Ty::Fn(ps, _) => NTy::Fn(ps.len()),
             Ty::Typed(k) => NTy::Typed(*k),
             Ty::BitSet => NTy::BitSet,
+            // numbers (no state): the flags of a decoder
+            Ty::TextEncoder | Ty::TextDecoder => NTy::Int,
             // the value of a `void` function is `undefined`: an Option that is never present
             Ty::Never => NTy::Int,
             _ => return None,

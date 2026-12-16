@@ -236,6 +236,8 @@ impl FnGen<'_, '_, '_> {
                 extra.push(self.b.ins().iconst(I64, i64::from(name == "padStart")));
                 Some(("marmot_str_pad", extra))
             }
+            (NTy::Int, "encode", 0) => Some(("marmot_text_encode", vec![self.str_lit("")])),
+            (NTy::Int, "decode", 0) => Some(("marmot_text_decode", vec![self.b.ins().iconst(I64, 0)])),
             (NTy::Cap(Cap::Proc), "run", 2) => Some(("marmot_proc_run", vec![self.b.ins().iconst(I64, 0)])),
             (NTy::Arr(_), "join", 0) => Some(("marmot_arr_join", vec![self.str_lit(",")])),
             (NTy::Int, "toString", 1) => Some(("marmot_int_to_radix", Vec::new())),
@@ -302,6 +304,16 @@ impl FnGen<'_, '_, '_> {
             (NTy::Arr(_), "slice") => simple("marmot_arr_slice"),
             (NTy::Map(..), "get") => simple("marmot_map_get"),
             (NTy::Map(..), "has") => simple("marmot_map_has"),
+            (NTy::Map(..), "union" | "intersection" | "difference" | "symmetricDifference") => {
+                let op = ["union", "intersection", "difference", "symmetricDifference"].iter().position(|o| *o == name);
+                let f = ("marmot_set_op", vec![self.b.ins().iconst(I64, op.unwrap_or(0) as i64)]);
+                return Ok((self.rt_borrowed_with(f.0, &all, &f.1)?, t?));
+            }
+            (NTy::Map(..), "isSubsetOf" | "isSupersetOf" | "isDisjointFrom") => {
+                let op = ["isSubsetOf", "isSupersetOf", "isDisjointFrom"].iter().position(|o| *o == name);
+                let f = ("marmot_set_rel", vec![self.b.ins().iconst(I64, op.unwrap_or(0) as i64)]);
+                return Ok((self.rt_borrowed_with(f.0, &all, &f.1)?, t?));
+            }
             (NTy::Cap(Cap::Fs), "readToString") => simple("marmot_fs_read"),
             (NTy::Cap(Cap::Fs), "writeString") => simple("marmot_fs_write"),
             (NTy::Cap(Cap::Fs), "listFiles") => simple("marmot_fs_list"),
@@ -325,6 +337,8 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Fs), "createWriter") => simple("marmot_fs_create_write"),
             (NTy::Cap(Cap::Fs), "appendWriter") => simple("marmot_fs_create_append"),
             // a write stream is a number; `writeStr`, `writeLine` and `finish` are its methods
+            (NTy::Int, "encode") => simple("marmot_text_encode"),
+            (NTy::Int, "decode") => simple("marmot_text_decode"),
             (NTy::Int, "writeStr") => simple("marmot_ws_write"),
             (NTy::Int, "writeLine") => simple("marmot_ws_write_line"),
             (NTy::Int, "finish") => simple("marmot_ws_end"),
@@ -592,6 +606,14 @@ impl FnGen<'_, '_, '_> {
             "str.parseFloat" => Some("marmot_parse_float"),
             "str.fromInt" => Some("marmot_str_from_int"),
             "str.fromFloat" => Some("marmot_str_from_float"),
+            "#text.encoder" | "#text.decoder" => {
+                // numbers with no state: the encoder is 0, the decoder is its flags
+                let flags = match args.first().map(|a| &a.kind) {
+                    Some(ExprKind::Int(n)) => *n,
+                    _ => 0,
+                };
+                return Ok((self.b.ins().iconst(I64, flags), t));
+            }
             "paths.joinPath" => Some("marmot_paths_join_path"),
             "paths.fileName" => Some("marmot_paths_file_name"),
             "paths.extension" => Some("marmot_paths_extension"),
@@ -608,11 +630,20 @@ impl FnGen<'_, '_, '_> {
             "dec.toString" => Some("marmot_dec_to_string"),
             "json.fromStr" => Some("marmot_json_parse"),
             "json.toString" => Some("marmot_json_stringify"),
+            "json.toStringPretty" => Some("marmot_json_stringify_pretty"),
+            "json.asStr" => Some("marmot_json_as_str"),
+            "json.asF64" => Some("marmot_json_as_f64"),
+            "json.asBool" => Some("marmot_json_as_bool"),
+            "json.asArray" => Some("marmot_json_as_array"),
+            "json.asObject" => Some("marmot_json_as_object"),
+            "json.isNull" => Some("marmot_json_is_null"),
             "json.get" => Some("marmot_json_get"),
             "map.keys" => Some("marmot_map_keys"),
             "map.values" => Some("marmot_map_values"),
             "map.get" => Some("marmot_map_get"),
             "list.get" => Some("marmot_arr_at"),
+            "list.chunks" => Some("marmot_arr_chunks"),
+            "list.windows" => Some("marmot_arr_windows"),
             "http.match" => Some("marmot_http_match"),
             "http.json" => Some("marmot_http_json"),
             "http.text" => Some("marmot_http_text"),
@@ -644,6 +675,17 @@ impl FnGen<'_, '_, '_> {
                 let (addr, len) = self.blob(&d);
                 let r = self.rt("marmot_json_encode", &[x, addr, len]);
                 self.release(x, owned);
+                Ok((r, t))
+            }
+            ("json.toWriter", [w, v]) => {
+                let vt = self.ty_of(v)?;
+                let d = self.g.desc(&vt);
+                let (wv, _, wowned) = self.borrow(w)?;
+                let (x, _, owned) = self.borrow(v)?;
+                let (addr, len) = self.blob(&d);
+                let r = self.rt("marmot_json_to_writer", &[wv, x, addr, len]);
+                self.release(x, owned);
+                self.release(wv, wowned);
                 Ok((r, t))
             }
             ("#js.stringify", [v, d, gap]) => {
@@ -744,6 +786,24 @@ impl FnGen<'_, '_, '_> {
                     return Err(self.err(e.span, name));
                 };
                 self.list_map(e, name == "list.map", xs, &et, lam, false)
+            }
+            ("list.binarySearch", [xs, x]) => {
+                let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else {
+                    return Err(self.err(e.span, name));
+                };
+                let kind = match self.res(&et) {
+                    NTy::Float => 1,
+                    NTy::Str => 2,
+                    NTy::Int => 0,
+                    _ => return Err(self.err(e.span, "this binarySearch")),
+                };
+                let (a, _, oa) = self.borrow(xs)?;
+                let (v, _, ov) = self.borrow(x)?;
+                let k = self.b.ins().iconst(I64, kind);
+                let r = self.rt("marmot_arr_binary_search", &[a, v, k]);
+                self.release(a, oa);
+                self.release(v, ov);
+                Ok((r, t))
             }
             ("list.sortByKey", [xs, lam]) => self.list_sort_by_key(xs, lam, t),
             ("list.fold", [xs, init, lam]) => self.list_fold(e, xs, init, lam),

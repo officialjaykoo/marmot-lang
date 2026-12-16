@@ -156,6 +156,10 @@ pub enum Ty {
     Writer,
     /// A bit set (`BitSet`, a marmot extra): a fixed number of bits packed in 64-bit words.
     BitSet,
+    /// `new TextEncoder()`: a number with no state (the runtime's `text.rs`).
+    TextEncoder,
+    /// `new TextDecoder()`: a number, 1 when made with `{ ignoreBOM: true }`.
+    TextDecoder,
     /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
     Typed(TaKind),
     Table(Box<Ty>),
@@ -312,6 +316,8 @@ impl Ty {
             Ty::Regex => "RegExp".into(),
             Ty::Writer => "BufWriter".into(),
             Ty::BitSet => "BitSet".into(),
+            Ty::TextEncoder => "TextEncoder".into(),
+            Ty::TextDecoder => "TextDecoder".into(),
             Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),
