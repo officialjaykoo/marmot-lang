@@ -11,7 +11,6 @@ Signatures, one-line descriptions, differences from TS and examples of the stand
 - [Numbers](number.md) — `int` and `float` methods, `Math`, `Number`.
 - [decimal](decimal.md) — Exact decimals `decimal` and `dec.*`.
 - [JSON](json.md) — `Json` values and `json.*`.
-- [HTTP](http.md) — The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`.
 - [Paths](paths.md) — `paths.*`: text operations on `/`-separated paths (no access to the file system; no capability).
-- [Capabilities](capabilities.md) — Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`.
+- [Capabilities](capabilities.md) — Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`. The `Db` capability comes from the official package `sqlite` (`marmot add`, docs/rules/10-packages.md).
 - [Standard types](types.md) — Types used without import.

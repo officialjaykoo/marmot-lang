@@ -145,16 +145,6 @@ wrapMul(a: int, b: int): int
 - Differs from TS: Not in TS (numbers there are doubles).
 - Example: `wrapMul(3, 4)`
 
-## table
-
-```ts
-table<T>(name: string): Table<T>
-```
-
-A database table name. Write `Table<T>` on the variable; `T` needs `id: string`.
-
-- Example: `table<Note>("notes")`
-
 ## assertEqual
 
 ```ts

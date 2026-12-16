@@ -109,7 +109,6 @@ pub const ENTRIES: &[Entry] = &[
     e(G, "intDiv", "a, b", "Integer division rounding toward 0, the same value as TS `Math.trunc(a / b)` (also beyond 2^53). Division by zero stops the program.", "`int / int` does not exist.", "intDiv(7, 2)"),
     e(G, "wrapAdd", "a, b", "`a + b` in 64 bits, wrapping around at the ends (Rust `wrapping_add`), where `+` stops the program. The result may be beyond 2^53: only meant for hashes and counters that stay in 64 bits.", "Not in TS (numbers there are doubles).", "wrapAdd(1, 2)"),
     e(G, "wrapMul", "a, b", "`a * b` in 64 bits, wrapping around at the ends (Rust `wrapping_mul`), where `*` stops the program. The result may be beyond 2^53.", "Not in TS (numbers there are doubles).", "wrapMul(3, 4)"),
-    e(G, "table", "name", "A database table name. Write `Table<T>` on the variable; `T` needs `id: string`.", "", "table<Note>(\"notes\")"),
     e(G, "assertEqual", "actual, expected", "Test: the result of comparing with `equals`.", "", "assertEqual(1 + 1, 2)"),
     e(G, "assertTrue", "condition", "Test: whether the condition is true.", "", "assertTrue(1 < 2)"),
     e(G, "decreases", "measure", "Only as the first statement of a recursive function body or of a `while`/`do…while` body: an integer that drops by at least 1 at every self-call (every round of the loop) and is at least 0 where the call is made (while the loop condition holds). Built from `int` parameters or local variables, `.length`, integer `+`, `-` and constant multiples. It is a note for when the checker cannot find the decreasing value itself, not a proof (warning E405 or E400 if it cannot be shown). It does nothing at run time. Usage: `function merge(xs: int[], ys: int[], i: int, j: int): int[] { decreases(xs.length + ys.length - i - j); … }`, `while (i < n && j < n) { decreases(2 * n - i - j); … }`", "Not in TS (Dafny's `decreases`).", ""),
@@ -240,11 +239,6 @@ pub const ENTRIES: &[Entry] = &[
     e(N("json"), "encode", "value", "Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{\"done\":…,\"id\":…,\"title\":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.fromStr` keep insertion order (as in JS).", "`JSON.stringify` uses the order the object was built in (known only for literals), so it differs; hence the name `json.encode`.", "json.encode({ id: \"a\", done: false })"),
     e(N("json"), "decode", "text", "Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`\"home\" | \"work\"`) are checked too.", "Instead of the unchecked assertion `JSON.parse(text) as T`.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
     e(N("json"), "get", "value, key", "A field of an object.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
-    // ---- http
-    e(N("http"), "match", "req, method, pattern", "When the method is the same and every segment that is not `:name` is the same, a record with the `:name` segments as fields (percent-decoded). The pattern is a string literal and the result type comes from it: `\"/todos/:id\"` → `Option<{ id: string }>`, so `m.value.id`. The server entry point is `export function handle(req: HttpRequest, …capabilities): HttpResponse`.", "One function instead of an Express-style router.", "http.match({ method: \"GET\", path: \"/todos/7\", query: map.empty<string, string>(), headers: map.empty<string, string>(), body: \"\" }, \"GET\", \"/todos/:id\")"),
-    e(N("http"), "json", "status, value", "A response with a `Json` value as the body (`content-type: application/json`). To add headers: `{ ...res, headers: map.set(res.headers, \"location\", url) }`.", "Instead of the web standard `Response.json(value, { status })`.", "http.json(201, json.encode({ id: \"n1\" }))"),
-    e(N("http"), "text", "status, text", "A response with a text body (`content-type: text/plain; charset=utf-8`).", "Instead of `new Response(text, { status })`.", "http.text(200, \"pong\")"),
-    e(N("http"), "empty", "status", "A response without body or headers (`204 No Content` and the like).", "Instead of `new Response(null, { status })`.", "http.empty(204)"),
     // ---- capabilities
     e(C(Cap::Fs), "readToString", "path", "Reads a file inside the working folder.", "A capability parameter instead of a global `fs`.", "fs.readToString(\"notes.txt\")"),
     e(C(Cap::Fs), "writeString", "path, text", "Writes a file (creates folders). The number of characters written.", "", "fs.writeString(\"out/a.txt\", \"hi\")"),
@@ -267,12 +261,6 @@ pub const ENTRIES: &[Entry] = &[
     e(C(Cap::Io), "writeStr", "text", "Writes text to standard output and returns the number of bytes (UTF-8). The output goes out in 64 KiB pieces as the program runs (at once when standard output is a terminal), before the program reads standard input or writes a `log` line, and when it ends. Not the `stdout` of the `Exit` that `main` returns, which is written at the end.", "A capability instead of `process.stdout.write`.", "io.writeStr(\"progress... \")"),
     e(C(Cap::Io), "writeLine", "text", "As `writeStr`, followed by `\\n`.", "A capability instead of `console.log`.", "io.writeLine(\"done\")"),
     e(C(Cap::Io), "flush", "", "Sends out what `writeStr` and `writeLine` still keep back. The value is 0.", "", "io.flush()"),
-    e(C(Cap::Db), "get", "table, id", "One row by id.", "", "db.get(notes, \"n1\")"),
-    e(C(Cap::Db), "all", "table", "All rows (id order).", "", "db.all(notes)"),
-    e(C(Cap::Db), "insert", "table, row", "Inserts a row. `DUPLICATE_ID` if the id exists.", "", "db.insert(notes, { id: \"n1\", text: \"hi\" })"),
-    e(C(Cap::Db), "update", "table, row", "Replaces a row. `NOT_FOUND` if it does not exist.", "", "db.update(notes, { id: \"n1\", text: \"bye\" })"),
-    e(C(Cap::Db), "delete", "table, id", "Deletes one row by id. The deleted row, or `NOT_FOUND`.", "", "db.delete(notes, \"n1\")"),
-    e(C(Cap::Db), "findBy", "table, field, value", "The rows whose `field` equals `value` (id order). The field name is a literal, primitive fields only, and the checker verifies the value type. It reaches SQL only as a bound parameter.", "", "db.findBy(notes, \"text\", \"hi\")"),
     e(N("paths"), "joinPath", "base, rel", "`rel` after `base` with one `/` between them. A `rel` that starts with `/` replaces `base`; an empty `base` gives `rel`.", "Rust's `Path::join` on `/` text; Node's `path.join` also removes `.` and `..` (this does not).", "paths.joinPath(\"out\", \"a.txt\")"),
     e(N("paths"), "fileName", "path", "The last component (`a/b.txt` gives `b.txt`); `undefined` for `\"\"`, `\"/\"` and a path ending in `..`.", "Rust's `Path::file_name`; like Node's `path.basename` but with no `\"\"` result.", "paths.fileName(\"out/a.txt\")"),
     e(N("paths"), "extension", "path", "The text after the last `.` of the file name (`a.tar.gz` gives `gz`, `a.` gives `\"\"`); `undefined` when there is none or the name starts with the only `.` (`.bashrc`).", "Rust's `Path::extension`; Node's `extname` keeps the dot.", "paths.extension(\"out/a.txt\")"),
@@ -338,13 +326,10 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "Exit" => ("", "The exit code and output that `main` returns."),
         "Check" => ("", "The result of `assertEqual` and `assertTrue`."),
         "FsError" => ("", "An `fs` error."),
-        "DbError" => ("", "A `db` error."),
         "NetError" => ("", "A `net` error."),
         "NetResponse" => ("", "The response of `net.get` (the body is UTF-8)."),
         "ProcOutput" => ("", "What `proc.run` gives back: the exit code (-1 when a signal ended it) and the output as UTF-8."),
         "ProcError" => ("", "A `proc.run` error: the command was not found, or it could not be started."),
-        "HttpRequest" => ("", "An HTTP request (the argument of `handle`). Header names in `headers` are lower case; repeated names are joined with `, `."),
-        "HttpResponse" => ("", "An HTTP response (the result of `handle`): like the web standard `Response`, `status`, `headers` and a text `body`. Made with `http.json`, `http.text` and `http.empty`."),
         _ => ("", ""),
     }
 }
@@ -389,7 +374,6 @@ fn page_of(at: At) -> &'static str {
         At::Ns("map") | At::Method(Recv::Map) | At::Prop(Recv::Map) => "map",
         At::Ns("dec") => "decimal",
         At::Ns("json") => "json",
-        At::Ns("http") => "http",
         At::Ns("paths") => "paths",
         At::Cap(_) => "capabilities",
         _ => "number",
@@ -470,7 +454,6 @@ pub fn signature(x: &Entry) -> Result<String, String> {
     let generics = if sig.vars > 0 { format!("<{}>", vars[..sig.vars as usize].join(", ")) } else { String::new() };
     let ret = match head.as_str() {
         // the record comes from the pattern's `:name` segments
-        "http.match" => "Option<{ name: string, … }>".to_string(),
         _ => show(&sig.ret, vars),
     };
     Ok(format!("{head}{generics}({}): {ret}", ps.join(", ")))
@@ -481,8 +464,8 @@ pub fn example_program(example: &str) -> String {
     format!(
         "type Note = {{ id: string; text: string }};\n\
          function square(n: int): int {{\n  return n * n;\n}}\n\
-         export function ex(fs: Fs, db: Db, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io, out: BufWriter): int {{\n  \
-         const notes: Table<Note> = table(\"notes\");\n  const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
+         export function ex(fs: Fs, net: Net, rand: Rand, clock: Clock, log: Log, workers: Workers, env: Env, proc: Proc, io: Io, out: BufWriter): int {{\n  \
+         const w = workers.start(square);\n  const v = {example};\n  return 0;\n}}\n"
     )
 }
 
@@ -494,9 +477,8 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     ("number", "Numbers", "`int` and `float` methods, `Math`, `Number`."),
     ("decimal", "decimal", "Exact decimals `decimal` and `dec.*`."),
     ("json", "JSON", "`Json` values and `json.*`."),
-    ("http", "HTTP", "The HTTP server entry point `handle` and `http.*`. `marmot run f.marmot.ts --port 8080 --db file`."),
     ("paths", "Paths", "`paths.*`: text operations on `/`-separated paths (no access to the file system; no capability)."),
-    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`."),
+    ("capabilities", "Capabilities", "Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `io: Io`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`. The `Db` capability comes from the official package `sqlite` (`marmot add`, docs/rules/10-packages.md)."),
     ("types", "Standard types", "Types used without import."),
 ];
 
@@ -518,7 +500,7 @@ pub fn pages() -> Result<Vec<(String, String)>, String> {
     for (page, title, intro) in PAGES {
         let mut md = format!("# {title}\n\n{NOTE}\n{intro}\n");
         if *page == "types" {
-            for name in stdlib::STD_TYPE_NAMES {
+            for name in stdlib::STD_TYPE_NAMES.iter().filter(|n| crate::official::feature_of_type(n).is_none()) {
                 let (def, doc) = type_doc(name);
                 let def = match stdlib::std_type(name) {
                     Some(t) => t.show(),

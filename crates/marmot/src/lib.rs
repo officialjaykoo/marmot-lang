@@ -16,6 +16,7 @@ pub mod linear;
 pub mod loops;
 pub mod mutation;
 pub mod native;
+pub mod official;
 pub mod program;
 pub mod reference;
 pub mod std;
@@ -44,7 +45,18 @@ pub fn check_program_with(
     read: &dyn Fn(&str) -> Result<String, String>,
     policy: Option<&effects::Policy>,
 ) -> Result<Program, String> {
-    let mut prog = program::load(entry, read)?;
+    check_program_ext(entry, read, policy, &program::Extensions::default())
+}
+
+/// [`check_program_with`] for a program that uses packages: `ext` is what they provide (the
+/// features that the checker accepts, the source of the `tensor` module).
+pub fn check_program_ext(
+    entry: &str,
+    read: &dyn Fn(&str) -> Result<String, String>,
+    policy: Option<&effects::Policy>,
+    ext: &program::Extensions,
+) -> Result<Program, String> {
+    let mut prog = program::load_with(entry, read, ext)?;
     let mut checker = check::Checker::new();
     checker.check_program(&mut prog);
     for (m, d) in checker.diags {
@@ -82,6 +94,18 @@ pub fn check_program_with(
         }
     }
     Ok(prog)
+}
+
+/// [`check_source`] with what packages provide (`program::Extensions::all_official()` in tests).
+pub fn check_source_ext(file: &str, src: &str, ext: &program::Extensions) -> Checked {
+    let wanted = program::normalize(file);
+    let read = |p: &str| if p == wanted { Ok(src.to_string()) } else { Err("checking a single file".to_string()) };
+    match check_program_ext(file, &read, None, ext) {
+        Ok(mut prog) => {
+            Checked { module: prog.modules.swap_remove(prog.entry), diags: prog.diags.swap_remove(prog.entry) }
+        }
+        Err(_) => Checked { module: syntax::parse_and_lower(file, src).module, diags: Vec::new() },
+    }
 }
 
 /// Checks one source text as a program of one file.

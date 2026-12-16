@@ -20,14 +20,6 @@ type Cli = { args: string[]; flags: Map<string, string> }
 
 The command line arguments and `--name value` flags that `main` receives.
 
-## DbError
-
-```ts
-type DbError = "DUPLICATE_ID" | "NOT_FOUND"
-```
-
-A `db` error.
-
 ## Exit
 
 ```ts
@@ -59,22 +51,6 @@ type FsMetadata = { isDir: boolean; len: int; modifiedMs: int }
 ```
 
 What `fs.metadata` gives: `isDir`, `len` (bytes) and `modifiedMs` (milliseconds since 1970, 0 when unknown).
-
-## HttpRequest
-
-```ts
-type HttpRequest = { body: string; headers: Map<string, string>; method: string; path: string; query: Map<string, string> }
-```
-
-An HTTP request (the argument of `handle`). Header names in `headers` are lower case; repeated names are joined with `, `.
-
-## HttpResponse
-
-```ts
-type HttpResponse = { body: string; headers: Map<string, string>; status: int }
-```
-
-An HTTP response (the result of `handle`): like the web standard `Response`, `status`, `headers` and a text `body`. Made with `http.json`, `http.text` and `http.empty`.
 
 ## Json
 
@@ -131,14 +107,6 @@ type Result<T, E> = { kind: "ok"; value: T } | { kind: "err"; error: E }
 ```
 
 A result that may fail. Discarding it is an error.
-
-## Table
-
-```ts
-type Table = Table<T>
-```
-
-A database table (`table<T>(name)`). `T` needs `id: string`.
 
 ## Worker
 

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 mod init;
 mod lsp;
+mod native;
 mod packages;
 
 const USAGE: &str = "usage:
@@ -146,8 +147,12 @@ fn load(path: &str, strict: bool) -> Result<marmot::program::Program, u8> {
         }
         None => None,
     };
+    let ext = packages::infos(&packages).and_then(|i| packages::extensions(&i)).map_err(|e| {
+        eprintln!("{e}");
+        2
+    })?;
     let mut prog =
-        marmot::check_program_with(&display_path(path), &|p: &str| packages::read(&packages, p), policy.as_ref())
+        marmot::check_program_ext(&display_path(path), &|p: &str| packages::read(&packages, p), policy.as_ref(), &ext)
             .map_err(|e| {
                 eprintln!("cannot read file: {path}: {e}");
                 2
@@ -404,7 +409,7 @@ fn build_file(file: &str, out_dir: &Path, link: &[String], strict: bool) -> Resu
     if report(&prog, true) > 0 {
         return Err(1);
     }
-    build_native(&prog, &stem(file), out_dir, false, link)
+    build_native(file, &prog, &stem(file), out_dir, false, link)
 }
 
 /// Native build: `<out>/<name>.o` from Cranelift, linked by the C linker with the runtime static
@@ -412,6 +417,7 @@ fn build_file(file: &str, out_dir: &Path, link: &[String], strict: bool) -> Resu
 /// No rustc runs here. `tests`: the program runs the test function its first argument names.
 /// `link`: arguments for C libraries the program's `declare function`s live in.
 fn build_native(
+    entry: &str,
     prog: &marmot::program::Program,
     name: &str,
     out_dir: &Path,
@@ -431,7 +437,7 @@ fn build_native(
         eprintln!("cannot write file: {}: {e}", obj_path.display());
         return Err(2);
     }
-    let lib = runtime_lib()?;
+    let lib = runtime_lib(entry, prog)?;
     let exe = out_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if env!("MARMOT_TARGET").ends_with("msvc") {
         eprintln!("linking native output does not support MSVC targets yet (use a marmot built for a gnu target)");
@@ -469,10 +475,25 @@ fn build_native(
     }
 }
 
-/// The runtime static library: `MARMOT_RT_LIB`, else next to the `marmot` executable.
-fn runtime_lib() -> Result<PathBuf, u8> {
+/// The runtime static library for `prog`: `MARMOT_RT_LIB`, else (when the program uses packages
+/// that carry native code) the runtime built with them (`native.rs`), else the core one next to
+/// the `marmot` executable.
+fn runtime_lib(entry: &str, prog: &marmot::program::Program) -> Result<PathBuf, u8> {
     if let Some(p) = std::env::var_os("MARMOT_RT_LIB") {
         return Ok(PathBuf::from(p));
+    }
+    let used = packages::resolve(entry)
+        .and_then(|p| packages::infos(&p))
+        .map(|i| packages::native_for(&i, prog))
+        .map_err(|e| {
+            eprintln!("{e}");
+            2u8
+        })?;
+    if !used.is_empty() {
+        return native::combined_runtime(&used).map_err(|e| {
+            eprintln!("{e}");
+            3u8
+        });
     }
     let lib = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("libmarmot_rt.a")));
     match lib {
@@ -631,7 +652,7 @@ fn cmd_test(args: &[String]) -> u8 {
         }
         let out = scratch("marmot-test", &format!("{k}-{file}"));
         let _ = std::fs::remove_dir_all(&out);
-        let exe = match build_native(&prog, &stem(file), &out, true, &[]) {
+        let exe = match build_native(file, &prog, &stem(file), &out, true, &[]) {
             Ok(e) => e,
             Err(_) => {
                 broken += 1;

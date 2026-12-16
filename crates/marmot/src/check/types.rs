@@ -232,6 +232,7 @@ impl Checker {
                         )
                         .fix(format!("{}<...>", local_name(n))),
                     ),
+                    None if n == "Tensor" || n.ends_with("/Tensor") => self.use_feature("tensor", "Tensor", span),
                     None => self.err(
                         Diagnostic::new("MARMOT-E200", span, format!("unknown generic type: {}", local_name(n)))
                             .fix(format!("type {}<T> = {{ ... }};", local_name(n))),
@@ -254,6 +255,10 @@ impl Checker {
             }
             Ty::Named(n) => {
                 if !self.types.contains_key(n) && stdlib::std_type(n).is_none() {
+                    if n == "Tensor" || n.ends_with("/Tensor") {
+                        self.use_feature("tensor", "Tensor", span);
+                        return;
+                    }
                     self.err(
                         Diagnostic::new("MARMOT-E200", span, format!("unknown type: {n}"))
                             .hint("Declare types at module top level with type, or use a standard type (Json, Cli, Exit, HttpRequest ...).")

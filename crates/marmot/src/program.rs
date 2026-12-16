@@ -31,6 +31,22 @@ pub struct Program {
     pub entry: usize,
     /// Per module: imported local name → (module index, kind).
     pub imports: Vec<BTreeMap<String, (usize, NameKind)>>,
+    /// The official features the program's packages provide (`db`, `http-server`, `tensor`;
+    /// see [`Extensions`]). The checker refuses what needs a feature that is not here (E305).
+    pub features: BTreeSet<String>,
+    /// Of those, the features the checked code really uses (their native code is linked).
+    pub used_features: BTreeSet<String>,
+}
+
+/// What the packages of a program give the compiler (`marmot.json` of each package: `provides`,
+/// `prelude`). Without packages: nothing, and the standard library is the core's.
+#[derive(Clone, Default, Debug)]
+pub struct Extensions {
+    /// Features: `db` (the `Db` capability and `table`), `http-server` (`handle`, `http.json`
+    /// ...), `tensor` (`tensor.*`, `Tensor<[R, C]>`, `simd.matmulFast`).
+    pub features: BTreeSet<String>,
+    /// The source of the `tensor` module (a marmot file the `tensor` package provides).
+    pub tensor_prelude: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +210,15 @@ impl Loader<'_> {
 /// Loads `entry` and its imports through `read`, then links names. `Err` if `entry` itself
 /// cannot be read.
 pub fn load(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Result<Program, String> {
+    load_with(entry, read, &Extensions::default())
+}
+
+/// [`load`] with what the program's packages provide.
+pub fn load_with(
+    entry: &str,
+    read: &dyn Fn(&str) -> Result<String, String>,
+    ext: &Extensions,
+) -> Result<Program, String> {
     let mut l = Loader {
         read,
         paths: Vec::new(),
@@ -230,15 +255,24 @@ pub fn load(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Resul
             SourceFile { id, path: p.clone(), src }
         })
         .collect();
-    let mut prog = Program { files, modules: l.modules, diags: l.diags, order: l.order, entry: 0, imports: Vec::new() };
+    let mut prog = Program {
+        files,
+        modules: l.modules,
+        diags: l.diags,
+        order: l.order,
+        entry: 0,
+        imports: Vec::new(),
+        features: ext.features.clone(),
+        used_features: BTreeSet::new(),
+    };
     // the built-in `tensor` namespace (it throws, so before the test for `Error`)
-    if crate::tensor::needed(&prog) {
+    if let Some(src) = ext.tensor_prelude.as_deref().filter(|_| crate::tensor::needed(&prog)) {
         prog.files.push(SourceFile {
             id: crate::tensor::STD_ID.into(),
             path: format!("<{}>", crate::tensor::STD_ID),
             src: String::new(),
         });
-        prog.modules.push(crate::tensor::std_module());
+        prog.modules.push(crate::tensor::std_module(src));
         prog.diags.push(Vec::new());
         prog.order.insert(0, prog.modules.len() - 1);
     }
@@ -597,6 +631,17 @@ impl Rewriter<'_> {
                 }
             }
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Regex { .. } => {}
+        }
+    }
+}
+
+impl Extensions {
+    /// Every official feature on, without any package's files: for tests of the checker's own
+    /// hooks (entry shapes, effects, capability rules) that do not build programs.
+    pub fn all_official() -> Self {
+        Extensions {
+            features: crate::official::PACKAGES.iter().map(|p| p.0.to_string()).collect(),
+            tensor_prelude: None,
         }
     }
 }

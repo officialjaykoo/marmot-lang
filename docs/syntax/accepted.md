@@ -52,5 +52,5 @@
 | `xs[i] += v`, `xs[i]++` | as in TS (`xs[i] = xs[i] + v`; the position must have no calls) |
 | array, string, Map and Math built-ins | as in TS, with the differences listed in the rules (section 3) |
 | `Int8Array` … `Float64Array` (`new K(n)`, `new K(xs)`, `K.from`, `t[i]`, `t[i] = x`, `for...of`, `slice`, `sort()`, `fill`, `set` …) | as in TS: packed elements, JS conversions on write, nothing happens on a write outside (`docs/builtins/typed-arrays.md`) |
-| `Tensor<[784, N, number]>` with `tensor.zeros(r, c)`, `tensor.matmul(a, b)` … and `simd.matmul(a, b, m, k, n)` | marmot names in TS shape (a tuple of sizes in a type, plain calls): shape mismatches are errors at compile time (E220), `number` sizes are checked when the program runs; results are what the documented loops give (`docs/builtins/tensor.md`, `docs/builtins/simd.md`) |
+| `Tensor<[784, N, number]>`, `tensor.*` (official package `tensor`) and `simd.matmul(a, b, m, k, n)` | marmot names in TS shape: `simd.matmul` is in the core; `Tensor` and `tensor.*` come from the package `tensor` (`docs/rules/10-packages.md`), whose shape mismatches are compile errors (E220) |
 

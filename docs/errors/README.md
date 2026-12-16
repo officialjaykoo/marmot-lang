@@ -47,6 +47,7 @@ One short file per code: `docs/errors/E209.md`, or `marmot explain E209`.
 | MARMOT-E302 | capability types only as function parameter types |
 | MARMOT-E303 | C function declaration (`declare function`): first parameter `ffi: Ffi`, then the capabilities the C function uses (its declared effects); values only int, float, boolean and string |
 | MARMOT-E304 | effect not allowed by the permissions of its package in `marmot.json` (`marmot fix` adds them) |
+| MARMOT-E305 | a name that comes from an official package (`sqlite`, `http-server`, `tensor`) the program does not use: `marmot add` it |
 | MARMOT-E400 | warning: a `while` or `do…while` loop not shown to end (no decreasing measure found, or the written `decreases(…)` does not decrease); error: `decreases(…)` in a loop that cannot be read |
 | MARMOT-E401 | a worker started inside a call cycle |
 | MARMOT-E402 | `for...in`; `for...of` over something that is not an array, Set, Map, string or `m.keys()`/`m.values()`/`m.entries()`; `continue` inside `try … finally` in a `for` loop |

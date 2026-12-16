@@ -304,9 +304,10 @@ impl FnGen<'_, '_, '_> {
                 self.rt_borrowed_with("marmot_simd_binary", &[a, b], &[opv])?
             }
             ("simd.matmul" | "simd.matmulFast", [a, b, m, k, n]) => {
-                let fast = c(self, i64::from(name == "simd.matmulFast"));
                 let dims = [self.expr(m)?.0, self.expr(k)?.0, self.expr(n)?.0];
-                self.rt_borrowed_with("marmot_simd_matmul", &[a, b], &[dims[0], dims[1], dims[2], fast])?
+                // `matmulFast` is the `tensor` package's native function (the `gemm` crate)
+                let symbol = if name == "simd.matmulFast" { "marmot_simd_matmul_fast" } else { "marmot_simd_matmul" };
+                self.rt_borrowed_with(symbol, &[a, b], &[dims[0], dims[1], dims[2]])?
             }
             ("simd.scale", [a, k]) => self.rt_borrowed("marmot_simd_scale", &[a, k])?,
             ("simd.sum", [a]) => self.rt_borrowed("marmot_simd_sum", &[a])?,

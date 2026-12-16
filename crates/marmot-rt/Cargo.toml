@@ -14,10 +14,6 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_ord
 regress = { version = "0.12", features = ["utf16"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
-tiny_http = "0.12"
-form_urlencoded = "1"
-percent-encoding = "2"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }
 fastrand = "2"
 mimalloc = { version = "0.1", default-features = false }
@@ -27,4 +23,3 @@ memmap2 = "0.9"
 memchr = "2.8.4"
 foldhash = "0.2.0"
 pulp = "0.22"
-gemm = { version = "0.19", default-features = false, features = ["std"] }

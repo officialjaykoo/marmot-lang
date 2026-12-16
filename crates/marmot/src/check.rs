@@ -79,6 +79,12 @@ pub struct Checker {
     /// The module of the built-in `tensor` functions (they build tensors from records).
     tensor_mod: Option<usize>,
     local_fns: HashSet<String>,
+    /// The features the program's packages provide (`Program::features`).
+    features: BTreeSet<String>,
+    /// Features whose packages the program really uses (`Program::used_features`).
+    used: BTreeSet<String>,
+    /// (module, feature) pairs already reported as missing (E305): once per file.
+    gated: BTreeSet<(usize, String)>,
     /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
     /// starts itself is not a self-call `decreases` can check (E401 even for itself).
     worker_starts: HashSet<Span>,
@@ -348,6 +354,9 @@ impl Checker {
             cur: 0,
             tensor_mod: None,
             local_fns: HashSet::new(),
+            features: BTreeSet::new(),
+            used: BTreeSet::new(),
+            gated: BTreeSet::new(),
             worker_starts: HashSet::new(),
             pending: Vec::new(),
             for_each_stmt: None,

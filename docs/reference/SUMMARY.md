@@ -10,7 +10,6 @@
   - [Numbers](number.md)
   - [decimal](decimal.md)
   - [JSON](json.md)
-  - [HTTP](http.md)
   - [Paths](paths.md)
   - [Capabilities](capabilities.md)
   - [Standard types](types.md)

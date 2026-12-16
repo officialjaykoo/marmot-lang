@@ -51,6 +51,10 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E302", "capability type in the wrong place"),
     ("MARMOT-E303", "C function declaration (declare function) shape"),
     ("MARMOT-E304", "effect not allowed by the package's permissions in marmot.json"),
+    (
+        "MARMOT-E305",
+        "uses a name that comes from an official package the program does not use (sqlite, http-server, tensor)",
+    ),
     // E4xx: termination
     ("MARMOT-E400", "loop not shown to end (warning)"),
     ("MARMOT-E401", "a worker started inside a call cycle"),

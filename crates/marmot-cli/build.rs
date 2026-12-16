@@ -23,11 +23,16 @@ fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_else(|_| ".".into()));
     println!("cargo:rustc-env=MARMOT_TARGET={target}");
+    // The runtime crate and the lock file of this source tree: `marmot build` compiles programs
+    // that use native packages against them (native.rs).
+    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default().replace('\\', "/");
+    println!("cargo:rustc-env=MARMOT_RT_SRC={here}/../marmot-rt");
+    println!("cargo:rustc-env=MARMOT_WORKSPACE_LOCK={here}/../../Cargo.lock");
     println!("cargo:rustc-env=MARMOT_DEFAULT_LINKER={}", linker(&rustc, &target));
     // Arguments before the program's object and after the runtime library, separated by `|`.
     let mut libs = native_libs(&rustc, &target, &out);
-    // The probe above has no dependencies; the runtime's (getrandom, ring, rustls, SQLite,
-    // mimalloc) also need these on Windows.
+    // The probe above has no dependencies; the runtime's (getrandom, ring, rustls, mimalloc, and
+    // SQLite from the `sqlite` package) also need these on Windows.
     if target.contains("windows") {
         libs.extend(
             ["-ladvapi32", "-lbcrypt", "-lcrypt32", "-lsecur32", "-lpsapi", "-lshell32", "-luser32"].map(String::from),

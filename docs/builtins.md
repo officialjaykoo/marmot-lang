@@ -17,4 +17,4 @@ Split by topic; read one file.
 - [Math](builtins/math.md)
 - [Number](builtins/number.md)
 - [JSON · Map · Set · Object · Date](builtins/map-set-json-object-date.md)
-- [Typed arrays](builtins/typed-arrays.md) (`Int32Array`, `Float64Array` …) and [simd](builtins/simd.md) and [tensor](builtins/tensor.md) (marmot: matrix product, matrices with sizes in the type), [BitSet](builtins/bitset.md) (marmot: a fixed number of bits, 1 bit per element), [VecDeque, BinaryHeap, BTreeMap](builtins/collections.md) (marmot: queue, priority queue, sorted map)
+- [Typed arrays](builtins/typed-arrays.md) (`Int32Array`, `Float64Array` …) and [simd](builtins/simd.md) (marmot: matrix product; `tensor` and `simd.matmulFast` are in the official package `tensor`), [BitSet](builtins/bitset.md) (marmot: a fixed number of bits, 1 bit per element), [VecDeque, BinaryHeap, BTreeMap](builtins/collections.md) (marmot: queue, priority queue, sorted map)

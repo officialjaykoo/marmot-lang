@@ -1,6 +1,6 @@
 use super::*;
 
-// ---------- simd.matmul / simd.matmulFast: matrix product of row-major typed arrays ----------
+// ---------- simd.matmul: matrix product of row-major typed arrays ----------
 //
 // `simd.matmul(a, b, m, k, n)` (`a` is m×k, `b` is k×n, result m×n) gives exactly what this TS
 // loop gives, bit for bit, on every computer:
@@ -14,9 +14,9 @@ use super::*;
 // is vector code; `pulp` runs the same code compiled for the best vector unit the CPU has
 // (AVX2 …) — wider registers change speed, never the arithmetic. Rust never fuses `x * y + z`.
 //
-// `simd.matmulFast` hands the product to the `gemm` crate (blocking, FMA, runtime CPU
-// dispatch): 3–4x faster again, but the last bits of each element depend on the CPU, so it is
-// not what the TS loop gives. It is its own name for that reason.
+// `simd.matmulFast` (the `gemm` crate: blocking, FMA, runtime CPU
+// dispatch; 3–4x faster again, but the last bits depend on the CPU, so it is its own name) is not in
+// the core: it comes from the `tensor` package (native/gemm.rs).
 
 const MR: usize = 4;
 const NR: usize = 8;
@@ -84,7 +84,7 @@ impl pulp::WithSimd for Exact<'_> {
     }
 }
 
-fn dims(x: &TaObj, y: &TaObj, m: i64, k: i64, n: i64, what: &str) -> (usize, usize, usize) {
+pub(crate) fn dims(x: &TaObj, y: &TaObj, m: i64, k: i64, n: i64, what: &str) -> (usize, usize, usize) {
     if m < 0 || k < 0 || n < 0 {
         range_error(&format!("simd.{what}: negative size ({m}, {k}, {n})"));
     }
@@ -102,25 +102,20 @@ fn dims(x: &TaObj, y: &TaObj, m: i64, k: i64, n: i64, what: &str) -> (usize, usi
 }
 
 /// The elements as doubles (a `Float64Array` is used in place).
-fn as_f64s(o: &TaObj) -> std::borrow::Cow<'_, [f64]> {
+pub(crate) fn as_f64s(o: &TaObj) -> std::borrow::Cow<'_, [f64]> {
     match f64s(o) {
         Some(s) => std::borrow::Cow::Borrowed(s),
         None => std::borrow::Cow::Owned((0..o.len).map(|i| o.get(i)).collect()),
     }
 }
 
-/// `simd.matmul(a, b, m, k, n)` (`fast` 0) and `simd.matmulFast` (`fast` 1): a new `m * n`
+/// `simd.matmul(a, b, m, k, n)`: a new `m * n`
 /// typed array of a's kind (both inputs borrowed; the checker allows only the float kinds).
 #[no_mangle]
-pub extern "C" fn marmot_simd_matmul(a: V, b: V, m: i64, k: i64, n: i64, fast: i64) -> V {
+pub extern "C" fn marmot_simd_matmul(a: V, b: V, m: i64, k: i64, n: i64) -> V {
     let (x, y) = (ta(a), ta(b));
-    let what = if fast == 1 { "matmulFast" } else { "matmul" };
-    let (m, k, n) = dims(x, y, m, k, n, what);
+    let (m, k, n) = dims(x, y, m, k, n, "matmul");
     let mut out = TaObj::new(x.kind(), m * n);
-    if fast == 1 {
-        fast_product(x, y, &mut out, (m, k, n));
-        return new_ta(out);
-    }
     let (pa, pb) = (as_f64s(x), as_f64s(y));
     match f64s_mut(&mut out) {
         Some(c) => pulp::Arch::new().dispatch(Exact { a: &pa, b: &pb, c, dims: (m, k, n) }),
@@ -133,70 +128,4 @@ pub extern "C" fn marmot_simd_matmul(a: V, b: V, m: i64, k: i64, n: i64, fast: i
         }
     }
     new_ta(out)
-}
-
-fn fast_product(x: &TaObj, y: &TaObj, out: &mut TaObj, (m, k, n): (usize, usize, usize)) {
-    if m * n == 0 {
-        return;
-    }
-    if x.kind() == Kind::F64 {
-        let (pa, pb) = (as_f64s(x), as_f64s(y));
-        let c = f64s_mut(out).unwrap_or_default();
-        // SAFETY: `pa` is m*k, `pb` is k*n and `c` is m*n doubles (checked by `dims`), all
-        // row-major (column stride 1, row stride the row length); `c` is not read (beta 0).
-        unsafe {
-            gemm::gemm::<f64>(
-                m,
-                n,
-                k,
-                c.as_mut_ptr(),
-                1,
-                n as isize,
-                false,
-                pa.as_ptr(),
-                1,
-                k as isize,
-                pb.as_ptr(),
-                1,
-                n as isize,
-                0.0,
-                1.0,
-                false,
-                false,
-                false,
-                gemm::Parallelism::None,
-            );
-        }
-    } else {
-        let pa: Vec<f32> = (0..x.len).map(|i| x.get(i) as f32).collect();
-        let pb: Vec<f32> = (0..y.len).map(|i| y.get(i) as f32).collect();
-        let mut c = vec![0.0f32; m * n];
-        // SAFETY: as above, with `f32`s.
-        unsafe {
-            gemm::gemm::<f32>(
-                m,
-                n,
-                k,
-                c.as_mut_ptr(),
-                1,
-                n as isize,
-                false,
-                pa.as_ptr(),
-                1,
-                k as isize,
-                pb.as_ptr(),
-                1,
-                n as isize,
-                0.0,
-                1.0,
-                false,
-                false,
-                false,
-                gemm::Parallelism::None,
-            );
-        }
-        for (i, v) in c.iter().enumerate() {
-            out.put(i, f64::from(*v));
-        }
-    }
 }

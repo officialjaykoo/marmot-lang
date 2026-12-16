@@ -505,3 +505,33 @@ impl Checker {
         Some(arr)
     }
 }
+
+impl Checker {
+    /// A name that an official package gives is used here: recorded, or MARMOT-E305 when the program
+    /// does not use the package (once per file and feature).
+    pub(crate) fn use_feature(&mut self, feature: &str, what: &str, span: Span) {
+        if self.features.contains(feature) {
+            // the program really uses it: its native code is linked (the prelude of `tensor` is
+            // checked whether or not a program calls it, so it does not count)
+            if Some(self.cur) != self.tensor_mod {
+                self.used.insert(feature.to_string());
+            }
+            return;
+        }
+        if !self.gated.insert((self.cur, feature.to_string())) {
+            return;
+        }
+        let Some((_, name, git, tag, gives)) = crate::official::package_of(feature) else { return };
+        self.err(
+            Diagnostic::new(
+                "MARMOT-E305",
+                span,
+                format!("`{what}` is not in the core: it comes from the official package `{name}`"),
+            )
+            .hint(format!(
+                "The package gives {gives}. Add it to the project with `marmot add {git}@{tag} --as {name}` (then `marmot fetch`); \
+                 docs/rules/10-packages.md says how packages work."
+            )),
+        );
+    }
+}

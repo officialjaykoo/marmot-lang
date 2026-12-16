@@ -27,6 +27,16 @@ impl Checker {
         // `tensor.zeros(2, 3)` are the literal arguments
         if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if matches!(&recv.kind, ExprKind::Var(ns) if ns == "tensor") && self.lookup("tensor").is_none() {
+                if !self.features.contains("tensor") {
+                    self.use_feature("tensor", "tensor", span);
+                    for a in args.iter_mut() {
+                        self.infer(a, None);
+                    }
+                    return Ty::Unknown;
+                }
+                if name == "matmulFast" {
+                    self.use_feature("tensor", "tensor.matmulFast", span);
+                }
                 let q = crate::tensor::fn_name(name);
                 if self.fns.contains_key(&q) {
                     let args = std::mem::take(args);
@@ -105,6 +115,15 @@ impl Checker {
                     };
                 }
             }
+        }
+        // a name an official package gives (`table`, `http.json`, `simd.matmulFast`)
+        let gated_name = match &e.kind {
+            ExprKind::StdCall { name, .. } => Some(name.clone()),
+            ExprKind::Call { name, .. } if name == "table" => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(feature) = gated_name.as_deref().and_then(crate::official::feature_of_call) {
+            self.use_feature(feature, gated_name.as_deref().unwrap_or_default(), span);
         }
         // `f(x)` on a local function value
         if let ExprKind::Call { name, args, targs } = &mut e.kind {

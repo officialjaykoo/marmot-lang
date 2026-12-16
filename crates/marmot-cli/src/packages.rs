@@ -36,7 +36,7 @@ fn project_dir(start: &Path) -> Option<PathBuf> {
     }
 }
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     if let Some(c) = std::env::var_os("MARMOT_CACHE") {
         return PathBuf::from(c);
     }
@@ -49,7 +49,7 @@ fn package_dir(hash: &str) -> PathBuf {
     cache_dir().join(hash.trim_start_matches("sha256-").chars().take(32).collect::<String>())
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -114,7 +114,7 @@ fn manifest_deps(manifest: &Value) -> BTreeMap<String, (String, String)> {
 
 /// `sha256-<hex>` of every file under `dir` except `.git`: each as its `/` path, a NUL, its
 /// length, a NUL and its bytes, in path order.
-fn content_hash(dir: &Path) -> Result<String, String> {
+pub(crate) fn content_hash(dir: &Path) -> Result<String, String> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
         for e in std::fs::read_dir(dir)? {
             let e = e?;
@@ -174,6 +174,12 @@ fn download(git_url: &str, rev: &str) -> Result<(String, String, PathBuf), Strin
     std::fs::remove_dir_all(tmp.join(".git")).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let hash = content_hash(&tmp)?;
     let dest = package_dir(&hash);
+    // the folder is named by the content hash: one that is there already (another marmot is
+    // adding the same package at this moment, or an earlier add) has the same files
+    if dest.exists() && content_hash(&dest).ok().as_deref() == Some(hash.as_str()) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Ok((commit, hash, dest));
+    }
     if dest.exists() {
         std::fs::remove_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     }
@@ -349,4 +355,88 @@ pub fn read(packages: &BTreeMap<String, PathBuf>, path: &str) -> Result<String, 
         }
         None => std::fs::read_to_string(path).map_err(|e| e.to_string()),
     }
+}
+
+/// What a package's own `marmot.json` says about what it gives the compiler.
+///
+/// ```json
+/// { "name": "sqlite", "provides": ["db"],
+///   "prelude": "tensor.marmot.ts",
+///   "native": { "modules": ["native/db.rs"], "cargo": "native/Cargo.toml" } }
+/// ```
+/// `provides`: the official features (`db`, `http-server`, `tensor`) the checker accepts once the
+/// package is in the project. `prelude`: a marmot file the compiler adds as the `tensor` module.
+/// `native`: Rust modules of the runtime that `marmot build` compiles into the program's runtime
+/// (docs/rules/10-packages.md, "Native packages").
+#[derive(Clone, Debug, Default)]
+pub struct PackageInfo {
+    pub name: String,
+    pub dir: PathBuf,
+    pub provides: Vec<String>,
+    pub prelude: Option<String>,
+    /// Rust modules, as paths below the package folder.
+    pub native_modules: Vec<String>,
+    /// The package's `Cargo.toml` (only its `[dependencies]` count), below the package folder.
+    pub native_cargo: Option<String>,
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
+/// The packages' manifests, in name order.
+pub fn infos(packages: &BTreeMap<String, PathBuf>) -> Result<Vec<PackageInfo>, String> {
+    let mut out = Vec::new();
+    for (name, dir) in packages {
+        let mut info = PackageInfo { name: name.clone(), dir: dir.clone(), ..PackageInfo::default() };
+        let manifest = dir.join(MANIFEST);
+        if manifest.is_file() {
+            let m = read_json(&manifest)?;
+            info.provides = strings(m.get("provides"));
+            info.prelude = m.get("prelude").and_then(Value::as_str).map(String::from);
+            if let Some(n) = m.get("native") {
+                info.native_modules = strings(n.get("modules"));
+                info.native_cargo = n.get("cargo").and_then(Value::as_str).map(String::from);
+                for module in &info.native_modules {
+                    if !dir.join(module).is_file() {
+                        return Err(format!("package `{name}`: native module {module} is missing"));
+                    }
+                }
+            }
+        }
+        out.push(info);
+    }
+    Ok(out)
+}
+
+/// What the packages give the checker: features and the `tensor` module's source.
+pub fn extensions(infos: &[PackageInfo]) -> Result<marmot::program::Extensions, String> {
+    let mut ext = marmot::program::Extensions::default();
+    for i in infos {
+        ext.features.extend(i.provides.iter().cloned());
+        if let Some(p) = &i.prelude {
+            let text = std::fs::read_to_string(i.dir.join(p)).map_err(|e| format!("package `{}`: {p}: {e}", i.name))?;
+            ext.tensor_prelude = Some(text);
+        }
+    }
+    Ok(ext)
+}
+
+/// The packages whose native code the program needs: those whose feature the checked code
+/// really uses, and those with native code whose files the program imports.
+pub fn native_for(infos: &[PackageInfo], prog: &marmot::program::Program) -> Vec<PackageInfo> {
+    infos
+        .iter()
+        .filter(|i| !i.native_modules.is_empty())
+        .filter(|i| {
+            i.provides.iter().any(|f| prog.used_features.contains(f))
+                || prog
+                    .files
+                    .iter()
+                    .any(|f| f.path.starts_with(&format!("{}{}/", marmot::program::PACKAGE_PREFIX, i.name)))
+        })
+        .cloned()
+        .collect()
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-mod matmul;
+pub(crate) mod matmul;
 
 // ---------- typed arrays (TS `Int32Array`, `Float64Array` …) ----------
 //
@@ -50,12 +50,12 @@ pub(crate) struct TaObj {
     tag: i64,
     kind: i64,
     ptr: *mut u8,
-    len: usize,
+    pub(crate) len: usize,
     words: usize,
 }
 
 impl TaObj {
-    fn new(kind: Kind, len: usize) -> TaObj {
+    pub(crate) fn new(kind: Kind, len: usize) -> TaObj {
         let n = (len * kind.size()).div_ceil(8);
         let mut v = ManuallyDrop::new(vec![0u64; n]);
         TaObj { tag: T_TA, kind: kind as i64, ptr: v.as_mut_ptr() as *mut u8, len, words: v.capacity() }
@@ -184,7 +184,7 @@ fn ta_mut<'a>(p: V) -> &'a mut TaObj {
     unsafe { &mut *(p as *mut TaObj) }
 }
 
-fn new_ta(o: TaObj) -> V {
+pub(crate) fn new_ta(o: TaObj) -> V {
     new_obj(o)
 }
 
@@ -492,7 +492,7 @@ fn f64s(o: &TaObj) -> Option<&[f64]> {
     Some(unsafe { std::slice::from_raw_parts(o.ptr as *const f64, o.len) })
 }
 
-fn f64s_mut(o: &mut TaObj) -> Option<&mut [f64]> {
+pub(crate) fn f64s_mut(o: &mut TaObj) -> Option<&mut [f64]> {
     if o.kind() != Kind::F64 {
         return None;
     }

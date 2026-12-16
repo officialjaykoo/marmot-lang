@@ -13,5 +13,6 @@ The rules are split by topic. Read only the file you need (an error message name
 - [7. What is guaranteed and what is not](rules/07-guarantees.md)
 - [8. Reading run-time errors (message, values, call chain)](rules/08-runtime-errors.md)
 - [9. Naming rules (how names are chosen; read before adding or renaming a function)](rules/09-naming.md)
+- [10. Packages, official packages (sqlite, http-server, tensor) and native code](rules/10-packages.md)
 - [Error codes](errors/README.md): one file per code, `marmot explain E209`
 - [Standard function reference](reference/README.md)

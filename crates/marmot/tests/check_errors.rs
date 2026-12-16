@@ -1,7 +1,12 @@
 //! Each verifier rule rejects a small program with its error code (and nothing else crashes).
 
+/// The checker with every official feature on (the packages' own tests build and run programs).
+fn check_source(file: &str, src: &str) -> marmot::Checked {
+    marmot::check_source_ext(file, src, &marmot::program::Extensions::all_official())
+}
+
 fn codes(src: &str) -> Vec<&'static str> {
-    marmot::check_source("t.marmot.ts", src).diags.iter().map(|d| d.code).collect()
+    check_source("t.marmot.ts", src).diags.iter().map(|d| d.code).collect()
 }
 
 fn assert_code(src: &str, code: &str) {
@@ -10,7 +15,7 @@ fn assert_code(src: &str, code: &str) {
 }
 
 fn assert_clean(src: &str) {
-    let d = marmot::check_source("t.marmot.ts", src).diags;
+    let d = check_source("t.marmot.ts", src).diags;
     assert!(
         d.is_empty(),
         "want no errors\n--- source ---\n{src}\n--- got --- {:?}",
@@ -221,7 +226,7 @@ fn recursion_and_entry_shapes() {
     for (body, code) in cases {
         assert_code(&with_prelude(body), code);
     }
-    let msg = marmot::check_source(
+    let msg = check_source(
         "t.marmot.ts",
         "function a(n: int): int { return b(n); }\nfunction b(n: int): int { return a(n); }",
     )
@@ -301,7 +306,7 @@ fn decreasing_recursion() {
         ("function ack(m: int, n: int): int { if (m <= 0) { return n + 1; } if (n <= 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }", &["different arguments"]),
     ];
     for (src, words) in rejected {
-        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
+        let diags = check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
         let msg = diags.iter().find(|d| d.code == "MARMOT-E405").map(|d| d.message.clone());
         let Some(msg) = msg else { panic!("no MARMOT-E405 for {src}: {diags:?}") };
         for w in *words {
@@ -324,7 +329,7 @@ fn mutual_recursion() {
         "function a(xs: int[]): int { return xs.length === 0 ? 0 : b(xs.slice(1)); }\nfunction b(xs: int[]): int { return xs.length === 0 ? 1 : c(xs.slice(1)); }\nfunction c(xs: int[]): int { return xs.length === 0 ? 2 : a(xs.slice(1)); }",
     ];
     for src in accepted {
-        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
+        let diags = check_source("t.marmot.ts", &with_prelude(&format!("{tree}{src}"))).diags;
         let bad: Vec<_> =
             diags.iter().filter(|d| d.code == "MARMOT-E405" && !d.warning || d.code == "MARMOT-E401").collect();
         assert!(bad.is_empty(), "{src}: {bad:?}");
@@ -338,7 +343,7 @@ fn mutual_recursion() {
         ("function a(m: int, n: int): int { if (m <= 0 || n <= 0) { return 0; } return b(m - 1, n); }\nfunction b(m: int, n: int): int { if (m <= 0 || n <= 0) { return 1; } return a(m, n - 1); }", false, &["no one parameter position"]),
     ];
     for (src, is_error, words) in rejected {
-        let diags = marmot::check_source("t.marmot.ts", &with_prelude(src)).diags;
+        let diags = check_source("t.marmot.ts", &with_prelude(src)).diags;
         let Some(d) = diags.iter().find(|d| d.code == "MARMOT-E405") else { panic!("no E405 for {src}: {diags:?}") };
         assert_eq!(!d.warning, *is_error, "{src}: {d:?}");
         for w in *words {
@@ -395,7 +400,7 @@ fn loops_end_or_warn() {
         ("function f(n: int): int { let i = 0; while (i < n) { decreases(i); i++; } return i; }", &["`i` is at least 0"]),
     ];
     for (src, words) in warned {
-        let diags = marmot::check_source("t.marmot.ts", &with_prelude(src)).diags;
+        let diags = check_source("t.marmot.ts", &with_prelude(src)).diags;
         let Some(d) = diags.iter().find(|d| d.code == "MARMOT-E400") else {
             panic!("no MARMOT-E400 for {src}: {diags:?}")
         };
@@ -408,7 +413,7 @@ fn loops_end_or_warn() {
     // a measure that cannot be read is an error (the note itself is wrong)
     let bad =
         "function f(xs: int[]): int { let i = 0; while (i < 3) { decreases(unwrapOr(xs.at(0), 0)); i++; } return i; }";
-    let diags = marmot::check_source("t.marmot.ts", &with_prelude(bad)).diags;
+    let diags = check_source("t.marmot.ts", &with_prelude(bad)).diags;
     assert!(diags.iter().any(|d| d.code == "MARMOT-E400" && !d.warning), "{diags:?}");
     // a `decreases` later in a loop body is in the wrong place
     assert_code(
@@ -422,7 +427,7 @@ fn loops_end_or_warn() {
 #[test]
 fn recursion_warning_or_error() {
     let severity = |src: &str| {
-        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        let diags = check_source("t.marmot.ts", src).diags;
         let d = diags.iter().find(|d| d.code == "MARMOT-E405").unwrap_or_else(|| panic!("no E405 for {src}"));
         (d.warning, d.message.clone())
     };
@@ -505,7 +510,7 @@ fn local_changes_agree_with_ts() {
         ("class C { n: int = 0; }\nfunction f(): int { const c = new C(); c.n = 2; return c.n; }", "MARMOT-E106", "class"),
     ];
     for (src, code, words) in rejected {
-        let diags = marmot::check_source("t.marmot.ts", &with_prelude(&format!("{base}{src}"))).diags;
+        let diags = check_source("t.marmot.ts", &with_prelude(&format!("{base}{src}"))).diags;
         let d = diags.iter().find(|d| d.code == *code);
         let Some(d) = d else { panic!("no {code} for {src}: {diags:?}") };
         assert!(d.message.contains(words), "message for {src} lacks {words}: {}", d.message);
@@ -526,7 +531,8 @@ export function main(cli: Cli, fs: Fs): Exit {
 }
 "#;
     let read = |_: &str| Ok(src.to_string());
-    let prog = marmot::check_program("t.marmot.ts", &read).expect("loads");
+    let prog = marmot::check_program_ext("t.marmot.ts", &read, None, &marmot::program::Extensions::all_official())
+        .expect("loads");
     assert!(prog.diags.iter().all(|d| d.is_empty()));
     // what the functions do, not which capabilities they hold: `db` and `fs` are unused
     let report: String = marmot::effects_report(&prog).into_iter().map(|(_, t)| t).collect();
@@ -543,7 +549,7 @@ fn int64_literals_and_string_length() {
     assert_code("function f(): int { return 0x7fffffffffffffff; }", "MARMOT-E213");
     assert_code("function f(): int { return 9223372036854775808; }", "MARMOT-E213");
     assert_code("function f(): int { return -9223372036854775809; }", "MARMOT-E213");
-    let d = marmot::check_source("t.marmot.ts", "function f(): int { return 9007199254740993; }").diags;
+    let d = check_source("t.marmot.ts", "function f(): int { return 9007199254740993; }").diags;
     assert!(d[0].message.contains("9007199254740992"), "{}", d[0].message);
     // .length is the UTF-16 length, as in TS; str.charCount counts code points
     assert_clean("function f(s: string): int { return s.length + str.charCount(s); }");
@@ -603,8 +609,7 @@ fn ts_builtins_forbidden_with_alternatives() {
         assert_code(src, code);
     }
     // the error for a mutating method shows the copying alternative
-    let d =
-        marmot::check_source("t.marmot.ts", "function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }").diags;
+    let d = check_source("t.marmot.ts", "function f(xs: int[]): int[] { return xs.sort((a, b) => a - b); }").diags;
     let text = format!("{:?}", d.iter().map(|d| (&d.message, &d.hint, &d.fix)).collect::<Vec<_>>());
     assert!(text.contains("toSorted"), "{text}");
 }
@@ -688,7 +693,7 @@ fn json_decode_needs_a_data_type() {
 #[test]
 fn test_functions_take_nothing_or_db() {
     let codes = |src: &str| -> Vec<&'static str> {
-        marmot::check_source("t.test.marmot.ts", src).diags.iter().map(|d| d.code).collect()
+        check_source("t.test.marmot.ts", src).diags.iter().map(|d| d.code).collect()
     };
     assert_eq!(
         codes("function testA(): Check[] { return []; }\nfunction testB(db: Db): Check[] { return []; }"),
@@ -850,7 +855,7 @@ fn exact_edits_keep_the_ts_meaning() {
         ),
     ];
     for (src, want) in cases {
-        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        let diags = check_source("t.marmot.ts", src).diags;
         let (got, n) = marmot::diag::apply_edits(src, &diags);
         assert!(n > 0, "no edit for {src}: {diags:?}");
         assert_eq!(got, want);
@@ -859,7 +864,7 @@ fn exact_edits_keep_the_ts_meaning() {
     // no edit where the operands are not written out or the meaning would change
     let none = ["function f(a: int): int { let t = 6; t /= a; return t; }"];
     for src in none {
-        let diags = marmot::check_source("t.marmot.ts", src).diags;
+        let diags = check_source("t.marmot.ts", src).diags;
         assert!(!diags.is_empty(), "{src}");
         assert!(diags.iter().all(|d| d.edit.is_none()), "edit for {src}: {diags:?}");
     }
@@ -957,7 +962,7 @@ fn ts_valid_comparisons_and_loops_are_accepted() {
         assert_clean(body);
     }
     // still refused, each with its own message
-    let got = |src: &str| marmot::check_source("t.marmot.ts", src).diags;
+    let got = |src: &str| check_source("t.marmot.ts", src).diags;
     let d = got("function f(c: string | null, d: string | undefined): boolean { return c === d; }");
     assert!(d.iter().any(|x| x.code == "MARMOT-E209" && x.message.contains("cannot be compared")), "{d:?}");
     let d = got("function f(r: Result<int, string>): int { if (!r.ok) { return 0; } return r.value + r.value; }");
@@ -1093,4 +1098,28 @@ fn std_collections_follow_the_array_rules() {
          let h = new BinaryHeap<string>(); h.push(1, \"a\"); const c = d.clone(); d.pushFront(2); \
          return (x ?? 0) + c.length + d.length + h.length; }",
     );
+}
+
+/// What an official package gives is E305 without the package (the package's own tests run the
+/// programs), and nothing else is reported for the same name in one file.
+#[test]
+fn official_package_names_need_their_package() {
+    let none = marmot::program::Extensions::default();
+    let codes_of = |src: &str| -> Vec<&'static str> {
+        marmot::check_source_ext("t.marmot.ts", src, &none).diags.iter().map(|d| d.code).collect()
+    };
+    for src in [
+        "function f(db: Db): int { return 1; }",
+        "export function handle(req: HttpRequest): HttpResponse { return http.text(200, \"x\"); }",
+        "function f(a: Float64Array): Float64Array { return simd.matmulFast(a, a, 1, 1, 1); }",
+        "function f(): number { const t = tensor.zeros(1, 1); return tensor.sum(t); }",
+        "function f(a: Tensor<[2, 2]>): int { return 1; }",
+    ] {
+        assert!(codes_of(src).contains(&"MARMOT-E305"), "{src}: {:?}", codes_of(src));
+    }
+    let d = marmot::check_source_ext("t.marmot.ts", "function f(db: Db): int { return 1; }", &none).diags;
+    let hint = d.iter().find(|d| d.code == "MARMOT-E305").and_then(|d| d.hint.clone()).unwrap_or_default();
+    assert!(hint.contains("marmot add https://github.com/officialjaykoo/marmot-sqlite@v0.1.0 --as sqlite"), "{hint}");
+    // without the names there is nothing to report
+    assert!(!codes_of("function f(): int { return 1; }").contains(&"MARMOT-E305"));
 }

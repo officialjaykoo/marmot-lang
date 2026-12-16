@@ -370,6 +370,7 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
 
 #[cfg(not(test))]
 pub(crate) fn run() {
+    ext_init();
     RC_CHECK.store(std::env::var_os("MARMOT_RC_CHECK").is_some(), Ordering::Relaxed);
     marmot_count_reuse.store(i64::from(std::env::var_os("MARMOT_LEAK_CHECK").is_some()), Ordering::Relaxed);
     FREE_AT_EXIT.store(

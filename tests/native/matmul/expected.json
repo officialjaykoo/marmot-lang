@@ -3,7 +3,7 @@
   "runs": [
     {
       "args": [],
-      "stdout": "2x3 * 3x2 = 58,64,139,154\nfast      = 58,64,139,154\n3x3: fast within 1e-9 of exact: true\n8x8: fast within 1e-9 of exact: true\n33x33: fast within 1e-9 of exact: true\n100x100: fast within 1e-9 of exact: true\nf32 fast within 1e-5 of exact: true, 9 elements\nempty 0 0\n",
+      "stdout": "2x3 * 3x2 = 58,64,139,154\n3x3: 9 elements, first -0.2797169999999999\n8x8: 64 elements, first -0.9943959999999997\n33x33: 1089 elements, first -1.674271999999999\nf32 9 elements\nempty 0\n",
       "stderr": "",
       "code": 0
     },
@@ -12,7 +12,7 @@
         "x"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: simd.matmul: a has 6 elements and b has 6, but 2x2 times 2x2 needs 4 and 4\n    at main (main.marmot.ts:41:19)\n",
+      "stderr": "marmot: RangeError: simd.matmul: a has 6 elements and b has 6, but 2x2 times 2x2 needs 4 and 4\n    at main (main.marmot.ts:30:19)\n",
       "code": 101
     }
   ]

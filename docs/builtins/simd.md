@@ -10,7 +10,7 @@
 | `simd.sumFast(a)` | `number` | the sum with the CPU's vector width (1.4x faster than `sum` on a 200k-element `Float64Array`); **the last digits depend on the CPU**, so it is not what the TS loop or `simd.sum` gives. Exact for integer-valued data below 2^53. |
 | `simd.dot(a, b)` | `number` | Σ `a[i] * b[i]`, in four lanes |
 | `simd.matmul(a, b, m, k, n)` | a new typed array of `a`'s kind with `m * n` elements | the triple loop below, bit for bit |
-| `simd.matmulFast(a, b, m, k, n)` | the same shape of result | the same product, **not** bit-identical (below) |
+| `simd.matmulFast(a, b, m, k, n)` | the same shape of result | (official package `tensor`) the same product, **not** bit-identical (below) |
 | `simd.amin(a)` / `simd.amax(a)` | `number` | `Math.min(...a)` / `Math.max(...a)`: `Infinity` / `-Infinity` when empty, NaN if any is NaN |
 
 - `a` and `b` are the same kind (E201) and the same length (else the program stops: `RangeError`).

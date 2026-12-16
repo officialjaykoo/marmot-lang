@@ -8,6 +8,8 @@ impl Checker {
         let quals: Vec<String> = p.files.iter().map(|f| f.id.clone()).collect();
         let q = |m: usize, name: &str| format!("{}{QUAL}{name}", quals[m]);
         self.tensor_mod = p.files.iter().position(|f| f.id == crate::tensor::STD_ID);
+        self.features = p.features.clone();
+        self.gate_signatures(p);
         // 1. type aliases of every module
         for (m, module) in p.modules.iter().enumerate() {
             self.cur = m;
@@ -269,6 +271,7 @@ impl Checker {
             self.cur = m;
             self.err(d);
         }
+        p.used_features = self.used.clone();
     }
 
     /// Local names of the functions visible in module `m` (its own and imported ones).
@@ -510,6 +513,35 @@ impl Checker {
                 .hint("The first parameter is the capability `ffi: Ffi` (calling C is a side effect). Then the capabilities the C function uses, which declare its effects (fs: Fs if it touches files, net: Net …; they are not passed to C). The other parameters and the result are int (int64_t), float (double), boolean (bool) or string (const char*); a parameter can also be a typed array (a const pointer to its elements, e.g. Float64Array = const double*). No generics.")
                 .fix(format!("declare function {}(ffi: Ffi, x: float): float;", f.name)),
             );
+        }
+    }
+}
+
+impl Checker {
+    /// E305 for the signatures that use what an official package gives: the `Db` capability,
+    /// the HTTP types and the entry point `handle`.
+    fn gate_signatures(&mut self, p: &Program) {
+        for (m, module) in p.modules.iter().enumerate() {
+            self.cur = m;
+            for it in &module.items {
+                let Item::Fn(f) = it else { continue };
+                for param in &f.params {
+                    match &param.ty {
+                        Ty::Cap(Cap::Db) => self.use_feature("db", "Db", param.span),
+                        Ty::Named(n) => {
+                            if let Some(feature) = crate::official::feature_of_type(n) {
+                                self.use_feature(feature, n, param.span);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Ty::Named(n) = &f.ret {
+                    if let Some(feature) = crate::official::feature_of_type(n) {
+                        self.use_feature(feature, n, f.span);
+                    }
+                }
+            }
         }
     }
 }

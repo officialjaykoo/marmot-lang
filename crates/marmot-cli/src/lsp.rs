@@ -232,7 +232,8 @@ impl State {
             }
             packages::read(&pk, p)
         };
-        let mut prog = marmot::program::load(&path, &read).ok()?;
+        let ext = packages::infos(&pk).and_then(|i| packages::extensions(&i)).unwrap_or_default();
+        let mut prog = marmot::program::load_with(&path, &read, &ext).ok()?;
         let mut checker = Checker::new();
         checker.check_program(&mut prog);
         for (m, d) in std::mem::take(&mut checker.diags) {

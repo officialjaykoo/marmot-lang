@@ -10,7 +10,8 @@ fn check(files: &[(&str, &str)], perms: Option<&str>) -> marmot::program::Progra
         |p: &str| files.iter().find(|(n, _)| *n == p).map(|(_, s)| s.to_string()).ok_or_else(|| format!("no file {p}"));
     let manifest = perms.map(|p| format!("{{\"name\": \"app\", \"permissions\": {p}}}"));
     let policy = manifest.as_ref().map(|m| Policy::parse("marmot.json", m).expect("valid marmot.json"));
-    marmot::check_program_with(files[0].0, &read, policy.as_ref()).expect("loads")
+    marmot::check_program_ext(files[0].0, &read, policy.as_ref(), &marmot::program::Extensions::all_official())
+        .expect("loads")
 }
 
 fn effects(src: &str) -> String {
