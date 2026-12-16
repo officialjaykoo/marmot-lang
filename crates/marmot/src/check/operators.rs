@@ -457,9 +457,7 @@ impl Checker {
                         .fix("str.cmp(a, b) < 0");
                     if let (Some((ls, rs)), true) = (sides, strish(a) && strish(b)) {
                         // the same order as TS's operator: same result
-                        d = d.edit(
-                            Edit::new(span).t("str.cmp(").s(ls).t(", ").s(rs).t(format!(") {} 0", op.text())),
-                        );
+                        d = d.edit(Edit::new(span).t("str.cmp(").s(ls).t(", ").s(rs).t(format!(") {} 0", op.text())));
                     }
                     self.err(d);
                 } else if !(num(a) && num(b)) {
