@@ -112,6 +112,7 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Table",
     "Worker",
     "BufWriter",
+    "BitSet",
 ];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
@@ -282,6 +283,12 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "test" => sig(0, vec![Ty::Str], Ty::Bool),
             _ => None,
         },
+        Ty::BitSet => match name {
+            "get" => sig(0, vec![Ty::Int], Ty::Bool),
+            "countOnes" => sig(0, vec![], Ty::Int),
+            "clone" => sig(0, vec![], Ty::BitSet),
+            _ => None,
+        },
         Ty::Writer => match name {
             "writeStr" | "writeLine" => sig(0, vec![Ty::Str], Ty::Int),
             "finish" => sig(0, vec![], Ty::res(Ty::Int, Ty::named("FsError"))),
@@ -377,6 +384,19 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
 /// Advice for well-known TS methods that do not exist here: (code, hint, fix).
 pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match recv {
+        Ty::BitSet => match name {
+            "set" => Some((
+                "MARMOT-E106",
+                "bs.set(i, b) changes a local variable, so it is a statement of its own on a name (not a field, an element or a value).",
+                "bs.set(i, true);",
+            )),
+            "has" | "contains" | "test" | "add" | "insert" | "delete" | "remove" | "clear" | "size" | "count" => Some((
+                "MARMOT-E205",
+                "A BitSet has get(i), set(i, b), countOnes() and length. Read a bit with get, write it with set(i, false) or set(i, true).",
+                "bs.get(i)",
+            )),
+            _ => None,
+        },
         Ty::Typed(_) => match name {
             "subarray" => Some((
                 "MARMOT-E205",

@@ -26,8 +26,20 @@ use crate::diag::{Diagnostic, Edit, Span};
 use crate::ir::{ArrElem, Block, Expr, ExprKind, FnDef, LambdaBody, RecField, StmtKind, Ty, QUAL};
 
 /// Array methods whose result is a new array (TS too).
-const FRESH_METHODS: &[&str] =
-    &["map", "filter", "slice", "concat", "toSorted", "toReversed", "toSpliced", "with", "flatMap", "flat", "split"];
+const FRESH_METHODS: &[&str] = &[
+    "map",
+    "filter",
+    "slice",
+    "concat",
+    "toSorted",
+    "toReversed",
+    "toSpliced",
+    "with",
+    "flatMap",
+    "flat",
+    "split",
+    "clone",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum ReadKind {
@@ -177,7 +189,7 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
                 .ts("Arrays and objects are shared, so changing one name changes the other.")
                 .hint("Store a copy here (the values separate), or store it after all changes.")
                 .fix(format!(
-                    "[...{name}]  or  {{ ...{name} }}  or  new Map({name})  or  {name}.slice()  (a typed array)"
+                    "[...{name}]  or  {{ ...{name} }}  or  new Map({name})  or  {name}.slice()  (a typed array)  or  {name}.clone()  (a BitSet)"
                 )),
                 ReadKind::Iter(..) => Diagnostic::new(
                     "MARMOT-E403",
@@ -616,7 +628,7 @@ fn fresh(e: &Expr, fresh_fns: &BTreeSet<String>) -> bool {
         ExprKind::Array(_) | ExprKind::Record(_) => true,
         ExprKind::Method { name, .. } => FRESH_METHODS.contains(&name.as_str()),
         ExprKind::StdCall { name, .. } => {
-            ["map.", "list.", "str.", "json.", "#map.", "#set.", "#arr.", "#ta.", "simd."]
+            ["map.", "list.", "str.", "json.", "#map.", "#set.", "#arr.", "#ta.", "#bits.", "simd."]
                 .iter()
                 .any(|p| name.starts_with(p))
         }

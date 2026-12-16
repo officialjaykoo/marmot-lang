@@ -9,6 +9,7 @@ use crate::program::{NameKind, Program};
 use crate::std::{self as stdlib, Sig};
 use crate::syntax::FORBIDDEN_GLOBALS;
 
+mod bits;
 mod call_checks;
 mod calls;
 mod expressions;

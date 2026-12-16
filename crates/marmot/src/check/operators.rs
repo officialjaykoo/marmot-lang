@@ -8,7 +8,7 @@ impl Checker {
             // TS `.length`: UTF-16 code units (`str.charCount` counts code points)
             Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
             t if f == "length" && is_str_union(t) => return Ty::Int,
-            Ty::Array(_) | Ty::Typed(_) if f == "length" => return Ty::Int,
+            Ty::Array(_) | Ty::Typed(_) | Ty::BitSet if f == "length" => return Ty::Int,
             Ty::Map(..) if f == "size" => return Ty::Int,
             _ => {}
         }

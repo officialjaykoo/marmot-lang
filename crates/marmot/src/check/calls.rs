@@ -242,6 +242,7 @@ impl Checker {
                 self.instance_of(&mut args[0], &class, span)
             }
             ExprKind::StdCall { name, .. } if name.starts_with("#ta.") => self.typed_std(e),
+            ExprKind::StdCall { name, .. } if name.starts_with("#bits.") => self.bit_std(e),
             ExprKind::StdCall { name, .. } if name.starts_with("simd.") => self.simd_call(e),
             ExprKind::StdCall { name, args, targs } => {
                 let name = name.clone();

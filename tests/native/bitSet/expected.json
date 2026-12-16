@@ -1,0 +1,17 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "130 true false 4 3\n69 false true 0 0\n11000000 4 3\nprimes 168 9592\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": ["outside"],
+      "stdout": "",
+      "stderr": "marmot: RangeError: BitSet position 130 outside 0..130\n    at main (main.marmot.ts:43:5)\n",
+      "code": 101
+    }
+  ]
+}

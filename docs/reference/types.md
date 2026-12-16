@@ -139,3 +139,11 @@ type BufWriter =
 ```
 
 A buffered file writer (made only by `fs.createWriter` or `fs.appendWriter`): `w.writeStr(text): int`, `w.writeLine(text): int` and `w.finish(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages).
+
+## BitSet
+
+```ts
+type BitSet = 
+```
+
+A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages).

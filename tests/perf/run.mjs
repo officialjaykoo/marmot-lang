@@ -1,7 +1,7 @@
 // Repeatable perf runner: builds each program for marmot and Go, runs marmot, Node and Go,
 // checks that all outputs are identical, and prints a markdown table of median times.
 //
-//   node tests/perf/run.mjs [--runs 7] [--only strings,sort] [--label after] [--no-go]
+//   node tests/perf/run.mjs [--runs 7] [--only strings,sort] [--label after] [--no-go] [--no-node]
 //
 // Environment: MARMOT (path of the marmot executable, default target/release/marmot[.exe]),
 // MARMOT_RT_LIB (runtime library to link; see `marmot build`), GO (path of go).
@@ -21,7 +21,8 @@ const arg = (name, def) => {
 const runs = Number(arg("runs", "7"));
 const label = arg("label", "run");
 const noGo = process.argv.includes("--no-go");
-const all = ["strings", "sort", "counting", "recursion", "numeric", "matmul", "mlp", "iofile", "iolines", "iolines2", "fill", "sortkey"];
+const noNode = process.argv.includes("--no-node"); // 200M-element programs: Node would need GBs
+const all = ["strings", "sort", "counting", "recursion", "numeric", "matmul", "mlp", "iofile", "iolines", "iolines2", "fill", "sortkey", "bitsieve", "boolsieve", "bitsieveBig", "boolsieveBig"];
 const only = arg("only", all.join(",")).split(",");
 const marmot = process.env.MARMOT ?? join(root, "target/release", `marmot${exe}`);
 const goBin = process.env.GO ?? (existsSync("C:/Program Files/Go/bin/go.exe") ? "C:/Program Files/Go/bin/go.exe" : "go");
@@ -57,7 +58,7 @@ for (const p of only) {
   const src = join(here, "programs", `${p}.marmot.ts`);
   execFileSync(marmot, ["build", src], { cwd: join(work), stdio: ["ignore", "ignore", "ignore"] });
   const m = timeIt(join(work, ".marmot-out", p, `${p}${exe}`), [], work);
-  const n = timeIt("node", [join(root, "tests/diff/driver.mjs"), src], work);
+  const n = noNode ? null : timeIt("node", [join(root, "tests/diff/driver.mjs"), src], work);
   let g = null;
   if (useGo) {
     const gexe = join(work, `${p}-go${exe}`);
@@ -68,12 +69,12 @@ for (const p of only) {
   if (useRust && existsSync(join(here, "rust-io", "src", `${p}.rs`))) {
     r = timeIt(join(here, "rust-io", "target", "release", `${p}${exe}`), [], work);
   }
-  const same = m.out === n.out && (g === null || g.out === m.out) && (r === null || r.out === m.out);
+  const same = (n === null || m.out === n.out) && (g === null || g.out === m.out) && (r === null || r.out === m.out);
   if (!same) {
-    console.error(`OUTPUT MISMATCH in ${p}\nmarmot:\n${m.out}\nnode:\n${n.out}\ngo:\n${g?.out}\nrust:\n${r?.out}`);
+    console.error(`OUTPUT MISMATCH in ${p}\nmarmot:\n${m.out}\nnode:\n${n?.out}\ngo:\n${g?.out}\nrust:\n${r?.out}`);
     process.exitCode = 1;
   }
-  rows.push({ p, m: m.ms, n: n.ms, g: g?.ms, r: r?.ms, same });
+  rows.push({ p, m: m.ms, n: n?.ms, g: g?.ms, r: r?.ms, same });
 }
 
 const f = (x) => (x === undefined ? "n/a" : x.toFixed(0));

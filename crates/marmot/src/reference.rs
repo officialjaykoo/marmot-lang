@@ -283,6 +283,7 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "A result that may fail. Discarding it is an error."),
         "Table" => ("Table<T>", "A database table (`table<T>(name)`). `T` needs `id: string`."),
         "BufWriter" => ("", "A buffered file writer (made only by `fs.createWriter` or `fs.appendWriter`): `w.writeStr(text): int`, `w.writeLine(text): int` and `w.finish(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages)."),
+        "BitSet" => ("", "A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages)."),
         "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
         "Json" => ("", "A JSON value."),
         "Cli" => ("", "The command line arguments and `--name value` flags that `main` receives."),

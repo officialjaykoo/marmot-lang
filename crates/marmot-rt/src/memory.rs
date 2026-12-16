@@ -119,6 +119,7 @@ pub(crate) fn strong(p: V) -> usize {
             T_ARR => count(p as *const ArrObj),
             T_MAP => count(p as *const MapObj),
             T_TA => count(p as *const TaObj),
+            T_BIT => count(p as *const BitObj),
             _ => count(p as *const DecObj),
         }
     }
@@ -144,6 +145,7 @@ pub extern "C" fn marmot_dup(p: V) {
             T_ARR => Rc::increment_strong_count(p as *const ArrObj),
             T_MAP => Rc::increment_strong_count(p as *const MapObj),
             T_TA => Rc::increment_strong_count(p as *const TaObj),
+            T_BIT => Rc::increment_strong_count(p as *const BitObj),
             _ => Rc::increment_strong_count(p as *const DecObj),
         }
     }
@@ -177,6 +179,7 @@ pub extern "C" fn marmot_drop(p: V) {
             T_ARR => Rc::decrement_strong_count(p as *const ArrObj),
             T_MAP => Rc::decrement_strong_count(p as *const MapObj),
             T_TA => Rc::decrement_strong_count(p as *const TaObj),
+            T_BIT => Rc::decrement_strong_count(p as *const BitObj),
             _ => Rc::decrement_strong_count(p as *const DecObj),
         }
     }
@@ -785,6 +788,7 @@ pub(crate) fn poison(p: V) {
                 o.tag = POISON;
             }),
             T_TA => contents(p as *const TaObj, |o| o.poison()),
+            T_BIT => contents(p as *const BitObj, |o| o.poison()),
             _ => contents(p as *const DecObj, |o| o.tag = POISON),
         }
     }

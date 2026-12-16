@@ -98,6 +98,14 @@ impl<'s> Lower<'s> {
                 let args = self.args(&n.arguments);
                 ExprKind::StdCall { name: "#ta.new".into(), args, targs: vec![Ty::Typed(kind)] }
             }
+            // `new BitSet(n, initial)`
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "BitSet")
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let args = self.args(&n.arguments);
+                ExprKind::StdCall { name: "#bits.new".into(), args, targs: Vec::new() }
+            }
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id)
                     if id.name.as_str() == "Error" || (!matches!(id.name.as_str(), "Map" | "Set" | "Date" | "RegExp")

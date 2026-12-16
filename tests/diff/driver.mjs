@@ -108,6 +108,42 @@ globalThis.list = {
       .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
       .map((p) => p[1]),
 };
+// marmot's `BitSet`: a fixed number of bits (a Uint32Array here); `set` is a statement on a local
+// in marmot (a value), so a plain in-place change gives the same result in Node
+globalThis.BitSet = class BitSet {
+  constructor(n, initial = false) {
+    if (!Number.isInteger(n) || n < 0) throw new RangeError(`Invalid BitSet length: ${n}`);
+    this.length = n;
+    this.w = new Int32Array(Math.ceil(n / 32)).fill(initial ? -1 : 0);
+    if (initial && n % 32) this.w[this.w.length - 1] = (1 << (n % 32)) - 1;
+  }
+  #check(i) {
+    if (!Number.isInteger(i) || i < 0 || i >= this.length) throw new RangeError(`BitSet position ${i} outside 0..${this.length}`);
+  }
+  get(i) {
+    this.#check(i);
+    return ((this.w[i >> 5] >>> (i & 31)) & 1) === 1;
+  }
+  set(i, b) {
+    this.#check(i);
+    if (b) this.w[i >> 5] |= 1 << (i & 31);
+    else this.w[i >> 5] &= ~(1 << (i & 31));
+  }
+  countOnes() {
+    let c = 0;
+    for (let x of this.w) {
+      x = x - ((x >>> 1) & 0x55555555);
+      x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+      c += (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+    }
+    return c;
+  }
+  clone() {
+    const b = new BitSet(this.length);
+    b.w.set(this.w);
+    return b;
+  }
+};
 globalThis.json = {
   encode: sorted,
   toString: (j) => JSON.stringify(j),

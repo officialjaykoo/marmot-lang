@@ -141,6 +141,8 @@ pub enum Ty {
     /// A buffered file writer (`fs.createWriter`): a number in the runtime's list of open
     /// writers; made only by the runtime, never part of data.
     Writer,
+    /// A bit set (`BitSet`, a marmot extra): a fixed number of bits packed in 64-bit words.
+    BitSet,
     /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
     Typed(TaKind),
     Table(Box<Ty>),
@@ -296,6 +298,7 @@ impl Ty {
             Ty::Cap(c) => c.name().into(),
             Ty::Regex => "RegExp".into(),
             Ty::Writer => "BufWriter".into(),
+            Ty::BitSet => "BitSet".into(),
             Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),

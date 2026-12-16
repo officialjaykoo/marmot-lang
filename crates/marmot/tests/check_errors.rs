@@ -971,6 +971,37 @@ fn ts_valid_comparisons_and_loops_are_accepted() {
 /// Typed arrays (batch 4): what would run differently from TS is refused with a fix; the
 /// accepted forms check clean.
 #[test]
+fn bit_sets_refuse_what_differs() {
+    let cases: &[(&str, &str)] = &[
+        ("function f(): int { const b = new BitSet(3); const c = b.set(0, true); return 0; }", "MARMOT-E106"),
+        ("function f(b: BitSet): void { b.set(0, true); }", "MARMOT-E106"),
+        (
+            "function f(): int { let b = new BitSet(3); const c = b; b.set(0, true); return c.countOnes(); }",
+            "MARMOT-E217",
+        ),
+        ("function f(): int { const b = new BitSet(\"a\"); return 0; }", "MARMOT-E201"),
+        ("function f(): int { const b = new BitSet(3, 1); return 0; }", "MARMOT-E201"),
+        ("function f(): int { let b = new BitSet(3); b.set(true, 1); return 0; }", "MARMOT-E201"),
+        ("function f(): boolean { const b = new BitSet(3); return b.has(1); }", "MARMOT-E205"),
+        ("function f(): boolean { const b = new BitSet(3); return b[1]; }", "MARMOT-E205"),
+        ("function f(a: BitSet, b: BitSet): boolean { return equals(a, b); }", "MARMOT-E201"),
+        ("function f(a: BitSet): string { return `${a}`; }", "MARMOT-E204"),
+    ];
+    for (src, code) in cases {
+        assert_code(src, code);
+    }
+    assert_clean(
+        "function f(n: int): int {
+           let b = new BitSet(n, true);
+           b.set(0, false);
+           const c = b.clone();
+           b.set(1, false);
+           return b.countOnes() + (c.get(1) ? 1 : c.length);
+         }",
+    );
+}
+
+#[test]
 fn typed_arrays_refuse_what_differs() {
     let cases: &[(&str, &str)] = &[
         ("function f(t: Int32Array): Int32Array { return t.subarray(1); }", "MARMOT-E205"),

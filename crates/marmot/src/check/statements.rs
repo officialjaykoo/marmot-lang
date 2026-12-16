@@ -307,6 +307,7 @@ impl Checker {
                     (Ty::Array(_), "splice") => method(var(&v, at), "toSpliced", args),
                     (Ty::Array(_), "sort") => method(var(&v, at), "toSorted", args),
                     (Ty::Array(_), "reverse") => method(var(&v, at), "toReversed", args),
+                    (Ty::BitSet, "set") => std("#bits.set", [var(&v, at)].into_iter().chain(args).collect()),
                     (Ty::Typed(_), "fill" | "set" | "sort" | "reverse") => {
                         std(&format!("#ta.{name}"), [var(&v, at)].into_iter().chain(args).collect())
                     }
@@ -414,6 +415,7 @@ impl Checker {
                     Ty::Map(..) => format!("const {name}2 = new Map({name});"),
                     Ty::Array(_) => format!("const {name}2 = [...{name}];"),
                     Ty::Typed(_) => format!("const {name}2 = {name}.slice();"),
+                    Ty::BitSet => format!("const {name}2 = {name}.clone();"),
                     _ => format!("const {name}2 = {{ ...{name} }};"),
                 };
                 let is_class = matches!(&declared, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));

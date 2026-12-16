@@ -59,6 +59,8 @@ pub enum NTy {
     Fn(usize),
     /// A typed array (the runtime's `TaObj`, see `func/arrays.rs`).
     Typed(crate::ir::TaKind),
+    /// A bit set (the runtime's `BitObj`: pointer and length where an array keeps them).
+    BitSet,
     /// `T | null` / `Option<T>` of a heap value `T` that is not itself optional, in the nullable
     /// layout: the value itself, or the one immortal `marmot_none_rec` record when missing (no
     /// `{ kind, value }` record per present value). Other optional values stay the union of records.
@@ -458,6 +460,7 @@ impl<'p> Gen<'p> {
             Ty::App(n, args) => self.alias(n, args, stack)?,
             Ty::Fn(ps, _) => NTy::Fn(ps.len()),
             Ty::Typed(k) => NTy::Typed(*k),
+            Ty::BitSet => NTy::BitSet,
             // the value of a `void` function is `undefined`: an Option that is never present
             Ty::Never => NTy::Int,
             _ => return None,
@@ -695,7 +698,7 @@ impl<'p> Gen<'p> {
             NTy::Dec => out.push('d'),
             // (function values are never compared, encoded or copied: the checker refuses it)
             // (nor are typed arrays: the checker refuses them as data)
-            NTy::Cap(_) | NTy::Fn(_) | NTy::Typed(_) => out.push('i'),
+            NTy::Cap(_) | NTy::Fn(_) | NTy::Typed(_) | NTy::BitSet => out.push('i'),
             NTy::Arr(e) => {
                 out.push('a');
                 self.desc_in(e, out, refs);
