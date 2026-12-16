@@ -294,6 +294,11 @@ impl FnGen<'_, '_, '_> {
                 let opv = c(self, op as i64);
                 self.rt_borrowed_with("marmot_simd_binary", &[a, b], &[opv])?
             }
+            ("simd.matmul" | "simd.matmulFast", [a, b, m, k, n]) => {
+                let fast = c(self, i64::from(name == "simd.matmulFast"));
+                let dims = [self.expr(m)?.0, self.expr(k)?.0, self.expr(n)?.0];
+                self.rt_borrowed_with("marmot_simd_matmul", &[a, b], &[dims[0], dims[1], dims[2], fast])?
+            }
             ("simd.scale", [a, k]) => self.rt_borrowed("marmot_simd_scale", &[a, k])?,
             ("simd.sum", [a]) => self.rt_borrowed("marmot_simd_sum", &[a])?,
             ("simd.dot", [a, b]) => self.rt_borrowed("marmot_simd_dot", &[a, b])?,

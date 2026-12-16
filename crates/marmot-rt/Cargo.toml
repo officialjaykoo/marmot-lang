@@ -23,3 +23,5 @@ mimalloc = { version = "0.1", default-features = false }
 ryu-js = "1.0.4"
 memchr = "2.8.4"
 foldhash = "0.2.0"
+pulp = "0.22"
+gemm = { version = "0.19", default-features = false, features = ["std"] }

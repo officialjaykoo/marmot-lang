@@ -1,0 +1,19 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "2x3 * 3x2 = 58,64,139,154\nfast      = 58,64,139,154\n3x3: fast within 1e-9 of exact: true\n8x8: fast within 1e-9 of exact: true\n33x33: fast within 1e-9 of exact: true\n100x100: fast within 1e-9 of exact: true\nf32 fast within 1e-5 of exact: true, 9 elements\nempty 0 0\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "x"
+      ],
+      "stdout": "",
+      "stderr": "marmot: RangeError: simd.matmul: a has 6 elements and b has 6, but 2x2 times 2x2 needs 4 and 4\n",
+      "code": 101
+    }
+  ]
+}

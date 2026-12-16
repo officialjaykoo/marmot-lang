@@ -1,5 +1,7 @@
 use super::*;
 
+mod matmul;
+
 // ---------- typed arrays (TS `Int32Array`, `Float64Array` …) ----------
 //
 // A typed array is a `TaObj`: words `[tag, kind, ptr, len, words]`. `ptr` and `len` (elements)

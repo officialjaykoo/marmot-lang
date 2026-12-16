@@ -184,13 +184,14 @@ impl Checker {
             "dot" => (2, true),
             "scale" => (2, false),
             "sum" | "minOf" | "maxOf" => (1, true),
+            "matmul" | "matmulFast" => (5, false),
             _ => {
                 for a in args.iter_mut() {
                     self.infer(a, None);
                 }
                 self.err(
                     Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `simd.{f}`"))
-                        .hint("simd has add, sub, mul, div, min, max, scale, dot, sum, minOf and maxOf (docs/builtins/simd.md).")
+                        .hint("simd has add, sub, mul, div, min, max, scale, dot, sum, minOf, maxOf, matmul and matmulFast (docs/builtins/simd.md).")
                         .fix("simd.add(a, b)"),
                 );
                 return Ty::Unknown;
@@ -218,7 +219,30 @@ impl Checker {
             }
             return Ty::Unknown;
         };
-        if f == "scale" {
+        if f == "matmul" || f == "matmulFast" {
+            if !matches!(k, TaKind::Float32 | TaKind::Float64) {
+                self.err(
+                    Diagnostic::new(
+                        "MARMOT-E201",
+                        args[0].span,
+                        format!("type mismatch: simd.{f} works on Float32Array or Float64Array, got {}", k.name()),
+                    )
+                    .hint("A matrix of integers needs Float64Array.from(xs) first; the sums of products are doubles.")
+                    .fix("simd.matmul(Float64Array.from(a), Float64Array.from(b), m, k, n)"),
+                );
+            }
+            let bt = self.infer(&mut args[1], None);
+            if self.typed_of(&bt) != Some(k) && self.resolve(&bt) != Ty::Unknown {
+                self.err(Diagnostic::new(
+                    "MARMOT-E201",
+                    args[1].span,
+                    format!("type mismatch: expected {}, got {}", k.name(), bt.show()),
+                ));
+            }
+            for dim in &mut args[2..] {
+                self.expect(dim, &Ty::Int);
+            }
+        } else if f == "scale" {
             self.expect(&mut args[1], &Ty::Float);
         } else if arity == 2 {
             let bt = self.infer(&mut args[1], None);
