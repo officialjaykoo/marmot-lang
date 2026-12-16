@@ -841,8 +841,8 @@ impl<'a> Walk<'a> {
             }
         };
         match (c, name) {
-            (Cap::Fs, "readText" | "listFiles") => with(self, Kind::Read),
-            (Cap::Fs, "writeText") => with(self, Kind::Write),
+            (Cap::Fs, "readText" | "listFiles" | "readLines") => with(self, Kind::Read),
+            (Cap::Fs, "writeText" | "createWriteStream" | "createAppendStream") => with(self, Kind::Write),
             (Cap::Net, "get") => with(self, Kind::Net),
             (Cap::Env, "get") => with(self, Kind::Env),
             (Cap::Proc, "run") => with(self, Kind::Run),

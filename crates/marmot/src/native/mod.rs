@@ -403,6 +403,8 @@ impl<'p> Gen<'p> {
             Ty::Table(_) => NTy::Str,
             // A worker is its number in the runtime's list; its types travel with each call.
             Ty::Worker(..) => NTy::Int,
+            // A write stream is its number in the runtime's list of open writers.
+            Ty::Writer => NTy::Int,
             Ty::Array(x) => NTy::Arr(Rc::new(self.nty_in(x, stack)?)),
             Ty::Map(k, v) => {
                 let k = self.nty_in(k, stack)?;

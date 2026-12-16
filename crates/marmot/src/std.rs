@@ -111,6 +111,7 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Result",
     "Table",
     "Worker",
+    "WriteStream",
 ];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
@@ -278,6 +279,11 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "test" => sig(0, vec![Ty::Str], Ty::Bool),
             _ => None,
         },
+        Ty::Writer => match name {
+            "write" | "writeLine" => sig(0, vec![Ty::Str], Ty::Int),
+            "end" => sig(0, vec![], Ty::res(Ty::Int, Ty::named("FsError"))),
+            _ => None,
+        },
         Ty::Array(t) => {
             let t = (**t).clone();
             let pred = || Ty::fun(vec![t.clone(), Ty::Int], Ty::Bool);
@@ -338,6 +344,8 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
     match (c, name) {
         (Cap::Fs, "readText") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
         (Cap::Fs, "writeText") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
+        (Cap::Fs, "createWriteStream" | "createAppendStream") => sig(0, vec![Ty::Str], Ty::res(Ty::Writer, fs_err())),
+        (Cap::Fs, "readLines") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
         (Cap::Fs, "listFiles") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
         (Cap::Db, "get") => sig(1, vec![table(), Ty::Str], Ty::opt(v(0))),
         (Cap::Db, "all") => sig(1, vec![table()], Ty::arr(v(0))),

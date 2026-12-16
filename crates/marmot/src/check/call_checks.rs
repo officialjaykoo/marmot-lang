@@ -198,7 +198,7 @@ impl Checker {
             Ty::Record(fs) => fs.iter().all(|(_, x)| self.plain_data(x, seen)),
             Ty::Union(xs) => xs.iter().all(|x| self.plain_data(x, seen)),
             Ty::Named(n) | Ty::App(n, _) if self.classes.contains(n) => false,
-            Ty::Worker(..) => false,
+            Ty::Worker(..) | Ty::Writer => false,
             Ty::Named(_) | Ty::App(..) => {
                 let key = t.show();
                 if seen.contains(&key) {
@@ -320,7 +320,7 @@ impl Checker {
             "equals" => {
                 self.typed_data(name, args, span);
                 if let Some(a) = args.first() {
-                    if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..)) {
+                    if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..) | Ty::Writer) {
                         self.err(Diagnostic::new("MARMOT-E201", span, "equals compares only data values"));
                     }
                 }

@@ -295,6 +295,13 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Fs), "readText") => simple("marmot_fs_read"),
             (NTy::Cap(Cap::Fs), "writeText") => simple("marmot_fs_write"),
             (NTy::Cap(Cap::Fs), "listFiles") => simple("marmot_fs_list"),
+            (NTy::Cap(Cap::Fs), "readLines") => simple("marmot_fs_read_lines"),
+            (NTy::Cap(Cap::Fs), "createWriteStream") => simple("marmot_fs_create_write"),
+            (NTy::Cap(Cap::Fs), "createAppendStream") => simple("marmot_fs_create_append"),
+            // a write stream is a number; `write`, `writeLine` and `end` are its methods
+            (NTy::Int, "write") => simple("marmot_ws_write"),
+            (NTy::Int, "writeLine") => simple("marmot_ws_write_line"),
+            (NTy::Int, "end") => simple("marmot_ws_end"),
             (NTy::Cap(Cap::Clock), "nowMs") => simple("marmot_clock_now"),
             (NTy::Cap(Cap::Log), "info") => simple("marmot_log_info"),
             (NTy::Cap(Cap::Log), "warn") => simple("marmot_log_warn"),

@@ -25,6 +25,39 @@ Writes a file (creates folders). The number of characters written.
 
 - Example: `fs.writeText("out/a.txt", "hi")`
 
+## fs.readLines
+
+```ts
+fs.readLines(path: string): Result<string[], FsError>
+```
+
+The lines of a text file as an array (`\n` or `\r\n` ends a line; the last line needs no ending; an empty file has none). Big files are mapped, not copied through a buffer.
+
+- Differs from TS: Instead of `readFileSync(path, "utf8").split(/\r?\n/)` (the empty last line is not there) or `readline`.
+- Example: `fs.readLines("data.jsonl")`
+
+## fs.createWriteStream
+
+```ts
+fs.createWriteStream(path: string): Result<WriteStream, FsError>
+```
+
+Opens a buffered writer (type `WriteStream`) on a file that it creates or empties (folders are created). `w.write(text)` and `w.writeLine(text)` (adds `\n`) return the number of bytes (UTF-8) and only fill a buffer that goes to the file in large chunks; `w.end()` flushes and closes it and returns `ok(bytes written)` or `err`. A writer that was not ended is flushed when the program ends, before any `fs` read or write, and when `fs.createWriteStream` is called again on the same path. A failed write shows up in `end()` (and as a message on stderr if `end()` is never called).
+
+- Differs from TS: Like Node's `fs.createWriteStream`, but synchronous: no callbacks, no `drain`.
+- Example: `fs.createWriteStream("out.jsonl")`
+
+## fs.createAppendStream
+
+```ts
+fs.createAppendStream(path: string): Result<WriteStream, FsError>
+```
+
+The same as `createWriteStream`, but the lines are added to the end of the file (flag `a`).
+
+- Differs from TS: `fs.createWriteStream(path, { flags: "a" })` in Node.
+- Example: `fs.createAppendStream("log.jsonl")`
+
 ## fs.listFiles
 
 ```ts

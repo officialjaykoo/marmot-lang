@@ -131,3 +131,11 @@ type Worker = Worker<In, Out>
 ```
 
 A worker (made only by `workers.start`): takes `In` and replies with `Out`.
+
+## WriteStream
+
+```ts
+type WriteStream = 
+```
+
+A buffered file writer (made only by `fs.createWriteStream` or `fs.createAppendStream`): `w.write(text): int`, `w.writeLine(text): int` and `w.end(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages).

@@ -227,6 +227,13 @@ fn scopes_follow_deno() {
         ("fs.readText(cli.args[0] ?? \"\");", r#"{"read": true}"#, true),
         ("fs.writeText(\"data/a\", \"\");", r#"{"read": true}"#, false),
         ("fs.listFiles(\"\");", r#"{"read": ["."]}"#, true),
+        ("fs.readLines(\"data/a.jsonl\");", r#"{"read": ["data"]}"#, true),
+        ("fs.readLines(\"other/a.jsonl\");", r#"{"read": ["data"]}"#, false),
+        ("fs.readLines(\"data/a.jsonl\");", r#"{"write": ["data"]}"#, false),
+        ("fs.createWriteStream(\"out/a.jsonl\");", r#"{"write": ["out"]}"#, true),
+        ("fs.createWriteStream(\"out/a.jsonl\");", r#"{"read": ["out"]}"#, false),
+        ("fs.createAppendStream(`out/${cli.args[0]}`);", r#"{"write": ["out"]}"#, true),
+        ("fs.createAppendStream(cli.args[0] ?? \"\");", r#"{"write": ["out"]}"#, false),
         // hosts: the authority must be complete; any port unless the entry names one
         ("net.get(\"https://API.example.com:8443/x\");", r#"{"net": ["api.example.com"]}"#, true),
         ("net.get(\"https://api.example.com:8443/x\");", r#"{"net": ["api.example.com:443"]}"#, false),

@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "bytes 74\nearly 73\nend 74\n[<{\"id\":0,\"label\":\"n0\"}><{\"id\":1,\"label\":\"é\\\"\\n\"}><{\"id\":2,\"label\":\"n2\"}><tail>]\nrow 0 2\nrow 1 3\nrow 2 2\nbad invalid JSON\nappend 6\n[<{\"id\":0,\"label\":\"n0\"}><{\"id\":1,\"label\":\"é\\\"\\n\"}><{\"id\":2,\"label\":\"n2\"}><tail><last>]\nok\n[<a><b><><c>]\nok\n[]\nok\n[<>]\n!NOT_FOUND\n!OUTSIDE_ROOT\ncreate !OUTSIDE_ROOT\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

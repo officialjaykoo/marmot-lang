@@ -226,6 +226,9 @@ pub const ENTRIES: &[Entry] = &[
     // ---- capabilities
     e(C(Cap::Fs), "readText", "path", "Reads a file inside the working folder.", "A capability parameter instead of a global `fs`.", "fs.readText(\"notes.txt\")"),
     e(C(Cap::Fs), "writeText", "path, text", "Writes a file (creates folders). The number of characters written.", "", "fs.writeText(\"out/a.txt\", \"hi\")"),
+    e(C(Cap::Fs), "readLines", "path", "The lines of a text file as an array (`\\n` or `\\r\\n` ends a line; the last line needs no ending; an empty file has none). Big files are mapped, not copied through a buffer.", "Instead of `readFileSync(path, \"utf8\").split(/\\r?\\n/)` (the empty last line is not there) or `readline`.", "fs.readLines(\"data.jsonl\")"),
+    e(C(Cap::Fs), "createWriteStream", "path", "Opens a buffered writer (type `WriteStream`) on a file that it creates or empties (folders are created). `w.write(text)` and `w.writeLine(text)` (adds `\\n`) return the number of bytes (UTF-8) and only fill a buffer that goes to the file in large chunks; `w.end()` flushes and closes it and returns `ok(bytes written)` or `err`. A writer that was not ended is flushed when the program ends, before any `fs` read or write, and when `fs.createWriteStream` is called again on the same path. A failed write shows up in `end()` (and as a message on stderr if `end()` is never called).", "Like Node's `fs.createWriteStream`, but synchronous: no callbacks, no `drain`.", "fs.createWriteStream(\"out.jsonl\")"),
+    e(C(Cap::Fs), "createAppendStream", "path", "The same as `createWriteStream`, but the lines are added to the end of the file (flag `a`).", "`fs.createWriteStream(path, { flags: \"a\" })` in Node.", "fs.createAppendStream(\"log.jsonl\")"),
     e(C(Cap::Fs), "listFiles", "dir", "The `/`-separated relative paths of all files below (code point order).", "", "fs.listFiles(\"docs\")"),
     e(C(Cap::Db), "get", "table, id", "One row by id.", "", "db.get(notes, \"n1\")"),
     e(C(Cap::Db), "all", "table", "All rows (id order).", "", "db.all(notes)"),
@@ -276,6 +279,7 @@ fn type_doc(name: &str) -> (&'static str, &'static str) {
         ),
         "Result" => ("{ kind: \"ok\"; value: T } | { kind: \"err\"; error: E }", "A result that may fail. Discarding it is an error."),
         "Table" => ("Table<T>", "A database table (`table<T>(name)`). `T` needs `id: string`."),
+        "WriteStream" => ("", "A buffered file writer (made only by `fs.createWriteStream` or `fs.createAppendStream`): `w.write(text): int`, `w.writeLine(text): int` and `w.end(): Result<int, FsError>`. It can be passed to functions; it is not data (no `json.encode`, `equals` or worker messages)."),
         "Worker" => ("Worker<In, Out>", "A worker (made only by `workers.start`): takes `In` and replies with `Out`."),
         "Json" => ("", "A JSON value."),
         "Cli" => ("", "The command line arguments and `--name value` flags that `main` receives."),

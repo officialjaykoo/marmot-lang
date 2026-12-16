@@ -121,6 +121,55 @@ const fsShim = {
     nodeFs.writeFileSync(path, text);
     return { kind: "ok", value: text.length };
   },
+  // marmot's buffered synchronous writer: write/writeLine return the bytes added, end() the total
+  createWriteStream(path, flags = "w") {
+    let fd;
+    try {
+      fd = nodeFs.openSync(path, flags);
+    } catch {
+      return { kind: "err", error: "IO_ERROR" };
+    }
+    let chunks = [];
+    let size = 0;
+    let total = 0;
+    const flush = () => {
+      if (chunks.length) nodeFs.writeSync(fd, Buffer.concat(chunks));
+      total += size;
+      chunks = [];
+      size = 0;
+    };
+    const put = (text) => {
+      const b = Buffer.from(text);
+      chunks.push(b);
+      size += b.length;
+      if (size >= 1 << 20) flush();
+      return b.length;
+    };
+    return {
+      kind: "ok",
+      value: {
+        write: put,
+        writeLine: (text) => put(text + "\n"),
+        end() {
+          flush();
+          nodeFs.closeSync(fd);
+          return { kind: "ok", value: total };
+        },
+      },
+    };
+  },
+  createAppendStream(path) {
+    return fsShim.createWriteStream(path, "a");
+  },
+  readLines(path) {
+    try {
+      const lines = nodeFs.readFileSync(path, "utf8").split(/\r?\n/);
+      if (lines[lines.length - 1] === "") lines.pop();
+      return { kind: "ok", value: lines };
+    } catch {
+      return { kind: "err", error: "NOT_FOUND" };
+    }
+  },
 };
 
 const m = await import(pathToFileURL(process.argv[2]).href);

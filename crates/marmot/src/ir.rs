@@ -138,6 +138,9 @@ pub enum Ty {
     Fn(Vec<Ty>, Box<Ty>),
     Cap(Cap),
     Regex,
+    /// A buffered file writer (`fs.createWriteStream`): a number in the runtime's list of open
+    /// writers; made only by the runtime, never part of data.
+    Writer,
     /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
     Typed(TaKind),
     Table(Box<Ty>),
@@ -292,6 +295,7 @@ impl Ty {
             }
             Ty::Cap(c) => c.name().into(),
             Ty::Regex => "RegExp".into(),
+            Ty::Writer => "WriteStream".into(),
             Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),

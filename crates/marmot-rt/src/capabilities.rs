@@ -21,6 +21,7 @@ pub extern "C" fn marmot_fs_read(_fs: V, path: V) -> V {
     if outside_root(p) {
         return fs_err("OUTSIDE_ROOT");
     }
+    flush_writers();
     let full = std::path::Path::new(p);
     if !full.exists() || full.is_dir() {
         return fs_err("NOT_FOUND");
@@ -37,6 +38,7 @@ pub extern "C" fn marmot_fs_write(_fs: V, path: V, text: V) -> V {
     if outside_root(p) {
         return fs_err("OUTSIDE_ROOT");
     }
+    flush_writers();
     let full = std::path::Path::new(p);
     let made = match full.parent() {
         Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d),
@@ -67,6 +69,7 @@ pub extern "C" fn marmot_fs_list(_fs: V, dir: V) -> V {
     if outside_root(p) {
         return fs_err("OUTSIDE_ROOT");
     }
+    flush_writers();
     let full = std::path::Path::new(if p.is_empty() { "." } else { p });
     if !full.exists() {
         return fs_err("NOT_FOUND");
