@@ -364,3 +364,30 @@ loop, 2.2x) disappeared with the scan hint. `byteAt` and `sliceBytes` were equal
 the four is in the language. `str.lines` was not built: `split("\n")` already searches with `memmem`
 and allocates the same substrings (`split + length` above), and Rust's `lines` also drops `\r` and
 the last empty line, which is a semantic change, not a speed one.
+
+## Batch 11: standard library additions (2026-12-16)
+
+Same machine as the batches above (i3-1315U, Windows, Go 1.2x `go build`, marmot release build). `tests/perf/run.mjs --runs 11 --only …` runs marmot and Go interleaved (median of 11 after one warm-up); the numbers are whole-process times in ms. Node is not timed. Run-to-run noise on this laptop is about ±7% (the same program moved by that much between runs), so a gain below that is "noise".
+
+| program | what | marmot | Go | x Go |
+|---|---|---:|---:|---:|
+| `ioout` | 1,000,000 lines streamed with `io.writeLine` (Go: `bufio.Writer` 64 KiB) | 214–248 | 194–203 | 1.09–1.26 |
+| `dequeq` | `VecDeque`, 3M steps (Go: slice with a head index) | 115 | 79 | 1.46 |
+| `heapq` | `BinaryHeap`, 1M pushes + 1M pops (Go: `container/heap`) | 722 | 691 | 1.04 |
+| `sortedmap` | `BTreeMap<int, int>`, 500k sets, 500k `has`, in-order walk (Go has no sorted map: `map` + `sort.Ints` of the keys) | 444 | 221 | 2.0 |
+| `jsonlread` | write 100k records, read them back with `fs.jsonLines<Rec>` (Go: `bufio.Scanner` + `json.Unmarshal`) | 359 | 523 | 0.69 |
+| `jsonlreadOld` | the same with `fs.readToString` + `split` + `json.decode` | 406 | 513 | 0.79 |
+| `jsonlwrite` | 300k records with `json.toWriter` into a `BufWriter` (Go: `json.Encoder`, HTML escaping off) | 742 | 676 | 1.10 |
+| `jsonlwriteOld` | the same with `w.writeStr(json.toString(json.encode(r)))` (Go: `json.Marshal`) | 693 | 714 | 0.97 |
+
+What the measurements decided:
+
+- **`fs.jsonLines` against read-all-and-split:** 359 against 406 ms in the last run, but 404 against 450 and 404 against 408 in the two before: within noise on time. It is kept because it is the item the owner asked for and it holds one line instead of the whole file (that is a memory gain, not a time gain).
+- **`json.toWriter` against `json.toString(json.encode(r))` + `writeStr`:** 639/684, 682/683, 710/663 and 742/693 ms in four runs: the same speed within noise (the intermediate string was already cheap). Kept for the item (no intermediate string), not for speed.
+- **Records built by the runtime (`Option`, `Result`, tuples) no longer allocate two name lists and look the literal `"some"` up in a table per call** (`records.rs`: shape hash and heap mask from one pass over the fields). Found because `d.front()` cost 100 ns per call, almost all of it the `Option` record. `dequeq` 522 → 321 ms (A/B, one interleaved run, medians); `heapq` 800 → 764; `sortedmap` 475 → 437. It speeds up every runtime function that returns an `Option` or `Result`.
+- **`make_mut` counts reuse only under `MARMOT_LEAK_CHECK`** (it was an atomic add on every update that did not go inline); `dequeq` 594 → 512 ms before the record change.
+- **`d.front() ?? n`, `d.back() ?? n`, `d.get(i) ?? n`, `m.get(k) ?? n` on numbers make no `Option` at all** (one runtime call, like `m.get(k) ?? 0` on a `Map`): `dequeq` 321 → 115 ms; before any of this it was 594 ms, 7.4 x Go.
+- **`BinaryHeap` keys kept as integers in `total_cmp` order** instead of doubles compared with `total_cmp` and a tie-break: `heapq` 718 → 653 ms median (632 → 528 min), A/B interleaved.
+- **Not improved:** `sortedmap` stays at 2 x Go (a B-tree against Go's hash map plus one sort; the walk builds 500k tuple records), and `ioout` at 1.1–1.25 x Go (the 64 KiB buffer sits behind a mutex so workers can write too; the template string per line is the rest). Both are listed in `docs/HANDOFF.md` as candidates.
+
+No regression on programs that did not change (old build `400f6f8` against the new build, one interleaved run each, medians in ms): `strings` 60 → 61, `sort` 53 → 54, `counting` 108 → 102, `recursion` 326 → 326, `iolines2` 432 → 407, `sortkey` 140 → 142, `bitsieve` 90 → 91.

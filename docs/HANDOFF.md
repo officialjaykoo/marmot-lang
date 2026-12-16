@@ -23,6 +23,17 @@
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
+## 끝난 묶음 11: 표준 라이브러리 추가 25개 (2026-12-16, 사용자 지시)
+
+소유자가 승인한 25개를 한 번에. 이름은 09-naming 7번에 적어 둠(Rust `std`·serde_json 이름, Node와 다르게 동작하는 `exists`/`rename`/`readFile`/`join`은 피함). 효과·권한은 기존 기능처럼 추론(E304 + 고침).
+- **파일·입출력:** `fs.tryExists`, `createDirAll`, `removeFile`, `removeDirAll`, `renameTo`, `metadata`(`len`·`isDir`·`modifiedMs`), `readDir`(한 단계, `listFiles`는 계속 재귀), `readBytes`/`writeBytes`(Uint8Array), 이름공간 `paths`(`joinPath`·`fileName`·`extension`·`parent`), 새 기능 `io: Io`(`writeStr`/`writeLine`은 64 KiB 버퍼로 흘려 쓰기, `readStdin`, `readLine`, `flush`), `clock.sleepMs`/`monotonicNs`, `proc.run(cmd, args, input?)`. 새 효과 `io`(권한 없음). 골든 `fsOps`(stdin 포함), 효과 시험 `more_fs_and_io_operations_have_their_effects`.
+- **JSON:** `json.toStringPretty`, `json.toWriter(w, v)`(중간 문자열 없이 BufWriter에), 형 있는 읽기 `json.asStr/asF64/asBool/asArray/asObject/isNull`, `fs.jsonLines<T>(path)`(줄 하나씩 읽어 T로 풂; 나쁜 줄은 `err`로 주고 계속). 골든 `jsonOut`, `jsonLines`.
+- **TS 내장 (Node와 출력 같음):** `Set`의 ES2025 메서드(`union` … `isDisjointFrom`, `tests/diff/set-methods`), `TextEncoder`/`TextDecoder`(UTF-8만; `fatal:true`·`stream`·`encodeInto`·다른 라벨은 E205, `tests/diff/text-codec`). `Set` 자체는 이미 `Map<T, never>`로 있었고 builtins 표의 "excluded"가 낡아서 고침.
+- **모음:** `list.binarySearch/chunks/windows`, 새 타입 `VecDeque<T>`, `BinaryHeap<T>`(`push(key, item)`, 키가 큰 것부터, 같은 키는 먼저 넣은 순서), `BTreeMap<K, V>`(키 string=UTF-16 순서·int·number). 한 IR 변형 `Ty::Coll(CollKind, a, b)` + 런타임 `CollObj`(태그 7). 값처럼 동작(E217, 데이터 아님), 바꾸는 메서드는 지역 변수 문장. 골든 `stdColls`, 검사 시험 `std_collections_follow_the_array_rules`.
+- **빠르기 (x Go, `tests/perf/README.md` "Batch 11"):** ioout 1.09–1.26, dequeq 1.46(처음 7.4), heapq 1.04, sortedmap 2.0, jsonlread 0.69, jsonlwrite 1.10(옛 방식 0.97). 큰 발견: 런타임이 만드는 `Option`/`Result` 레코드가 호출마다 이름 목록 두 개를 만들고 문자열 표를 찾았음 → 한 번에 계산(`records.rs`), 모든 `Option` 반환 함수가 빨라짐. `make_mut`의 재사용 세기는 `MARMOT_LEAK_CHECK`일 때만. `d.front() ?? n` 같은 것은 `Option` 없이 한 번 호출. 옛 빌드와 겹쳐 재도 안 느려짐.
+- **줄인 것·건너뛴 것:** `TextEncoder.encodeInto`·`encoding` 속성·`fatal`·`stream`·비 UTF-8 라벨(E205), `fs.metadata`는 `size`가 아니라 Rust의 `len`, `paths.joinPath`는 인자 2개만, `io` 표준입력은 UTF-8이 아니면 U+FFFD, 모음에는 `for...of`·`json`·`equals`·worker 전달 없음(`toVec()`/`entries()` 사용). `fs.jsonLines`와 `json.toWriter`는 시간 이득이 잡음 안(메모리만 이득) — 요청한 기능이라 둠.
+- **남은 후보:** `sortedmap`이 Go의 2배(B-트리 대 해시+정렬; 걷는 중 튜플 레코드 50만 개), `ioout` 1.1–1.25배(버퍼 앞의 뮤텍스, 줄마다 템플릿 문자열), `Option<scalar>`를 레코드 없이 돌려주는 일반 방법(지금은 `?? 숫자` 패턴만).
+
 ## 끝난 묶음 10: BitSet·문자열 스캔 (2026-12-16, 사용자 지시)
 
 새 소유자 규칙: **"이미 빨라도 더 빠르게. 이득이 측정 잡음 안일 때만 뺀다."** 작거나 "이미 Go보다 빠르다"는 이유로 건너뛰지 않는다: 만들고, 재고, 잡음 밖이면 둔다. 숫자와 표는 `tests/perf/README.md` *Batch 10*(Go 대비 배수 포함). 관련 시험만 로컬에서(`marmot-rt` 단위, `check_errors`, `golden`, `node_diff` 전체 — 묶음 9가 한 번도 안 돌린 Node 비교도 먼저 돌려 통과 확인), 전체는 CI.
