@@ -61,8 +61,12 @@ thread_local! {
 }
 
 fn live_add(n: i64) {
-    LIVE.fetch_add(n, Ordering::Relaxed);
-    HERE_LIVE.with(|c| c.set(c.get() + n));
+    // counted only when `MARMOT_LEAK_CHECK` is set (and in the runtime's own tests): an atomic
+    // add and a thread-local access on every allocation and free are not free
+    if cfg!(test) || marmot_count_reuse.load(Ordering::Relaxed) != 0 {
+        LIVE.fetch_add(n, Ordering::Relaxed);
+        HERE_LIVE.with(|c| c.set(c.get() + n));
+    }
 }
 
 fn here_live() -> i64 {
