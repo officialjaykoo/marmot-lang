@@ -162,6 +162,58 @@ const fsShim = {
   },
 };
 
+// Workers: Node has no global `Worker` with marmot's `w.receive()` (a parent without an event loop
+// reads the worker's events itself). This one runs the worker module's `onmessage` at once on
+// the same thread, with `structuredClone` (and its transfer list) for every message: the events
+// come in the same order as from a real worker, and copies and detached arrays are Node's own.
+// The worker modules are the `new URL("…", import.meta.url)` of the program, imported here first.
+const mainUrl = pathToFileURL(process.argv[2]).href;
+const workerModules = new Map();
+for (const [, rel] of nodeFs.readFileSync(process.argv[2], "utf8").matchAll(/new URL\("([^"]+)", import\.meta\.url\)/g)) {
+  const href = new URL(rel, mainUrl).href;
+  if (!workerModules.has(href)) workerModules.set(href, await import(href));
+}
+const transferList = (t) => (t === undefined ? [] : Array.isArray(t) ? t : (t.transfer ?? []));
+globalThis.Worker = class Worker {
+  #onmessage;
+  #caps;
+  #events = [];
+  #ended = false;
+  constructor(url, options, ...caps) {
+    const href = typeof url === "string" ? url : url.href;
+    if (options?.type !== "module") throw new TypeError("module workers only");
+    this.#onmessage = workerModules.get(href).onmessage;
+    this.#caps = caps;
+  }
+  postMessage(msg, transfer) {
+    const data = structuredClone(msg, { transfer: transferList(transfer) });
+    if (this.#ended) return;
+    let closing = false;
+    const self = {
+      postMessage: (out, t) => {
+        this.#events.push({ data: structuredClone(out, { transfer: transferList(t) }), type: "message" });
+      },
+      close: () => {
+        closing = true;
+      },
+    };
+    try {
+      this.#onmessage({ data, type: "message" }, self, ...this.#caps);
+    } catch (err) {
+      this.#events.push({ colno: 0, filename: "", lineno: 0, message: `Uncaught ${String(err)}`, type: "error" });
+      closing = true;
+    }
+    if (closing) this.#ended = true;
+  }
+  receive() {
+    return this.#events.shift();
+  }
+  terminate() {
+    this.#ended = true;
+    this.#events.length = 0;
+  }
+};
+
 const m = await import(pathToFileURL(process.argv[2]).href);
 const r = m.main({ args: process.argv.slice(3), flags: new Map() }, fsShim);
 process.stdout.write(r.stdout);

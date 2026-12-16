@@ -107,7 +107,7 @@ impl Checker {
         } else if let Ty::Typed(k) = &r {
             d = d
                 .hint(format!(
-                    "{} has only `length` in marmot: its memory is never shared, so there is no buffer, byteOffset or byteLength (bytes: length * {}).",
+                    "{} has only `length` in marmot: its memory is never shared, so there is no buffer, byteOffset or byteLength (bytes: length * {}); `t.buffer` is written only in a postMessage transfer list.",
                     k.name(),
                     k.size()
                 ))
