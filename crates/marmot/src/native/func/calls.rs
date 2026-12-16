@@ -732,6 +732,12 @@ impl FnGen<'_, '_, '_> {
                 self.release(p, owned);
                 Ok((v, t))
             }
+            ("#nil.or", [x, lam]) if self.code_point_or(x, lam).is_some() => {
+                // `s.codePointAt(i) ?? 0`: one call, no `Option` record
+                let (recv, i, d) = self.code_point_or(x, lam).expect("code point");
+                let d = self.b.ins().iconst(I64, d);
+                Ok((self.rt_borrowed_with("marmot_str_code_point_or", &[recv, i], &[d])?, t))
+            }
             ("#nil.or", [x, lam]) if self.index_parts(x).is_some() => {
                 // `xs[i] ?? d`: the element when `i` is a position, else d (evaluated only then)
                 let (xs, i) = self.index_parts(x).expect("index");
@@ -848,6 +854,15 @@ impl FnGen<'_, '_, '_> {
 }
 
 impl FnGen<'_, '_, '_> {
+    /// `s.codePointAt(i) ?? <int literal>`: the string, the position and the literal.
+    fn code_point_or<'e>(&self, x: &'e Expr, lam: &Expr) -> Option<(&'e Expr, &'e Expr, i64)> {
+        let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };
+        let ExprKind::Lambda { body: LambdaBody::Expr(d), .. } = &lam.kind else { return None };
+        let ExprKind::Int(d) = d.kind else { return None };
+        let ([i], true) = (args.as_slice(), name == "codePointAt") else { return None };
+        (self.res(&self.ty_of(recv).ok()?) == NTy::Str).then_some((&**recv, i, d))
+    }
+
     /// The arguments of a call of a function with borrowed parameters (`borrow.rs`): a view of
     /// the caller's value (no `dup`) for each borrowed one, an owned value for the others, and
     /// the temporaries to release after the call. A view of a path rooted at a local that another

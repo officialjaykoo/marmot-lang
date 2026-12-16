@@ -378,38 +378,69 @@ pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
-    let u = units(a);
-    if i >= 0 && (i as usize) < u.len() {
-        u.piece(i as usize, i as usize + 1)
-    } else {
-        new_str(String::new())
+/// The shared one-character string for an ASCII byte: made on first use, never freed (like a
+/// literal), so `charAt` on ASCII text allocates nothing.
+fn ascii_char(b: u8) -> V {
+    static CHARS: [std::sync::atomic::AtomicI64; 128] = [const { AtomicI64::new(0) }; 128];
+    let slot = &CHARS[usize::from(b)];
+    let p = slot.load(Ordering::Acquire);
+    if p != 0 {
+        return p;
+    }
+    let made = immortal((b as char).to_string());
+    match slot.compare_exchange(0, made, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => made,
+        Err(other) => other,
     }
 }
 
 #[no_mangle]
-pub extern "C" fn marmot_str_code_point_at(a: V, i: i64) -> V {
+pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
+    match units(a) {
+        Units::Ascii(x) => match x.as_bytes().get(i as usize) {
+            Some(&b) if i >= 0 => ascii_char(b),
+            _ => new_str(String::new()),
+        },
+        u => {
+            if i >= 0 && (i as usize) < u.len() {
+                u.piece(i as usize, i as usize + 1)
+            } else {
+                new_str(String::new())
+            }
+        }
+    }
+}
+
+/// The code point starting at UTF-16 position `i` (a lone surrogate gives itself).
+fn code_point(a: V, i: i64) -> Option<i64> {
     let u = match units(a) {
         Units::Ascii(x) => {
-            return if i >= 0 && (i as usize) < x.len() {
-                some(i64::from(x.as_bytes()[i as usize]), false)
-            } else {
-                none()
-            }
+            return if i >= 0 { x.as_bytes().get(i as usize).map(|&b| i64::from(b)) } else { None };
         }
         Units::Wide(u) => u,
     };
     if i < 0 || i as usize >= u.len() {
-        return none();
+        return None;
     }
     let k = i as usize;
-    let first = u[k];
-    let cp = match char::decode_utf16(u[k..].iter().copied()).next() {
+    Some(match char::decode_utf16(u[k..].iter().copied()).next() {
         Some(Ok(c)) => c as i64,
-        _ => i64::from(first),
-    };
-    some(cp, false)
+        _ => i64::from(u[k]),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn marmot_str_code_point_at(a: V, i: i64) -> V {
+    match code_point(a, i) {
+        Some(cp) => some(cp, false),
+        None => none(),
+    }
+}
+
+/// `s.codePointAt(i) ?? d` without the `Option`.
+#[no_mangle]
+pub extern "C" fn marmot_str_code_point_or(a: V, i: i64, d: i64) -> i64 {
+    code_point(a, i).unwrap_or(d)
 }
 
 pub(crate) fn utf16_len(x: &str) -> i64 {
