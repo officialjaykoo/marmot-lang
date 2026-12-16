@@ -37,7 +37,16 @@ pub extern "C" fn marmot_str_concat(a: V, b: V) -> V {
 #[no_mangle]
 pub extern "C" fn marmot_str_append(a: V, b: V) -> V {
     if !is_immortal(a) && strong(a) == 1 && a != b {
-        sb(a).push_str(s(b));
+        let add = s(b);
+        live(a);
+        // SAFETY: `a` is a live string held by one reference, so nobody else reads it now.
+        let o = unsafe { &mut *(a as *mut StrObj) };
+        // ASCII text stays ASCII: keep the index flag so `length` and `charAt` need no new scan
+        let keep = matches!(o.view.get(), Some(None)) && add.is_ascii();
+        o.s.push_str(add);
+        if !keep {
+            o.view = Default::default();
+        }
         return a;
     }
     let r = marmot_str_concat(a, b);
