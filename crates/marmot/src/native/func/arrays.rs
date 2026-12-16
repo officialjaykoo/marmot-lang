@@ -89,6 +89,108 @@ impl FnGen<'_, '_, '_> {
         self.res(et) == NTy::Bool
     }
 
+    /// The fields of `et` when arrays of it can be stored inline (the runtime's `INLINE`): a
+    /// record of 1 to 32 fields that are all numbers or booleans.
+    pub(crate) fn inline_layout(&self, et: &NTy) -> Option<Rc<Vec<(String, NTy)>>> {
+        match self.res(et) {
+            NTy::Rec(fs) if (1..=32).contains(&fs.len()) && fs.iter().all(|(_, t)| !t.heap()) => Some(fs),
+            _ => None,
+        }
+    }
+
+    /// 1 when array `p` stores its records inline (`heap & 0xff == INLINE`).
+    fn arr_inline(&mut self, p: Value) -> Value {
+        let heap = self.load(p, 1);
+        let form = self.b.ins().band_imm_s(heap, 0xff);
+        self.b.ins().icmp_imm_s(IntCC::Equal, form, 3)
+    }
+
+    /// Turns inline array `p` into an array of record values (a call that does nothing for any
+    /// other array), so that the element read after it is a pointer to a record.
+    fn ensure_boxed(&mut self, p: Value) {
+        let inl = self.arr_inline(p);
+        let (unpack, done) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(inl, unpack, &[], done, &[]);
+        self.b.set_cold_block(unpack);
+        self.b.switch_to_block(unpack);
+        self.b.seal_block(unpack);
+        self.rt("marmot_arr_unpack", &[p]);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+    }
+
+    /// A pointer from which the fields of element `i` (inside) of `p` are read as the fields of a
+    /// record are (`load(ptr, HEADER + k)`): the record itself, or for an inline array the
+    /// address of the element's words moved back by the record header. It is only for reading
+    /// fields: it is no value (no header, no reference count).
+    pub(crate) fn arr_fieldbase(&mut self, p: Value, i: Value, stride: usize) -> Value {
+        // no branch: both candidates are computed and one chosen (the word at `data[i]` is read
+        // in either form: an inline array has at least as many words as elements)
+        let inl = self.arr_inline(p);
+        let data = self.load(p, ARR_PTR);
+        let step = self.b.ins().iconst(I64, stride as i64 * 8);
+        let one = self.b.ins().iconst(I64, 8);
+        let step = self.b.ins().select(inl, step, one);
+        let off = self.b.ins().imul(i, step);
+        let at = self.b.ins().iadd(data, off);
+        let words = self.b.ins().iadd_imm_s(at, -i64::from(HEADER) * 8);
+        let rec = self.b.ins().load(I64, MemFlagsData::trusted(), at, 0);
+        self.b.ins().select(inl, words, rec)
+    }
+
+    /// A new empty inline array for records laid out as `layout` (`INLINE`).
+    pub(crate) fn new_inline_array(&mut self, layout: &[(String, NTy)]) -> Value {
+        let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
+        let stride = self.b.ins().iconst(I64, layout.len() as i64);
+        let sh = self.b.ins().iconst(I64, shape(&names));
+        self.rt("marmot_arr_new_inline", &[stride, sh])
+    }
+
+    /// Element `i` of `a` as the argument `pidx` of arrow function `lam`: where its fields lie
+    /// (`arr_fieldbase`) when the function only reads fields of it and `et` can be stored inline,
+    /// else the element (`arr_load`).
+    pub(crate) fn elem_for(&mut self, lam: &Expr, pidx: usize, a: Value, i: Value, et: &NTy) -> Value {
+        match self.inline_layout(et) {
+            Some(layout) if super::super::borrow::lambda_param_only_field_reads(lam, pidx) => {
+                self.arr_fieldbase(a, i, layout.len())
+            }
+            _ => self.arr_load(a, i, et),
+        }
+    }
+
+    /// `xs[i].f` where `xs` is an array of records that may be stored inline: the field is read
+    /// where it lies, with no record made or counted. `None` when `xs` is not such an array.
+    pub(crate) fn elem_field(&mut self, xs: &Expr, i: &Expr, checked: bool, f: &str, span: Span) -> R<Option<Value>> {
+        let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else { return Ok(None) };
+        let Some(layout) = self.inline_layout(&et) else { return Ok(None) };
+        let (p, _, owned) = self.borrow(xs)?;
+        let iv = self.expr(i)?.0;
+        let base = if checked {
+            let ok = self.arr_in_range(p, iv);
+            let (fast, bad, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+            self.b.append_block_param(done, I64);
+            self.b.ins().brif(ok, fast, &[], bad, &[]);
+            self.b.set_cold_block(bad);
+            self.b.switch_to_block(bad);
+            self.b.seal_block(bad);
+            let r = self.rt("marmot_arr_row", &[p, iv]);
+            self.b.ins().jump(done, &[r.into()]);
+            self.b.switch_to_block(fast);
+            self.b.seal_block(fast);
+            let b = self.arr_fieldbase(p, iv, layout.len());
+            self.b.ins().jump(done, &[b.into()]);
+            self.b.switch_to_block(done);
+            self.b.seal_block(done);
+            self.b.block_params(done)[0]
+        } else {
+            self.arr_fieldbase(p, iv, layout.len())
+        };
+        let v = self.read_field(base, &et, f, span)?;
+        self.release(p, owned);
+        Ok(Some(v))
+    }
+
     /// Element `i` (known to be inside), borrowed; `et`: the element type.
     pub(crate) fn arr_load(&mut self, p: Value, i: Value, et: &NTy) -> Value {
         if self.arr_is_bool(et) {
@@ -104,6 +206,9 @@ impl FnGen<'_, '_, '_> {
                     f.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
                 },
             );
+        }
+        if self.inline_layout(et).is_some() {
+            self.ensure_boxed(p);
         }
         let at = self.arr_slot(p, i);
         self.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
@@ -226,7 +331,13 @@ impl FnGen<'_, '_, '_> {
         let cap = self.load(a, ARR_CAP);
         let room = self.b.ins().icmp(IntCC::UnsignedLessThan, n, cap);
         let unique = self.unique_inline(a);
-        let fast = self.b.ins().band(room, unique);
+        let mut fast = self.b.ins().band(room, unique);
+        if self.inline_layout(et).is_some() {
+            // an inline array is appended to by the runtime (it copies the record's fields)
+            let inl = self.arr_inline(a);
+            let boxed = self.b.ins().icmp_imm_s(IntCC::Equal, inl, 0);
+            fast = self.b.ins().band(fast, boxed);
+        }
         let (fb, sb, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
         self.b.ins().brif(fast, fb, &[], sb, &[]);
@@ -237,6 +348,48 @@ impl FnGen<'_, '_, '_> {
         self.b.switch_to_block(fb);
         self.b.seal_block(fb);
         self.arr_store(a, n, x, et);
+        let n1 = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(MemFlagsData::trusted(), n1, a, ARR_LEN * 8);
+        self.note_reuse_inline();
+        self.b.ins().jump(done, &[a.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        self.b.block_params(done)[0]
+    }
+
+    /// `xs.push({ ... })` of a record of numbers whose field values are `vals` (in layout order)
+    /// on owned array `a`: an inline array held alone with room gets the fields written in
+    /// place; any other array gets the record made and pushed as `arr_push` does.
+    pub(crate) fn arr_push_fields(&mut self, a: Value, layout: &[(String, NTy)], vals: &[Value]) -> Value {
+        let n = self.arr_len(a);
+        let cap = self.load(a, ARR_CAP);
+        let room = self.b.ins().icmp(IntCC::UnsignedLessThan, n, cap);
+        let unique = self.unique_inline(a);
+        let inl = self.arr_inline(a);
+        // the array holds records of this very shape (its `shape` word, after `cap`)
+        let sh = self.load(a, ARR_CAP + 1);
+        let names: Vec<&str> = layout.iter().map(|(n, _)| n.as_str()).collect();
+        let same = self.b.ins().icmp_imm_s(IntCC::Equal, sh, shape(&names));
+        let fast = self.b.ins().band(room, unique);
+        let fast = self.b.ins().band(fast, inl);
+        let fast = self.b.ins().band(fast, same);
+        let (fb, sb, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        self.b.ins().brif(fast, fb, &[], sb, &[]);
+        self.b.switch_to_block(sb);
+        self.b.seal_block(sb);
+        let rec = self.alloc_rec(layout, vals);
+        let et = NTy::Rec(Rc::new(layout.to_vec()));
+        let r = self.arr_push(a, rec, &et);
+        self.b.ins().jump(done, &[r.into()]);
+        self.b.switch_to_block(fb);
+        self.b.seal_block(fb);
+        let data = self.load(a, ARR_PTR);
+        let off = self.b.ins().imul_imm_s(n, layout.len() as i64 * 8);
+        let at = self.b.ins().iadd(data, off);
+        for (k, v) in vals.iter().enumerate() {
+            self.b.ins().store(MemFlagsData::trusted(), *v, at, k as i32 * 8);
+        }
         let n1 = self.b.ins().iadd_imm_s(n, 1);
         self.b.ins().store(MemFlagsData::trusted(), n1, a, ARR_LEN * 8);
         self.note_reuse_inline();

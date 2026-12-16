@@ -20,6 +20,21 @@ pub(crate) fn unpack(p: V) {
             let bytes = std::mem::take(&mut o.v).into_bytes();
             o.v = bytes.iter().map(|b| V::from(*b)).collect::<Vec<V>>().into();
             o.heap = 0;
+        } else if o.heap & 0xff == INLINE {
+            // every element becomes a record of its own
+            let stride = stride_of(o);
+            let mut recs: Vec<V> = Vec::with_capacity(o.v.len);
+            for k in 0..o.v.len {
+                let r = marmot_alloc(stride as i64, 0, o.shape);
+                for f in 0..stride {
+                    // SAFETY: element `k` holds `stride` initialized words.
+                    set_field(r, f, *o.v.ptr.add(k * stride + f));
+                }
+                recs.push(r);
+            }
+            inline_free(o);
+            o.v = recs.into();
+            o.heap = 1;
         }
     }
 }
@@ -32,15 +47,106 @@ pub(crate) fn arr_mut<'a>(p: V) -> &'a mut ArrObj {
 }
 
 pub(crate) fn new_arr(heap: i64, v: Vec<V>) -> V {
-    new_obj(ArrObj { tag: T_ARR, heap, v: v.into() })
+    new_obj(ArrObj { tag: T_ARR, heap, v: v.into(), shape: 0 })
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_arr_new(heap: i64) -> V {
     if heap == PACKED {
-        return new_obj(ArrObj { tag: T_ARR, heap, v: RVec::from_bytes(Vec::new()) });
+        return new_obj(ArrObj { tag: T_ARR, heap, v: RVec::from_bytes(Vec::new()), shape: 0 });
     }
     new_arr(heap, Vec::new())
+}
+
+/// Adds an element to inline array `a` (consumed): the words at `fields`, one per field of the
+/// records the array holds.
+#[no_mangle]
+pub extern "C" fn marmot_arr_push_fields(a: V, fields: *const V) -> V {
+    let a = unique_arr(a);
+    live(a);
+    // SAFETY: `a` is held alone (`unique_arr`) and is inline (the compiler made it so); `fields`
+    // points at its `stride` words.
+    inline_push(unsafe { &mut *(a as *mut ArrObj) }, fields);
+    a
+}
+
+/// Turns an inline array of records into an array of record values (a no-op for any other).
+#[no_mangle]
+pub extern "C" fn marmot_arr_unpack(p: V) {
+    unpack(p);
+}
+
+/// A new empty array of records of `stride` number/boolean fields with shape hash `shape`,
+/// stored inline (`INLINE`).
+#[no_mangle]
+pub extern "C" fn marmot_arr_new_inline(stride: i64, shape: i64) -> V {
+    let empty = RVec { ptr: std::ptr::NonNull::<V>::dangling().as_ptr(), len: 0, cap: 0 };
+    new_obj(ArrObj { tag: T_ARR, heap: INLINE | (stride << 8), v: empty, shape })
+}
+
+/// The words per element of inline array `o`.
+fn stride_of(o: &ArrObj) -> usize {
+    (o.heap >> 8) as usize
+}
+
+fn inline_layout(stride: usize, cap: usize) -> std::alloc::Layout {
+    std::alloc::Layout::array::<V>(stride * cap).unwrap_or_else(|_| panic_msg("out of memory"))
+}
+
+/// Frees the buffer of inline array `o` (its elements hold no references) and leaves it empty.
+pub(crate) fn inline_free(o: &mut ArrObj) {
+    let (stride, cap) = (stride_of(o), o.v.cap);
+    if cap != 0 {
+        // SAFETY: the buffer was allocated by `inline_push` with this layout.
+        unsafe { std::alloc::dealloc(o.v.ptr as *mut u8, inline_layout(stride, cap)) };
+    }
+    // the generic `RVec` drop must not free it again
+    std::mem::forget(std::mem::take(&mut o.v));
+}
+
+pub(crate) fn inline_clone(o: &ArrObj) -> RVec {
+    let stride = stride_of(o);
+    if o.v.len == 0 {
+        return RVec { ptr: std::ptr::NonNull::<V>::dangling().as_ptr(), len: 0, cap: 0 };
+    }
+    let words = o.v.len * stride;
+    // SAFETY: a new buffer for `len` elements; the old one holds `words` initialized words.
+    unsafe {
+        let p = std::alloc::alloc(inline_layout(stride, o.v.len)) as *mut V;
+        if p.is_null() {
+            panic_msg("out of memory");
+        }
+        std::ptr::copy_nonoverlapping(o.v.ptr, p, words);
+        RVec { ptr: p, len: o.v.len, cap: o.v.len }
+    }
+}
+
+/// Adds one element (the `stride` field words at `fields`) to inline array `o`, held alone.
+fn inline_push(o: &mut ArrObj, fields: *const V) {
+    let stride = stride_of(o);
+    if o.v.len == o.v.cap {
+        let new_cap = (o.v.cap * 2).max(4);
+        // SAFETY: grows (or makes) the buffer with the layout it was made with.
+        unsafe {
+            let p = if o.v.cap == 0 {
+                std::alloc::alloc(inline_layout(stride, new_cap))
+            } else {
+                std::alloc::realloc(
+                    o.v.ptr as *mut u8,
+                    inline_layout(stride, o.v.cap),
+                    inline_layout(stride, new_cap).size(),
+                )
+            } as *mut V;
+            if p.is_null() {
+                panic_msg("out of memory");
+            }
+            o.v.ptr = p;
+            o.v.cap = new_cap;
+        }
+    }
+    // SAFETY: there is room for one more element, and `fields` holds `stride` words.
+    unsafe { std::ptr::copy_nonoverlapping(fields, o.v.ptr.add(o.v.len * stride), stride) };
+    o.v.len += 1;
 }
 
 #[no_mangle]
@@ -88,6 +194,21 @@ pub extern "C" fn marmot_arr_push(a: V, x: V) -> V {
         o.v = RVec::from_bytes(bytes);
         return a;
     }
+    if o.heap & 0xff == INLINE {
+        if rec_len(x) == stride_of(o) && rec_shape(x) == o.shape {
+            // `x` is a record of numbers: its fields are copied into the array, the record freed
+            // SAFETY: `x` has `stride` fields, checked just above.
+            inline_push(o, unsafe { (x as *const V).add(REC_HEADER) });
+            marmot_drop(x);
+            return a;
+        }
+        // a record of another shape (the checker keeps this from happening): record values
+        unpack(a);
+        // SAFETY: `a` is held alone, and `unpack` has finished with it.
+        let o = unsafe { &mut *(a as *mut ArrObj) };
+        o.v.push(x);
+        return a;
+    }
     o.v.push(x);
     a
 }
@@ -100,6 +221,7 @@ pub extern "C" fn marmot_arr_push_n(a: V, x: V, n: i64) -> V {
     if n <= 0 {
         return a;
     }
+    unpack(a);
     live(a);
     // SAFETY: `a` is held alone (`unique_arr`).
     let o = unsafe { &mut *(a as *mut ArrObj) };

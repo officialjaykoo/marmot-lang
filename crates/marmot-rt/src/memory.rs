@@ -778,6 +778,10 @@ pub(crate) fn poison(p: V) {
                     drop(std::mem::take(&mut o.v).into_bytes());
                     o.heap = 0;
                 }
+                if o.heap & 0xff == INLINE {
+                    inline_free(o);
+                    o.heap = 0;
+                }
                 let v = std::mem::take(&mut o.v);
                 if o.heap == 1 {
                     v.into_iter().for_each(|x| marmot_drop(x));

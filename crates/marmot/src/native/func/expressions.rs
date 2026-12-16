@@ -49,6 +49,22 @@ impl FnGen<'_, '_, '_> {
                     self.g.fallback.set(true);
                 }
                 let t = self.ty_of(e)?;
+                // `xs[i].f` of an array of records of numbers: read where it lies
+                if let ExprKind::Call { name, args, .. } | ExprKind::StdCall { name, args, .. } = &base.kind {
+                    if matches!(name.as_str(), "#arr.get" | "#arr.row") && args.len() == 2 {
+                        if let Some(v) = self.elem_field(&args[0], &args[1], name == "#arr.row", f, e.span)? {
+                            return Ok((v, t));
+                        }
+                    }
+                    // `xs[i].f` where the checker made `xs[i]` a value (`#nil.value`): a read stopping outside
+                    if name == "#nil.value" && args.len() == 1 {
+                        if let Some((xs, i)) = self.index_parts(&args[0]) {
+                            if let Some(v) = self.elem_field(xs, i, true, f, e.span)? {
+                                return Ok((v, t));
+                            }
+                        }
+                    }
+                }
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {
                     NTy::Arr(_) | NTy::Typed(_) | NTy::BitSet if f == "length" => self.arr_len(p),
@@ -338,6 +354,29 @@ impl FnGen<'_, '_, '_> {
         Ok(())
     }
 
+    /// The values of a record literal that names every field of `layout` once and has no spread,
+    /// in layout order (the fields are evaluated in source order); `None` for any other literal.
+    pub(crate) fn literal_fields(&mut self, fs: &[RecField], layout: &[(String, NTy)]) -> R<Option<Vec<Value>>> {
+        let mut at: Vec<Option<&Expr>> = vec![None; layout.len()];
+        for f in fs {
+            let RecField::Field(n, x) = f else { return Ok(None) };
+            match layout.iter().position(|(l, _)| l == n) {
+                Some(i) if at[i].is_none() => at[i] = Some(x),
+                _ => return Ok(None),
+            }
+        }
+        if at.iter().any(Option::is_none) {
+            return Ok(None);
+        }
+        let mut vals: Vec<Option<Value>> = vec![None; layout.len()];
+        for f in fs {
+            let RecField::Field(n, x) = f else { unreachable!() };
+            let i = layout.iter().position(|(l, _)| l == n).expect("field");
+            vals[i] = Some(self.expr(x)?.0);
+        }
+        Ok(Some(vals.into_iter().flatten().collect()))
+    }
+
     pub(crate) fn filled(&self, slots: &[Option<(Value, usize)>], span: Span) -> R<Vec<Value>> {
         slots.iter().map(|s| s.map(|x| x.0).ok_or_else(|| self.err(span, "a missing field"))).collect()
     }
@@ -350,13 +389,26 @@ impl FnGen<'_, '_, '_> {
         // booleans are stored one byte each (the runtime's `PACKED` form), the rest as words
         let form = if self.res(et) == NTy::Bool { 2 } else { i64::from(et.heap()) };
         let heap = self.b.ins().iconst(I64, form);
+        let new_array = |f: &mut Self| match f.inline_layout(et) {
+            // records of numbers are stored inline (`INLINE`)
+            Some(layout) => f.new_inline_array(&layout),
+            None => f.rt("marmot_arr_new", &[heap]),
+        };
         let (mut base, rest) = match items.first() {
             Some(ArrElem::Spread(x)) => (self.expr(x)?.0, &items[1..]),
-            _ => (self.rt("marmot_arr_new", &[heap]), items),
+            _ => (new_array(self), items),
         };
         for it in rest {
             match it {
                 ArrElem::Item(x) => {
+                    // `xs.push({ a: 1, b: 2 })` on an array of records of numbers: the fields are
+                    // written into the array, no record is made (when the array is stored inline)
+                    if let (ExprKind::Record(fs), Some(layout)) = (&x.kind, self.inline_layout(et)) {
+                        if let Some(vals) = self.literal_fields(fs, &layout)? {
+                            base = self.arr_push_fields(base, &layout, &vals);
+                            continue;
+                        }
+                    }
                     let (v, _) = self.expr(x)?;
                     base = self.arr_push(base, v, et);
                 }

@@ -1,8 +1,10 @@
 // A/B of two runtime builds (and Go) on one program, interleaved, min and median of N runs.
 //
-//   node tests/perf/ab.mjs <program> --old path/to/old/libmarmot_rt.a [--new path] [--runs 15] [--stages]
+//   node tests/perf/ab.mjs <program> --old path/to/old/libmarmot_rt.a [--old-marmot path/to/old/marmot]
+//                          [--new path] [--runs 15] [--stages]
 //
-// The program is built twice with the same compiler (MARMOT_RT_LIB selects the runtime), plus
+// The program is built twice (MARMOT_RT_LIB selects the runtime; --old-marmot the old compiler
+// when the change is in code generation too), plus
 // tests/perf/go/<program>.go when it exists. Runs alternate old, new, go in one loop, so
 // machine drift hits all columns alike. Whole-process wall time; with --stages the program's
 // own lines "name stage value ms" are summed per stage (min of runs), as strbench prints them.
@@ -28,17 +30,18 @@ const goBin = process.env.GO ?? (existsSync("C:/Program Files/Go/bin/go.exe") ? 
 const work = join(here, ".work", "ab");
 mkdirSync(work, { recursive: true });
 
-function build(label, lib) {
+const oldMarmot = arg("old-marmot", marmot);
+function build(label, lib, compiler) {
   const dir = join(work, label);
   mkdirSync(dir, { recursive: true });
-  execFileSync(marmot, ["build", join(here, "programs", `${prog}.marmot.ts`)], {
+  execFileSync(compiler, ["build", join(here, "programs", `${prog}.marmot.ts`)], {
     cwd: dir,
     env: { ...process.env, MARMOT_RT_LIB: lib },
     stdio: "ignore",
   });
   return join(dir, ".marmot-out", prog, `${prog}${exe}`);
 }
-const bins = { old: build("old", oldLib), new: build("new", newLib) };
+const bins = { old: build("old", oldLib, resolve(oldMarmot)), new: build("new", newLib, marmot) };
 const goSrc = join(here, "go", `${prog}.go`);
 if (existsSync(goSrc) && spawnSync(goBin, ["version"]).status === 0) {
   execFileSync(goBin, ["build", "-o", join(work, `go${exe}`), goSrc], { stdio: "ignore" });

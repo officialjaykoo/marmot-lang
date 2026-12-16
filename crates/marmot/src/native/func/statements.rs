@@ -309,6 +309,14 @@ impl FnGen<'_, '_, '_> {
                 self.b.def_var(iv, zero);
                 let lb = live_block(body, &head, &super::super::live::loop_jumps(after, &head, &j));
                 let pat = pat.clone();
+                // an element that is only read field by field (`p.x`) of an array of records of
+                // numbers is not made a record: `p` stands for where its fields lie (`arrays.rs`)
+                let fused = match (&pat, &t) {
+                    (ForPat::One(x), NTy::Arr(e)) if !map => {
+                        self.inline_layout(e).filter(|_| super::super::borrow::only_field_reads(body, x))
+                    }
+                    _ => None,
+                };
                 self.run_loop(
                     body,
                     after,
@@ -329,7 +337,10 @@ impl FnGen<'_, '_, '_> {
                         let i = f.b.use_var(iv);
                         match (&pat, &t) {
                             (ForPat::One(x), NTy::Arr(e)) if !map => {
-                                let v = f.arr_load(it, i, e);
+                                let v = match &fused {
+                                    Some(layout) => f.arr_fieldbase(it, i, layout.len()),
+                                    None => f.arr_load(it, i, e),
+                                };
                                 f.bind(x, v, (**e).clone(), false);
                             }
                             (ForPat::One(x), NTy::Typed(k)) => {

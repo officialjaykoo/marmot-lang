@@ -391,3 +391,48 @@ What the measurements decided:
 - **Not improved:** `sortedmap` stays at 2 x Go (a B-tree against Go's hash map plus one sort; the walk builds 500k tuple records), and `ioout` at 1.1–1.25 x Go (the 64 KiB buffer sits behind a mutex so workers can write too; the template string per line is the rest). Both are listed in `docs/HANDOFF.md` as candidates.
 
 No regression on programs that did not change (old build `400f6f8` against the new build, one interleaved run each, medians in ms): `strings` 60 → 61, `sort` 53 → 54, `counting` 108 → 102, `recursion` 326 → 326, `iolines2` 432 → 407, `sortkey` 140 → 142, `bitsieve` 90 → 91.
+
+## Batch 2b: string views and inline records (2026-12-16)
+
+Tool: `node tests/perf/ab.mjs <program> --old <old libmarmot_rt.a> --old-marmot <old marmot.exe> --runs 15 [--stages]` builds the old and the new compiler output and runs them interleaved (with Go when `tests/perf/go/<program>.go` exists); numbers are the min of the runs. Machine noise is about +-10-20%. Programs: `strviews`, `recarr`, `recscan`.
+
+### String views (zero-copy substrings)
+
+`slice`, `substring`, `trim*`, `split` parts and `fs.lines` parts point into the bytes of one root string (`VIEW` bit in the tag; the root is kept alive by the view; a view never points at another view). UTF-16 length and index behave exactly as before (`tests/diff/string-views`).
+
+Retention policy (a small view must not pin a huge root):
+- a single cut (`slice`, `substring`, `trim`) shorter than 64 bytes is copied (measured: a view of a ~35 byte tail is no faster than a copy and pins the root);
+- roots up to 64 KiB are always viewed above that size; a bigger root is viewed only if the cut is at least 1/8 of it;
+- bulk cuts (`split`, `fs.lines`) are viewed from 16 bytes up for roots up to 64 MiB, else copied;
+- an empty cut is the shared empty string, one ASCII byte is the shared one-char string.
+
+| stage (old -> new ms) | new/old | new x Go |
+|---|---:|---:|
+| strviews splitLines 133 -> 79 | 0.59 | 3.4 |
+| strviews eat (`rest = rest.slice(k)` on 200 KB) 26 -> 0 | ~0 | - |
+| strviews sliceLong 23 -> 10 | 0.43 | - |
+| strviews field | 0.80 | - |
+| strviews splitWords, sliceShort, sliceTail, trim, keys | 0.97-1.0 | 2.7 / - / - / - / 1.0 |
+| strbench ascii splitLen 57 -> 34 | 0.60 | - |
+| iolines | 0.91 | - |
+
+strviews total 2.99x -> 2.24x Go. Short cuts gain nothing (allocating and copying a short string costs the same as making a view); the gain is in `split`, big slices and consume-style parsers. Go's 0 ms stages (no allocation at all) need fat-slice strings and were not tried.
+
+### Inline records in arrays
+
+An array of records whose fields are all `int`/`float`/`bool` (1-32 fields) made by an array literal or `push` keeps the field words inline (`INLINE` form, stride words per element). Compiled field reads (`for (const p of xs)` when `p` is only read through `p.f`, `xs[i].f`, lambda parameters of `map`, `sortByKey`, `some`/`every`, `find*`, `flatMap`, `reduce`/`fold`, `filter`) read the words directly; `xs.push({..})` and `filter` write the fields without a record object; any other use turns the array into ordinary record values first (as `bool[]` bytes already do). Output equals Node's (`tests/diff/record-arrays`, plain, leak check, RC check).
+
+| stage (old -> new ms) | new/old | new x Go |
+|---|---:|---:|
+| recarr build (1M records) 91 -> 32 | 0.35 | 0.44 |
+| recarr indexed 29 -> 14 | 0.48 | 1.08 |
+| recarr map 95 -> 88 | 0.93 | 5.9 |
+| recarr sort 557 -> 522 | 0.94 | 1.00 |
+| recarr filter 8 -> 12 | 1.50 | 0.50 |
+| recarr forOf 31 -> 43 | 1.39 | 3.1 |
+| recscan idxA / ofA (inline array) 68 -> 48 / 51 -> 36 | 0.71 / 0.71 | - |
+| recscan idxB / ofB (boxed array, same loops) 66 -> 74 / 58 -> 64 | 1.12 / 1.10 | - |
+
+recarr total 1.24x -> 1.10x Go. Kept: build is 2.8x faster, indexed reads 2x, scans over inline arrays 1.4x. Costs: reading an array that is *not* inline through the fused read pays one extra select (about +10%), and `for...of` over a small inline array was slower in one run (+12 ms on 1M, one run; not understood). Other programs (sortkey, recursion, counting, sort, strings) were within noise.
+
+Skipped: slimming the record header (3 -> 2 words; ~20% of memory, invasive); proving element references dead beyond field-only reads; small-string inline storage (growing `StrObj` slowed things before); viewing `fs.jsonLines` text.

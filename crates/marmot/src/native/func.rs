@@ -51,6 +51,7 @@ const P_SWITCH: i64 = 4;
 
 /// Runtime functions that return nothing.
 const VOID: &[&str] = &[
+    "marmot_arr_unpack",
     "marmot_throw",
     "marmot_dup",
     "marmot_drop",

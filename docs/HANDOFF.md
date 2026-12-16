@@ -342,3 +342,11 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 실패 원인: 묶음 4 끝 이후 `ryu-js`·`memchr` 커밋(CI 49655684836)부터 `cargo clippy -D warnings`의 `sliced_string_as_bytes`가 `crates/marmot-rt/src/strings.rs` 168·430행에서 걸렸다(`x[a..].as_bytes()`). 묶음 5 커밋 3개(49668467769, 49669419329)는 같은 오류 때문에 빨갛게 보였을 뿐 다른 실패는 없었다.
 - 고침: `&x.as_bytes()[a..]`로 바꿈(같은 바이트, 같은 동작). 커밋 "Runtime: fix clippy sliced_string_as_bytes in string search". CI 49672294244 초록(fmt·clippy·build·test 모두 통과).
 - 성능(Go 포함, 7회 중앙값, ms; 이 기계가 이날 느렸음 — Node도 전보다 2배 느려 잡음 큼, 같은 실행끼리만 비교): strings 274/240/115, sort 392/537/99, counting 298/308/111, recursion 446/570/245, numeric 301/614/103 (marmot/Node/Go). 출력은 모두 같음.
+
+## 끝난 묶음 2b: 문자열 보기(view)와 배열 속 레코드 인라인 (2026-12-16)
+
+- 문자열: `slice`/`substring`/`trim`/`split` 조각/`fs.lines` 조각이 원본 문자열의 바이트를 가리킴 (복사 없음). 규칙: 단일 자르기는 64바이트 미만이면 복사, 원본 64KiB 이하는 항상 보기, 더 큰 원본은 원본의 1/8 이상일 때만 보기; `split`/`fs.lines`는 16바이트부터 보기(원본 64MiB 이하). 보기는 보기를 가리키지 않음. 결과(UTF-16 길이·인덱스)는 전과 같음.
+- 배열: 필드가 모두 int/float/bool인 레코드 배열은 필드를 한 덩어리로 저장(`INLINE`). `for of`, `xs[i].f`, 람다 매개변수(`map`, `sortByKey`, `filter`, …)에서 `p.f` 읽기만 하면 레코드 객체 없이 바로 읽음. 다른 쓰임은 일반 레코드 배열로 풀어서 처리(`bool[]` 바이트와 같은 방식).
+- 숫자(최소 ms, 오래된→새): 문자열 splitLines 133→79, 큰 `slice` 소비 파서 26→0, recarr build 91→32(Go의 0.44배), indexed 29→14, inline 배열 스캔 0.71배. 나쁜 쪽: 인라인이 아닌 배열 읽기 약 +10%, recarr forOf 31→43. 자세한 표는 `tests/perf/README.md`.
+- 하지 않은 것: 레코드 머리 3→2워드(침습적), 완전한 요소 참조 분석, 작은 문자열 인라인 저장, `fs.jsonLines` 보기.
+- 도구: `node tests/perf/ab.mjs <프로그램> --old <옛 libmarmot_rt.a> --old-marmot <옛 marmot.exe>` 로 옛/새를 번갈아 재고 Go와 비교.

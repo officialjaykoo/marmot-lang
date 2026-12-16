@@ -217,10 +217,19 @@ struct ArrObj {
     /// from the runtime turns the array into the word form first, `collections::unpack`).
     heap: i64,
     v: RVec,
+    /// The shape hash of the records of an `INLINE` array (0 otherwise).
+    shape: i64,
 }
 
 /// `ArrObj::heap` of an array of booleans stored one byte each.
 const PACKED: i64 = 2;
+
+/// `ArrObj::heap & 0xff` of an array of records that hold only numbers and booleans, stored
+/// inline (Go's `[]struct`): the fields of element `i` are the `stride` words (`heap >> 8`) at
+/// `ptr + i * stride * 8`, in the order of a record's fields; `len` and `cap` count elements.
+/// Compiled code reads fields straight from there (`for...of`, `xs[i].f`); every other use
+/// turns the array into an array of record values first (`collections::unpack`), as for `PACKED`.
+const INLINE: i64 = 3;
 
 /// The elements of an array: a `Vec<V>` with a fixed C layout `[ptr, len, cap]`, so that
 /// compiled code reads and writes elements and the length without calling the runtime
@@ -381,10 +390,13 @@ impl Clone for ArrObj {
     fn clone(&self) -> Self {
         live_add(1);
         if self.heap == PACKED {
-            return ArrObj { tag: T_ARR, heap: PACKED, v: RVec::from_bytes(self.v.bytes().to_vec()) };
+            return ArrObj { tag: T_ARR, heap: PACKED, v: RVec::from_bytes(self.v.bytes().to_vec()), shape: 0 };
+        }
+        if self.heap & 0xff == INLINE {
+            return ArrObj { tag: T_ARR, heap: self.heap, v: inline_clone(self), shape: self.shape };
         }
         let v: Vec<V> = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
-        ArrObj { tag: T_ARR, heap: self.heap, v: v.into() }
+        ArrObj { tag: T_ARR, heap: self.heap, v: v.into(), shape: 0 }
     }
 }
 
@@ -426,6 +438,8 @@ impl Drop for ArrObj {
         live_add(-1);
         if self.heap == PACKED {
             drop(std::mem::take(&mut self.v).into_bytes());
+        } else if self.heap & 0xff == INLINE {
+            inline_free(self);
         } else if self.heap == 1 {
             self.v.iter().for_each(|x| marmot_drop(*x));
         }

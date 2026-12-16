@@ -103,6 +103,42 @@ pub fn infer(fns: &BTreeMap<String, (usize, &FnDef)>, entry_fns: &BTreeSet<Strin
     table
 }
 
+/// Whether every mention of local `p` in `body` is the base of a field read (`p.f`), none inside
+/// an arrow function: `p` is then never copied, compared, passed or stored, so code generation can
+/// stand a pointer at the fields of an inline array element in for it (`arrays.rs`).
+pub fn only_field_reads(body: &Block, p: &str) -> bool {
+    only_field_reads_in(&mut |f| visit_block(body, f), p)
+}
+
+/// `only_field_reads` for parameter `idx` of an arrow function.
+pub fn lambda_param_only_field_reads(lam: &Expr, idx: usize) -> bool {
+    let ExprKind::Lambda { params, body, .. } = &lam.kind else { return false };
+    let Some(p) = params.get(idx) else { return false };
+    match body {
+        LambdaBody::Expr(x) => only_field_reads_in(&mut |f| visit_expr(x, f), &p.name),
+        LambdaBody::Block(b) => only_field_reads(b, &p.name),
+    }
+}
+
+/// Calls its argument with a visitor of every expression of the code to look at.
+type Visit<'a> = &'a mut dyn FnMut(&mut dyn FnMut(&Expr));
+
+fn only_field_reads_in(visit: Visit, p: &str) -> bool {
+    let (mut all, mut fields) = (0usize, 0usize);
+    let mut in_lambda = false;
+    visit(&mut |e: &Expr| match &e.kind {
+        ExprKind::Var(x) if x == p => all += 1,
+        ExprKind::Field(b, _) if matches!(&b.kind, ExprKind::Var(x) if x == p) => fields += 1,
+        ExprKind::Lambda { .. } => {
+            let mut m = BTreeMap::new();
+            count_vars(e, &mut m);
+            in_lambda |= m.contains_key(p);
+        }
+        _ => {}
+    });
+    !in_lambda && all == fields
+}
+
 /// Every expression of a block (nested ones too), outermost first.
 fn visit_block(b: &Block, f: &mut dyn FnMut(&Expr)) {
     for s in b {
