@@ -14,5 +14,6 @@ The rules are split by topic. Read only the file you need (an error message name
 - [8. Reading run-time errors (message, values, call chain)](rules/08-runtime-errors.md)
 - [9. Naming rules (how names are chosen; read before adding or renaming a function)](rules/09-naming.md)
 - [10. Packages, official packages (sqlite, http-server, tensor) and native code](rules/10-packages.md)
+- [11. Workers: threads that share nothing (new Worker, postMessage, transfer, receive, errors)](rules/11-workers.md)
 - [Error codes](errors/README.md): one file per code, `marmot explain E209`
 - [Standard function reference](reference/README.md)

@@ -44,12 +44,23 @@ pub(crate) fn kind_name(k: VarKind) -> &'static str {
 }
 
 pub(crate) fn unknown_name(span: Span, name: &str) -> Diagnostic {
+    if matches!(name, "Atomics" | "SharedArrayBuffer") {
+        return no_shared_memory(span, name);
+    }
     let hint = match name {
         "Set" => "Instead of a Set use a Map<string, boolean> or includes on an array.",
         "Exit" | "Cli" => "Exit and Cli are types. Build values with record literals.",
         _ => "This name is not declared. The standard functions are listed in docs/rules/04-standard-functions.md.",
     };
     Diagnostic::new("MARMOT-E200", span, format!("unknown name: {name}")).hint(hint)
+}
+
+/// `SharedArrayBuffer` and `Atomics`: threads share no memory in marmot.
+pub(crate) fn no_shared_memory(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::new("MARMOT-E108", span, format!("marmot has no memory shared between threads (`{name}`)"))
+        .ts("Workers share a SharedArrayBuffer and synchronize with Atomics.")
+        .hint("Workers exchange messages: a copy, or typed arrays moved without a copy by postMessage(t, [t.buffer]) (docs/rules/11-workers.md).")
+        .fix("w.postMessage(t, [t.buffer]);  // t: Float64Array; the worker sends it back the same way")
 }
 
 /// A variable or a field of one (`f`, `o.f`, `o.a.f`): reading it twice gives the same value.

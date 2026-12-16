@@ -12,7 +12,7 @@ One short file per code: `docs/errors/E209.md`, or `marmot explain E209`.
 | MARMOT-E106 | value cannot be changed here (changing parameters, loop variables, module values or `class` values, assigning a field two levels down, using a changing method as a value, `xs[f(x)] += …`, `fill`, module-level `let`) |
 | MARMOT-E107 | no string indexing `s[i]` (`s.at(i)`, `s.charAt(i)`) |
 | MARMOT-E108 | no TS global functions (`JSON`, `Object` ...); `Math` and `Number` only as namespaces |
-| MARMOT-E109 | no `async`, `await`, `Promise` or generators |
+| MARMOT-E109 | no `async`, `await`, `Promise`, generators or event-loop callbacks (`w.onmessage = …`) |
 | MARMOT-E110 | unsupported type syntax or assertion (narrowing `as`, `x!`, computed or mixed `enum` members, `&`, conditional and mapped types ...) |
 | MARMOT-E111 | restricted `import` and `export` forms (no `export default`, `export { }` ...) |
 | MARMOT-E112 | no `var` |

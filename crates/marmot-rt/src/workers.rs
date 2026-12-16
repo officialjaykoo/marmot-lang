@@ -103,6 +103,32 @@ pub(crate) fn worker_crashed(msg: &str) -> bool {
     true
 }
 
+/// How long a receiver spins before it sleeps: a message that comes within it (a round trip
+/// of small messages) is taken without the OS waking a thread (`tests/perf/README.md`, wkping).
+const SPIN: std::time::Duration = std::time::Duration::from_micros(50);
+
+/// `rx.recv()` that first spins for `SPIN` (yielding the CPU after the first spins, so a
+/// machine with more threads than cores still runs the sender).
+fn recv_soon<T>(rx: &crossbeam_channel::Receiver<T>) -> Result<T, crossbeam_channel::RecvError> {
+    let start = std::time::Instant::now();
+    let mut spins = 0u32;
+    loop {
+        match rx.try_recv() {
+            Ok(v) => return Ok(v),
+            Err(crossbeam_channel::TryRecvError::Disconnected) => return Err(crossbeam_channel::RecvError),
+            Err(crossbeam_channel::TryRecvError::Empty) => {}
+        }
+        spins += 1;
+        if spins < 256 {
+            std::hint::spin_loop();
+        } else if start.elapsed() < SPIN {
+            std::thread::yield_now();
+        } else {
+            return rx.recv();
+        }
+    }
+}
+
 /// `new Worker(url, { type: "module" }, …)`: a thread that calls `entry` (the compiled wrapper
 /// of the module's `onmessage`, taking the `MessageEvent` record) once per message. `in_heap`:
 /// the message type is a heap value. Returns the worker's number.
@@ -122,7 +148,7 @@ pub extern "C" fn marmot_worker_start(entry: i64, in_heap: i64) -> i64 {
         WORKER_HERE.with(|h| {
             *h.borrow_mut() = Some(Here { events: etx.clone(), closing: false, crashed: crashed2, before: 0 })
         });
-        for msg in inbox {
+        while let Ok(msg) = recv_soon(&inbox) {
             if stop2.load(Ordering::Relaxed) {
                 break;
             }
@@ -243,7 +269,7 @@ pub extern "C" fn marmot_worker_receive(w: i64, heap: i64) -> V {
             drop(sl);
             panic_msg(&m);
         }
-        match sl.events.recv() {
+        match recv_soon(&sl.events) {
             Ok(Event::Data(o)) => {
                 thread_local! {
                     static MESSAGE: V = lit("message");

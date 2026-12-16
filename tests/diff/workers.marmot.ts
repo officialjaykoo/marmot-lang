@@ -82,6 +82,18 @@ export function main(cli: Cli): Exit {
     lines.push(e === undefined ? "undefined" : e.type === "message" ? [...e.data].join(" ") : e.message);
   }
 
+  // a round trip with no copy: the worker changes the array it got and transfers it back
+  const dbl = new Worker(new URL("./workers/double.marmot.ts", import.meta.url), { type: "module" });
+  let buf = new Float64Array([1, 2.5, -3]);
+  for (let k = 0; k < 3; k++) {
+    dbl.postMessage(buf, [buf.buffer]);
+    const e = dbl.receive();
+    if (e !== undefined && e.type === "message") {
+      buf = e.data;
+    }
+  }
+  lines.push(`doubled: ${[...buf].join(" ")}`);
+
   // terminate drops what is queued and ends the events
   const t = new Worker(new URL("./workers/checked.marmot.ts", import.meta.url), { type: "module" });
   t.terminate();

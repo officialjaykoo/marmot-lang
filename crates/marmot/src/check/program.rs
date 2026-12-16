@@ -255,9 +255,11 @@ impl Checker {
             .map(|(m, f)| (m, q(m, &f.name), f))
             .collect();
         let fresh = crate::mutation::fresh_functions(fns.iter().map(|(_, n, f)| (n.as_str(), *f)));
+        let only_workers = worker_only_handlers(fns.iter().map(|(_, _, f)| *f));
         let mut found = Vec::new();
-        for (m, _, f) in &fns {
-            for d in crate::mutation::check(f, &|t| self.resolve(t), &fresh) {
+        for (m, q, f) in &fns {
+            let event = f.params.first().map(|p| p.name.as_str()).filter(|_| only_workers.contains(q));
+            for d in crate::mutation::check(f, &|t| self.resolve(t), &fresh, event) {
                 found.push((*m, d));
             }
             let has_fn = |t: &Ty| crate::cells::has_fn(t, &|n| self.alias_body(n));
@@ -544,4 +546,27 @@ impl Checker {
             }
         }
     }
+}
+
+/// Worker handlers (`onmessage` of a module some `new Worker` starts) that nothing else calls or
+/// holds as a value: only a worker runs them, with an event made for that one call.
+fn worker_only_handlers<'a>(fns: impl Iterator<Item = &'a FnDef>) -> BTreeSet<String> {
+    let mut started: BTreeMap<String, usize> = BTreeMap::new();
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
+    let mut called: BTreeSet<String> = BTreeSet::new();
+    for f in fns {
+        crate::syntax::walk_exprs(&mut f.body.clone(), &mut |e| match &e.kind {
+            ExprKind::StdCall { name, args, .. } if name == "#worker.new" => {
+                if let Some(ExprKind::Var(q)) = args.first().map(|a| &a.kind) {
+                    *started.entry(q.clone()).or_default() += 1;
+                }
+            }
+            ExprKind::Var(q) => *named.entry(q.clone()).or_default() += 1,
+            ExprKind::Call { name, .. } => {
+                called.insert(name.clone());
+            }
+            _ => {}
+        });
+    }
+    started.into_iter().filter(|(q, n)| named.get(q) == Some(n) && !called.contains(q)).map(|(q, _)| q).collect()
 }

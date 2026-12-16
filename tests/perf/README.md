@@ -440,3 +440,32 @@ Skipped: slimming the record header (3 -> 2 words; ~20% of memory, invasive); pr
 ## Batch 12: packages (2026-12-16)
 
 `simd.matmulFast` and `tensor.*` moved to the `tensor` package; the `mlp` program (`perf/mlp.marmot.ts`) and its numbers above stay valid there (same native code, built as part of the program's runtime). The core runtime has no `gemm`, `rusqlite` or `tiny_http`: hello world went from 6.30 MB to 3.76 MB; nothing else in the runtime changed.
+
+## Batch 6: workers (2026-12-16)
+
+Workers became TS's `Worker` (`docs/rules/11-workers.md`): messages move when the sender holds
+them alone (else a deep copy), typed arrays can be transferred, channels are `crossbeam-channel`,
+and a receiver spins up to 50 µs before it sleeps. Same machine, `node tests/perf/ab.mjs`,
+interleaved, 15 runs, ms (min / median). "old" is the build before batch 6 running the same work
+written with the old API (`--old-program wkpingOld`, `wkstreamOld`); x Go is by min.
+
+| program | what | old | new | go | old x go | new x go |
+|---|---|---:|---:|---:|---:|---:|
+| `wkping` | 200k round trips of an `int` to one worker | 2049 / 3178 | 338 / 355 | 129 / 137 | 15.8 | 2.6 |
+| `wkstream` | 400k lines: `BufWriter` → `fs.lines` → 40 chunks to 4 workers → JSON lines out | 292 / 355 | 307 / 342 | 221 / 234 | 1.33 | 1.39 (noise) |
+| `wktransfer` | 32 MB `Float64Array` to a worker and back 20 times, transferred both ways, doubled in place | - | 309 / 344 | 143 / 166 | - | 2.2 |
+
+- Channel choice, measured first (Rust microbenchmark, 200k ping-pong round trips, min / median):
+  `std::sync::mpsc` 1583 / 1797 ms, `crossbeam-channel` 190 / 392 ms; one-way throughput of 2M
+  messages 79 vs 81 ms (equal). crossbeam it is.
+- Spinning before sleeping (`recv_soon`, 50 µs, `spin_loop` for the first 256 tries, then
+  `yield_now`): `wkping` 913 / 1174 → 338 / 355 in one A/B run (2.7x). Spinning 4096 times before
+  yielding gave 332 / 350 against 331 / 362: noise, so the shorter spin stays (it leaves the CPU
+  sooner when there are more threads than cores).
+- `wkstream` is bound by writing, reading and splitting the lines; `fs.lines` gives string views,
+  which are copied into a message in both builds, so the move does not show here.
+- `wktransfer`: the same loops without a worker take the same time (5 interleaved runs of each,
+  430-660 ms on a busy machine, within its noise), so the transfers cost nothing visible; the gap
+  to Go is the element loop `t[i] = t[i] * 2`, not the messages.
+- No change for programs without workers (the runtime's typed arrays gained a detached flag): `fill`
+  median 125.5 → 127.9 ms (min 87.8 / 120.3, noise; Go 38.6), `matmul` median 199.4 → 196.5 ms (Go 421.7).

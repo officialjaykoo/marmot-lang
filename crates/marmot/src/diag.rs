@@ -14,7 +14,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E106", "value cannot be changed here"),
     ("MARMOT-E107", "no string indexing s[i]"),
     ("MARMOT-E108", "no TS global functions"),
-    ("MARMOT-E109", "no async, await, Promise or generators"),
+    ("MARMOT-E109", "no async, await, Promise, generators or event-loop callbacks"),
     ("MARMOT-E110", "unsupported type syntax or type assertion"),
     ("MARMOT-E111", "restricted import or export form"),
     ("MARMOT-E112", "no var"),

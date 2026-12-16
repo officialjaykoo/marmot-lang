@@ -234,7 +234,9 @@ impl Checker {
                 for a in args.iter_mut() {
                     self.infer(a, None);
                 }
-                if let Some(class) = name.strip_suffix(".new") {
+                if name == "SharedArrayBuffer.new" {
+                    self.err(no_shared_memory(span, "SharedArrayBuffer"));
+                } else if let Some(class) = name.strip_suffix(".new") {
                     self.err(
                         Diagnostic::new(
                             "MARMOT-E103",

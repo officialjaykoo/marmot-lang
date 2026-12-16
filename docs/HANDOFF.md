@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-16, 묶음 10 BitSet·문자열 뒤)
+# 이어받기 문서 (2026-12-16, 묶음 6 동시성·흘려 보내기 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,16 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 6 (동시성): 워커를 TS `Worker`로, 전달, 흘려 보내기 (2026-12-16, 사용자 지시)
+
+설계 기록은 08 8장 *메시지 주고받기* 아래 "묶음 6에서 바뀜", 규칙은 `docs/rules/11-workers.md`.
+- **쓰는 법:** `new Worker(new URL("./w.marmot.ts", import.meta.url), { type: "module" }, …능력)`, 워커 모듈은 `export function onmessage(e: MessageEvent<In>, self: DedicatedWorkerGlobalScope<Out>, …능력): void`. `w.postMessage(msg)`, `self.postMessage(msg)`(몇 번이든), `postMessage(t, [t.buffer])`(전달), `self.close()`, `w.terminate()`, 부모는 `w.receive()`. 옛 `workers.start`·능력 `Workers`는 없앴다(기능은 새 모양으로 옮김).
+- **고른 것과 이유:** 옮기기 대 복사 — 혼자 쥔 값은 옮기고 나머지는 깊은 복사(결과는 늘 구조적 복제와 같음). 전달은 런타임이 참조 수를 세어 훔칠 수 있을 때만 훔친다(안전). 오류는 `ErrorEvent`로 차례대로 오고 워커는 끝난다(Deno·Node). 채널은 측정 뒤 crossbeam. 받는 쪽은 50µs 돌고 잔다.
+- **새 검사 규칙:** 워커만 부르는 `onmessage`의 `e`와 `const e = w.receive()`는 그 data를 한 번 읽으면 넘겨받는다(E217 안 남, 제자리 고치기·되돌려 전달 가능). `w.onmessage =`는 E109(제목 바꿈: 이벤트 루프 콜백 포함), `SharedArrayBuffer`·`Atomics`는 E108, 워커 모듈이 자기 자신을 띄우면 E401(가져오기 고리 E117 아님). E217 고침은 형식 배열·Set에서 `new Float64Array(…)`·`new Set(…)`을 쓴다(전에는 `{ ... }`라 틀렸다).
+- **시험:** 검증기 `crates/marmot/tests/workers.rs`(새 파일), 효과 `effects.rs`의 `recursion_and_workers_settle`(권한 E304까지), golden `tests/native/workers`(모듈 9개), Node 대조 `tests/diff/workers.marmot.ts`(드라이버 `driver.mjs`에 동기식 `Worker` 흉내: `structuredClone`과 transfer로), 런타임 단위 시험 3개.
+- **속도 (x Go, `tests/perf/README.md` 묶음 6 절):** 왕복 `wkping` 옛 15.8배 → 2.6배, 흘려 보내기 `wkstream` 1.33 → 1.39배(잡음 안), 32MB 전달 왕복 `wktransfer` 2.2배(전달 비용은 안 보임, 격차는 원소 반복문). 워커 없는 프로그램(`fill`·`matmul`)은 그대로.
+- **하지 않은 것과 이유:** `terminate`는 처리 중인 메시지를 끊지 못한다(컴파일된 코드는 중간에 멈출 수 없음 — 그 메시지가 보내는 것만 버림). `DataCloneError`는 잡을 수 없는 멈춤(marmot의 다른 TS `TypeError`처럼). 브라우저처럼 오류 뒤에도 워커가 계속 도는 방식은 안 고름. 워커끼리 직접 잇는 `MessageChannel`, `onmessageerror`(타입이 검사되므로 생길 수 없음)는 없음. `fs.lines`의 줄은 문자열 보기(view)라 메시지에 넣으면 복사된다(옮기려면 보기째 넘기는 일이 남음).
 
 ## 끝난 묶음 11: 표준 라이브러리 추가 25개 (2026-12-16, 사용자 지시)
 
@@ -295,7 +305,7 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 
 ## 남은 일 (순서)
 
-0. **기능 확장 차례(소유자 결정 2026-12-13, 08 8장 *기능 확장*, AGENTS.md):** ~~C 함수 부르기~~(끝 `603bfcb`: `declare function` + `ffi: Ffi`, `marmot build --link`, E303) → ~~패키지 관리~~(끝 `279f762`: `marmot add`·`marmot fetch`, `crates/marmot-cli/src/packages.rs`, 적재기는 `marmot:이름/…` 경로) → ~~상속 없는 `class`~~(끝: 구문 낮추기 `P`·`P.new`·`P.m`, class 타입은 이름으로 구분, E119, golden `tests/native/classes`) → ~~메시지 주고받기~~(끝: `workers.start/postMessage/receive`, `Worker<In, Out>`, 런타임 `Plain` 복사, golden `tests/native/workers`) → ~~요청 동시 처리~~(끝: 아래 1) → ~~VS Code~~(끝: `marmot lsp` + `editors/vscode`, 08 8장 기록) — **기능 확장 차례는 모두 끝났다.** 아래는 그때 적어 둔 메모(기록용). 원래 문장: VS Code 지원(`marmot lsp`: Rust `tower-lsp-server`로 검증기 감싸기 — 진단·hover 타입·정의로 가기·완성; 확장은 `vscode-languageclient` 작은 TS 클라이언트, VS Code 내장 TS 문법으로 색칠, `.marmot.ts` 등록, `vsce`로 .vsix만 만들고 마켓 게시는 안 함). `async`/`await`·디버거는 이 차례에 없다. 시험은 Windows에서만, 단계마다 커밋·푸시·짧은 보고.
+0. **기능 확장 차례(소유자 결정 2026-12-13, 08 8장 *기능 확장*, AGENTS.md):** ~~C 함수 부르기~~(끝 `603bfcb`: `declare function` + `ffi: Ffi`, `marmot build --link`, E303) → ~~패키지 관리~~(끝 `279f762`: `marmot add`·`marmot fetch`, `crates/marmot-cli/src/packages.rs`, 적재기는 `marmot:이름/…` 경로) → ~~상속 없는 `class`~~(끝: 구문 낮추기 `P`·`P.new`·`P.m`, class 타입은 이름으로 구분, E119, golden `tests/native/classes`) → ~~메시지 주고받기~~(끝: 처음엔 `workers.start/postMessage/receive`, 묶음 6에서 TS `Worker`로 바뀜, golden `tests/native/workers`) → ~~요청 동시 처리~~(끝: 아래 1) → ~~VS Code~~(끝: `marmot lsp` + `editors/vscode`, 08 8장 기록) — **기능 확장 차례는 모두 끝났다.** 아래는 그때 적어 둔 메모(기록용). 원래 문장: VS Code 지원(`marmot lsp`: Rust `tower-lsp-server`로 검증기 감싸기 — 진단·hover 타입·정의로 가기·완성; 확장은 `vscode-languageclient` 작은 TS 클라이언트, VS Code 내장 TS 문법으로 색칠, `.marmot.ts` 등록, `vsce`로 .vsix만 만들고 마켓 게시는 안 함). `async`/`await`·디버거는 이 차례에 없다. 시험은 Windows에서만, 단계마다 커밋·푸시·짧은 보고.
    - `class` 구현 메모: oxc `Class` 노드를 `syntax.rs`에서 읽어 (1) 필드들로 레코드 타입 별칭 `type 이름 = { … }`, (2) 메서드마다 맨 위 함수 `이름$메서드(this: 이름, …)`, (3) `new 이름(…)`은 생성자 본문을 필드 값 레코드를 돌려주는 함수로 낮추면 검증기·네이티브는 그대로 쓴다(재귀·부작용 검사도 그대로). `x.m(a)`는 검증기의 메서드 해석(`ExprKind::Method`)에서 받는 값 타입이 그 클래스면 `이름$메서드(x, a)` 호출로 바꾼다. 필드 대입(`this.a = …`)은 생성자 안에서만, 나머지는 E106; `with`식 갱신은 `{ ...this, a }`. `extends`·`abstract`·`protected`·`static`·getter/setter는 새 오류 코드(E1xx)로 거부하고 합성을 권한다. `implements I`는 그 레코드가 `I`의 부분 타입인지 검사. 오류 코드를 더하면 `diag.rs`·`docs/marmot-rules.md` 표를 함께 고친다(`rules_sync` 시험).
    - 메시지 주고받기 메모: 런타임 값은 `Rc`라 스레드를 못 넘으니 `json.encode`처럼 타입 설명으로 `serde_json::Value`(또는 글)로 바꿔 넘기고 받는 쪽에서 `decode`로 새로 만든다(구조적 복제). 워커 = 자기 스레드에서 `export function` 하나를 도는 것; 시작은 능력(예: `workers: Workers`)이 필요. 이름은 웹의 `postMessage`·`onmessage`를 따르되 검증기가 볼 수 있게 함수형으로 설계할 것. 런타임 전역 `DB` 연결은 이미 `Mutex`라 워커끼리 공유된다(공유 메모리를 막는 규칙과 맞는지 판단 필요 — DB는 바깥 자원).
    - VS Code 메모: `marmot lsp`(새 의존성 `tower-lsp-server`, `tokio`)는 `marmot::check_source`·진단(`diag.rs`의 위치)을 감싼다. 확장은 저장소에 `editors/vscode/`(package.json·작은 `extension.ts`), `vsce package`로 .vsix. 하드 제약 1(MCP·HTTP 데몬 금지)과 부딪히지 않게 LSP는 표준 입출력만 쓴다.

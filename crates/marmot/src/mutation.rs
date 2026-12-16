@@ -70,6 +70,9 @@ struct Change {
 struct Walk<'a> {
     resolve: &'a dyn Fn(&Ty) -> Ty,
     fresh_fns: &'a BTreeSet<String>,
+    /// Worker events whose `data` is read once in their scope (see `check`) → the loops around
+    /// where they are made.
+    events: BTreeMap<String, Vec<u32>>,
     changed: BTreeSet<String>,
     seq: u32,
     loops: Vec<u32>,
@@ -153,8 +156,20 @@ fn returns_fresh(f: &FnDef, fresh_fns: &BTreeSet<String>) -> bool {
 }
 
 /// Diagnostics for `f`'s changes in place. `resolve` expands type names (aliases, classes);
-/// `fresh_fns` are the functions whose result is always new.
-pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String>) -> Vec<Diagnostic> {
+/// `fresh_fns` are the functions whose result is always new. `event` is the event parameter of
+/// a worker's `onmessage` that only workers run (nothing calls it or holds it as a value).
+///
+/// Worker events are made for one reader: that parameter, and a `const e = w.receive();`. When
+/// the body reads such an event's `data` once and otherwise only tests it (`e === undefined`,
+/// `e.type`, the other fields, which are plain), `t = e.data` in the same loop iteration as the
+/// event makes `t` the only holder from then on (TS: `e.data` is the same object, but nothing
+/// reads it again), so `t` may be changed or transferred without a copy.
+pub fn check(
+    f: &FnDef,
+    resolve: &dyn Fn(&Ty) -> Ty,
+    fresh_fns: &BTreeSet<String>,
+    event: Option<&str>,
+) -> Vec<Diagnostic> {
     let mut changed = BTreeSet::new();
     collect(&f.body, &mut changed);
     if changed.is_empty() {
@@ -163,6 +178,11 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
     let mut w = Walk {
         resolve,
         fresh_fns,
+        events: event
+            .filter(|e| data_reads(&f.body, e) == 1)
+            .map(|e| (e.to_string(), Vec::new()))
+            .into_iter()
+            .collect(),
         changed,
         seq: 0,
         loops: Vec::new(),
@@ -370,12 +390,20 @@ impl Walk<'_> {
     }
 
     fn block(&mut self, b: &Block) {
-        for s in b {
+        for (i, s) in b.iter().enumerate() {
             self.seq += 1;
             match &s.kind {
-                StmtKind::Let { name, value, .. } => {
+                StmtKind::Let { name, value, rebindable, .. } => {
                     self.expr(value, true);
                     self.fresh_or_report(name, value);
+                    if !rebindable && matches!(&value.kind, ExprKind::StdCall { name, .. } if name == "#worker.receive")
+                    {
+                        if data_reads(&b[i + 1..], name) == 1 {
+                            self.events.insert(name.clone(), self.loops.clone());
+                        } else {
+                            self.events.remove(name);
+                        }
+                    }
                 }
                 StmtKind::Assign { name, value, mutation: false } => {
                     self.expr(value, true);
@@ -462,6 +490,13 @@ impl Walk<'_> {
     fn fresh_or_report(&mut self, name: &str, value: &Expr) {
         if !self.changed.contains(name) || fresh(value, self.fresh_fns) {
             return;
+        }
+        if let ExprKind::Field(b, field) = &value.kind {
+            if let Some(e) = event_of(b).filter(|_| field == "data") {
+                if self.events.get(e) == Some(&self.loops) {
+                    return;
+                }
+            }
         }
         // a copy, so the change stays in this variable (in TS too)
         let (open, close) = match (self.resolve)(&value.ty) {
@@ -628,6 +663,35 @@ impl Walk<'_> {
             _ => self.expr(a, keeps),
         }
     }
+}
+
+/// The variable an event expression names: `e`, or `e` narrowed past `undefined`.
+fn event_of(b: &Expr) -> Option<&str> {
+    match &b.kind {
+        ExprKind::Var(n) => Some(n),
+        ExprKind::StdCall { name, args, .. } if name == "#nil.value" => match args.first().map(|a| &a.kind) {
+            Some(ExprKind::Var(n)) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The uses of `e` in `stmts` other than tests (`#nil.is…`) and reads of a field other than
+/// `data` (a variable of the same name declared inside counts too: the safe side).
+fn data_reads(stmts: &[crate::ir::Stmt], e: &str) -> i64 {
+    let mut n = 0;
+    crate::syntax::walk_exprs(&mut stmts.to_vec(), &mut |x| match &x.kind {
+        ExprKind::Var(v) if v == e => n += 1,
+        ExprKind::StdCall { name, args, .. } if name.starts_with("#nil.is") => {
+            if matches!(args.first().map(|a| &a.kind), Some(ExprKind::Var(v)) if v == e) {
+                n -= 1;
+            }
+        }
+        ExprKind::Field(b, f) if f != "data" && event_of(b) == Some(e) => n -= 1,
+        _ => {}
+    });
+    n
 }
 
 /// A value made new here, which nothing else holds (TS too).

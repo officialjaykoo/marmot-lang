@@ -54,3 +54,8 @@
 | `Int8Array` … `Float64Array` (`new K(n)`, `new K(xs)`, `K.from`, `t[i]`, `t[i] = x`, `for...of`, `slice`, `sort()`, `fill`, `set` …) | as in TS: packed elements, JS conversions on write, nothing happens on a write outside (`docs/builtins/typed-arrays.md`) |
 | `Tensor<[784, N, number]>`, `tensor.*` (official package `tensor`) and `simd.matmul(a, b, m, k, n)` | marmot names in TS shape: `simd.matmul` is in the core; `Tensor` and `tensor.*` come from the package `tensor` (`docs/rules/10-packages.md`), whose shape mismatches are compile errors (E220) |
 
+| `new Worker(new URL("./w.marmot.ts", import.meta.url), { type: "module" })` (also `.href`) | a worker running the module's exported `onmessage(e: MessageEvent<In>, self: DedicatedWorkerGlobalScope<Out>)` on its own thread (`docs/rules/11-workers.md`); capabilities the handler takes follow the options |
+| `w.postMessage(msg)`, `self.postMessage(msg)` | structured clone: the other side gets its own copy (a value the sender holds alone moves; nobody can tell) |
+| `w.postMessage(t, [t.buffer])`, `postMessage(t, { transfer: [t.buffer] })` as a statement | typed arrays move without a copy; `t` is left detached (length 0) |
+| `self.close()`, `w.terminate()` | as in TS: queued messages are dropped (a message being handled runs to its end) |
+| `MessageEvent<T>`, `ErrorEvent`, `DedicatedWorkerGlobalScope<T>` | `{ data: T; type: "message" }`, `{ colno; filename; lineno; message; type: "error" }`, the worker's `self` |

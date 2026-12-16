@@ -67,6 +67,9 @@ fn worker_errors_have_fixes() {
         // a transfer list names `t.buffer` of local typed arrays, once each, in a statement
         ("const s = new Worker(new URL(\"./sum.marmot.ts\", import.meta.url), { type: \"module\" }); const t = new Float64Array(2); s.postMessage(t, [t.buffer, t.buffer]);", "MARMOT-E205"),
         ("const s = new Worker(new URL(\"./sum.marmot.ts\", import.meta.url), { type: \"module\" }); const t = new Float64Array(2); const x = [s.postMessage(t, [t.buffer])];", "MARMOT-E106"),
+        // threads share no memory
+        ("const b = new SharedArrayBuffer(8);", "MARMOT-E108"),
+        ("const n = Atomics.load(1, 0);", "MARMOT-E108"),
         // a transferred array another name still holds would read differently than in TS
         ("const s = new Worker(new URL(\"./sum.marmot.ts\", import.meta.url), { type: \"module\" }); const t = new Float64Array(2); const u = t; s.postMessage(t, [t.buffer]); const n = u.length;", "MARMOT-E217"),
     ];
@@ -85,8 +88,9 @@ fn only_clonable_data_crosses_threads() {
         // the handler's shape
         ("export function onmessage(e: int): void {}\n", "MARMOT-E113"),
         ("export function onmessage(e: MessageEvent<int>): int { return 0; }\n", "MARMOT-E113"),
-        // transferring the received array would detach `e.data` too (TS): start from a copy
-        ("export function onmessage(e: MessageEvent<Float64Array>, self: DedicatedWorkerGlobalScope<Float64Array>): void { const t = e.data; self.postMessage(t, [t.buffer]); }\n", "MARMOT-E217"),
+        // the received array is shared with `e.data` when `e` is read again (TS sees the change there)
+        ("export function onmessage(e: MessageEvent<Float64Array>, self: DedicatedWorkerGlobalScope<Float64Array>): void { const t = e.data; t[0] = 1; self.postMessage(e.data); }\n", "MARMOT-E217"),
+        ("export function onmessage(e: MessageEvent<Float64Array>, self: DedicatedWorkerGlobalScope<Float64Array>): void { for (let i = 0; i < 2; i++) { const t = e.data; t[0] = t[0] + 1; } }\n", "MARMOT-E217"),
     ];
     for (w, code) in cases {
         let main = "export function main(cli: Cli): Exit {\n  const w = new Worker(new URL(\"./w.marmot.ts\", import.meta.url), { type: \"module\" });\n  return { code: 0, stdout: \"\", stderr: \"\" };\n}\n";
@@ -108,4 +112,32 @@ fn a_worker_that_starts_itself_is_recursion() {
     let main = "const W = new Worker(new URL(\"./sq.marmot.ts\", import.meta.url), { type: \"module\" });\nexport function main(cli: Cli): Exit {\n  return { code: 0, stdout: \"\", stderr: \"\" };\n}\n";
     let got = codes(&check(&[("main.marmot.ts", main), ("sq.marmot.ts", SQ)]));
     assert!(got.contains(&"MARMOT-E114"), "{got:?}");
+}
+
+/// A handler only workers run owns its event: `const t = e.data;` read once may be changed in
+/// place and transferred back without a copy. Called directly, the caller still holds the event.
+#[test]
+fn a_worker_owns_the_event_it_gets() {
+    let w = "export function onmessage(e: MessageEvent<Float64Array>, self: DedicatedWorkerGlobalScope<Float64Array>): void {\n  const t = e.data;\n  for (let i = 0; i < t.length; i++) {\n    t[i] = t[i] * 2;\n  }\n  self.postMessage(t, [t.buffer]);\n}\n";
+    let start = "  const w = new Worker(new URL(\"./w.marmot.ts\", import.meta.url), { type: \"module\" });\n";
+    let main = format!(
+        "export function main(cli: Cli): Exit {{\n{start}  return {{ code: 0, stdout: \"\", stderr: \"\" }};\n}}\n"
+    );
+    let got = codes(&check(&[("main.marmot.ts", &main), ("w.marmot.ts", w)]));
+    assert!(got.is_empty(), "{got:?}");
+    let main = format!(
+        "import {{ onmessage }} from \"./w.marmot.ts\";\nfunction direct(s: DedicatedWorkerGlobalScope<Float64Array>): void {{\n  const a = new Float64Array(2);\n  onmessage({{ data: a, type: \"message\" }}, s);\n}}\nexport function main(cli: Cli): Exit {{\n{start}  return {{ code: 0, stdout: \"\", stderr: \"\" }};\n}}\n"
+    );
+    let got = codes(&check(&[("main.marmot.ts", &main), ("w.marmot.ts", w)]));
+    assert!(got.contains(&"MARMOT-E217"), "{got:?}");
+    // the parent owns what `receive` gives: its `data`, read once, may be changed
+    let take = |extra: &str| {
+        format!(
+            "export function main(cli: Cli): Exit {{\n{start}  let buf = new Float64Array(2);\n  while (true) {{\n    w.postMessage(buf, [buf.buffer]);\n    const e = w.receive();\n    if (e === undefined || e.type === \"error\") break;\n    buf = e.data;\n    buf[0] = 1;\n{extra}  }}\n  return {{ code: 0, stdout: \"\", stderr: \"\" }};\n}}\n"
+        )
+    };
+    let got = codes(&check(&[("main.marmot.ts", &take("")), ("w.marmot.ts", w)]));
+    assert!(got.is_empty(), "{got:?}");
+    let got = codes(&check(&[("main.marmot.ts", &take("    const n = e.data.length;\n")), ("w.marmot.ts", w)]));
+    assert!(got.contains(&"MARMOT-E217"), "{got:?}");
 }

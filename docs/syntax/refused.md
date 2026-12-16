@@ -3,6 +3,10 @@
 | TS | Error | Fix |
 |---|---|---|
 | `async function`, `await x`, `Promise<T>` | E109 | `marmot fix` removes `async`, `await` and `Promise<…>`: I/O is synchronous |
+| `w.onmessage = …`, `w.onerror = …`, `w.addEventListener("message", …)` | E109, E205 | no event loop: `while (true) { const e = w.receive(); if (e === undefined) break; … }` |
+| `new Worker("./w.js")`, `new Worker(url)` without options | E113 | `marmot fix`: `new Worker(new URL("./w.marmot.ts", import.meta.url), { type: "module" })` |
+| `SharedArrayBuffer`, `Atomics` | E108 | no shared memory: send messages, or transfer typed arrays with `postMessage(t, [t.buffer])` |
+| `f(w.postMessage(t, [t.buffer]))` (a transfer inside an expression) | E106 | a statement of its own: `w.postMessage(t, [t.buffer]);` |
 | `function*`, `yield` | E109 | build and return an array |
 | `import x from "lodash"` (npm) | E111 | `marmot add <git-url>@<tag>`, then `import { f } from "name/file.marmot.ts"` |
 | `import { f } from "./util"` | E111 | `marmot fix`: `"./util.marmot.ts"` |
