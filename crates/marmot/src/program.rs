@@ -384,7 +384,7 @@ impl Rewriter<'_> {
                 args.iter_mut().for_each(|a| self.ty(a));
             }
             Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.ty(x),
-            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) => {
+            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) | Ty::Coll(_, a, b) => {
                 self.ty(a);
                 self.ty(b);
             }

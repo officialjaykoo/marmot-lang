@@ -211,6 +211,9 @@ impl FnGen<'_, '_, '_> {
         if rt == NTy::BitSet {
             return self.bit_method(e, recv, name, args);
         }
+        if matches!(rt, NTy::Coll(..)) {
+            return self.coll_method(e, recv, name, args);
+        }
         if rt == NTy::Cap(Cap::Workers) {
             return self.workers(e, name, args);
         }
@@ -516,6 +519,9 @@ impl FnGen<'_, '_, '_> {
             }
         }
         if let Some(r) = self.bit_std_call(e, name, args) {
+            return r;
+        }
+        if let Some(r) = self.coll_std_call(e, name, args) {
             return r;
         }
         if let Some(r) = self.typed_std_call(e, name, args) {

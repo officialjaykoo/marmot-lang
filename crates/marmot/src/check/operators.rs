@@ -9,6 +9,7 @@ impl Checker {
             Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
             t if f == "length" && is_str_union(t) => return Ty::Int,
             Ty::Array(_) | Ty::Typed(_) | Ty::BitSet if f == "length" => return Ty::Int,
+            Ty::Coll(k, ..) if f == "length" && *k != CollKind::Lines => return Ty::Int,
             Ty::Map(..) if f == "size" => return Ty::Int,
             _ => {}
         }

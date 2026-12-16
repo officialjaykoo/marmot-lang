@@ -324,8 +324,8 @@ impl<'s> Lower<'s> {
                 return args.into_iter().next().unwrap_or(Ty::Unknown);
             }
             "Option" | "Array" | "ReadonlyArray" | "Table" => want(1),
-            "Result" | "Map" | "ReadonlyMap" | "Worker" => want(2),
-            "Set" | "ReadonlySet" => want(1),
+            "Result" | "Map" | "ReadonlyMap" | "Worker" | "BTreeMap" => want(2),
+            "Set" | "ReadonlySet" | "VecDeque" | "BinaryHeap" | "JsonLines" => want(1),
             "Record" | "Partial" | "Required" | "Pick" | "Omit" | "Readonly" | "Promise" => {
                 self.err(
                     Diagnostic::new("MARMOT-E110", span, format!("the `{name}<...>` type does not exist"))
@@ -359,6 +359,14 @@ impl<'s> Lower<'s> {
             "RegExp" => Ty::Regex,
             "BufWriter" => Ty::Writer,
             "BitSet" => Ty::BitSet,
+            "VecDeque" | "BinaryHeap" | "JsonLines" => {
+                let kind = crate::ir::CollKind::from_name(name).expect("kind");
+                Ty::Coll(kind, Box::new(next()), Box::new(Ty::Never))
+            }
+            "BTreeMap" => {
+                let k = next();
+                Ty::Coll(crate::ir::CollKind::Sorted, Box::new(k), Box::new(next()))
+            }
             "TextEncoder" => Ty::TextEncoder,
             "TextDecoder" => Ty::TextDecoder,
             n if crate::ir::TaKind::from_name(n).is_some() => Ty::Typed(crate::ir::TaKind::from_name(n).expect("kind")),

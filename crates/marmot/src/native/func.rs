@@ -18,6 +18,7 @@ use crate::std as stdlib;
 
 mod arrays;
 mod bits;
+mod colls;
 use arrays::{IMMORTAL, POISON, RC_STRONG};
 mod calls;
 mod expressions;

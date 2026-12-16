@@ -1,7 +1,7 @@
 //! Standard library surface: std types, global functions, namespace functions, methods.
 //! Must match `docs/marmot-rules.md` section 4–6 and the native runtime `crates/marmot-rt`.
 
-use crate::ir::{Cap, TaKind, Ty};
+use crate::ir::{Cap, CollKind, TaKind, Ty};
 
 /// A (possibly generic) signature. `Ty::Var(i)` for `i < vars` are its type parameters.
 #[derive(Clone, Debug)]
@@ -116,6 +116,10 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Worker",
     "BufWriter",
     "BitSet",
+    "VecDeque",
+    "BinaryHeap",
+    "BTreeMap",
+    "JsonLines",
     "TextDecoder",
     "TextEncoder",
 ];
@@ -213,6 +217,17 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("map", "empty") => sig(2, vec![], Ty::map(v(0), v(1))),
         // made by the checker for a change in place on a local (`xs[i] = x`, `xs.pop()`,
         // `m.delete(k)`, `new Map(m)`); `#` cannot start a name in source
+        // `VecDeque`, `BinaryHeap`, `BTreeMap` (see `check/colls.rs` for how methods lower to these)
+        ("#coll", "newDeque") => sig(1, vec![], deque(v(0))),
+        ("#coll", "newHeap") => sig(1, vec![], heap(v(0))),
+        ("#coll", "newSorted") => sig(2, vec![], sorted(v(0), v(1))),
+        ("#coll", "pushBack" | "pushFront") => sig(1, vec![deque(v(0)), v(0)], deque(v(0))),
+        ("#coll", "popBack" | "popFront") => sig(1, vec![deque(v(0))], deque(v(0))),
+        ("#coll", "push") => sig(1, vec![heap(v(0)), Ty::Float, v(0)], heap(v(0))),
+        ("#coll", "pop") => sig(1, vec![heap(v(0))], heap(v(0))),
+        ("#coll", "set") => sig(2, vec![sorted(v(0), v(1)), v(0), v(1)], sorted(v(0), v(1))),
+        ("#coll", "delete") => sig(2, vec![sorted(v(0), v(1)), v(0)], sorted(v(0), v(1))),
+        ("#coll", "popFirst" | "popLast") => sig(2, vec![sorted(v(0), v(1))], sorted(v(0), v(1))),
         ("#arr", "assign") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::arr(v(0))),
         ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
         ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
@@ -301,6 +316,7 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "test" => sig(0, vec![Ty::Str], Ty::Bool),
             _ => None,
         },
+        Ty::Coll(kind, a, b) => coll_method(*kind, a, b, name),
         Ty::BitSet => match name {
             "get" => sig(0, vec![Ty::Int], Ty::Bool),
             "countOnes" => sig(0, vec![], Ty::Int),
@@ -427,9 +443,63 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
     }
 }
 
+fn deque(a: Ty) -> Ty {
+    Ty::Coll(CollKind::Deque, Box::new(a), Box::new(Ty::Never))
+}
+fn heap(a: Ty) -> Ty {
+    Ty::Coll(CollKind::Heap, Box::new(a), Box::new(Ty::Never))
+}
+fn sorted(k: Ty, v: Ty) -> Ty {
+    Ty::Coll(CollKind::Sorted, Box::new(k), Box::new(v))
+}
+
+/// The tuple `[a, b]`.
+fn pair(a: &Ty, b: &Ty) -> Ty {
+    Ty::tuple(vec![a.clone(), b.clone()])
+}
+
+/// Methods that only read a `VecDeque`, `BinaryHeap`, `BTreeMap` or `JsonLines` (the ones that
+/// change it are statements on a local variable, see `check/colls.rs`).
+fn coll_method(kind: CollKind, a: &Ty, b: &Ty, name: &str) -> Option<Sig> {
+    let me = Ty::Coll(kind, Box::new(a.clone()), Box::new(b.clone()));
+    match (kind, name) {
+        (CollKind::Lines, "next") => sig(0, vec![], Ty::opt(Ty::res(a.clone(), Ty::Str))),
+        (CollKind::Lines, _) => None,
+        (_, "clone") => sig(0, vec![], me),
+        (CollKind::Deque, "get") => sig(0, vec![Ty::Int], Ty::opt(a.clone())),
+        (CollKind::Deque, "front" | "back") => sig(0, vec![], Ty::opt(a.clone())),
+        (CollKind::Deque, "toVec") => sig(0, vec![], Ty::arr(a.clone())),
+        (CollKind::Heap, "peek") => sig(0, vec![], Ty::opt(pair(&Ty::Float, a))),
+        (CollKind::Sorted, "get") => sig(0, vec![a.clone()], Ty::opt(b.clone())),
+        (CollKind::Sorted, "has") => sig(0, vec![a.clone()], Ty::Bool),
+        (CollKind::Sorted, "firstEntry" | "lastEntry") => sig(0, vec![], Ty::opt(pair(a, b))),
+        (CollKind::Sorted, "keys") => sig(0, vec![], Ty::arr(a.clone())),
+        (CollKind::Sorted, "values") => sig(0, vec![], Ty::arr(b.clone())),
+        (CollKind::Sorted, "entries") => sig(0, vec![], Ty::arr(pair(a, b))),
+        (CollKind::Sorted, "range") => sig(0, vec![a.clone(), a.clone()], Ty::arr(pair(a, b))),
+        _ => None,
+    }
+}
+
 /// Advice for well-known TS methods that do not exist here: (code, hint, fix).
 pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match recv {
+        Ty::Coll(kind, ..) => {
+            let (fix, hint): (&'static str, &'static str) = match (kind, name) {
+                (CollKind::Deque, "push" | "unshift" | "pop" | "shift") => (
+                    "d.pushBack(x);",
+                    "A VecDeque has pushBack(x), pushFront(x), popBack(), popFront(), front(), back(), get(i), toVec() and length.",
+                ),
+                (CollKind::Deque | CollKind::Sorted | CollKind::Heap, "pushBack" | "pushFront" | "popBack" | "popFront"
+                    | "pop" | "push" | "clear" | "set" | "delete" | "popFirst" | "popLast") => (
+                    "d.pushBack(x);",
+                    "The methods that change a collection are statements on a local variable (`d.pushBack(x);`, `const x = d.front(); d.popFront();`); `const x = d.popFront();` reads the element too.",
+                ),
+                (_, "size") => ("d.length", "VecDeque, BinaryHeap and BTreeMap have `.length`."),
+                _ => return None,
+            };
+            Some(("MARMOT-E106", hint, fix))
+        }
         Ty::BitSet => match name {
             "set" => Some((
                 "MARMOT-E106",

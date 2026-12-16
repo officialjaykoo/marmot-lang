@@ -110,6 +110,24 @@ impl<'s> Lower<'s> {
                 let args = self.args(&n.arguments);
                 ExprKind::StdCall { name: name.into(), args, targs: Vec::new() }
             }
+            // `new VecDeque<T>()`, `new BinaryHeap<T>()`, `new BTreeMap<K, V>()`
+            a::Expression::NewExpression(n)
+                if matches!(&n.callee, a::Expression::Identifier(id)
+                    if matches!(id.name.as_str(), "VecDeque" | "BinaryHeap" | "BTreeMap"))
+                    && !n.arguments.iter().any(|x| matches!(x, a::Argument::SpreadElement(_))) =>
+            {
+                let name = match &n.callee {
+                    a::Expression::Identifier(id) if id.name.as_str() == "VecDeque" => "#coll.newDeque",
+                    a::Expression::Identifier(id) if id.name.as_str() == "BinaryHeap" => "#coll.newHeap",
+                    _ => "#coll.newSorted",
+                };
+                let targs: Vec<Ty> = match &n.type_arguments {
+                    Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
+                    None => Vec::new(),
+                };
+                let args = self.args(&n.arguments);
+                ExprKind::StdCall { name: name.into(), args, targs }
+            }
             // `new BitSet(n, initial)`
             a::Expression::NewExpression(n)
                 if matches!(&n.callee, a::Expression::Identifier(id) if id.name.as_str() == "BitSet")

@@ -43,6 +43,8 @@ const FRESH_METHODS: &[&str] = &[
     "intersection",
     "difference",
     "symmetricDifference",
+    "toVec",
+    "range",
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -193,7 +195,7 @@ pub fn check(f: &FnDef, resolve: &dyn Fn(&Ty) -> Ty, fresh_fns: &BTreeSet<String
                 .ts("Arrays and objects are shared, so changing one name changes the other.")
                 .hint("Store a copy here (the values separate), or store it after all changes.")
                 .fix(format!(
-                    "[...{name}]  or  {{ ...{name} }}  or  new Map({name})  or  {name}.slice()  (a typed array)  or  {name}.clone()  (a BitSet)"
+                    "[...{name}]  or  {{ ...{name} }}  or  new Map({name})  or  {name}.slice()  (a typed array)  or  {name}.clone()  (a BitSet, VecDeque, BinaryHeap or BTreeMap)"
                 )),
                 ReadKind::Iter(..) => Diagnostic::new(
                     "MARMOT-E403",
@@ -632,7 +634,7 @@ fn fresh(e: &Expr, fresh_fns: &BTreeSet<String>) -> bool {
         ExprKind::Array(_) | ExprKind::Record(_) => true,
         ExprKind::Method { name, .. } => FRESH_METHODS.contains(&name.as_str()),
         ExprKind::StdCall { name, .. } => {
-            ["map.", "list.", "str.", "json.", "#map.", "#set.", "#arr.", "#ta.", "#bits.", "simd."]
+            ["map.", "list.", "str.", "json.", "#map.", "#set.", "#arr.", "#ta.", "#bits.", "#coll.", "simd."]
                 .iter()
                 .any(|p| name.starts_with(p))
         }

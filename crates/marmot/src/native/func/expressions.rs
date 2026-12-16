@@ -54,6 +54,7 @@ impl FnGen<'_, '_, '_> {
                     NTy::Arr(_) | NTy::Typed(_) | NTy::BitSet if f == "length" => self.arr_len(p),
                     NTy::Str if f == "length" => self.str_length(p),
                     NTy::Map(..) if f == "size" => self.rt("marmot_map_len", &[p]),
+                    NTy::Coll(..) if f == "length" => self.rt("marmot_coll_len", &[p]),
                     _ => self.read_field(p, &bt, f, e.span)?,
                 };
                 if t.heap() {

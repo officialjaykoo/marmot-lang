@@ -38,7 +38,7 @@ pub fn needed(p: &Program) -> bool {
             Ty::Named(n) => n == ERROR,
             Ty::App(n, xs) => n == ERROR || xs.iter().any(ty),
             Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => ty(x),
-            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) => ty(a) || ty(b),
+            Ty::Map(a, b) | Ty::Result(a, b) | Ty::Worker(a, b) | Ty::Coll(_, a, b) => ty(a) || ty(b),
             Ty::Record(fs) => fs.iter().any(|(_, x)| ty(x)),
             Ty::Union(xs) => xs.iter().any(ty),
             Ty::Fn(ps, r) => ps.iter().any(ty) || ty(r),

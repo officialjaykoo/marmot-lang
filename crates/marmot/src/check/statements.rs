@@ -319,13 +319,42 @@ impl Checker {
                     }
                     (Ty::Map(..), "delete") => std("#map.delete", [var(&v, at)].into_iter().chain(args).collect()),
                     (Ty::Map(..), "clear") if args.is_empty() => std("map.empty", Vec::new()),
+                    (Ty::Coll(k, ..), "clear") if args.is_empty() && *k != CollKind::Lines => std(
+                        match k {
+                            CollKind::Deque => "#coll.newDeque",
+                            CollKind::Heap => "#coll.newHeap",
+                            _ => "#coll.newSorted",
+                        },
+                        Vec::new(),
+                    ),
+                    (Ty::Coll(k, ..), n) if coll_changes(*k, n) => {
+                        std(&format!("#coll.{n}"), [var(&v, at)].into_iter().chain(args).collect())
+                    }
                     _ => return,
                 };
                 s.kind = StmtKind::Assign { name: v, value, mutation: true };
             }
             StmtKind::Let { value, .. } => {
                 let Some((v, at, name, args)) = target(value) else { return };
-                if !matches!(name.as_str(), "pop" | "shift") || !args.is_empty() {
+                if !args.is_empty() {
+                    return;
+                }
+                if let Some(Ty::Coll(k, ..)) = self.lookup(&v).map(|i| self.resolve(&i.ty)) {
+                    // `const x = d.popFront();` reads the element, then removes it
+                    let read = match (k, name.as_str()) {
+                        (CollKind::Deque, "popFront") => "front",
+                        (CollKind::Deque, "popBack") => "back",
+                        (CollKind::Heap, "pop") => "peek",
+                        (CollKind::Sorted, "popFirst") => "firstEntry",
+                        (CollKind::Sorted, "popLast") => "lastEntry",
+                        _ => return,
+                    };
+                    *value = method(var(&v, at), read, Vec::new());
+                    let value = std(&format!("#coll.{name}"), vec![var(&v, at)]);
+                    self.pending.push(Stmt { kind: StmtKind::Assign { name: v, value, mutation: true }, span });
+                    return;
+                }
+                if !matches!(name.as_str(), "pop" | "shift") {
                     return;
                 }
                 if !matches!(self.lookup(&v).map(|i| self.resolve(&i.ty)), Some(Ty::Array(_))) {
@@ -415,7 +444,7 @@ impl Checker {
                     Ty::Map(..) => format!("const {name}2 = new Map({name});"),
                     Ty::Array(_) => format!("const {name}2 = [...{name}];"),
                     Ty::Typed(_) => format!("const {name}2 = {name}.slice();"),
-                    Ty::BitSet => format!("const {name}2 = {name}.clone();"),
+                    Ty::BitSet | Ty::Coll(..) => format!("const {name}2 = {name}.clone();"),
                     _ => format!("const {name}2 = {{ ...{name} }};"),
                 };
                 let is_class = matches!(&declared, Ty::Named(x) | Ty::App(x, _) if self.classes.contains(x));
@@ -819,4 +848,14 @@ pub(crate) fn method_changed(b: &Block) -> BTreeSet<String> {
         }
     });
     out
+}
+
+/// Whether `name` is a method that changes a collection of this kind (a statement on a local variable).
+fn coll_changes(k: CollKind, name: &str) -> bool {
+    match k {
+        CollKind::Deque => matches!(name, "pushBack" | "pushFront" | "popBack" | "popFront"),
+        CollKind::Heap => matches!(name, "push" | "pop"),
+        CollKind::Sorted => matches!(name, "set" | "delete" | "popFirst" | "popLast"),
+        CollKind::Lines => false,
+    }
 }

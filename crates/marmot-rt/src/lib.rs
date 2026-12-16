@@ -36,6 +36,8 @@ const T_DEC: i64 = 4;
 const T_TA: i64 = 5;
 /// A bit set (`BitSet`), see `bits.rs`.
 const T_BIT: i64 = 6;
+/// A `VecDeque`, `BinaryHeap` or `BTreeMap`, see `colls.rs`.
+const T_COLL: i64 = 7;
 const REC_HEADER: usize = 3;
 /// Tag bit of an immortal value (string literals): `dup` and `drop` leave it alone.
 const IMMORTAL: i64 = 1 << 62;
@@ -371,6 +373,7 @@ mod arrayops;
 mod bits;
 mod capabilities;
 mod collections;
+mod colls;
 mod db;
 mod decimal;
 mod decode;
@@ -397,6 +400,7 @@ mod workers;
 
 use bits::*;
 use collections::*;
+use colls::*;
 use db::*;
 use decimal::*;
 use decode::*;

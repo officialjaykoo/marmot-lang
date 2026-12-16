@@ -33,7 +33,7 @@ use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, L
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::diag::{LineIndex, Span};
-use crate::ir::{local_name, Cap, Expr, FnDef, Item, Ty};
+use crate::ir::{local_name, Cap, CollKind, Expr, FnDef, Item, Ty};
 use crate::program::Program;
 use crate::std as stdlib;
 
@@ -61,6 +61,8 @@ pub enum NTy {
     Typed(crate::ir::TaKind),
     /// A bit set (the runtime's `BitObj`: pointer and length where an array keeps them).
     BitSet,
+    /// `VecDeque`, `BinaryHeap` or `BTreeMap` (the runtime's `CollObj`); `Never` arguments are `Int`.
+    Coll(crate::ir::CollKind, Rc<NTy>, Rc<NTy>),
     /// `T | null` / `Option<T>` of a heap value `T` that is not itself optional, in the nullable
     /// layout: the value itself, or the one immortal `marmot_none_rec` record when missing (no
     /// `{ kind, value }` record per present value). Other optional values stay the union of records.
@@ -149,6 +151,7 @@ pub fn subst_ty(t: &Ty, s: &BTreeMap<String, Ty>) -> Ty {
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(f).collect(), Box::new(f(r))),
         Ty::Table(x) => Ty::Table(Box::new(f(x))),
         Ty::Worker(a, b) => Ty::Worker(Box::new(f(a)), Box::new(f(b))),
+        Ty::Coll(k, a, b) => Ty::Coll(*k, Box::new(f(a)), Box::new(f(b))),
         _ => t.clone(),
     }
 }
@@ -406,6 +409,11 @@ impl<'p> Gen<'p> {
             Ty::Table(_) => NTy::Str,
             // A worker is its number in the runtime's list; its types travel with each call.
             Ty::Worker(..) => NTy::Int,
+            // a reader of JSON lines is its number in the runtime's list of readers
+            Ty::Coll(CollKind::Lines, ..) => NTy::Int,
+            Ty::Coll(k, a, b) => {
+                NTy::Coll(*k, Rc::new(self.nty_in(a, stack)?), Rc::new(self.nty_in(b, stack).unwrap_or(NTy::Int)))
+            }
             // A write stream is its number in the runtime's list of open writers.
             Ty::Writer => NTy::Int,
             Ty::Array(x) => NTy::Arr(Rc::new(self.nty_in(x, stack)?)),
@@ -700,7 +708,7 @@ impl<'p> Gen<'p> {
             NTy::Dec => out.push('d'),
             // (function values are never compared, encoded or copied: the checker refuses it)
             // (nor are typed arrays: the checker refuses them as data)
-            NTy::Cap(_) | NTy::Fn(_) | NTy::Typed(_) | NTy::BitSet => out.push('i'),
+            NTy::Cap(_) | NTy::Fn(_) | NTy::Typed(_) | NTy::BitSet | NTy::Coll(..) => out.push('i'),
             NTy::Arr(e) => {
                 out.push('a');
                 self.desc_in(e, out, refs);

@@ -173,6 +173,9 @@ impl Checker {
             (Ty::StrLit(_), Ty::Str) => true,
             (Ty::Array(x), Ty::Array(y)) => self.sub_d(x, y, d),
             (Ty::Table(x), Ty::Table(y)) => self.sub_d(x, y, d) && self.sub_d(y, x, d),
+            (Ty::Coll(k1, a1, b1), Ty::Coll(k2, a2, b2)) if k1 == k2 => {
+                self.sub_d(a1, a2, d) && self.sub_d(a2, a1, d) && self.sub_d(b1, b2, d) && self.sub_d(b2, b1, d)
+            }
             (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => {
                 self.sub_d(a1, a2, d) && self.sub_d(a2, a1, d) && self.sub_d(b1, b2, d) && self.sub_d(b2, b1, d)
             }
@@ -272,7 +275,18 @@ impl Checker {
                     .fix("string | undefined"),
             ),
             Ty::Array(x) | Ty::Option(x) | Ty::Null(x) | Ty::Table(x) => self.validate_ty(x, span, false),
-            Ty::Worker(a, b) => {
+            Ty::Coll(CollKind::Sorted, a, _) if !matches!(self.resolve(a), Ty::Str | Ty::Int | Ty::Float | Ty::Unknown) => {
+                self.err(
+                    Diagnostic::new(
+                        "MARMOT-E201",
+                        span,
+                        format!("BTreeMap keys are strings or numbers (got {})", a.show()),
+                    )
+                    .hint("Use a string key made from the fields, or a number.")
+                    .fix("BTreeMap<string, V>"),
+                );
+            }
+            Ty::Worker(a, b) | Ty::Coll(_, a, b) => {
                 self.validate_ty(a, span, false);
                 self.validate_ty(b, span, false);
             }

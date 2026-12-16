@@ -254,7 +254,17 @@ impl Checker {
                         let t = self.apply_sig(&name, &sig, args, want, span, &explicit);
                         // `new Map<K, V>()`, `new Set<T>()`: the written key type follows the
                         // rules of a written `Map<K, V>` (an annotation reports its own)
-                        if !explicit.is_empty() && matches!(name.as_str(), "map.empty" | "#map.copy" | "#set.new") {
+                        if !explicit.is_empty()
+                            && matches!(
+                                name.as_str(),
+                                "map.empty"
+                                    | "#map.copy"
+                                    | "#set.new"
+                                    | "#coll.newDeque"
+                                    | "#coll.newHeap"
+                                    | "#coll.newSorted"
+                            )
+                        {
                             self.validate_ty(&t, span, false);
                         }
                         self.std_extra(&name, args, &t, span);
@@ -850,6 +860,10 @@ impl Checker {
                         self.bind_from(a1, a2, s, d + 1);
                         self.bind_from(b1, b2, s, d + 1);
                     }
+                    (Ty::Coll(k1, a1, b1), Ty::Coll(k2, a2, b2)) if k1 == k2 => {
+                        self.bind_from(a1, a2, s, d + 1);
+                        self.bind_from(b1, b2, s, d + 1);
+                    }
                     _ => {}
                 }
             }
@@ -925,6 +939,9 @@ impl Checker {
                     (Ty::Result(a1, b1), Ty::Result(a2, b2))
                     | (Ty::Map(a1, b1), Ty::Map(a2, b2))
                     | (Ty::Worker(a1, b1), Ty::Worker(a2, b2)) => self.unify(a1, a2, s) && self.unify(b1, b2, s),
+                    (Ty::Coll(k1, a1, b1), Ty::Coll(k2, a2, b2)) if k1 == k2 => {
+                        self.unify(a1, a2, s) && self.unify(b1, b2, s)
+                    }
                     (_, Ty::Unknown) => true,
                     (Ty::Option(_) | Ty::Null(_), Ty::Union(_)) | (Ty::Result(..), Ty::Union(_)) => {
                         // a narrowed Option/Result variant

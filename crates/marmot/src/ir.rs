@@ -123,6 +123,33 @@ impl TaKind {
     }
 }
 
+/// The std collections of marmot (`docs/builtins/collections.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollKind {
+    /// `VecDeque<T>`: a double-ended queue.
+    Deque,
+    /// `BinaryHeap<T>`: a priority queue, the largest key first.
+    Heap,
+    /// `BTreeMap<K, V>`: a map in key order.
+    Sorted,
+    /// `JsonLines<T>`: a lazy reader of JSON lines (a handle, not a value).
+    Lines,
+}
+
+impl CollKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            CollKind::Deque => "VecDeque",
+            CollKind::Heap => "BinaryHeap",
+            CollKind::Sorted => "BTreeMap",
+            CollKind::Lines => "JsonLines",
+        }
+    }
+    pub fn from_name(n: &str) -> Option<CollKind> {
+        [CollKind::Deque, CollKind::Heap, CollKind::Sorted, CollKind::Lines].into_iter().find(|k| k.name() == n)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Int,
@@ -156,6 +183,9 @@ pub enum Ty {
     Writer,
     /// A bit set (`BitSet`, a marmot extra): a fixed number of bits packed in 64-bit words.
     BitSet,
+    /// A std collection with up to two type arguments (`VecDeque<T>`, `BinaryHeap<T>`,
+    /// `BTreeMap<K, V>`, and the reader `JsonLines<T>`); unused arguments are `Never`.
+    Coll(CollKind, Box<Ty>, Box<Ty>),
     /// `new TextEncoder()`: a number with no state (the runtime's `text.rs`).
     TextEncoder,
     /// `new TextDecoder()`: a number, 1 when made with `{ ignoreBOM: true }`.
@@ -316,6 +346,10 @@ impl Ty {
             Ty::Regex => "RegExp".into(),
             Ty::Writer => "BufWriter".into(),
             Ty::BitSet => "BitSet".into(),
+            Ty::Coll(k, a, b) => match k {
+                CollKind::Sorted => format!("{}<{}, {}>", k.name(), a.show(), b.show()),
+                _ => format!("{}<{}>", k.name(), a.show()),
+            },
             Ty::TextEncoder => "TextEncoder".into(),
             Ty::TextDecoder => "TextDecoder".into(),
             Ty::Typed(k) => k.name().into(),
