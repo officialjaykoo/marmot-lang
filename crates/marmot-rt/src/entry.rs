@@ -58,28 +58,40 @@ pub(crate) fn json_text(v: V, t: &D, ds: &Descs) -> String {
     out
 }
 
+/// Whether a record's keys may include an array index (`"0"`), which JS writes first.
+fn indexed_keys(fs: &[(String, D)]) -> bool {
+    fs.iter().any(|(n, _)| n.as_bytes().first().is_some_and(u8::is_ascii_digit) && array_index(n).is_some())
+}
+
+/// An object whose keys are given in JS property order: array-index keys ascending, then the
+/// others as they come. `item` writes the value of entry `i`.
+fn write_object(keys: &[String], out: &mut String, mut item: impl FnMut(usize, &mut String)) {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    if keys.iter().any(|k| array_index(k).is_some()) {
+        let (mut idx, rest): (Vec<_>, Vec<_>) = order.into_iter().partition(|i| array_index(&keys[*i]).is_some());
+        idx.sort_by_key(|i| array_index(&keys[*i]));
+        idx.extend(rest);
+        order = idx;
+    }
+    out.push('{');
+    for (n, i) in order.into_iter().enumerate() {
+        if n > 0 {
+            out.push(',');
+        }
+        quote_json(&keys[i], out);
+        out.push(':');
+        item(i, out);
+    }
+    out.push('}');
+}
+
+/// Writes `v` of type `t` into `out` as `json.stringify(json.encode(v))` does (an `int` keeps
+/// all its digits within ±2^53, where a `float` would print the same), straight from the value:
+/// no `Json` tree and no text per member.
 pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
-    // an object's (key, JSON text) pairs in JS property order: array-index keys first
-    let object = |pairs: Vec<(String, String)>, out: &mut String| {
-        let (mut idx, rest): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|p| array_index(&p.0).is_some());
-        idx.sort_by_key(|p| array_index(&p.0));
-        out.push('{');
-        for (n, (k, text)) in idx.into_iter().chain(rest).enumerate() {
-            if n > 0 {
-                out.push(',');
-            }
-            quote_json(&k, out);
-            out.push(':');
-            out.push_str(&text);
-        }
-        out.push('}');
-    };
     match deref(t, ds) {
-        D::Int => out.push_str(&int_text(v)),
-        D::Float => {
-            let x = f64::from_bits(v as u64);
-            out.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });
-        }
+        D::Int => push_int(v, out),
+        D::Float => push_float(f64::from_bits(v as u64), out),
         D::Bool => out.push_str(if v != 0 { "true" } else { "false" }),
         D::Str | D::Lit(_) => quote_json(s(v), out),
         D::Dec => quote_json(&dec_text(v), out),
@@ -95,12 +107,24 @@ pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
         }
         D::Map(_, vt) => {
             let o = map(v);
-            let pairs = (0..o.keys.len()).map(|i| (key_text(o, o.keys[i]), json_text(o.vals[i], vt, ds))).collect();
-            object(pairs, out);
+            let keys: Vec<String> = o.keys.iter().map(|k| key_text(o, *k)).collect();
+            write_object(&keys, out, |i, out| write_json(o.vals[i], vt, ds, out));
+        }
+        D::Rec(fs, _) if !indexed_keys(fs) => {
+            out.push('{');
+            for (i, (n, ft)) in fs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                quote_json(n, out);
+                out.push(':');
+                write_json(field(v, i), ft, ds, out);
+            }
+            out.push('}');
         }
         D::Rec(fs, _) => {
-            let pairs = fs.iter().enumerate().map(|(i, (n, ft))| (n.clone(), json_text(field(v, i), ft, ds))).collect();
-            object(pairs, out);
+            let keys: Vec<String> = fs.iter().map(|f| f.0.clone()).collect();
+            write_object(&keys, out, |i, out| write_json(field(v, i), &fs[i].1, ds, out));
         }
         D::Opt(x) => {
             if v == none_addr() {
@@ -114,6 +138,15 @@ pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
         D::Union(vs) => write_json(v, variant(vs, v, ds), ds, out),
         D::Ref(_) => panic_msg("cannot convert to JSON"),
     }
+}
+
+/// `json.stringify(json.encode(v))` in one step.
+#[no_mangle]
+pub extern "C" fn marmot_json_encode_text(v: V, ptr: V, len: i64) -> V {
+    let ds = descs(ptr, len);
+    let mut out = String::with_capacity(256);
+    write_json(v, &ds.main, &ds, &mut out);
+    new_str(out)
 }
 
 /// Prints a function entry's result as `{"ok":true,"value":...}`, or for a `Result` error

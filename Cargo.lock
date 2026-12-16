@@ -982,6 +982,7 @@ dependencies = [
  "foldhash",
  "form_urlencoded",
  "gemm",
+ "itoa",
  "memchr",
  "mimalloc",
  "percent-encoding",

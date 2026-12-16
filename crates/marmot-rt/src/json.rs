@@ -266,9 +266,58 @@ pub(crate) fn j_kind(j: V) -> &'static str {
     }
 }
 
+/// `JSON.stringify` of a string, written straight into `out` (runs with nothing to escape are
+/// copied whole). Escapes `"`, `\\`, and the control characters below 0x20 (`\b \t \n \f \r` short,
+/// the rest as `\u00xx`), as ECMAScript and serde_json do.
 pub(crate) fn quote_json(x: &str, out: &mut String) {
-    // `JSON.stringify` and serde_json escape a string the same way.
-    out.push_str(&serde_json::Value::from(x).to_string());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.reserve(x.len() + 2);
+    out.push('"');
+    let b = x.as_bytes();
+    let mut start = 0;
+    for (i, &c) in b.iter().enumerate() {
+        if c >= 0x20 && c != b'"' && c != b'\\' {
+            continue;
+        }
+        out.push_str(&x[start..i]);
+        start = i + 1;
+        match c {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            _ => {
+                out.push_str("\\u00");
+                out.push(HEX[usize::from(c >> 4)] as char);
+                out.push(HEX[usize::from(c & 15)] as char);
+            }
+        }
+    }
+    out.push_str(&x[start..]);
+    out.push('"');
+}
+
+/// A finite number as `JSON.stringify` writes it (`null` when not finite), with no allocation.
+pub(crate) fn push_float(x: f64, out: &mut String) {
+    if !x.is_finite() {
+        out.push_str("null");
+    } else if x == 0.0 {
+        out.push('0');
+    } else {
+        out.push_str(ryu_js::Buffer::new().format_finite(x));
+    }
+}
+
+/// An `int` as it is printed: all digits within ±2^53, else as the double it rounds to.
+pub(crate) fn push_int(n: i64, out: &mut String) {
+    if (-(1i64 << 53)..=(1i64 << 53)).contains(&n) {
+        out.push_str(itoa::Buffer::new().format(n));
+    } else {
+        out.push_str(&js_num(n as f64));
+    }
 }
 
 pub(crate) fn stringify(j: V, out: &mut String) {
@@ -277,7 +326,7 @@ pub(crate) fn stringify(j: V, out: &mut String) {
         "bool" => out.push_str(if field(j, 1) != 0 { "true" } else { "false" }),
         "number" => {
             let x = f64::from_bits(field(j, 1) as u64);
-            out.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });
+            push_float(x, out);
         }
         "string" => quote_json(s(field(j, 1)), out),
         "array" => {

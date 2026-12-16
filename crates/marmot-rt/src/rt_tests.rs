@@ -337,6 +337,34 @@ pub(crate) mod tests {
         });
     }
 
+    /// The direct writers print what the `Json` tree path and serde_json print.
+    #[test]
+    fn direct_json_text_matches_the_tree_path() {
+        for x in ["", "plain", "q\"uote\\", "tab\t nl\n cr\r bs\u{8} ff\u{c} \u{1} \u{1f}", "é ✓ 😀 \u{7f} \u{2028}"] {
+            let mut out = String::new();
+            quote_json(x, &mut out);
+            assert_eq!(out, serde_json::Value::from(x).to_string());
+        }
+        for x in [0.0, -0.0, 1.0, -2.5, 1e21, 1e-7, 123456.789, f64::NAN, f64::INFINITY, 5e-324] {
+            let mut out = String::new();
+            push_float(x, &mut out);
+            assert_eq!(out, if x.is_finite() { js_num(x) } else { "null".into() });
+        }
+        both(|| {
+            let (ptr, len) = desc(NESTED);
+            let v = nested();
+            let ds = descs(ptr, len);
+            let mut direct = String::new();
+            write_json(v, &ds.main, &ds, &mut direct);
+            let j = marmot_json_encode(v, ptr, len);
+            let mut tree = String::new();
+            stringify(j, &mut tree);
+            assert_eq!(direct, tree);
+            marmot_drop(j);
+            marmot_drop(v);
+        });
+    }
+
     #[test]
     fn json_decode_errors_free_what_was_built() {
         both(|| {

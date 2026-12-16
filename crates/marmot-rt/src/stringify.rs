@@ -176,11 +176,8 @@ fn undefined(v: V, t: &J) -> bool {
 
 fn write(v: V, t: &J, o: &mut Out, depth: usize) {
     match t {
-        J::Int => o.text.push_str(&(v).to_string()),
-        J::Float => {
-            let x = f64::from_bits(v as u64);
-            o.text.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });
-        }
+        J::Int => o.text.push_str(itoa::Buffer::new().format(v)),
+        J::Float => push_float(f64::from_bits(v as u64), &mut o.text),
         J::Bool => o.text.push_str(if v != 0 { "true" } else { "false" }),
         J::Str => quote_json(s(v), &mut o.text),
         J::Dec => quote_json(&dec_text(v), &mut o.text),
@@ -251,8 +248,7 @@ fn write_json(j: V, o: &mut Out, depth: usize) {
         "null" => o.text.push_str("null"),
         "bool" => o.text.push_str(if field(j, 1) != 0 { "true" } else { "false" }),
         "number" => {
-            let x = f64::from_bits(field(j, 1) as u64);
-            o.text.push_str(&if x.is_finite() { js_num(x) } else { "null".into() });
+            push_float(f64::from_bits(field(j, 1) as u64), &mut o.text);
         }
         "string" => quote_json(s(field(j, 1)), &mut o.text),
         "array" => {

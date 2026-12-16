@@ -454,6 +454,21 @@ impl FnGen<'_, '_, '_> {
         if name == crate::errors::UNINIT {
             return Ok((self.str_lit(""), t));
         }
+        // `json.stringify(json.encode(v))` writes the text straight from `v`, with no `Json` tree
+        if let ("json.stringify", [inner]) = (name, args) {
+            if let ExprKind::StdCall { name: n2, args: a2, .. } = &inner.kind {
+                if n2 == "json.encode" && a2.len() == 1 {
+                    let v = &a2[0];
+                    let vt = self.ty_of(v)?;
+                    let d = self.g.desc(&vt);
+                    let (x, _, owned) = self.borrow(v)?;
+                    let (addr, len) = self.blob(&d);
+                    let r = self.rt("marmot_json_encode_text", &[x, addr, len]);
+                    self.release(x, owned);
+                    return Ok((r, t));
+                }
+            }
+        }
         if let Some(r) = self.typed_std_call(e, name, args) {
             return r;
         }

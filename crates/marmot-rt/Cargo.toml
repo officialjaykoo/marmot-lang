@@ -21,6 +21,7 @@ percent-encoding = "2"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }
 fastrand = "2"
 mimalloc = { version = "0.1", default-features = false }
+itoa = "1"
 ryu-js = "1.0.4"
 memchr = "2.8.4"
 foldhash = "0.2.0"
