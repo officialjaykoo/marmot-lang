@@ -7,6 +7,7 @@ impl Checker {
         let n = p.modules.len();
         let quals: Vec<String> = p.files.iter().map(|f| f.id.clone()).collect();
         let q = |m: usize, name: &str| format!("{}{QUAL}{name}", quals[m]);
+        self.tensor_mod = p.files.iter().position(|f| f.id == crate::tensor::STD_ID);
         // 1. type aliases of every module
         for (m, module) in p.modules.iter().enumerate() {
             self.cur = m;

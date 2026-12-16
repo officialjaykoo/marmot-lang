@@ -16,6 +16,10 @@ impl Checker {
 
     pub(crate) fn mismatch(&mut self, e: &Expr, t: &Ty, want: &Ty) {
         if !self.sub(t, want) {
+            if let Some(d) = self.shape_mismatch(e, t, want) {
+                self.err(d);
+                return;
+            }
             let mut d = Diagnostic::new(
                 "MARMOT-E201",
                 e.span,

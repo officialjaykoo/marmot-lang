@@ -44,6 +44,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("MARMOT-E215", "entry function shape"),
     ("MARMOT-E217", "changed value is also held elsewhere (TS would change both)"),
     ("MARMOT-E218", "variable changed after a function value captured it (TS would see the change)"),
+    ("MARMOT-E220", "tensor shape does not fit"),
     // E3xx: effects
     ("MARMOT-E300", "no global I/O"),
     ("MARMOT-E301", "capability value escapes"),

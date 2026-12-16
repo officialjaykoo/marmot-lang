@@ -1,0 +1,19 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "layer 5,8,11.5,14,18,21.5\nrow 0\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "x"
+      ],
+      "stdout": "",
+      "stderr": "marmot: uncaught exception: Error: tensor: expected size 1 on axis 0 but the tensor has shape [2, 4]\n",
+      "code": 1
+    }
+  ]
+}

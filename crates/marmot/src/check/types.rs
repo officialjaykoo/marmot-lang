@@ -87,6 +87,22 @@ impl Checker {
             return true;
         }
         let d = d + 1;
+        // a tensor type named by an alias (`type Img = Tensor<[28, 28]>`) is the tensor type
+        if let Some(a2) = self.tensor_alias(a) {
+            return self.sub_d(&a2, b, d);
+        }
+        if let Some(b2) = self.tensor_alias(b) {
+            return self.sub_d(a, &b2, d);
+        }
+        // a record is not a tensor: only the built-in functions make tensors (the sizes in the
+        // type are a claim they keep)
+        if self.is_tensor_app(b)
+            && !self.is_tensor_app(a)
+            && !matches!(a, Ty::Unknown | Ty::Never)
+            && self.tensor_mod != Some(self.cur)
+        {
+            return false;
+        }
         if a == b || matches!(a, Ty::Unknown | Ty::Never) || matches!(b, Ty::Unknown) {
             return true;
         }
@@ -96,6 +112,10 @@ impl Checker {
             }
         }
         if let (Ty::App(x, xa), Ty::App(y, ya)) = (a, b) {
+            // a tensor of sizes known at run time takes any shape; the other way needs a check
+            if x == y && xa.len() == ya.len() && x.starts_with(crate::tensor::STD_ID) {
+                return xa.iter().zip(ya.iter()).all(|(p, q)| self.sub_d(p, q, d));
+            }
             if x == y && xa.len() == ya.len() {
                 return xa.iter().zip(ya.iter()).all(|(p, q)| self.sub_d(p, q, d) && self.sub_d(q, p, d));
             }
@@ -146,6 +166,10 @@ impl Checker {
             return self.sub_d(&self.expand(a), b, d);
         }
         match (a, b) {
+            // tensor dimensions: equal, or one of them only known at run time
+            (Ty::StrLit(_), _) | (_, Ty::StrLit(_)) if a.is_dim() || b.is_dim() => {
+                a.is_dim() && b.is_dim() && b.is_any_dim()
+            }
             (Ty::StrLit(_), Ty::Str) => true,
             (Ty::Array(x), Ty::Array(y)) => self.sub_d(x, y, d),
             (Ty::Table(x), Ty::Table(y)) => self.sub_d(x, y, d) && self.sub_d(y, x, d),
@@ -166,6 +190,28 @@ impl Checker {
                     && self.sub_d(r1, r2, d)
             }
             _ => false,
+        }
+    }
+
+    pub(crate) fn is_tensor_app(&self, t: &Ty) -> bool {
+        matches!(t, Ty::App(n, _) if n.starts_with(crate::tensor::STD_ID))
+    }
+
+    /// `Tensor<…>` itself for a name that stands for it.
+    pub(crate) fn tensor_alias(&self, t: &Ty) -> Option<Ty> {
+        let mut cur = t.clone();
+        for _ in 0..8 {
+            let Ty::Named(n) = &cur else { break };
+            let body = self.types.get(n)?.clone();
+            if self.type_params.get(n).is_some_and(|p| !p.is_empty()) {
+                return None;
+            }
+            cur = body;
+        }
+        if self.is_tensor_app(&cur) && cur != *t {
+            Some(cur)
+        } else {
+            None
         }
     }
 

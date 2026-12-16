@@ -110,6 +110,7 @@ impl<'s> Lower<'s> {
                     }
                 };
                 let args: Vec<Ty> = match &r.type_arguments {
+                    Some(ta) if name == "Tensor" => ta.params.iter().map(|t| self.shape_ty(t)).collect(),
                     Some(ta) => ta.params.iter().map(|t| self.ty(t)).collect(),
                     None => Vec::new(),
                 };
@@ -227,6 +228,74 @@ impl<'s> Lower<'s> {
             }
         }
         Ty::record(fields)
+    }
+
+    /// The type argument of `Tensor<[R, C]>`: a tuple of dimensions, each a number literal, a
+    /// type parameter (`N`, the same everywhere it appears) or `number` (known only at run time).
+    pub(crate) fn shape_ty(&mut self, t: &a::TSType) -> Ty {
+        let span = sp(t.span());
+        let a::TSType::TSTupleType(tt) = t else {
+            // a whole shape named by a type parameter: `function add<S>(a: Tensor<S>, b: Tensor<S>)`
+            if let a::TSType::TSTypeReference(_) = t {
+                let inner = self.ty(t);
+                if matches!(inner, Ty::Param(_) | Ty::Unknown) {
+                    return inner;
+                }
+            }
+            self.err(
+                Diagnostic::new("MARMOT-E110", span, "a tensor shape is a tuple of sizes, like [784, N]")
+                    .hint("Write the sizes of each axis: Tensor<[rows, columns]>.")
+                    .fix("Tensor<[3, 4]>"),
+            );
+            return Ty::Unknown;
+        };
+        let mut dims = Vec::new();
+        for el in &tt.element_types {
+            let Some(d) = el.as_ts_type() else {
+                self.err(unsupported(sp(el.span()), "optional, rest and named tuple elements"));
+                dims.push(Ty::Unknown);
+                continue;
+            };
+            dims.push(match d {
+                a::TSType::TSLiteralType(l) => match &l.literal {
+                    a::TSLiteral::NumericLiteral(n)
+                        if n.value >= 0.0 && n.value.fract() == 0.0 && n.value < 9007199254740992.0 =>
+                    {
+                        Ty::dim(n.value as u64)
+                    }
+                    _ => {
+                        self.err(
+                            Diagnostic::new("MARMOT-E110", sp(d.span()), "a tensor size is a whole number 0 or more")
+                                .fix("Tensor<[3, 4]>"),
+                        );
+                        Ty::Unknown
+                    }
+                },
+                a::TSType::TSNumberKeyword(_) => Ty::any_dim(),
+                other => {
+                    let inner = self.ty(other);
+                    if !matches!(inner, Ty::Param(_) | Ty::Unknown) {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E110",
+                                sp(other.span()),
+                                "a tensor size is a number, `number` or a type parameter",
+                            )
+                            .hint("Declare the name as a type parameter: function f<N>(x: Tensor<[N, 784]>).")
+                            .fix("Tensor<[3, 4]>"),
+                        );
+                        Ty::Unknown
+                    } else {
+                        inner
+                    }
+                }
+            });
+        }
+        if dims.is_empty() {
+            self.err(unsupported(span, "the empty tuple type"));
+            return Ty::Unknown;
+        }
+        Ty::tuple(dims)
     }
 
     pub(crate) fn named_ty(&mut self, name: &str, args: Vec<Ty>, span: Span) -> Ty {

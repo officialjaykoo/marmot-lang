@@ -23,6 +23,55 @@ impl Checker {
                 return self.typed_std(e);
             }
         }
+        // `tensor.matmul(a, b)` → the call of the built-in module's `tensor$matmul`; the sizes of
+        // `tensor.zeros(2, 3)` are the literal arguments
+        if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
+            if matches!(&recv.kind, ExprKind::Var(ns) if ns == "tensor") && self.lookup("tensor").is_none() {
+                let q = crate::tensor::fn_name(name);
+                if self.fns.contains_key(&q) {
+                    let args = std::mem::take(args);
+                    let mut targs = std::mem::take(targs);
+                    if targs.is_empty() {
+                        let dim_of = |a: Option<&Expr>| match a.map(|x| &x.kind) {
+                            Some(ExprKind::Int(n)) if *n >= 0 => Ty::dim(*n as u64),
+                            _ => Ty::any_dim(),
+                        };
+                        match name.as_str() {
+                            "zeros" => targs = vec![dim_of(args.first()), dim_of(args.get(1))],
+                            "from" => targs = vec![dim_of(args.get(1)), dim_of(args.get(2))],
+                            _ => {}
+                        }
+                    }
+                    e.kind = ExprKind::Call { name: q, args, targs };
+                } else {
+                    let names = [
+                        "zeros",
+                        "from",
+                        "matmul",
+                        "matmulFast",
+                        "add",
+                        "sub",
+                        "mul",
+                        "scale",
+                        "relu",
+                        "addRow",
+                        "transpose",
+                        "argmax",
+                        "get",
+                        "sum",
+                    ];
+                    for a in args.iter_mut() {
+                        self.infer(a, None);
+                    }
+                    self.err(
+                        Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `tensor.{name}`"))
+                            .hint(format!("tensor has {} (docs/builtins/tensor.md).", names.join(", ")))
+                            .fix("tensor.matmul(a, b)"),
+                    );
+                    return Ty::Unknown;
+                }
+            }
+        }
         // namespace call `str.len(x)` → StdCall; constant `Math.PI` → StdCall without arguments
         if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if let ExprKind::Var(ns) = &recv.kind {
@@ -601,7 +650,9 @@ impl Checker {
             }
         };
         if let Some(w) = want {
-            if contains_var(&sig.ret) {
+            // (not from a tensor shape: the arguments say what the sizes are, and a wrong
+            // expectation should be reported where it is written, on the result)
+            if contains_var(&sig.ret) && self.tensor_dims(w).is_none() {
                 self.bind_from(&sig.ret, w, &mut s, 0);
             }
         }
@@ -616,7 +667,8 @@ impl Checker {
             }
         }
         // non-lambda args first
-        for (a, p) in args.iter_mut().zip(sig.params.iter()) {
+        let mut shape_failed = false;
+        for (ai, (a, p)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
             if matches!(a.kind, ExprKind::Lambda { .. }) {
                 continue;
             }
@@ -635,6 +687,15 @@ impl Checker {
                 self.infer(a, Some(&p_now))
             } else if to_integer && p_now == Ty::Int {
                 self.expect_integer(a, "#num.toInteger")
+            } else if self.tensor_dims(&p_now).is_some() {
+                let t = self.infer(a, Some(&p_now));
+                if !self.sub(&t, &p_now) && !self.coerce(a, &t, &p_now) {
+                    match self.shape_arg_mismatch(a, name, ai, &p_now, &t) {
+                        Some(d) => self.err(d),
+                        None => self.mismatch(a, &t, &p_now),
+                    }
+                }
+                t
             } else {
                 self.expect(a, &p_now)
             };
@@ -643,6 +704,11 @@ impl Checker {
                 self.err(cap_leak(a.span, "passed here"));
             }
             if (contains_var(&p_now) && !self.unify(&p_now, &t, &mut s)) || (int_var && !self.unify(p, &t, &mut s)) {
+                if let Some(d) = self.shape_arg_mismatch(a, name, ai, &p_now, &t) {
+                    self.err(d);
+                    shape_failed = true;
+                    continue;
+                }
                 self.err(Diagnostic::new(
                     "MARMOT-E201",
                     a.span,
@@ -732,7 +798,9 @@ impl Checker {
         let ret = subst(&sig.ret, &s);
         self.last_subst = s;
         if contains_var(&ret) {
-            self.err(cannot_infer(span));
+            if !shape_failed {
+                self.err(cannot_infer(span));
+            }
             return Ty::Unknown;
         }
         ret

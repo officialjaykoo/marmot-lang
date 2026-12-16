@@ -6,6 +6,7 @@ TypeScript syntax in `.marmot.ts` files, checked and built to a native executabl
 - Side effects only through capability parameters (`fs: Fs`, `net: Net`, `db: Db`, `clock: Clock`, `rand: Rand`, `log: Log`, `env: Env`, `proc: Proc`). No `console`, `process`, `fetch`, `Date`, `Math.random`. The checker infers each function's effects (`marmot check --effects`); with a `marmot.json`, its `"permissions"` (Deno names: `read`, `write`, `net`, `env`, `run`, `ffi`, `clock`, `rand`, `db`) must allow them (E304).
 - Refused: `async`/`Promise`, npm, `any`, `as`, `x!`, inheritance, `s[i]`, `==`.
 - Names TS lacks: `int`, `Result<T, E>` (`{ kind: "ok", value } | { kind: "err", error }`; `ok(v)`, `err("CODE")`; test `r.kind`), `equals(a, b)`, `decreases(n)` (recursion and `while` must be shown to end), `decimal`.
+- Numeric work: typed arrays (`Float64Array`), `simd.matmul(a, b, m, k, n)`, and `Tensor<[rows, cols]>` with `tensor.matmul(a, b)` (shape mismatch = E220 at compile time). See `docs/builtins/tensor.md`.
 - Tests: `function testX(): Check[]` with `assertEqual(actual, expected)` in `*.test.marmot.ts`.
 - Commands: `marmot check f.marmot.ts`, `marmot fix f.marmot.ts` (applies the exact edits errors carry), `marmot run`, `marmot test`, `marmot explain E209`, `marmot --version`. Done = `check` and `test` exit 0.
 

@@ -19,6 +19,7 @@ mod lambdas;
 mod narrowing;
 mod operators;
 mod program;
+mod shapes;
 mod statements;
 mod typed;
 mod types;
@@ -73,6 +74,8 @@ pub struct Checker {
     /// the language server's hover).
     pub loop_notes: Vec<(usize, Span, String)>,
     cur: usize,
+    /// The module of the built-in `tensor` functions (they build tensors from records).
+    tensor_mod: Option<usize>,
     local_fns: HashSet<String>,
     /// Spans of `workers.start(f, …)`: an edge to `f` that is not a call, so a function that
     /// starts itself is not a self-call `decreases` can check (E401 even for itself).
@@ -199,6 +202,8 @@ fn is_str_union(t: &Ty) -> bool {
 
 pub fn widen(t: &Ty) -> Ty {
     match t {
+        // a tensor dimension stays what it is
+        Ty::StrLit(_) if t.is_dim() => t.clone(),
         Ty::StrLit(_) => Ty::Str,
         Ty::Union(items) if items.iter().all(|i| matches!(i, Ty::StrLit(_) | Ty::Str)) => Ty::Str,
         Ty::Array(inner) => Ty::arr(widen(inner)),
@@ -335,6 +340,7 @@ impl Checker {
             diags: Vec::new(),
             loop_notes: Vec::new(),
             cur: 0,
+            tensor_mod: None,
             local_fns: HashSet::new(),
             worker_starts: HashSet::new(),
             pending: Vec::new(),
@@ -439,6 +445,9 @@ impl Checker {
     /// an `int` where a `number` is expected (every `int` is an exact double), an `int[]` where
     /// a `number[]` is. `false` when there is no such conversion.
     fn coerce(&mut self, e: &mut Expr, t: &Ty, want: &Ty) -> bool {
+        if self.tensor_check(e, t, want) {
+            return true;
+        }
         let (rt, rw) = (self.resolve(t), self.resolve(want));
         match (&rt, &rw) {
             (Ty::Int, Ty::Float) if matches!(e.kind, ExprKind::Int(_)) => {

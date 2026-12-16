@@ -184,6 +184,21 @@ impl Ty {
     pub fn lit(s: &str) -> Ty {
         Ty::StrLit(s.to_string())
     }
+    /// A tensor dimension known at compile time (`784` in `Tensor<[784, N]>`): a string
+    /// literal type with a prefix no source text can write, so it never meets a real string.
+    pub fn dim(n: u64) -> Ty {
+        Ty::StrLit(format!("{DIM}{n}"))
+    }
+    /// A tensor dimension only known at run time (`number` in `Tensor<[number, 784]>`).
+    pub fn any_dim() -> Ty {
+        Ty::StrLit(format!("{DIM}?"))
+    }
+    pub fn is_dim(&self) -> bool {
+        matches!(self, Ty::StrLit(s) if s.starts_with(DIM))
+    }
+    pub fn is_any_dim(&self) -> bool {
+        matches!(self, Ty::StrLit(s) if s.strip_prefix(DIM) == Some("?"))
+    }
     pub fn arr(t: Ty) -> Ty {
         Ty::Array(Box::new(t))
     }
@@ -236,7 +251,11 @@ impl Ty {
             Ty::Decimal => "decimal".into(),
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
-            Ty::StrLit(s) => crate::json::quote(s),
+            Ty::StrLit(s) => match s.strip_prefix(DIM) {
+                Some("?") => "number".into(),
+                Some(n) => n.into(),
+                None => crate::json::quote(s),
+            },
             Ty::Array(t) => match **t {
                 Ty::Union(_) | Ty::Fn(..) => format!("({})[]", t.show()),
                 _ => format!("{}[]", t.show()),
@@ -344,6 +363,9 @@ pub struct ClassInfo {
 
 /// Name of a class's constructor function and methods: `Point.new`, `Point.norm`.
 /// `.` cannot appear in a source identifier, so these never clash with user names.
+/// Marks a string literal type as a tensor dimension (see `Ty::dim`).
+pub const DIM: &str = "\u{1}";
+
 pub fn member_name(class: &str, member: &str) -> String {
     format!("{class}.{member}")
 }

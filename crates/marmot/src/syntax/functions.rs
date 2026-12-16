@@ -7,7 +7,9 @@ impl<'s> Lower<'s> {
         let mut out: Vec<String> = Vec::new();
         for p in &d.params {
             let name = p.name.name.as_str().to_string();
-            if p.constraint.is_some() || p.default.is_some() || p.r#in || p.out || p.r#const {
+            // `N extends number` (what TS needs for a size in `Tensor<[N, 784]>`) is the one constraint
+            let size_name = matches!(&p.constraint, Some(a::TSType::TSNumberKeyword(_)));
+            if (p.constraint.is_some() && !size_name) || p.default.is_some() || p.r#in || p.out || p.r#const {
                 self.err(
                     Diagnostic::new("MARMOT-E116", sp(p.span), "type parameters cannot have constraints or defaults")
                         .ts("Constraints and defaults such as T extends Shape, T = string.")

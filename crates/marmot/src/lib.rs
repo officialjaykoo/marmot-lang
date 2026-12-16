@@ -19,6 +19,7 @@ pub mod program;
 pub mod reference;
 pub mod std;
 pub mod syntax;
+pub mod tensor;
 
 use diag::Diagnostic;
 use program::Program;

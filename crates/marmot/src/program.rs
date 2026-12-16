@@ -231,6 +231,17 @@ pub fn load(entry: &str, read: &dyn Fn(&str) -> Result<String, String>) -> Resul
         })
         .collect();
     let mut prog = Program { files, modules: l.modules, diags: l.diags, order: l.order, entry: 0, imports: Vec::new() };
+    // the built-in `tensor` namespace (it throws, so before the test for `Error`)
+    if crate::tensor::needed(&prog) {
+        prog.files.push(SourceFile {
+            id: crate::tensor::STD_ID.into(),
+            path: format!("<{}>", crate::tensor::STD_ID),
+            src: String::new(),
+        });
+        prog.modules.push(crate::tensor::std_module());
+        prog.diags.push(Vec::new());
+        prog.order.insert(0, prog.modules.len() - 1);
+    }
     // the built-in `Error`, declared first
     if crate::errors::needed(&prog) {
         prog.files.push(SourceFile {
@@ -337,6 +348,11 @@ fn link(p: &mut Program, targets: &HashMap<(usize, usize), usize>) {
                 map.entry(e.to_string()).or_insert_with(|| p.qualify(sm, e));
                 let new = member_name(e, "new");
                 fns.entry(new.clone()).or_insert_with(|| p.qualify(sm, &new));
+            }
+        }
+        if let Some(tm) = p.files.iter().position(|f| f.id == crate::tensor::STD_ID) {
+            if tm != m {
+                map.entry(crate::tensor::TENSOR.to_string()).or_insert_with(|| p.qualify(tm, crate::tensor::TENSOR));
             }
         }
         let mut rw = Rewriter { types: &map, fns: &fns, locals: BTreeSet::new() };

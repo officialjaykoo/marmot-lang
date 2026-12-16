@@ -41,6 +41,7 @@ One short file per code: `docs/errors/E209.md`, or `marmot explain E209`.
 | MARMOT-E215 | shape of an entry function (`main`, `handle`, test functions) |
 | MARMOT-E217 | changed value is also held elsewhere (TS would change both): the initial value is not new, or it is changed after being stored elsewhere |
 | MARMOT-E218 | a variable is changed in place after a function value captured it (in TS the function and any other holder would see the change), or in a loop that makes the function value and does not declare the variable; a variable shared with a function value holds a function value |
+| MARMOT-E220 | a tensor shape does not fit: the sizes of `Tensor<[R, C]>` types disagree (inner sizes of `tensor.matmul`, two shapes of `tensor.add`, an argument of the wrong shape), or a size only known at run time is passed where a size is fixed |
 | MARMOT-E300 | no global I/O (`console`, `process`, `fetch`, `Date` ...) |
 | MARMOT-E301 | capability value escapes (stored in a variable, record or array, returned, rebound) |
 | MARMOT-E302 | capability types only as function parameter types |
