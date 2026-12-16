@@ -338,6 +338,10 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
 #[cfg(not(test))]
 pub(crate) fn run() {
     RC_CHECK.store(std::env::var_os("MARMOT_RC_CHECK").is_some(), Ordering::Relaxed);
+    FREE_AT_EXIT.store(
+        std::env::var_os("MARMOT_RC_CHECK").is_some() || std::env::var_os("MARMOT_LEAK_CHECK").is_some(),
+        Ordering::Relaxed,
+    );
     catch_stack_overflow();
     // the program runs on a thread with a big stack: recursion is allowed (when it shrinks an
     // argument), so it can go deep on big inputs

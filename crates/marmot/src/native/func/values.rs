@@ -124,10 +124,29 @@ impl FnGen<'_, '_, '_> {
     /// Drops every owned local not in `live`.
     pub(crate) fn drop_dead(&mut self, live: &Set) {
         let dead: Vec<String> = self.held.iter().filter(|x| !live.contains(*x)).cloned().collect();
+        // in `main`, outside every loop and arrow function, a drop runs at most once and the
+        // program ends soon: the runtime may leave the value to the operating system
+        let once = self.exit_fn && self.lambda_depth == 0 && !self.jumps.iter().any(|j| matches!(j, Jump::Loop { .. }));
         for x in dead {
             let var = self.vars[&x].0;
             let v = self.b.use_var(var);
-            self.drop_val(v);
+            if once {
+                self.rt("marmot_drop_exit", &[v]);
+            } else {
+                self.drop_val(v);
+            }
+            self.held.remove(&x);
+        }
+    }
+
+    /// `drop_dead` for the locals `main` still holds as it returns: the program ends next, so
+    /// the runtime frees them only in check mode (`MARMOT_LEAK_CHECK`, `MARMOT_RC_CHECK`).
+    pub(crate) fn drop_dead_at_exit(&mut self) {
+        let dead: Vec<String> = self.held.iter().cloned().collect();
+        for x in dead {
+            let var = self.vars[&x].0;
+            let v = self.b.use_var(var);
+            self.rt("marmot_drop_exit", &[v]);
             self.held.remove(&x);
         }
     }

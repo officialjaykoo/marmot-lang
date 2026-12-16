@@ -380,7 +380,11 @@ impl FnGen<'_, '_, '_> {
             StmtKind::Return(e) => {
                 self.set_ctx(&[e], &Set::new());
                 let (v, _) = self.expr(e)?;
-                self.drop_dead(&Set::new());
+                if self.exit_fn {
+                    self.drop_dead_at_exit();
+                } else {
+                    self.drop_dead(&Set::new());
+                }
                 self.drop_pinned_from(0);
                 match self.ret_target {
                     Some(t) => {

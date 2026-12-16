@@ -167,6 +167,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
     let params: Vec<(String, Ty)> = params.into_iter().map(|(n, t)| (rn.bind(&n), t)).collect();
     let mut body = body;
     rn.block(&mut body);
+    let exit_fn = q == g.prog.qualify(g.prog.entry, "main");
 
     let mut ctx = g.module.make_context();
     ctx.func.signature = g.signature(params.len());
@@ -192,6 +193,8 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             jumps: Vec::new(),
             ret_target: None,
             ranges: BTreeMap::new(),
+            exit_fn,
+            lambda_depth: 0,
         };
         let start = f.b.create_block();
         f.b.append_block_params_for_function_params(start);
@@ -283,6 +286,11 @@ struct FnGen<'g, 'p, 'b> {
     ret_target: Option<CBlock>,
     /// What `int` locals hold here, where known (`ranges.rs`).
     ranges: BTreeMap<String, ranges::Rg>,
+    /// The entry function `main`: what it still holds when it returns is left to the operating
+    /// system (`marmot_drop_exit`), not freed value by value.
+    exit_fn: bool,
+    /// Inside an inlined arrow function (run once per element).
+    lambda_depth: usize,
 }
 
 impl FnGen<'_, '_, '_> {

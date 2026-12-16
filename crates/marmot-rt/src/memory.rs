@@ -182,6 +182,18 @@ pub extern "C" fn marmot_drop(p: V) {
     }
 }
 
+/// Set at start when `MARMOT_LEAK_CHECK` or `MARMOT_RC_CHECK` asks for every value to be freed.
+pub(crate) static FREE_AT_EXIT: AtomicBool = AtomicBool::new(false);
+
+/// The last drop of a local of `main` as it returns. Left to the operating system unless a
+/// check mode wants the heap empty (the program ends right after).
+#[no_mangle]
+pub extern "C" fn marmot_drop_exit(p: V) {
+    if FREE_AT_EXIT.load(Ordering::Relaxed) {
+        marmot_drop(p);
+    }
+}
+
 // ---------- sort with a compare function: V8's TimSort ----------
 
 /// `xs.toSorted(cmp)` (and `xs.sort(cmp)`): a sorted copy of `a` (borrowed). `cmp` is a

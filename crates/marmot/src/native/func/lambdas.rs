@@ -15,6 +15,7 @@ impl FnGen<'_, '_, '_> {
         let saved_pinned = std::mem::take(&mut self.pinned);
         let saved_ret = self.ret_target.take();
         let saved_depth = std::mem::replace(&mut self.cond_depth, 0);
+        self.lambda_depth += 1;
         for (p, (v, t)) in params.iter().zip(args.iter()) {
             self.bind(&p.name, *v, t.clone(), false);
         }
@@ -48,6 +49,7 @@ impl FnGen<'_, '_, '_> {
         self.pinned = saved_pinned;
         self.ret_target = saved_ret;
         self.cond_depth = saved_depth;
+        self.lambda_depth -= 1;
         r
     }
 
