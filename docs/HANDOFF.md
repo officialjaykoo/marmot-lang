@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-16, 묶음 6 런타임 오류 메시지 뒤)
+# 이어받기 문서 (2026-12-16, 묶음 9 이름 규칙 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,15 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 9: 이름 규칙·이름 바꾸기·빠른 덤 (2026-12-16, 사용자 지시)
+
+규칙은 `docs/rules/09-naming.md`(llms.txt와 `marmot init`의 AGENTS.md에도 한 줄). 옛 이름은 **모두 지움**(별칭 없음, `marmot fix` 대응 없음).
+- **이름 규칙:** TS/JS 내장은 TS 이름·TS 동작 그대로(`fs` 안에서도 Node 이름은 Node처럼 동작하거나 쓰지 않음). 우리 덤은 소문자 이름공간 + camelCase. `Fast`는 결과가 TS-정확한 것과 다를 수 있을 때만. 새 타입은 PascalCase. 이름은 JS 라이브러리·제안에서 가져오지 않고 영역별로(숫자·행렬 NumPy, 문자열·정수·Option/Result·파일 Rust, 겹치면 Rust).
+- **바뀐 이름:** `str.len`→`str.charCount`, `str.slice`→`str.sliceChars`, `str.compare`→`str.cmp`, `json.parse`→`json.fromStr`, `json.stringify`→`json.toString`, `simd.min/max`→`simd.minimum/maximum`, `simd.minOf/maxOf`→`simd.amin/amax`, `fs.readText`→`fs.readToString`, `fs.writeText`→`fs.writeString`(Rust의 `fs::write`는 Node의 `fs.write`와 부딪쳐서 `writeString`; `readToString`과 짝), `fs.readLines`→`fs.lines`(Node `FileHandle.readLines`와 같은 이름을 피함), `fs.createWriteStream`→`fs.createWriter`, `fs.createAppendStream`→`fs.appendWriter`, 타입 `WriteStream`→`BufWriter`(Rust), 메서드 `write`→`writeStr`, `end`→`finish`(Node의 `write`는 boolean을, `end`는 스트림을 돌려줘서 동작이 다름), `writeLine`은 그대로. `rand.uuid`는 지우고 TS 그대로의 `crypto.randomUUID()`(효과 `rand`, 권한 `rand`; 전역이라 시험에서 시드되지 않음 — 시드된 v7은 `rand.uuidV7(clock)`).
+- **새로 넣은 것(A/B로 이득 확인):** `for (…) xs.push(리터럴)` 루프를 채우기 한 번으로(`src/fill.rs`, 런타임 `marmot_arr_push_n`; 0을 빈 배열에 넣을 땐 0으로 채워진 메모리를 그대로 받음), `list.sortByKey(xs, key)`(안정 정렬, 키는 원소당 한 번; int·number·string 키), `simd.sumFast`(CPU 벡터 폭 합, 끝자리가 CPU마다 다를 수 있음), `wrapAdd`/`wrapMul`(64비트 감김 정수; 결과가 2^53을 넘을 수 있음 — 해시·카운터용).
+- **안 한 것:** `BitSet` — 어림으로 재 보니(Go, 소수 체 2억) `[]bool` 2889 ms 대 비트 묶음 1939 ms로 1.5배뿐이고 5M에선 이득이 없는데, 값 의미 변경 문장·새 타입·네이티브 객체를 모두 새로 넣어야 해서 보류(`boolean[]`는 이미 Go `[]bool`의 1.1배). 바이트 기반 문자열 도우미 — 속도 세션에서 문자열 비용을 못 찾음(strings 24 ms, Go 66 ms)이라 안 함.
+- **알려진 것:** `ranges` 등 분석은 `fill`을 보지 않는다(`fill`은 코드 생성 직전 IR에서만 바뀜). `tests/diff/driver.mjs`의 Node 대응(`list.sortByKey`, `simd.sumFast`)은 perf용 모양.
 
 ## 끝난 묶음 6: 런타임 오류 메시지 (2026-12-16, 사용자 지시)
 

@@ -228,3 +228,27 @@ every error (so messages keep their path). **`sonic-rs` was tried and dropped**:
 records in 12 MB took 70 ms with `serde_json` and 67-69 ms with `sonic-rs` (2-4 %, inside the noise), because
 parsing alone is 10 ms and the rest is allocating marmot values. `fs.lines` maps files of 1 MiB or more
 (`memmap2`), about 3 ms faster than `fs::read` on 12 MB.
+
+## Batch 9: naming, fill loops, `list.sortByKey`, `simd.sumFast` (2026-12-16)
+
+Same machine, interleaved old (before this batch) and new release builds, median of 15 (9 for the
+full table) runs, ms, whole process; Go and Node in the same run. All outputs identical.
+
+| program | marmot old | marmot new | node | go | marmot new vs Go |
+|---|---:|---:|---:|---:|---:|
+| fill (20M `boolean[]` + 5M zeros, push loops) | 63 / 81 | 38 / 37 | 461 / 424 | 21 / 20 | 1.8x |
+| numeric (sieve 5M + sum) | 62 / 61 | 54 / 61 | 230 / 303 | 46 / 39 | 1.2x–1.5x (inside noise) |
+| sortkey (300k records, `list.sortByKey`) | n/a | 57 | 205 | 243 | 0.23x |
+| sort, strings, counting, recursion, matmul, mlp | | unchanged (inside noise) | | | |
+
+- **fill:** a loop that only pushes one literal is one fill (`src/fill.rs`, runtime `marmot_arr_push_n`).
+  A 100M-element `boolean[]` plus 20M zeros: 289 → 192 ms (Go `make` + fill 103 ms); the zeros come from
+  the allocator already zeroed, so the pages are never touched. On the 5M sieve the push loop is a small
+  part of the run, so `numeric` moves by less than the noise.
+- **`list.sortByKey`** (300k records, int key): 109 ms against 184 ms for `toSorted((a, b) => a.key - b.key)`
+  in the same build (1.7x); Go `sort.SliceStable` 312 ms, Node 295 ms.
+- **`simd.sumFast`** (200k `Float64Array` summed 3000 times): 145 ms against 203 ms for `simd.sum` (1.4x)
+  and 1060 ms for the plain loop. The last digits of `sumFast` depend on the CPU.
+- **`BitSet` not built:** a proxy sieve to 200M in Go, `[]bool` 2889 ms against a `uint64` bit array 1939 ms
+  (1.5x); marmot `boolean[]` was 3199 ms (1.1x Go). No gain at 5M. Memory 8x smaller is the real gain; kept as a follow-up.
+- Programs added: `fill`, `sortkey` (`programs/`, `go/`); the Node shim `tests/diff/driver.mjs` got `list.sortByKey`, `simd.sumFast`.

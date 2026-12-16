@@ -85,7 +85,10 @@ Object.assign(globalThis.simd, {
   add: (a, b) => a.map((x, i) => x + b[i]),
   sub: (a, b) => a.map((x, i) => x - b[i]),
   mul: (a, b) => a.map((x, i) => x * b[i]),
-  max: (a, b) => a.map((x, i) => Math.max(x, b[i])),
+  minimum: (a, b) => a.map((x, i) => Math.min(x, b[i])),
+  maximum: (a, b) => a.map((x, i) => Math.max(x, b[i])),
+  // not the TS order (CPU dependent in marmot): a plain left-to-right sum
+  sumFast: (a) => a.reduce((s, x) => s + x, 0),
   scale: (a, k) => a.map((x) => x * k),
 });
 
@@ -97,9 +100,17 @@ const sorted = (x) =>
   Array.isArray(x) ? x.map(sorted)
   : x !== null && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])]))
   : x;
+// marmot's `list.sortByKey`: stable, the key computed once per element
+globalThis.list = {
+  sortByKey: (xs, key) =>
+    xs
+      .map((x) => [key(x), x])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map((p) => p[1]),
+};
 globalThis.json = {
   encode: sorted,
-  stringify: (j) => JSON.stringify(j),
+  toString: (j) => JSON.stringify(j),
   decode(text) {
     try {
       return { kind: "ok", value: JSON.parse(text) };
