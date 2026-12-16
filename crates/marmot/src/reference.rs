@@ -452,10 +452,7 @@ pub fn signature(x: &Entry) -> Result<String, String> {
         })
         .collect();
     let generics = if sig.vars > 0 { format!("<{}>", vars[..sig.vars as usize].join(", ")) } else { String::new() };
-    let ret = match head.as_str() {
-        // the record comes from the pattern's `:name` segments
-        _ => show(&sig.ret, vars),
-    };
+    let ret = show(&sig.ret, vars);
     Ok(format!("{head}{generics}({}): {ret}", ps.join(", ")))
 }
 

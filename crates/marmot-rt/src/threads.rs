@@ -19,10 +19,13 @@ pub(crate) fn flag(name: &str) -> Option<String> {
     }
     None
 }
+/// Reports a crash of a server thread to whoever waits for the reply.
+pub(crate) type CrashReport = Box<dyn FnOnce(&str)>;
+
 thread_local! {
     /// Set by a native package (the HTTP server) on a thread that runs compiled code for it:
     /// where a crash of that thread is reported.
-    pub(crate) static CRASH: std::cell::RefCell<Option<Box<dyn FnOnce(&str)>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static CRASH: std::cell::RefCell<Option<CrashReport>> = const { std::cell::RefCell::new(None) };
 }
 
 /// On a server or worker thread: reports the crash to whoever waits for it and stops this

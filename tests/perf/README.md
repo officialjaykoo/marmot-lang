@@ -436,3 +436,7 @@ An array of records whose fields are all `int`/`float`/`bool` (1-32 fields) made
 recarr total 1.24x -> 1.10x Go. Kept: build is 2.8x faster, indexed reads 2x, scans over inline arrays 1.4x. Costs: reading an array that is *not* inline through the fused read pays one extra select (about +10%), and `for...of` over a small inline array was slower in one run (+12 ms on 1M, one run; not understood). Other programs (sortkey, recursion, counting, sort, strings) were within noise.
 
 Skipped: slimming the record header (3 -> 2 words; ~20% of memory, invasive); proving element references dead beyond field-only reads; small-string inline storage (growing `StrObj` slowed things before); viewing `fs.jsonLines` text.
+
+## Batch 12: packages (2026-12-16)
+
+`simd.matmulFast` and `tensor.*` moved to the `tensor` package; the `mlp` program (`perf/mlp.marmot.ts`) and its numbers above stay valid there (same native code, built as part of the program's runtime). The core runtime has no `gemm`, `rusqlite` or `tiny_http`: hello world went from 6.30 MB to 3.76 MB; nothing else in the runtime changed.

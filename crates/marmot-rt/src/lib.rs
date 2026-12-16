@@ -496,6 +496,7 @@ use colls::*;
 use decimal::*;
 use decode::*;
 use entry::*;
+#[allow(unused_imports)] // `ext_init` is called by `run`, which tests do not build
 use ext::*;
 use hooks::*;
 use json::*;
