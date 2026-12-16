@@ -411,6 +411,9 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Fs, "renameTo") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
         (Cap::Fs, "metadata") => sig(0, vec![Ty::Str], Ty::res(Ty::named("FsMetadata"), fs_err())),
         (Cap::Fs, "readDir") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::named("FsEntry")), fs_err())),
+        (Cap::Fs, "jsonLines") => {
+            sig(1, vec![Ty::Str], Ty::res(Ty::Coll(CollKind::Lines, Box::new(v(0)), Box::new(Ty::Never)), fs_err()))
+        }
         (Cap::Fs, "readBytes") => sig(0, vec![Ty::Str], Ty::res(Ty::Typed(TaKind::Uint8), fs_err())),
         (Cap::Fs, "writeBytes") => sig(0, vec![Ty::Str, Ty::Typed(TaKind::Uint8)], Ty::res(Ty::Int, fs_err())),
         (Cap::Io, "readStdin") => sig(0, vec![], Ty::Str),

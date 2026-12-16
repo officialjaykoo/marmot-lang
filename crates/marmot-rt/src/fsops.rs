@@ -9,7 +9,7 @@ use crate::capabilities::{fs_err, outside_root};
 // is `NOT_A_DIR`), `IO_ERROR` for the rest.
 
 /// The error for a failed `std::fs` call.
-fn io_err(e: &std::io::Error) -> V {
+pub(crate) fn io_err(e: &std::io::Error) -> V {
     match e.kind() {
         std::io::ErrorKind::NotFound => fs_err("NOT_FOUND"),
         std::io::ErrorKind::NotADirectory => fs_err("NOT_A_DIR"),
@@ -18,7 +18,7 @@ fn io_err(e: &std::io::Error) -> V {
 }
 
 /// The path of a call, or the error to return at once.
-fn checked<'a>(p: V) -> Result<&'a std::path::Path, V> {
+pub(crate) fn checked<'a>(p: V) -> Result<&'a std::path::Path, V> {
     let p = s(p);
     if outside_root(p) {
         return Err(fs_err("OUTSIDE_ROOT"));

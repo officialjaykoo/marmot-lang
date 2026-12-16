@@ -164,6 +164,38 @@ type BitSet =
 
 A fixed number of bits, one bit per element (marmot extra): `new BitSet(n, initial?)`, `bs.length`, `bs.get(i): boolean`, the statement `bs.set(i, b)`, `bs.countOnes(): int` and `bs.clone()`. A position outside stops the program. A value like an array (E217); not data (no `json.encode`, `equals` or worker messages).
 
+## VecDeque
+
+```ts
+type VecDeque = 
+```
+
+A double-ended queue (marmot extra, Rust's `VecDeque`): `new VecDeque<T>()`, `d.length`, the statements `d.pushBack(x)`, `d.pushFront(x)`, `d.popBack()`, `d.popFront()` and `d.clear()`, and the reads `d.front()`, `d.back()` and `d.get(i)` (`T | undefined`), `d.toVec(): T[]` and `d.clone()`. `const x = d.popFront();` reads and removes. Array `shift` copies the array; this does not. A value like an array (E217); not data.
+
+## BinaryHeap
+
+```ts
+type BinaryHeap = 
+```
+
+A priority queue (marmot extra, Rust's `BinaryHeap`): `new BinaryHeap<T>()`, `h.length`, the statement `h.push(key, item)` (`key` is a number), `h.peek()` and `const top = h.pop();` give `[key, item] | undefined` for the largest key (equal keys come out in the order pushed; push `-key` for the smallest first), and `h.clone()`. A value like an array (E217); not data.
+
+## BTreeMap
+
+```ts
+type BTreeMap = 
+```
+
+A map sorted by key (marmot extra, Rust's `BTreeMap`): `new BTreeMap<K, V>()` with `K` a `string` (UTF-16 order, as `<` on strings), `int` or `number`. `m.length`, the statements `m.set(k, v)`, `m.delete(k)`, `m.popFirst()`, `m.popLast()` and `m.clear()`, and the reads `m.get(k)`, `m.has(k)`, `m.firstEntry()`, `m.lastEntry()` (`[K, V] | undefined`), `m.keys()`, `m.values()`, `m.entries()`, `m.range(lo, hi)` (`lo <= key < hi`) and `m.clone()`. A value like an array (E217); not data.
+
+## JsonLines
+
+```ts
+type JsonLines = JsonLines<T>
+```
+
+A lazy JSON Lines reader (made only by `fs.jsonLines<T>(path)`): `r.next()` gives `undefined` at the end, else `Result<T, string>` for the next non-blank line. Not data.
+
 ## TextDecoder
 
 ```ts

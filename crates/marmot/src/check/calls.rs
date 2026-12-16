@@ -464,6 +464,21 @@ impl Checker {
                     if let (Ty::Cap(Cap::Db), "findBy", [table, field, value]) = (&r, name.as_str(), &args[..]) {
                         self.check_find_by(table, field, value);
                     }
+                    if let (Ty::Cap(Cap::Fs), "jsonLines", Ty::Result(lines, _)) = (&r, name.as_str(), &t) {
+                        if let Ty::Coll(_, want, _) = &**lines {
+                            if !matches!(**want, Ty::Unknown) && !self.plain_data(want, &mut Vec::new()) {
+                                self.err(
+                                    Diagnostic::new(
+                                        "MARMOT-E201",
+                                        span,
+                                        format!("fs.jsonLines cannot read {}", want.show()),
+                                    )
+                                    .hint("The line type must be a concrete data type, as for json.decode (no functions, capabilities, type parameters or classes).")
+                                    .fix("fs.jsonLines<{ id: int }>(path)"),
+                                );
+                            }
+                        }
+                    }
                     return t;
                 }
                 // an arrow function given to a missing method is not checked on its own

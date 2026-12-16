@@ -145,6 +145,17 @@ The entries of one folder (not the ones below), each `{ isDir, name }`, in code 
 - Differs from TS: Rust's `fs::read_dir`; Node's `readdir` (whose order is not defined).
 - Example: `fs.readDir("docs")`
 
+## fs.jsonLines
+
+```ts
+fs.jsonLines<T>(path: string): Result<JsonLines<T>, FsError>
+```
+
+A JSON Lines file read lazily: `const r = fs.jsonLines<Row>(path)`, then `r.value.next()` gives `undefined` at the end of the file, else `{ kind: "ok" }` with one line decoded as `Row`, or `{ kind: "err" }` with the `json.decode` message for that line (reading goes on with the next line). Blank lines are skipped. The file is never in memory whole.
+
+- Differs from TS: Node has no lazy JSONL reader; `readFileSync` + `split` + `JSON.parse` reads everything first.
+- Example: `fs.jsonLines<{ id: int }>("rows.jsonl")`
+
 ## fs.readBytes
 
 ```ts

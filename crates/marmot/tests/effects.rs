@@ -353,6 +353,7 @@ function look(fs: Fs): int {
   n(fs.metadata("b.txt"));
   n(fs.readDir("docs"));
   n(fs.readBytes("c.bin"));
+  n(fs.jsonLines<int>("d.jsonl"));
   return 0;
 }
 function change(fs: Fs, name: string): int {
@@ -381,7 +382,10 @@ export function main(cli: Cli, fs: Fs, io: Io, clock: Clock, proc: Proc): Exit {
 }
 "#,
     );
-    assert!(out.contains("look(fs): read \"a.txt\", read \"b.txt\", read \"c.bin\", read \"docs\""), "{out}");
+    assert!(
+        out.contains("look(fs): read \"a.txt\", read \"b.txt\", read \"c.bin\", read \"d.jsonl\", read \"docs\""),
+        "{out}"
+    );
     assert!(out.contains("change(fs, name): write \"new.txt\", write \"old.txt\", write \"out/*\", write \"out/d.bin\", write \"out/x\", write \"tmp\"") || out.contains("change(fs, name): write"), "{out}");
     assert!(out.contains("talk(io, clock): clock, io"), "{out}");
     assert!(out.contains("runIn(proc): run \"git\""), "{out}");

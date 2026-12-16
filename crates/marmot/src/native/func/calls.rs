@@ -321,6 +321,20 @@ impl FnGen<'_, '_, '_> {
             (NTy::Cap(Cap::Fs), "writeString") => simple("marmot_fs_write"),
             (NTy::Cap(Cap::Fs), "listFiles") => simple("marmot_fs_list"),
             (NTy::Cap(Cap::Fs), "lines") => simple("marmot_fs_read_lines"),
+            (NTy::Cap(Cap::Fs), "jsonLines") => {
+                let Ty::Result(lines, _) = subst_ty(&e.ty, &self.subst) else {
+                    return Err(self.err(e.span, "this jsonLines"));
+                };
+                let Ty::Coll(_, want, _) = *lines else {
+                    return Err(self.err(e.span, "this jsonLines"));
+                };
+                let Some(d) = self.g.check_desc(&want) else {
+                    return Err(self.err(e.span, &format!("the jsonLines type `{}`", want.show())));
+                };
+                let (addr, len) = self.blob(&d);
+                return Ok((self.rt_borrowed_with("marmot_fs_json_lines", &all, &[addr, len])?, t?));
+            }
+            (NTy::Int, "next") => simple("marmot_lines_next"),
             (NTy::Cap(Cap::Fs), "tryExists") => simple("marmot_fs_try_exists"),
             (NTy::Cap(Cap::Fs), "createDirAll") => simple("marmot_fs_create_dir_all"),
             (NTy::Cap(Cap::Fs), "removeFile") => simple("marmot_fs_remove_file"),

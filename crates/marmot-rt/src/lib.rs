@@ -383,6 +383,7 @@ mod fsops;
 mod http;
 mod io;
 mod json;
+mod jsonlines;
 mod jsonout;
 mod lines;
 mod memory;

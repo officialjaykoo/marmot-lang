@@ -1083,6 +1083,7 @@ fn std_collections_follow_the_array_rules() {
         ),
         ("function f(a: VecDeque<int>, b: VecDeque<int>): boolean { return equals(a, b); }", "MARMOT-E201"),
         ("function f(): int { let d = new VecDeque<int>(); d.pushBack(\"a\"); return 0; }", "MARMOT-E201"),
+        ("function f(fs: Fs): int { const r = fs.jsonLines<(x: int) => int>(\"a\"); return 0; }", "MARMOT-E201"),
     ];
     for (src, code) in cases {
         assert_code(src, code);

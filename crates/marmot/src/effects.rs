@@ -843,9 +843,11 @@ impl<'a> Walk<'a> {
             }
         };
         match (c, name) {
-            (Cap::Fs, "readToString" | "listFiles" | "lines" | "tryExists" | "metadata" | "readDir" | "readBytes") => {
-                with(self, Kind::Read)
-            }
+            (
+                Cap::Fs,
+                "readToString" | "listFiles" | "lines" | "jsonLines" | "tryExists" | "metadata" | "readDir"
+                | "readBytes",
+            ) => with(self, Kind::Read),
             (
                 Cap::Fs,
                 "writeString" | "createWriter" | "appendWriter" | "createDirAll" | "removeFile" | "removeDirAll"

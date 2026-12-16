@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "ok 1 a+b -\nok 2  hi\nerr invalid JSON\nerr $.id: expected an integer, got a string\nok 3 z -\nend\ntrue\nNOT_FOUND\ntrue\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}
