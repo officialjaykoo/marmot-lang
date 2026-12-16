@@ -21,7 +21,7 @@ const arg = (name, def) => {
 const runs = Number(arg("runs", "7"));
 const label = arg("label", "run");
 const noGo = process.argv.includes("--no-go");
-const all = ["strings", "sort", "counting", "recursion", "numeric", "matmul", "mlp"];
+const all = ["strings", "sort", "counting", "recursion", "numeric", "matmul", "mlp", "iofile", "iolines", "iolines2"];
 const only = arg("only", all.join(",")).split(",");
 const marmot = process.env.MARMOT ?? join(root, "target/release", `marmot${exe}`);
 const goBin = process.env.GO ?? (existsSync("C:/Program Files/Go/bin/go.exe") ? "C:/Program Files/Go/bin/go.exe" : "go");
@@ -33,6 +33,9 @@ function hasGo() {
   return spawnSync(goBin, ["version"]).status === 0;
 }
 const useGo = hasGo();
+// Rust baselines for the io* programs (tests/perf/rust-io, built once with cargo)
+const useRust =
+  !noGo && spawnSync("cargo", ["build", "--release", "-q"], { cwd: join(here, "rust-io"), stdio: "ignore", shell: true }).status === 0;
 
 function timeIt(cmd, args, cwd) {
   const times = [];
@@ -61,16 +64,20 @@ for (const p of only) {
     execFileSync(goBin, ["build", "-o", gexe, join(here, "go", `${p}.go`)], { cwd: work });
     g = timeIt(gexe, [], work);
   }
-  const same = m.out === n.out && (g === null || g.out === m.out);
+  let r = null;
+  if (useRust && existsSync(join(here, "rust-io", "src", `${p}.rs`))) {
+    r = timeIt(join(here, "rust-io", "target", "release", `${p}${exe}`), [], work);
+  }
+  const same = m.out === n.out && (g === null || g.out === m.out) && (r === null || r.out === m.out);
   if (!same) {
-    console.error(`OUTPUT MISMATCH in ${p}\nmarmot:\n${m.out}\nnode:\n${n.out}\ngo:\n${g?.out}`);
+    console.error(`OUTPUT MISMATCH in ${p}\nmarmot:\n${m.out}\nnode:\n${n.out}\ngo:\n${g?.out}\nrust:\n${r?.out}`);
     process.exitCode = 1;
   }
-  rows.push({ p, m: m.ms, n: n.ms, g: g?.ms, same });
+  rows.push({ p, m: m.ms, n: n.ms, g: g?.ms, r: r?.ms, same });
 }
 
 const f = (x) => (x === undefined ? "n/a" : x.toFixed(0));
 console.log(`machine: ${os.cpus()[0].model.trim()}, ${os.cpus().length} threads, ${(os.totalmem() / 2 ** 30).toFixed(0)} GiB, ${os.type()} ${os.release()}; node ${process.version}${useGo ? "" : "; go not available"}`);
 console.log(`median of ${runs} runs (ms, whole process incl. startup), label ${label}\n`);
-console.log("| program | marmot | node | go | outputs identical |\n|---|---:|---:|---:|---|");
-for (const r of rows) console.log(`| ${r.p} | ${f(r.m)} | ${f(r.n)} | ${f(r.g)} | ${r.same ? "yes" : "NO"} |`);
+console.log("| program | marmot | node | go | rust | outputs identical |\n|---|---:|---:|---:|---:|---|");
+for (const r of rows) console.log(`| ${r.p} | ${f(r.m)} | ${f(r.n)} | ${f(r.g)} | ${f(r.r)} | ${r.same ? "yes" : "NO"} |`);

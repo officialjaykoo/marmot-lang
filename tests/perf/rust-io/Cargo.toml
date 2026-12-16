@@ -1,0 +1,30 @@
+# Rust baseline for the iofile / iolines / iolines2 perf programs (serde_json + BufWriter, floats
+# written the way JS writes them). Not part of the workspace: `cargo build --release` in this folder.
+[package]
+name = "marmot-perf-rust-io"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "iofile"
+path = "src/iofile.rs"
+
+[[bin]]
+name = "iolines"
+path = "src/iolines.rs"
+
+[[bin]]
+name = "iolines2"
+path = "src/iolines2.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ryu-js = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
