@@ -468,6 +468,13 @@ pub extern "C" fn marmot_map_get(m: V, k: V) -> V {
     }
 }
 
+/// `m.get(k) ?? d` for a Map whose values are not heap values: `d` when `k` is missing.
+#[no_mangle]
+pub extern "C" fn marmot_map_get_or(m: V, k: V, d: V) -> V {
+    let o = map_raw(m);
+    map_find(o, k).map_or(d, |i| o.vals[i])
+}
+
 #[no_mangle]
 pub extern "C" fn marmot_map_has(m: V, k: V) -> i64 {
     i64::from(map_find(map_raw(m), k).is_some())

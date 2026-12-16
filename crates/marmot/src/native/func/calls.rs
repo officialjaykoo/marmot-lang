@@ -738,6 +738,12 @@ impl FnGen<'_, '_, '_> {
                 let d = self.b.ins().iconst(I64, d);
                 Ok((self.rt_borrowed_with("marmot_str_code_point_or", &[recv, i], &[d])?, t))
             }
+            ("#nil.or", [x, lam]) if self.map_get_or(x, lam).is_some() => {
+                // `m.get(k) ?? 0` on a Map of numbers: one lookup, no `Option` record
+                let (recv, k, d) = self.map_get_or(x, lam).expect("map get");
+                let (dv, _) = self.expr(d)?;
+                Ok((self.rt_borrowed_with("marmot_map_get_or", &[recv, k], &[dv])?, t))
+            }
             ("#nil.or", [x, lam]) if self.index_parts(x).is_some() => {
                 // `xs[i] ?? d`: the element when `i` is a position, else d (evaluated only then)
                 let (xs, i) = self.index_parts(x).expect("index");
@@ -854,6 +860,21 @@ impl FnGen<'_, '_, '_> {
 }
 
 impl FnGen<'_, '_, '_> {
+    /// `m.get(k) ?? <number literal>` on a Map whose values are not heap values.
+    fn map_get_or<'e>(&self, x: &'e Expr, lam: &'e Expr) -> Option<(&'e Expr, &'e Expr, &'e Expr)> {
+        let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };
+        let ExprKind::Lambda { body: LambdaBody::Expr(d), .. } = &lam.kind else { return None };
+        let ([k], true, true) = (
+            args.as_slice(),
+            name == "get",
+            matches!(d.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)),
+        ) else {
+            return None;
+        };
+        let NTy::Map(_, vt) = self.res(&self.ty_of(recv).ok()?) else { return None };
+        (!vt.heap() && self.res(&vt) == self.res(&self.ty_of(d).ok()?)).then_some((&**recv, k, &**d))
+    }
+
     /// `s.codePointAt(i) ?? <int literal>`: the string, the position and the literal.
     fn code_point_or<'e>(&self, x: &'e Expr, lam: &Expr) -> Option<(&'e Expr, &'e Expr, i64)> {
         let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };

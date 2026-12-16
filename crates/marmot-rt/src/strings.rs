@@ -82,7 +82,13 @@ pub extern "C" fn marmot_sb_lit(b: V, ptr: V, len: i64) {
 
 #[no_mangle]
 pub extern "C" fn marmot_sb_int(b: V, x: i64) {
-    sb(b).push_str(&int_text(x));
+    let out = sb(b);
+    if (-(1i64 << 53)..=(1i64 << 53)).contains(&x) {
+        // the digits go straight into the builder (no temporary string)
+        let _ = std::fmt::Write::write_fmt(out, format_args!("{x}"));
+    } else {
+        out.push_str(&int_text(x));
+    }
 }
 
 /// An `int` as TS prints the number: every digit up to 2^53, beyond it the shortest digits
