@@ -168,7 +168,7 @@ fn language_server_checks_hovers_jumps_and_completes() {
         json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 13 } }),
     );
     let labels: Vec<&str> = items.as_array().into_iter().flatten().filter_map(|i| i["label"].as_str()).collect();
-    assert!(labels.contains(&"len"), "{labels:?}");
+    assert!(labels.contains(&"charCount"), "{labels:?}");
 
     // loops: one shown to end (hover on `while` says why), one only warned about
     let loops = "export function g(n: int): int {\n  let i = 0;\n  while (i < n) {\n    i++;\n  }\n  let x = n;\n  while (x !== 1) {\n    x = x - 2;\n  }\n  return i + x;\n}\n";

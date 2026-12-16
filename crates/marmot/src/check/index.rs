@@ -113,7 +113,7 @@ impl Checker {
             ExprKind::StdCall { name, args, .. } => {
                 (name.starts_with("#num.")
                     || name.starts_with("Math.")
-                    || matches!(name.as_str(), "#arr.get" | "#arr.row" | "#nil.value" | "#nil.is" | "str.len"))
+                    || matches!(name.as_str(), "#arr.get" | "#arr.row" | "#nil.value" | "#nil.is" | "str.charCount"))
                     && args.iter().all(|a| self.pure(a))
             }
             ExprKind::Method { recv, name, args, .. } => {

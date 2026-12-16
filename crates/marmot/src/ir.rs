@@ -138,7 +138,7 @@ pub enum Ty {
     Fn(Vec<Ty>, Box<Ty>),
     Cap(Cap),
     Regex,
-    /// A buffered file writer (`fs.createWriteStream`): a number in the runtime's list of open
+    /// A buffered file writer (`fs.createWriter`): a number in the runtime's list of open
     /// writers; made only by the runtime, never part of data.
     Writer,
     /// A TS typed array (`Float64Array` …): fixed length, packed elements of one kind.
@@ -295,7 +295,7 @@ impl Ty {
             }
             Ty::Cap(c) => c.name().into(),
             Ty::Regex => "RegExp".into(),
-            Ty::Writer => "WriteStream".into(),
+            Ty::Writer => "BufWriter".into(),
             Ty::Typed(k) => k.name().into(),
             Ty::Table(t) => format!("Table<{}>", t.show()),
             Ty::Worker(a, b) => format!("Worker<{}, {}>", a.show(), b.show()),
@@ -587,14 +587,14 @@ pub enum ExprKind {
         /// Type arguments: written in source, or filled in by the checker for generic calls.
         targs: Vec<Ty>,
     },
-    /// `recv.name(args)`; the checker rewrites namespace calls (`str.len(x)`) into `StdCall`.
+    /// `recv.name(args)`; the checker rewrites namespace calls (`str.charCount(x)`) into `StdCall`.
     Method {
         recv: Box<Expr>,
         name: String,
         args: Vec<Expr>,
         targs: Vec<Ty>,
     },
-    /// Resolved std namespace call, e.g. `str.len`.
+    /// Resolved std namespace call, e.g. `str.charCount`.
     StdCall {
         name: String,
         args: Vec<Expr>,

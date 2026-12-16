@@ -48,7 +48,7 @@ export function main(): int {
   const text = `${names}|${ft}|${total}|${doubled.map((n) => `${n}`).join(",")}|${odd.map((n) => `${n}`).join(",")}|${acc.length}|${replaced.kind}|${got.kind}|${keys}|${map.keys(many).join(",")}|${map.values(scaled).length}|${sumv}|${anyBig}|${allPos}|${hasFig}|${mid.map((n) => `${n}`).join(",")}|${counts.size}|${counts.has("red")}|${eq}`;
   let h = 0;
   for (const c of str.chars(text)) {
-    h = (h * 131 + str.len(c) + str.compare(c, "m") + 2) % 1000000007;
+    h = (h * 131 + str.charCount(c) + str.cmp(c, "m") + 2) % 1000000007;
   }
-  return h + str.len(text);
+  return h + str.charCount(text);
 }

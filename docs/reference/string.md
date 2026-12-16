@@ -10,7 +10,7 @@ String methods (positions and lengths in UTF-16 units, as in TS), regular expres
 s.length: int
 ```
 
-The number of UTF-16 units (`"😀".length` is 2). The same unit as positions (`slice`, `indexOf` …), so use it to cut and search text. For limits on characters people see ("title 1 to 200 characters") use `str.len`.
+The number of UTF-16 units (`"😀".length` is 2). The same unit as positions (`slice`, `indexOf` …), so use it to cut and search text. For limits on characters people see ("title 1 to 200 characters") use `str.charCount`.
 
 - Differs from TS: The same.
 - Example: `"😀".length`
@@ -264,16 +264,16 @@ Whether the text matches. Regular expressions are literals without flags (ECMASc
 - Differs from TS: No flags; only in `test` and `split`.
 - Example: `/^[0-9]+$/.test("42")`
 
-## str.len
+## str.charCount
 
 ```ts
-str.len(s: string): int
+str.charCount(s: string): int
 ```
 
-The number of code points (`str.len("😀")` is 1). Use it for limits and checks on characters people see. Characters drawn together (flags, skin tone emoji) count as several.
+The number of code points (`str.charCount("😀")` is 1). Use it for limits and checks on characters people see. Characters drawn together (flags, skin tone emoji) count as several.
 
 - Differs from TS: A different name from `s.length` (UTF-16). TS `[...s].length`.
-- Example: `str.len("😀")`
+- Example: `str.charCount("😀")`
 
 ## str.chars
 
@@ -286,16 +286,16 @@ An array of texts, one code point each.
 - Differs from TS: Like `[...s]`.
 - Example: `str.chars("héllo")`
 
-## str.compare
+## str.cmp
 
 ```ts
-str.compare(a: string, b: string): int
+str.cmp(a: string, b: string): int
 ```
 
 Comparison in UTF-16 unit order (-1, 0, 1): the same order as TS `a < b` and `toSorted()`.
 
 - Differs from TS: Instead of string `<` (same result).
-- Example: `str.compare("a", "b")`
+- Example: `str.cmp("a", "b")`
 
 ## str.stripPrefix
 
@@ -317,16 +317,16 @@ The rest before `suffix`, if the text ends with it.
 
 - Example: `str.stripSuffix("a.txt", ".txt")`
 
-## str.slice
+## str.sliceChars
 
 ```ts
-str.slice(s: string, start: int, end: int): string
+str.sliceChars(s: string, start: int, end: int): string
 ```
 
 From code point `start` (inclusive) to `end` (exclusive); out-of-range bounds are clamped.
 
 - Differs from TS: A different name from `s.slice` (UTF-16).
-- Example: `str.slice("😀ab", 1, 2)`
+- Example: `str.sliceChars("😀ab", 1, 2)`
 
 ## str.toFloat
 

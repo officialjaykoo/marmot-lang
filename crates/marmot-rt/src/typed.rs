@@ -556,7 +556,7 @@ fn js_max(x: f64, y: f64) -> f64 {
     }
 }
 
-/// `simd.add/sub/mul/div/min/max(a, b)`: a new typed array of a's kind (both borrowed).
+/// `simd.add/sub/mul/div/minimum/maximum(a, b)`: a new typed array of a's kind (both borrowed).
 #[no_mangle]
 pub extern "C" fn marmot_simd_binary(a: V, b: V, op: i64) -> V {
     let (x, y) = (ta(a), ta(b));
@@ -656,7 +656,7 @@ pub extern "C" fn marmot_simd_dot(a: V, b: V) -> i64 {
     r.to_bits() as i64
 }
 
-/// `simd.min(a)` / `simd.max(a)` (`max` 1): `Math.min(...a)` — Infinity (-Infinity) when
+/// `simd.minimum(a)` / `simd.maximum(a)` (`max` 1): `Math.min(...a)` — Infinity (-Infinity) when
 /// empty, NaN when any is NaN.
 #[no_mangle]
 pub extern "C" fn marmot_simd_reduce(a: V, max: i64) -> i64 {

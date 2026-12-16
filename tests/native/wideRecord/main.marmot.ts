@@ -15,7 +15,7 @@ export function main(cli: Cli): Exit {
     total = total + w.f00 + w.f65;
     last = `${w.f64} ${w.f66} ${w.f69} ${w.f03}`;
   }
-  const text = json.stringify(json.encode(make(7)));
+  const text = json.toString(json.encode(make(7)));
   const back = json.decode<Wide>(text);
   const again = back.kind === "ok" ? `${back.value.f00} ${back.value.f64} ${back.value.f69} ${equals(back.value, make(7))}` : back.error;
   return { code: 0, stdout: `${total}\n${last}\n${again}\n${text.length}\n`, stderr: "" };

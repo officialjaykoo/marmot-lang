@@ -168,10 +168,10 @@ impl Gen {
                 _ => format!("{}.n", self.expr(Ty::Cls, d)),
             },
             Ty::Str => match self.below(15) {
-                0 => format!("str.slice(`${{{}}}-${{{}}}`, 0, 12)", self.expr(Ty::Str, d), self.expr(Ty::Int, d)),
+                0 => format!("str.sliceChars(`${{{}}}-${{{}}}`, 0, 12)", self.expr(Ty::Str, d), self.expr(Ty::Int, d)),
                 1 => format!("{}.s", self.expr(Ty::Rec, d)),
                 2 => format!("{}.map((x) => `${{x}}`).join(\",\")", self.expr(Ty::Ints, d)),
-                3 => format!("str.slice({}.join(\"|\"), 0, 16)", self.expr(Ty::Strs, d)),
+                3 => format!("str.sliceChars({}.join(\"|\"), 0, 16)", self.expr(Ty::Strs, d)),
                 4 => format!("{}.toUpperCase()", self.expr(Ty::Str, d)),
                 5 => format!("{}.label()", self.expr(Ty::Cls, d)),
                 6 => format!("({} ? {} : {})", self.expr(Ty::Bool, d), self.expr(Ty::Str, d), self.expr(Ty::Str, d)),
@@ -262,7 +262,7 @@ impl Gen {
                 6 => {
                     let x = self.name("x");
                     let s = self.expr(Ty::Str, d);
-                    format!("{}.map(({x}) => str.slice(`${{{x}}}${{{s}}}`, 0, 6))", self.expr(Ty::Strs, d))
+                    format!("{}.map(({x}) => str.sliceChars(`${{{x}}}${{{s}}}`, 0, 6))", self.expr(Ty::Strs, d))
                 }
                 _ => format!("{}.tags", self.expr(Ty::Cls, d)),
             },
@@ -419,7 +419,7 @@ impl Gen {
                         (Ty::Map, 0) => {
                             format!("map.set({name}, {}, {})", self.expr(Ty::Str, 1), self.expr(Ty::Int, 1))
                         }
-                        (Ty::Str, 0) => format!("str.slice(`${{{name}}}${{{}}}`, 0, 10)", self.expr(Ty::Str, 1)),
+                        (Ty::Str, 0) => format!("str.sliceChars(`${{{name}}}${{{}}}`, 0, 10)", self.expr(Ty::Str, 1)),
                         (Ty::Int, 0) => format!("({name} + {}) % 1000", self.expr(Ty::Int, 1)),
                         (Ty::Cls, 0) => format!("{name}.add({})", self.expr(Ty::Int, 1)),
                         (Ty::Recs, 0) => format!("[...{name}, {}]", self.expr(Ty::Rec, 1)),

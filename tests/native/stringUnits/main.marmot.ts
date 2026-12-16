@@ -22,8 +22,8 @@ export function main(cli: Cli): Exit {
     `${/^\S$/.test("é")} ${/^.$/.test("é")} ${/b/.test("😀b")}`,
     // (`\😀`: identity escape of the first half; spec and V8 say true, JavaScriptCore says false)
     `${/^😀+$/.test("😀😀")} ${/^[😀]{2}$/.test("😀")} ${/^[😀]$/.test("😀")} ${/^\😀$/.test("😀")}`,
-    // str.compare is TS's `<` order (UTF-16 units): "😀" (D83D …) sorts before "！" (FF01)
-    `${str.compare("😀", "！")} ${str.compare("！", "😀")} ${str.compare("a", "a")} ${["！", "😀", "a"].toSorted().join("")}`,
+    // str.cmp is TS's `<` order (UTF-16 units): "😀" (D83D …) sorts before "！" (FF01)
+    `${str.cmp("😀", "！")} ${str.cmp("！", "😀")} ${str.cmp("a", "a")} ${["！", "😀", "a"].toSorted().join("")}`,
   ];
   let out = `${lines.join("\n")}\n`;
   if (cli.args.join("") === "split") {

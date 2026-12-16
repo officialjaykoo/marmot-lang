@@ -166,6 +166,17 @@ Whether it is NaN.
 
 - Example: `Number.isNaN(Number.NaN)`
 
+## crypto.randomUUID
+
+```ts
+crypto.randomUUID(): string
+```
+
+A random UUID v4 (operating-system randomness). Counts as the `rand` effect (permission `rand`).
+
+- Differs from TS: The same as `crypto.randomUUID()` in Node. Unlike a `rand: Rand` capability it is not seeded in tests.
+- Example: `crypto.randomUUID()`
+
 ## Math.acos
 
 ```ts

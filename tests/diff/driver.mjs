@@ -110,19 +110,19 @@ globalThis.json = {
 };
 const nodeFs = await import("node:fs");
 const fsShim = {
-  readText(path) {
+  readToString(path) {
     try {
       return { kind: "ok", value: nodeFs.readFileSync(path, "utf8") };
     } catch {
       return { kind: "err", error: "NOT_FOUND" };
     }
   },
-  writeText(path, text) {
+  writeString(path, text) {
     nodeFs.writeFileSync(path, text);
     return { kind: "ok", value: text.length };
   },
-  // marmot's buffered synchronous writer: write/writeLine return the bytes added, end() the total
-  createWriteStream(path, flags = "w") {
+  // marmot's buffered synchronous writer: writeStr/writeLine return the bytes added, finish() the total
+  createWriter(path, flags = "w") {
     let fd;
     try {
       fd = nodeFs.openSync(path, flags);
@@ -148,9 +148,9 @@ const fsShim = {
     return {
       kind: "ok",
       value: {
-        write: put,
+        writeStr: put,
         writeLine: (text) => put(text + "\n"),
-        end() {
+        finish() {
           flush();
           nodeFs.closeSync(fd);
           return { kind: "ok", value: total };
@@ -158,10 +158,10 @@ const fsShim = {
       },
     };
   },
-  createAppendStream(path) {
-    return fsShim.createWriteStream(path, "a");
+  appendWriter(path) {
+    return fsShim.createWriter(path, "a");
   },
-  readLines(path) {
+  lines(path) {
     try {
       const lines = nodeFs.readFileSync(path, "utf8").split(/\r?\n/);
       if (lines[lines.length - 1] === "") lines.pop();

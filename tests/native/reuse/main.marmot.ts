@@ -39,7 +39,7 @@ export function main(): int {
   const text = `${p.x},${p.y}|${r.x},${keep.x}|${q.a},${q.b},${q.label}|${acc.total},${acc.seen.join("")}|${map.values(counts).map((n) => `${n}`).join(",")}|${xs.length},${unwrapOr(xs[3], 0)},${unwrapOr(list.get(unwrapOr(ys, xs), 3), 0)}`;
   let h = 1;
   for (const c of str.chars(text)) {
-    h = (h * 37 + str.compare(c, "5") + 2) % 1000000007;
+    h = (h * 37 + str.cmp(c, "5") + 2) % 1000000007;
   }
   return h;
 }

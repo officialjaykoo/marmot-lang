@@ -10,7 +10,7 @@ function area(w: Wrap): string {
 }
 
 function title(text: string): string {
-  const r = json.parse(text);
+  const r = json.fromStr(text);
   if (r.kind === "err") {
     return r.error;
   }

@@ -1,6 +1,6 @@
 # TS built-ins: String
 
-Positions and lengths are UTF-16 units, as in TS. To count code points use the different names `str.len`, `str.chars`, `str.slice`.
+Positions and lengths are UTF-16 units, as in TS. To count code points use the different names `str.charCount`, `str.chars`, `str.sliceChars`.
 
 | Name | Status | Notes and alternatives |
 |---|---|---|
@@ -23,7 +23,7 @@ Positions and lengths are UTF-16 units, as in TS. To count code points use the d
 | `charCodeAt` | forbidden E205 | `codePointAt(i)` (`none` instead of NaN out of range) |
 | `substr` | forbidden E205 | `slice`, `substring` (a legacy method from Annex B of the specification) |
 | `match` / `matchAll` / `search` | forbidden E205 | `re.test(s)`, `s.split(re)`, `indexOf` + `slice` |
-| `localeCompare` / `normalize` / `toLocale*Case` | forbidden E205 | `str.compare(a, b)` (UTF-16 order, the same as TS `<`) |
+| `localeCompare` / `normalize` / `toLocale*Case` | forbidden E205 | `str.cmp(a, b)` (UTF-16 order, the same as TS `<`) |
 | `replace(re, t)` / `replaceAll(re, t)` with a regular expression | supported | the replacement is text (`$1`, `$&`, `` $` ``, `$'`, `$$` as in JS), not a function; the only flag is `g` (`replaceAll` needs it, as in TS); no named groups (E115). Matching runs in UTF-16 units; a match that would cut a character beyond U+FFFF stops the program (exit code 101) |
 | `String(x)` | supported | numbers, booleans, strings and values that may be missing; the same text as a template `` `${x}` `` |
 | `"a" + x` | supported | `x` a number, boolean or a value that may be missing (`"aundefined"`); other values are E204 (use a template) |

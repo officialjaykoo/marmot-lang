@@ -94,7 +94,7 @@ export function main(cli: Cli): Exit {
     `${unwrapOr(top, -1)} ${s.size()} ${strs.items.join(",")} ${unwrapOr(new Stack<string>([]).peek(), "-")}`,
     `${l.name} ${l.counter.count}`,
     r.describe(),
-    json.stringify(json.encode(c3)),
+    json.toString(json.encode(c3)),
     `${perimeter(r)}`,
     `${equals(c3, c0.add(3))}`,
     marks.map((m) => `${score(m)}`).join(","),

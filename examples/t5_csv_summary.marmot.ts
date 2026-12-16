@@ -7,7 +7,7 @@ function fail(exitCode: int, code: string, message: string): Exit {
   return {
     code: exitCode,
     stdout: "",
-    stderr: `${json.stringify(json.encode({ error: { code, message } }))}\n`,
+    stderr: `${json.toString(json.encode({ error: { code, message } }))}\n`,
   };
 }
 
@@ -59,7 +59,7 @@ function summarize(content: string): Result<Summary, CsvError> {
   }
   const categories = map
     .keys(totals)
-    .toSorted((a, b) => str.compare(a, b))
+    .toSorted((a, b) => str.cmp(a, b))
     .map((c) => ({
       category: c,
       count: unwrapOr(counts.get(c), 0),
@@ -74,7 +74,7 @@ export function main(cli: Cli, fs: Fs): Exit {
     return fail(2, "INVALID_ARGUMENTS", "missing argument input_path");
   }
   const out = unwrapOr(cli.flags.get("out"), "summary.json");
-  const read = fs.readText(input.value);
+  const read = fs.readToString(input.value);
   if (read.kind === "err") {
     return fsFail(read.error);
   }
@@ -82,10 +82,10 @@ export function main(cli: Cli, fs: Fs): Exit {
   if (summary.kind === "err") {
     return fail(1, summary.error, "the CSV file is malformed");
   }
-  const written = fs.writeText(out, `${json.stringify(json.encode(summary.value))}\n`);
+  const written = fs.writeString(out, `${json.toString(json.encode(summary.value))}\n`);
   if (written.kind === "err") {
     return fsFail(written.error);
   }
   const result = { output_path: out, rows: summary.value.rows };
-  return { code: 0, stdout: `${json.stringify(json.encode(result))}\n`, stderr: "" };
+  return { code: 0, stdout: `${json.toString(json.encode(result))}\n`, stderr: "" };
 }

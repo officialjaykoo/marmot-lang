@@ -5,7 +5,7 @@
 | `number` | TS's number (a double). Integer literals, `.length`, indexes and `intDiv` are `int`, a number that is an integer; mixed with `number` it is the same double. `1 / 2` is `0.5`, `[1, 2.5]` is `number[]`, `let s = 0; s += 0.5;` makes `s` a `number`. |
 | `NaN`, `Infinity` | the numbers |
 | `a + b` with a string and a number or boolean | the text, as TS writes the number (`"n = " + 1.5`) |
-| `a < b` on strings | UTF-16 order, as TS (`str.compare`) |
+| `a < b` on strings | UTF-16 order, as TS (`str.cmp`) |
 | `&`, `\|`, `^`, `~`, `<<`, `>>`, `>>>`, `**` (and `&=`, `\|=`, `**=` …) | ECMAScript ToInt32 / ToUint32 semantics; `**` is `Math.pow` |
 | `xs.join(",")` on `number[]`, `int[]`, `boolean[]` | each value as TS writes it |
 | `T \| null`, `T \| undefined` | two different "maybe missing" types (`Option<T>` is `T \| undefined`). A present value goes where one may be missing. |

@@ -3,9 +3,9 @@ function viaConst(): string { const u = { name: "n", id: 1 }; const list = [u, {
 function changed(): string { const u = { name: "n", id: 1 }; u.id = 2; u.id += 5; return JSON.stringify(u); }
 function plain(): string {
   const text = JSON.stringify({ a: 1, b: [1, 2], c: { d: "x" } });
-  const back = json.parse(text);
+  const back = json.fromStr(text);
   if (back.kind === "err") return "bad";
-  return text + " " + json.stringify(back.value) + " " + JSON.stringify(back.value) + " " + JSON.stringify(back.value, null, 1);
+  return text + " " + json.toString(back.value) + " " + JSON.stringify(back.value) + " " + JSON.stringify(back.value, null, 1);
 }
 export function main(cli: Cli): Exit {
   return { code: 0, stdout: viaConst() + oneKey() + changed() + plain() + "\n", stderr: "" };

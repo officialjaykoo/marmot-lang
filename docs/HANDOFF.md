@@ -9,7 +9,7 @@
 - 완료 판정 (소유자 결정 2026-12-15, AGENTS.md 8번): 로컬에서는 바뀐 부분과 관련된 시험만(`cargo test <필터>`) 돌리고 통과하면 푸시한다. 전체(`cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q`)는 CI(`.github/workflows/check.yml`, windows-latest 하나, Node 24, rust-cache)가 push·PR마다 돌린다. CI가 깨지면 다음 커밋에서 고친다. 관련 시험이 못 덮는 공유 코드를 건드릴 때만 로컬 전체를 돌리고 이유를 보고한다. 참고 원본 목록은 AGENTS.md 3장 "Reference sources".
 - 2026-12-13에 끝낸 것 (소유자 결정 묶음):
   1. TS 걷어내기: golden 저장(`tests/native/`), TS 코드 생성·옛 TS 구현·Bun 설정 삭제, `marmot run/build/test` 네이티브만, 함수 진입점(`marmot run 파일 함수 '<json>'`)과 `marmot test`도 네이티브. `handle`·`http.match`는 `MARMOT-E216`.
-  2. 제약 풀기: `int`는 64비트(넘치면 `marmot: int overflow`로 멈춤, 종료 코드 101), 문자열 `.length`는 UTF-16 단위(TS와 같음; 코드 포인트는 `str.len`).
+  2. 제약 풀기: `int`는 64비트(넘치면 `marmot: int overflow`로 멈춤, 종료 코드 101), 문자열 `.length`는 UTF-16 단위(TS와 같음; 코드 포인트는 `str.charCount`).
   3. 문서: 옛 문서는 `docs/archive/`, README·AGENTS.md·08·`docs/marmot-rules.md` 갱신.
   4. TS 내장 함수(같은 이름·같은 동작): String·Array·Math·Number. 표는 `docs/builtins.md`. 원본을 바꾸는 메서드는 금지(E106)하고 ES2023 새 값 메서드(`toSorted`·`toReversed`·`toSpliced`·`with`)로 — 08 Q19. (나중에 사용자 지시로 바뀜: 지역 변수에서는 허용, 아래 *TS와 다르게 도는 마찰 줄이기*.) golden `tests/native/builtin*`의 기대 출력은 같은 프로그램을 JS 엔진(Bun)으로 돌린 결과와 같다.
   5. 불변 규칙 점검: `check_errors.rs`의 `immutability_is_enforced` + golden `aliasing`. 빈틈 하나(화살표 함수 안에서 바깥 `let` 다시 묶기)를 E210으로 막았다.
@@ -104,7 +104,7 @@
 
 ## 끝난 묶음: 검토에서 찾은 버그 넷과 README (사용자 지시 2026-12-13 "4가지와 readme")
 
-넓은 레코드(필드 65개 이상, 커밋 `fb8a8b4`), UTF-16 단위의 `split("")`·`replaceAll("")`·정규식과 가르기 멈춤, `str.compare`를 UTF-16 순서로(문자열 `<` 바꾸기가 정확해짐), `dec.round`, README의 "기본 불변" 문구. 자세한 것은 08 8장 *검토에서 찾은 버그 넷과 README*.
+넓은 레코드(필드 65개 이상, 커밋 `fb8a8b4`), UTF-16 단위의 `split("")`·`replaceAll("")`·정규식과 가르기 멈춤, `str.cmp`를 UTF-16 순서로(문자열 `<` 바꾸기가 정확해짐), `dec.round`, README의 "기본 불변" 문구. 자세한 것은 08 8장 *검토에서 찾은 버그 넷과 README*.
 - 다음으로 제안된 것 중 AI 작성 7과제 다시 재기는 아직 하지 않음(사용자 확인 전). `while`은 묶음 1에서 넣었다.
 
 ## 끝난 묶음: 검토 지적 해결 (사용자 지시 2026-12-14 "검토 지적 만 해결")
@@ -118,13 +118,13 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 
 1. (고침) **`db`에 지우기가 없다.** `DELETE`를 `deleted: boolean` 필드로 흉내 내고, 읽는 곳마다 걸러야 했다(`live()` 도우미). `db.delete(t, id): Result<T, DbError>`가 필요하다.
 2. (고침) **`db`에 조건 조회가 없다.** 목록·검색은 `db.all` 뒤 메모리에서 `filter` — 행이 많으면 요청마다 전부 읽는다. 최소한 정렬·개수 제한, 나아가 필드 같음 조건.
-3. (고침) **JSON 본문을 타입으로 바로 읽을 수 없다.** `json.parse` → `json.get` → `kind` 검사를 필드마다 손으로 쓴다(`field()` 도우미, 타입 검사 분기). 런타임에는 이미 타입 설명으로 JSON을 값으로 바꾸는 코드(함수 진입점)가 있으니 `json.decode<T>(text): Result<T, string>`을 열면 줄 수가 크게 준다.
+3. (고침) **JSON 본문을 타입으로 바로 읽을 수 없다.** `json.fromStr` → `json.get` → `kind` 검사를 필드마다 손으로 쓴다(`field()` 도우미, 타입 검사 분기). 런타임에는 이미 타입 설명으로 JSON을 값으로 바꾸는 코드(함수 진입점)가 있으니 `json.decode<T>(text): Result<T, string>`을 열면 줄 수가 크게 준다.
 4. (고침) **응답이 늘 JSON이고 헤더를 못 준다.** `204 No Content`, `201`의 `Location`, CORS, 텍스트·HTML 응답이 안 된다. 요청 헤더도 못 읽는다(인증 토큰, `Content-Type` 검사 불가).
 5. (고침) **`handle` 안에서 실행 중 멈춤이 서버 전체를 끝낸다.** int 넘침·DB 오류가 나면 프로세스가 101로 끝난다. 그 요청에만 500을 돌려주고 계속 받는 쪽이 맞다.
 6. (고침) **테스트 함수가 능력을 받을 수 없다.** `test…(): Check[]`는 매개변수가 없어서 `db`를 쓰는 `handle`을 `marmot test`로 시험할 수 없다. 지금은 밖에서 HTTP로만(Rust 시험) 확인한다. 테스트용 메모리 `db`를 넘겨주는 길이 필요하다.
 7. (고침) **필드 경로로는 타입이 좁혀지지 않는다.** `if (r.value.kind !== "string") return …; r.value.value`가 E201이라 `const j = r.value;`를 한 번 더 써야 한다(좁히기는 `const`·매개변수만).
 8. (고침) **라우트 인자 꺼내기가 번거롭다.** `http.match`가 `Map`을 돌려줘서, 패턴에 있어 반드시 있는 `:id`도 `unwrapOr(m.value.get("id"), "")`로 꺼낸다.
-9. (문서로 정리) **길이 검사 단위가 헷갈린다.** "제목 1~200자"를 `title.length`(UTF-16)로 쓸지 `str.len`(코드 포인트)으로 쓸지 매번 골라야 한다(이모지는 2로 셈).
+9. (문서로 정리) **길이 검사 단위가 헷갈린다.** "제목 1~200자"를 `title.length`(UTF-16)로 쓸지 `str.charCount`(코드 포인트)으로 쓸지 매번 골라야 한다(이모지는 2로 셈).
 10. (고침) **로그를 남길 수 없다.** `handle`에는 stderr도 `console`도 없다(전역 I/O 금지). 요청 로그용 능력(예: `log: Log`)이 필요하다.
 11. (고침) **요청을 하나씩만 처리한다.** 느린 요청 하나가 모두를 막는다(동시성 없음 — 1단계 결정 Q10). 작은 내부 도구에는 충분.
 12. (문서로 정리) **`json.encode`의 필드 순서가 이름 순이다**(`{"done":…,"id":…,"title":…}`). JS `JSON.stringify`는 적은 순서라 TS 습관과 다르다(결정론 때문에 고른 규칙이지만 문서에 더 드러낼 것).
@@ -192,17 +192,17 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - **`marmot --version`**(커밋 12자리, 날짜 없음 — 같은 커밋이면 같은 글), **`marmot explain E209`**(오류 코드 한 쪽짜리 설명, `docs/errors/E###.md`, 손으로 쓴 15개는 나쁜/좋은 예제를 시험이 컴파일해 확인).
 - **문서 쪼개기:** `docs/marmot-rules.md`(48k자)는 목차가 되고 `docs/rules/01…07`로 나뉨, 오류 코드 표는 `docs/errors/README.md`(시험 `rules_sync`가 `diag::CODES`와 대조), `docs/builtins/`(string, array, math, number, …)와 `docs/syntax/`(accepted, refused)로 나뉨, 옛 이름은 목차로 남김. 각 오류는 끝에 `= explain: marmot explain E209 (docs/errors/E209.md)` 한 줄만.
 - **llms.txt 1.5k자, init의 AGENTS.md 1.2k자**(처음에 읽을 것 없음, 오류가 안내). **결정:** `marmot init`이 `VERIFIED.md`를 더는 만들지 않음(TS 풀이자는 안 하는 일이고 완료 증거는 두 명령의 종료 코드), 시험은 `intent.md`의 예제만 필수.
-- **CI가 한 번 깨졌다가 고침(744cbb5 → 다음 커밋):** 오류 설명 쪽의 `rules_sync` 시험이 줄바꿈이 CRLF인 내 작업 폴더에서 예시 블록을 못 찾고 **말없이 건너뜀** → CI(LF)에서 처음 검사되어 E204 예시(문자열끼리 `<`, 이제 `str.compare`로 바뀌어 오류 아님)가 틀린 게 드러남. 고침: 줄바꿈 무관하게 예시를 찾고, 손으로 쓴 쪽(15개)은 예시가 없으면 **실패**, 개수(15)도 고정. E204·E400 예시를 지금 동작에 맞게 고침. (`.gitattributes`에 이미 `* text=auto eol=lf`가 있음.)
+- **CI가 한 번 깨졌다가 고침(744cbb5 → 다음 커밋):** 오류 설명 쪽의 `rules_sync` 시험이 줄바꿈이 CRLF인 내 작업 폴더에서 예시 블록을 못 찾고 **말없이 건너뜀** → CI(LF)에서 처음 검사되어 E204 예시(문자열끼리 `<`, 이제 `str.cmp`로 바뀌어 오류 아님)가 틀린 게 드러남. 고침: 줄바꿈 무관하게 예시를 찾고, 손으로 쓴 쪽(15개)은 예시가 없으면 **실패**, 개수(15)도 고정. E204·E400 예시를 지금 동작에 맞게 고침. (`.gitattributes`에 이미 `* text=auto eol=lf`가 있음.)
 - 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
 - **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
 
 ## 끝난 묶음 8: JSON·파일 입출력 속도 (2026-12-16, 사용자 지시, 브랜치 `json-io-b`)
 
 - **측정 먼저**: 레코드 10만 개(필드 6개, 중첩 1, 배열 1)를 JSON 한 파일 / JSONL(줄마다 하나)로 쓰고 읽는 `tests/perf/programs/iofile`·`iolines`·`iolines2`(Node와 같은 소스, 필드를 이름순으로 선언해 `json.encode` 순서와 같게). Go(`encoding/json`)·Rust(`serde_json`+`BufWriter`, `tests/perf/rust-io`) 버전. 병목: 쓰기는 값마다 할당(`to_string`, `js_num` String, `serde_json::Value::from(x).to_string()`)과 객체마다 만드는 `(키, 텍스트)` 쌍 벡터, 읽기는 텍스트→`serde_json::Value` 나무→marmot 값 두 번 훑기.
-- **쓰기(커밋 `e18bc89`)**: `json.stringify(json.encode(v))`는 컴파일러가 한 호출(`marmot_json_encode_text`)로 바꿔 `Json` 나무 없이 값에서 곧장 버퍼로 쓴다. 정수는 `itoa`, 실수는 `ryu-js`(JS와 같은 자릿수)를 버퍼에 바로, 문자열 이스케이프는 이스케이프 없는 구간을 통째로 복사(`quote_json`). DB 행 쓰기와 `JSON.stringify(리터럴)`(`stringify.rs`)도 같은 쓰기 함수를 쓴다. `JSON.stringify(레코드변수)`는 여전히 E108(키 순서를 모름) — `json.stringify(json.encode(x))`가 정답.
+- **쓰기(커밋 `e18bc89`)**: `json.toString(json.encode(v))`는 컴파일러가 한 호출(`marmot_json_encode_text`)로 바꿔 `Json` 나무 없이 값에서 곧장 버퍼로 쓴다. 정수는 `itoa`, 실수는 `ryu-js`(JS와 같은 자릿수)를 버퍼에 바로, 문자열 이스케이프는 이스케이프 없는 구간을 통째로 복사(`quote_json`). DB 행 쓰기와 `JSON.stringify(리터럴)`(`stringify.rs`)도 같은 쓰기 함수를 쓴다. `JSON.stringify(레코드변수)`는 여전히 E108(키 순서를 모름) — `json.toString(json.encode(x))`가 정답.
 - **읽기(커밋 `1a36c69`, `507dc25`)**: `json.decode<T>`와 DB 행 읽기는 `decode.rs`의 serde `DeserializeSeed`로 형식 설명을 따라 한 번에 값을 만든다. 공용체·`Map`·리터럴·`decimal`·`Option`은 그 값만 나무로 읽어 옛 `decode_at`에 맡긴다. 어디서든 실패하면 문서 전체를 옛 경로로 다시 읽어 **경로가 정확한 오류**를 그대로 낸다(그래서 오류 메시지·마지막 키 우선·숫자 정밀도·키 순서가 옛 경로와 같음; 시험 `one_pass_decode_agrees_with_the_tree_path`).
 - **`sonic-rs`: 써 보고 버림(소유자 결정)**. 같은 코드에서 엔진만 바꿔 10만 레코드 12 MB를 6번 돌린 결과 serde_json 70 ms / sonic-rs 67–69 ms(2–4 %, 잡음 안). 구문 분석만 하면 10 ms(`IgnoredAny`)라 시간은 구문 분석이 아니라 marmot 값 할당(레코드·문자열 하나당 `Rc` + `String` 두 번)에 있다. 크레이트 여러 개와 CPU별 SIMD 코드만 늘어서 의존성·코드 모두 뺐다. `simd-json`은 입력을 바꿔서 처음부터 제외.
-- **줄 쓰기·읽기(커밋 `5b97c89`)**: `fs.createWriteStream(path)` / `fs.createAppendStream(path)` → `Result<WriteStream, FsError>`, `w.write(text)`·`w.writeLine(text)`(넣은 바이트 수)·`w.end()`(`Result<int, FsError>`, 쓴 바이트 수). 1 MiB 단위로 파일에 쓰고, `end()`를 안 불러도 프로그램이 끝날 때(`atexit`)와 다른 `fs` 호출 전에 비운다. `WriteStream`은 숫자(런타임 목록 번호)라 자동 해제는 없지만 데이터는 아님(`json.encode`·`equals`·워커 메시지·`json.decode` 불가). `fs.readLines(path)` → `Result<string[], FsError>`: 1 MiB 이상은 `memmap2`로 매핑하고 `memchr`로 줄을 나눈다(읽기만 하면 12 MB에서 `fs::read`보다 약 3 ms 빠름; 잡음 경계). 효과 검사: `readLines`는 `read`, 쓰기 스트림은 `write` 권한(E304 시험 추가). 시험 golden `tests/native/fileStreams`, Node 쪽은 `tests/diff/driver.mjs`의 `fs` 흉내.
+- **줄 쓰기·읽기(커밋 `5b97c89`)**: `fs.createWriter(path)` / `fs.appendWriter(path)` → `Result<BufWriter, FsError>`, `w.writeStr(text)`·`w.writeLine(text)`(넣은 바이트 수)·`w.finish()`(`Result<int, FsError>`, 쓴 바이트 수). 1 MiB 단위로 파일에 쓰고, `finish()`를 안 불러도 프로그램이 끝날 때(`atexit`)와 다른 `fs` 호출 전에 비운다. `BufWriter`은 숫자(런타임 목록 번호)라 자동 해제는 없지만 데이터는 아님(`json.encode`·`equals`·워커 메시지·`json.decode` 불가). `fs.lines(path)` → `Result<string[], FsError>`: 1 MiB 이상은 `memmap2`로 매핑하고 `memchr`로 줄을 나눈다(읽기만 하면 12 MB에서 `fs::read`보다 약 3 ms 빠름; 잡음 경계). 효과 검사: `lines`는 `read`, 쓰기 스트림은 `write` 권한(E304 시험 추가). 시험 golden `tests/native/fileStreams`, Node 쪽은 `tests/diff/driver.mjs`의 `fs` 흉내.
 - **하지 않은 것**: 줄을 하나씩 늦게 주는 이터레이터(`for (const line of …)`는 배열을 도는 것: 줄 문자열은 어차피 줄마다 새로 만들어야 해서 속도는 같고 메모리만 다름), 줄 읽고 바로 디코드하는 `fs.readJsonLines<T>`(줄 문자열 10만 개 ≈ 10 ms만 아낌), `tiny_http`→`astra`, UTF-16 길이 변환 가속(선택 항목, 측정상 필요 없음). 같은 시각에 다른 세션이 `tests/perf/jsonfile`·`jsonl`·`rust/`를 따로 만들고 있었으니 합칠 때 겹침 주의.
 - **속도**(같은 기계·같은 실행, 7회 중앙값 ms, 프로세스 전체; 이 기계는 시작만 60 ms 걸림): iofile marmot 174 / node 425 / go 249 / rust 134, iolines 203 / 460 / 294 / 140, iolines2(새 API) 174 / 476 / 257 / 135 — 출력은 넷 모두 같음. 같은 실행의 옛 빌드: iofile 800, iolines 548. 쓰기만: iofile 508→142, iolines 400→165, 읽기만: iofile 323→109, iolines 228→112. 기존 7개 프로그램은 잡음 안(strings 26/89/63, sort 23/211/37, counting 42/107/37, recursion 99/208/81, numeric 56/251/37, matmul 53/512/157, mlp 74/549/154: marmot/node/go). Go 대비 marmot: iofile 0.7×, iolines 0.7×, iolines2 0.7×, Rust 대비 1.2–1.4×.
 

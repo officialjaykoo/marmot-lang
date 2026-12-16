@@ -10,7 +10,7 @@ export function main(cli: Cli): Exit {
   const lines = [
     `${intDiv(18014398509481988, 3)} ${intDiv(-18014398509481988, 3)} ${intDiv(7, 2)} ${intDiv(-7, 2)} ${intDiv(9007199254740991, 2)}`,
     `${1000000000000000.25} ${1000000000000000.75} ${999999999999999.875} ${4503599627370496.5} ${0.1 + 0.2}`,
-    json.stringify(json.encode([1000000000000000.25, 2.5e-7, 1e21])),
+    json.toString(json.encode([1000000000000000.25, 2.5e-7, 1e21])),
     show(json.decode<int>("9007199254740993")),
     show(json.decode<int>("9007199254740992")),
     show(json.decode<int>("42.0")),

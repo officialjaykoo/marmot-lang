@@ -39,7 +39,7 @@ function use(): int {
   const all = leaves(t);
   const empty = map.empty<string, int>();
   const b = mapBox({ value: true }, ["x"]);
-  return n + all.length + str.len(s) + str.len(words) + b.value.length + (same(p, p) ? 1 : 0) + (empty.has("a") ? 1 : 0);
+  return n + all.length + str.charCount(s) + str.charCount(words) + b.value.length + (same(p, p) ? 1 : 0) + (empty.has("a") ? 1 : 0);
 }
 "#;
 

@@ -180,10 +180,10 @@ impl Checker {
         let ExprKind::StdCall { name, args, .. } = &mut e.kind else { return Ty::Unknown };
         let f = name.trim_start_matches("simd.").to_string();
         let (arity, ret_number) = match f.as_str() {
-            "add" | "sub" | "mul" | "div" | "min" | "max" => (2, false),
+            "add" | "sub" | "mul" | "div" | "minimum" | "maximum" => (2, false),
             "dot" => (2, true),
             "scale" => (2, false),
-            "sum" | "minOf" | "maxOf" => (1, true),
+            "sum" | "sumFast" | "amin" | "amax" => (1, true),
             "matmul" | "matmulFast" => (5, false),
             _ => {
                 for a in args.iter_mut() {
@@ -191,7 +191,7 @@ impl Checker {
                 }
                 self.err(
                     Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `simd.{f}`"))
-                        .hint("simd has add, sub, mul, div, min, max, scale, dot, sum, minOf, maxOf, matmul and matmulFast (docs/builtins/simd.md).")
+                        .hint("simd has add, sub, mul, div, minimum, maximum, scale, dot, sum, sumFast, amin, amax, matmul and matmulFast (docs/builtins/simd.md).")
                         .fix("simd.add(a, b)"),
                 );
                 return Ty::Unknown;

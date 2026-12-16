@@ -17,7 +17,7 @@ export function handle(req: HttpRequest, db: Db, rand: Rand): HttpResponse {
     if (input.kind === "err") return fail(400, "VALIDATION_ERROR", input.error);
     const { title, body } = input.value;
     if (!validText(title, body)) return fail(400, "VALIDATION_ERROR", "length out of range");
-    const saved = db.insert(notes, { id: rand.uuid(), title, body, version: 1 });
+    const saved = db.insert(notes, { id: crypto.randomUUID(), title, body, version: 1 });
     if (saved.kind === "err") return fail(500, "INTERNAL", "id collision");
     return http.json(201, json.encode(saved.value));
   }
@@ -27,8 +27,8 @@ export function handle(req: HttpRequest, db: Db, rand: Rand): HttpResponse {
       .all(notes)
       .filter((n) => n.title.includes(q))
       .toSorted((a, b) => {
-        const c = str.compare(a.title, b.title);
-        return c !== 0 ? c : str.compare(a.id, b.id);
+        const c = str.cmp(a.title, b.title);
+        return c !== 0 ? c : str.cmp(a.id, b.id);
       })
       .map((n) => ({ id: n.id, title: n.title, version: n.version }));
     return http.json(200, json.encode({ items }));

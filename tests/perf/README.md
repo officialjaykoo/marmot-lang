@@ -201,9 +201,9 @@ in-place-write counters run only under `MARMOT_LEAK_CHECK`. Details and what was
 ## Batch 8: JSON and file I/O (2026-12-16)
 
 Three programs write and then read 100k records (6 fields, one nested record, one array; ~12 MB):
-`iofile` (one JSON file: `json.stringify(json.encode(rows))`, `fs.writeText`, `fs.readText`,
+`iofile` (one JSON file: `json.toString(json.encode(rows))`, `fs.writeString`, `fs.readToString`,
 `json.decode<Rec[]>`), `iolines` (JSONL with whole-file calls: `join("\n")`, `split("\n")`, `json.decode`
-per line) and `iolines2` (JSONL with `fs.createWriteStream` + `w.writeLine` and `fs.readLines`). The
+per line) and `iolines2` (JSONL with `fs.createWriter` + `w.writeLine` and `fs.lines`). The
 `.marmot.ts` files declare record fields in name order (the order `json.encode` writes), so Node's
 `JSON.stringify` writes the same bytes. Go (`encoding/json`) in `go/io*.go`, Rust (`serde_json` with a
 formatter that writes numbers as JS does, `BufWriter`) in `rust-io/`; all four outputs are identical. A first
@@ -221,10 +221,10 @@ process); "old" is the build before the batch (`8b53a9b`):
 Phases alone (median of 7, old / new): iofile write 508 / 142, read 323 / 109; iolines write 400 / 165,
 read 228 / 112; iolines2 write 131, read 117. The other seven programs are unchanged within noise.
 
-What it did: `json.stringify(json.encode(v))` writes straight from the value into one buffer (`itoa`,
+What it did: `json.toString(json.encode(v))` writes straight from the value into one buffer (`itoa`,
 `ryu-js`, escape by copying runs); `json.decode<T>` builds marmot values while reading (serde
 `DeserializeSeed`), falling back to the tree path for unions, maps, literals, decimals and options and for
 every error (so messages keep their path). **`sonic-rs` was tried and dropped**: with the same decoder, 100k
 records in 12 MB took 70 ms with `serde_json` and 67-69 ms with `sonic-rs` (2-4 %, inside the noise), because
-parsing alone is 10 ms and the rest is allocating marmot values. `fs.readLines` maps files of 1 MiB or more
+parsing alone is 10 ms and the rest is allocating marmot values. `fs.lines` maps files of 1 MiB or more
 (`memmap2`), about 3 ms faster than `fs::read` on 12 MB.

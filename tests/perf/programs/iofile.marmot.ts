@@ -27,8 +27,8 @@ export function main(cli: Cli, fs: Fs): Exit {
   const path = "iofile.out.json";
   let head = "";
   if (phase !== "read") {
-    const text = json.stringify(json.encode(make(100000)));
-    const w = fs.writeText(path, text);
+    const text = json.toString(json.encode(make(100000)));
+    const w = fs.writeString(path, text);
     if (w.kind === "err") {
       return { code: 1, stdout: "", stderr: w.error };
     }
@@ -39,7 +39,7 @@ export function main(cli: Cli, fs: Fs): Exit {
   let active = 0;
   let count = 0;
   if (phase !== "write") {
-    const r = fs.readText(path);
+    const r = fs.readToString(path);
     if (r.kind === "err") {
       return { code: 1, stdout: "", stderr: r.error };
     }

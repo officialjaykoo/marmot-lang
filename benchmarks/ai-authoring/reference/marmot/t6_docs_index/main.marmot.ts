@@ -14,14 +14,14 @@ export function main(cli: Cli, fs: Fs): Exit {
   const files = listed.value.filter((p) => p.endsWith(".md") && p !== "INDEX.md");
   let text = "# Index\n\n";
   for (const p of files) {
-    const read = fs.readText(`${dir}/${p}`);
+    const read = fs.readToString(`${dir}/${p}`);
     const content = read.kind === "ok" ? read.value : "";
     const heading = content.split("\n").find((l) => l.startsWith("# "));
     const name = p.split("/").at(-1) ?? p;
     const title = heading !== undefined ? heading.slice(2).trim() : name.slice(0, -3);
     text += `- [${title}](${p})\n`;
   }
-  const written = fs.writeText(`${dir}/INDEX.md`, text);
+  const written = fs.writeString(`${dir}/INDEX.md`, text);
   if (written.kind === "err") return fail(1, "PATH_OUTSIDE_WORKSPACE", dir);
   return {
     code: 0,

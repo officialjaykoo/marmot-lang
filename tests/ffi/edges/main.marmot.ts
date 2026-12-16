@@ -41,7 +41,7 @@ export function main(cli: Cli, ffi: Ffi): Exit {
   const other = shared;
   const empty = new Float64Array(0);
   const lines = [
-    `bad ${bad} ${bad.length} ${str.len(bad)} ${bad === "�A�B�"}`,
+    `bad ${bad} ${bad.length} ${str.charCount(bad)} ${bad === "�A�B�"}`,
     `null [${null_str(ffi)}] ${null_str(ffi).length} empty [${empty_str(ffi)}]`,
     `bool ${two} ${two === true} ${!two} ${junk} ${junk === false} ${from_bool(ffi, true)} ${from_bool(ffi, false)}`,
     `float ${nan} ${Number.isNaN(nan)} ${nan === nan} ${inf_d(ffi)} ${-inf_d(ffi)} ${neg_zero(ffi)} ${1 / neg_zero(ffi)}`,

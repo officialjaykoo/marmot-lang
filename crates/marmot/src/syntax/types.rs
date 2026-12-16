@@ -357,7 +357,7 @@ impl<'s> Lower<'s> {
             "float" => Ty::Float,
             "decimal" => Ty::Decimal,
             "RegExp" => Ty::Regex,
-            "WriteStream" => Ty::Writer,
+            "BufWriter" => Ty::Writer,
             n if crate::ir::TaKind::from_name(n).is_some() => Ty::Typed(crate::ir::TaKind::from_name(n).expect("kind")),
             "Option" => Ty::opt(next()),
             "Array" | "ReadonlyArray" => Ty::arr(next()),

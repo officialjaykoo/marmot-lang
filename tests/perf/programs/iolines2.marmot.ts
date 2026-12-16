@@ -1,4 +1,4 @@
-// Write then read 100k records as JSONL (one record per line) with the buffered line writer (`fs.createWriteStream`) and `fs.readLines`. First argument `write` or `read` runs one phase.
+// Write then read 100k records as JSONL (one record per line) with the buffered line writer (`fs.createWriter`) and `fs.lines`. First argument `write` or `read` runs one phase.
 // Fields are in name order: that is the order json.encode writes them, so Node writes the same bytes.
 type Meta = { rank: number; ratio: number };
 type Rec = { active: boolean; id: number; meta: Meta; name: string; score: number; tags: string[] };
@@ -27,16 +27,16 @@ export function main(cli: Cli, fs: Fs): Exit {
   const path = "iolines2.out.jsonl";
   let head = "";
   if (phase !== "read") {
-    const w = fs.createWriteStream(path);
+    const w = fs.createWriter(path);
     if (w.kind === "err") {
       return { code: 1, stdout: "", stderr: w.error };
     }
     const out = w.value;
     let bytes = 0;
     for (const r of make(100000)) {
-      bytes += out.writeLine(json.stringify(json.encode(r)));
+      bytes += out.writeLine(json.toString(json.encode(r)));
     }
-    const e = out.end();
+    const e = out.finish();
     if (e.kind === "err") {
       return { code: 1, stdout: "", stderr: e.error };
     }
@@ -47,7 +47,7 @@ export function main(cli: Cli, fs: Fs): Exit {
   let active = 0;
   let count = 0;
   if (phase !== "write") {
-    const r = fs.readLines(path);
+    const r = fs.lines(path);
     if (r.kind === "err") {
       return { code: 1, stdout: "", stderr: r.error };
     }

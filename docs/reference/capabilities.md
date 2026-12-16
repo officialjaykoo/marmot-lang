@@ -4,59 +4,59 @@
 
 Side effects happen only through capability values a function receives as parameters (`fs: Fs`, `db: Db`, `net: Net`, `rand: Rand`, `clock: Clock`, `log: Log`, `env: Env`, `proc: Proc`, `ffi: Ffi`, `workers: Workers`). `ffi: Ffi` has no methods; it is passed as the first argument to C functions declared with `declare function`.
 
-## fs.readText
+## fs.readToString
 
 ```ts
-fs.readText(path: string): Result<string, FsError>
+fs.readToString(path: string): Result<string, FsError>
 ```
 
 Reads a file inside the working folder.
 
 - Differs from TS: A capability parameter instead of a global `fs`.
-- Example: `fs.readText("notes.txt")`
+- Example: `fs.readToString("notes.txt")`
 
-## fs.writeText
+## fs.writeString
 
 ```ts
-fs.writeText(path: string, text: string): Result<int, FsError>
+fs.writeString(path: string, text: string): Result<int, FsError>
 ```
 
 Writes a file (creates folders). The number of characters written.
 
-- Example: `fs.writeText("out/a.txt", "hi")`
+- Example: `fs.writeString("out/a.txt", "hi")`
 
-## fs.readLines
+## fs.lines
 
 ```ts
-fs.readLines(path: string): Result<string[], FsError>
+fs.lines(path: string): Result<string[], FsError>
 ```
 
 The lines of a text file as an array (`\n` or `\r\n` ends a line; the last line needs no ending; an empty file has none). Big files are mapped, not copied through a buffer.
 
 - Differs from TS: Instead of `readFileSync(path, "utf8").split(/\r?\n/)` (the empty last line is not there) or `readline`.
-- Example: `fs.readLines("data.jsonl")`
+- Example: `fs.lines("data.jsonl")`
 
-## fs.createWriteStream
-
-```ts
-fs.createWriteStream(path: string): Result<WriteStream, FsError>
-```
-
-Opens a buffered writer (type `WriteStream`) on a file that it creates or empties (folders are created). `w.write(text)` and `w.writeLine(text)` (adds `\n`) return the number of bytes (UTF-8) and only fill a buffer that goes to the file in large chunks; `w.end()` flushes and closes it and returns `ok(bytes written)` or `err`. A writer that was not ended is flushed when the program ends, before any `fs` read or write, and when `fs.createWriteStream` is called again on the same path. A failed write shows up in `end()` (and as a message on stderr if `end()` is never called).
-
-- Differs from TS: Like Node's `fs.createWriteStream`, but synchronous: no callbacks, no `drain`.
-- Example: `fs.createWriteStream("out.jsonl")`
-
-## fs.createAppendStream
+## fs.createWriter
 
 ```ts
-fs.createAppendStream(path: string): Result<WriteStream, FsError>
+fs.createWriter(path: string): Result<BufWriter, FsError>
 ```
 
-The same as `createWriteStream`, but the lines are added to the end of the file (flag `a`).
+Opens a buffered writer (type `BufWriter`) on a file that it creates or empties (folders are created). `w.writeStr(text)` and `w.writeLine(text)` (adds `\n`) return the number of bytes (UTF-8) and only fill a buffer that goes to the file in large chunks; `w.finish()` flushes and closes it and returns `ok(bytes written)` or `err`. A writer that was not ended is flushed when the program ends, before any `fs` read or write, and when `fs.createWriter` is called again on the same path. A failed write shows up in `finish()` (and as a message on stderr if `finish()` is never called).
 
-- Differs from TS: `fs.createWriteStream(path, { flags: "a" })` in Node.
-- Example: `fs.createAppendStream("log.jsonl")`
+- Differs from TS: Not Node's `fs.createWriteStream` (no streams, callbacks or `drain`); like Rust's `BufWriter<File>`.
+- Example: `fs.createWriter("out.jsonl")`
+
+## fs.appendWriter
+
+```ts
+fs.appendWriter(path: string): Result<BufWriter, FsError>
+```
+
+The same as `createWriter`, but the lines are added to the end of the file (flag `a`).
+
+- Differs from TS: Not in Node; like Rust's `OpenOptions::new().append(true)`.
+- Example: `fs.appendWriter("log.jsonl")`
 
 ## fs.listFiles
 
@@ -128,17 +128,6 @@ The rows whose `field` equals `value` (id order). The field name is a literal, p
 
 - Example: `db.findBy(notes, "text", "hi")`
 
-## rand.uuid
-
-```ts
-rand.uuid(): string
-```
-
-A random UUID v4.
-
-- Differs from TS: A capability instead of `crypto.randomUUID()`.
-- Example: `rand.uuid()`
-
 ## rand.uuidV7
 
 ```ts
@@ -147,7 +136,7 @@ rand.uuidV7(clock: Clock): string
 
 A UUID version 7 with the time first (RFC 9562). A later one also sorts later as text, so reading database rows in id order gives creation order (also within one millisecond).
 
-- Differs from TS: A capability instead of `crypto.randomUUID()` (v4, global); the time comes from the `clock` passed in.
+- Differs from TS: Not in TS (`crypto.randomUUID()` is v4); the time comes from the `clock` passed in.
 - Example: `rand.uuidV7(clock)`
 
 ## log.info

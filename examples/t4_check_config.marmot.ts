@@ -25,7 +25,7 @@ function portProblem(v: Option<Json>): Option<string> {
 }
 
 export function check_config(text: string): Report {
-  const parsed = json.parse(text);
+  const parsed = json.fromStr(text);
   if (parsed.kind === "err") {
     return report([{ path: "", code: "INVALID_JSON" }]);
   }
@@ -60,7 +60,7 @@ export function check_config(text: string): Report {
   const unknown = map
     .keys(doc.fields)
     .filter((k) => k !== "name" && k !== "port" && k !== "tags")
-    .toSorted((a, b) => str.compare(a, b));
+    .toSorted((a, b) => str.cmp(a, b));
   for (const key of unknown) {
     errors = [...errors, { path: key, code: "UNKNOWN_FIELD" }];
   }

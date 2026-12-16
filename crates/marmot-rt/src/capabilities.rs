@@ -167,12 +167,10 @@ pub extern "C" fn marmot_log_error(_l: V, msg: V) -> i64 {
     log_line("error", msg)
 }
 
-/// `rand.uuid()`: a random version-4 UUID (`uuid` crate, operating-system randomness).
+/// `crypto.randomUUID()`: a random version-4 UUID (`uuid` crate, operating-system randomness),
+/// as in Node. A global like Node's, so a test's seeded `rand` does not reach it.
 #[no_mangle]
-pub extern "C" fn marmot_rand_uuid(r: V) -> V {
-    if r == FAKE {
-        return new_str(uuid::Builder::from_random_bytes(fake_bytes()).into_uuid().to_string());
-    }
+pub extern "C" fn marmot_crypto_random_uuid() -> V {
     new_str(uuid::Uuid::new_v4().to_string())
 }
 

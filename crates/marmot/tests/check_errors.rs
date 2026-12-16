@@ -88,7 +88,7 @@ fn effects_and_termination() {
         ("function f(fs: Fs): int[] { const xs = [fs]; return []; }", "MARMOT-E301"),
         ("function f(x: int): int { if (x > 0) { return 1; } }", "MARMOT-E404"),
         ("function f(xs: int[]): int[] { return xs.map((x) => { if (x > 0) { return x; } }); }", "MARMOT-E404"),
-        ("function f(fs: Fs): int { fs.writeText(\"a\", \"b\"); return 0; }", "MARMOT-E207"),
+        ("function f(fs: Fs): int { fs.writeString(\"a\", \"b\"); return 0; }", "MARMOT-E207"),
         ("function f(n: Net): int { return 0; } function g(): int { const d = Date.now(); return 0; }", "MARMOT-E300"),
     ];
     for (body, code) in cases {
@@ -518,8 +518,8 @@ fn effects_report_lists_inferred_effects_per_function() {
 function pure(n: int): int {
   return n + 1;
 }
-function save(db: Db, rand: Rand): string {
-  return rand.uuid();
+function save(db: Db): string {
+  return crypto.randomUUID();
 }
 export function main(cli: Cli, fs: Fs): Exit {
   return { code: pure(0), stdout: "", stderr: "" };
@@ -530,7 +530,7 @@ export function main(cli: Cli, fs: Fs): Exit {
     assert!(prog.diags.iter().all(|d| d.is_empty()));
     // what the functions do, not which capabilities they hold: `db` and `fs` are unused
     let report: String = marmot::effects_report(&prog).into_iter().map(|(_, t)| t).collect();
-    assert_eq!(report, "main(cli, fs): (pure)\npure(n): (pure)\nsave(db, rand): rand\n");
+    assert_eq!(report, "main(cli, fs): (pure)\npure(n): (pure)\nsave(db): rand\n");
 }
 
 #[test]
@@ -545,8 +545,8 @@ fn int64_literals_and_string_length() {
     assert_code("function f(): int { return -9223372036854775809; }", "MARMOT-E213");
     let d = marmot::check_source("t.marmot.ts", "function f(): int { return 9007199254740993; }").diags;
     assert!(d[0].message.contains("9007199254740992"), "{}", d[0].message);
-    // .length is the UTF-16 length, as in TS; str.len counts code points
-    assert_clean("function f(s: string): int { return s.length + str.len(s); }");
+    // .length is the UTF-16 length, as in TS; str.charCount counts code points
+    assert_clean("function f(s: string): int { return s.length + str.charCount(s); }");
     assert_code("function f(s: string): Option<string> { return s[0]; }", "MARMOT-E107");
 }
 

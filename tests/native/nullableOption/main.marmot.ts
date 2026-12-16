@@ -17,13 +17,13 @@ export function main(cli: Cli): Exit {
   const b = chain(3);
   const c = chain(2);
   const none: Card | null = null;
-  const enc = json.stringify(json.encode(a));
+  const enc = json.toString(json.encode(a));
   const back = json.decode<Card | null>(enc);
   const again = back.kind === "ok" ? equals(back.value, a) : false;
   const bare = json.decode<Card | null>(`{"title":"x","note":"y","next":null}`);
-  const bareText = bare.kind === "ok" ? json.stringify(json.encode(bare.value)) : bare.error;
+  const bareText = bare.kind === "ok" ? json.toString(json.encode(bare.value)) : bare.error;
   const nul = json.decode<Card | null>("null");
-  const nulText = nul.kind === "ok" ? json.stringify(json.encode(nul.value)) : nul.error;
+  const nulText = nul.kind === "ok" ? json.toString(json.encode(nul.value)) : nul.error;
   const m = new Map<string, Card>();
   m.set("a", { title: "m", note: null, next: a });
   const got = m.get("a");

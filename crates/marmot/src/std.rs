@@ -49,7 +49,7 @@ fn v(i: u32) -> Ty {
     Ty::Var(i)
 }
 
-pub const NAMESPACES: &[&str] = &["Math", "Number", "dec", "http", "json", "list", "map", "simd", "str"];
+pub const NAMESPACES: &[&str] = &["Math", "Number", "crypto", "dec", "http", "json", "list", "map", "simd", "str"];
 
 /// TS constants read as `Ns.NAME` (not called).
 pub fn ns_const(ns: &str, name: &str) -> Option<Ty> {
@@ -111,7 +111,7 @@ pub const STD_TYPE_NAMES: &[&str] = &[
     "Result",
     "Table",
     "Worker",
-    "WriteStream",
+    "BufWriter",
 ];
 
 /// Definitions of std type aliases (expanded by the checker like user aliases).
@@ -172,11 +172,12 @@ pub fn global_fn(name: &str) -> Option<Sig> {
 pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
     let dec2 = || sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Decimal);
     match (ns, name) {
-        ("str", "len") => sig(0, vec![Ty::Str], Ty::Int),
+        ("str", "charCount") => sig(0, vec![Ty::Str], Ty::Int),
+        ("crypto", "randomUUID") => sig(0, vec![], Ty::Str),
         ("str", "chars") => sig(0, vec![Ty::Str], Ty::arr(Ty::Str)),
-        ("str", "compare") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
+        ("str", "cmp") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
         ("str", "stripPrefix") | ("str", "stripSuffix") => sig(0, vec![Ty::Str, Ty::Str], Ty::opt(Ty::Str)),
-        ("str", "slice") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
+        ("str", "sliceChars") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
         ("str", "toFloat") => sig(0, vec![Ty::Str], Ty::opt(Ty::Float)),
         // ECMAScript text-to-number: NaN on failure, as in TS
         ("str", "parseNumber" | "parseFloat") => sig(0, vec![Ty::Str], Ty::Float),
@@ -223,8 +224,8 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         }
         ("map", "map") => sig(3, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], v(2))], Ty::map(v(0), v(2))),
         ("map", "fold") => sig(3, vec![Ty::map(v(0), v(1)), v(2), Ty::fun(vec![v(2), v(0), v(1)], v(2))], v(2)),
-        ("json", "parse") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
-        ("json", "stringify") => sig(0, vec![Ty::named("Json")], Ty::Str),
+        ("json", "fromStr") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
+        ("json", "toString") => sig(0, vec![Ty::named("Json")], Ty::Str),
         ("json", "encode") => sig(1, vec![v(0)], Ty::named("Json")),
         ("json", "decode") => sig(1, vec![Ty::Str], Ty::res(v(0), Ty::Str)),
         ("json", "get") => sig(0, vec![Ty::named("Json"), Ty::Str], Ty::opt(Ty::named("Json"))),
@@ -280,8 +281,8 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             _ => None,
         },
         Ty::Writer => match name {
-            "write" | "writeLine" => sig(0, vec![Ty::Str], Ty::Int),
-            "end" => sig(0, vec![], Ty::res(Ty::Int, Ty::named("FsError"))),
+            "writeStr" | "writeLine" => sig(0, vec![Ty::Str], Ty::Int),
+            "finish" => sig(0, vec![], Ty::res(Ty::Int, Ty::named("FsError"))),
             _ => None,
         },
         Ty::Array(t) => {
@@ -342,10 +343,10 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
     let table = || Ty::Table(Box::new(v(0)));
     let worker = || Ty::Worker(Box::new(v(0)), Box::new(v(1)));
     match (c, name) {
-        (Cap::Fs, "readText") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
-        (Cap::Fs, "writeText") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
-        (Cap::Fs, "createWriteStream" | "createAppendStream") => sig(0, vec![Ty::Str], Ty::res(Ty::Writer, fs_err())),
-        (Cap::Fs, "readLines") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
+        (Cap::Fs, "readToString") => sig(0, vec![Ty::Str], Ty::res(Ty::Str, fs_err())),
+        (Cap::Fs, "writeString") => sig(0, vec![Ty::Str, Ty::Str], Ty::res(Ty::Int, fs_err())),
+        (Cap::Fs, "createWriter" | "appendWriter") => sig(0, vec![Ty::Str], Ty::res(Ty::Writer, fs_err())),
+        (Cap::Fs, "lines") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
         (Cap::Fs, "listFiles") => sig(0, vec![Ty::Str], Ty::res(Ty::arr(Ty::Str), fs_err())),
         (Cap::Db, "get") => sig(1, vec![table(), Ty::Str], Ty::opt(v(0))),
         (Cap::Db, "all") => sig(1, vec![table()], Ty::arr(v(0))),
@@ -353,7 +354,6 @@ fn cap_method(c: Cap, name: &str) -> Option<Sig> {
         (Cap::Db, "delete") => sig(1, vec![table(), Ty::Str], Ty::res(v(0), db_err())),
         // the field name and the value's type are checked against the row type (`check_find_by`)
         (Cap::Db, "findBy") => sig(2, vec![table(), Ty::Str, v(1)], Ty::arr(v(0))),
-        (Cap::Rand, "uuid") => sig(0, vec![], Ty::Str),
         (Cap::Rand, "uuidV7") => sig(0, vec![Ty::Cap(Cap::Clock)], Ty::Str),
         (Cap::Clock, "nowMs") => sig(0, vec![], Ty::Int),
         // a line on stderr; the result (0) is there only because every call has a value
@@ -412,8 +412,8 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             )),
             "localeCompare" | "normalize" | "toLocaleLowerCase" | "toLocaleUpperCase" => Some((
                 "MARMOT-E205",
-                "Locale-dependent methods do not exist. Compare with str.compare(a, b) (UTF-16 order, the same as TS <).",
-                "str.compare(a, b) < 0",
+                "Locale-dependent methods do not exist. Compare with str.cmp(a, b) (UTF-16 order, the same as TS <).",
+                "str.cmp(a, b) < 0",
             )),
             _ => None,
         },
@@ -469,7 +469,7 @@ pub fn missing_ns_advice(ns: &str, name: &str) -> Option<(&'static str, &'static
         ("Math", "random") => Some((
             "MARMOT-E300",
             "Random numbers come only from the rand: Rand capability (no global I/O).",
-            "function pick(rand: Rand): string { return rand.uuid(); }",
+            "function pick(rand: Rand, clock: Clock): string { return rand.uuidV7(clock); }",
         )),
         _ => None,
     }

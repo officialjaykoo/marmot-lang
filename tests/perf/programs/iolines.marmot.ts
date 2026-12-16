@@ -27,9 +27,9 @@ export function main(cli: Cli, fs: Fs): Exit {
   const path = "iolines.out.jsonl";
   let head = "";
   if (phase !== "read") {
-    const lines = make(100000).map((r) => json.stringify(json.encode(r)));
+    const lines = make(100000).map((r) => json.toString(json.encode(r)));
     const text = lines.join("\n") + "\n";
-    const w = fs.writeText(path, text);
+    const w = fs.writeString(path, text);
     if (w.kind === "err") {
       return { code: 1, stdout: "", stderr: w.error };
     }
@@ -40,7 +40,7 @@ export function main(cli: Cli, fs: Fs): Exit {
   let active = 0;
   let count = 0;
   if (phase !== "write") {
-    const r = fs.readText(path);
+    const r = fs.readToString(path);
     if (r.kind === "err") {
       return { code: 1, stdout: "", stderr: r.error };
     }

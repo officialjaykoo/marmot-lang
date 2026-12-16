@@ -20,5 +20,5 @@ export function main(cli: Cli, fs: Fs): Exit {
   const ls = leaves(t);
   const n = firstOr<int>([], 7);
   const out = json.encode({ p, ls, n });
-  return { code: 0, stdout: `${json.stringify(out)}\n`, stderr: "" };
+  return { code: 0, stdout: `${json.toString(out)}\n`, stderr: "" };
 }

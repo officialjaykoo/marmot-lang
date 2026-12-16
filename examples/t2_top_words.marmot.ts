@@ -9,7 +9,7 @@ export function top_words(text: string, limit: int): Result<Summary, "INVALID_LI
   const words = text
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((w) => str.len(w) >= 2);
+    .filter((w) => str.charCount(w) >= 2);
   let counts: Map<string, int> = map.empty();
   for (const w of words) {
     counts = map.set(counts, w, unwrapOr(counts.get(w), 0) + 1);
@@ -18,7 +18,7 @@ export function top_words(text: string, limit: int): Result<Summary, "INVALID_LI
     .keys(counts)
     .map((word) => ({ word, count: unwrapOr(counts.get(word), 0) }));
   const sorted = entries.toSorted((a, b) =>
-    a.count !== b.count ? b.count - a.count : str.compare(a.word, b.word),
+    a.count !== b.count ? b.count - a.count : str.cmp(a.word, b.word),
   );
   return ok({
     total_words: words.length,

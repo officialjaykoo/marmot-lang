@@ -10,7 +10,7 @@
 | `simd.dot(a, b)` | `number` | Σ `a[i] * b[i]`, in four lanes |
 | `simd.matmul(a, b, m, k, n)` | a new typed array of `a`'s kind with `m * n` elements | the triple loop below, bit for bit |
 | `simd.matmulFast(a, b, m, k, n)` | the same shape of result | the same product, **not** bit-identical (below) |
-| `simd.minOf(a)` / `simd.maxOf(a)` | `number` | `Math.min(...a)` / `Math.max(...a)`: `Infinity` / `-Infinity` when empty, NaN if any is NaN |
+| `simd.amin(a)` / `simd.amax(a)` | `number` | `Math.min(...a)` / `Math.max(...a)`: `Infinity` / `-Infinity` when empty, NaN if any is NaN |
 
 - `a` and `b` are the same kind (E201) and the same length (else the program stops: `RangeError`).
 - **Four lanes:** `sum` and `dot` add element `i` into lane `i % 4` (for the part that fills whole groups of four, then the rest in order into lanes 0, 1, …), then return `(l0 + l1) + (l2 + l3)`. Floating-point addition is not associative, so this fixed order is part of the result, the same on every machine. For integer kinds with sums below 2^53 the order does not matter.

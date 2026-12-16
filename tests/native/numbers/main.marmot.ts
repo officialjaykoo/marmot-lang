@@ -27,7 +27,7 @@ export function main(): int {
   const parts = text.split(" ");
   let out = 0;
   for (const s of parts) {
-    out = out * 31 + str.len(s);
+    out = out * 31 + str.charCount(s);
     out = out % 1000000007;
   }
   return out;

@@ -292,21 +292,20 @@ impl FnGen<'_, '_, '_> {
             (NTy::Arr(_), "slice") => simple("marmot_arr_slice"),
             (NTy::Map(..), "get") => simple("marmot_map_get"),
             (NTy::Map(..), "has") => simple("marmot_map_has"),
-            (NTy::Cap(Cap::Fs), "readText") => simple("marmot_fs_read"),
-            (NTy::Cap(Cap::Fs), "writeText") => simple("marmot_fs_write"),
+            (NTy::Cap(Cap::Fs), "readToString") => simple("marmot_fs_read"),
+            (NTy::Cap(Cap::Fs), "writeString") => simple("marmot_fs_write"),
             (NTy::Cap(Cap::Fs), "listFiles") => simple("marmot_fs_list"),
-            (NTy::Cap(Cap::Fs), "readLines") => simple("marmot_fs_read_lines"),
-            (NTy::Cap(Cap::Fs), "createWriteStream") => simple("marmot_fs_create_write"),
-            (NTy::Cap(Cap::Fs), "createAppendStream") => simple("marmot_fs_create_append"),
-            // a write stream is a number; `write`, `writeLine` and `end` are its methods
-            (NTy::Int, "write") => simple("marmot_ws_write"),
+            (NTy::Cap(Cap::Fs), "lines") => simple("marmot_fs_read_lines"),
+            (NTy::Cap(Cap::Fs), "createWriter") => simple("marmot_fs_create_write"),
+            (NTy::Cap(Cap::Fs), "appendWriter") => simple("marmot_fs_create_append"),
+            // a write stream is a number; `writeStr`, `writeLine` and `finish` are its methods
+            (NTy::Int, "writeStr") => simple("marmot_ws_write"),
             (NTy::Int, "writeLine") => simple("marmot_ws_write_line"),
-            (NTy::Int, "end") => simple("marmot_ws_end"),
+            (NTy::Int, "finish") => simple("marmot_ws_end"),
             (NTy::Cap(Cap::Clock), "nowMs") => simple("marmot_clock_now"),
             (NTy::Cap(Cap::Log), "info") => simple("marmot_log_info"),
             (NTy::Cap(Cap::Log), "warn") => simple("marmot_log_warn"),
             (NTy::Cap(Cap::Log), "error") => simple("marmot_log_error"),
-            (NTy::Cap(Cap::Rand), "uuid") => simple("marmot_rand_uuid"),
             (NTy::Cap(Cap::Rand), "uuidV7") => simple("marmot_rand_uuid_v7"),
             (NTy::Cap(Cap::Net), "get") => simple("marmot_net_get"),
             (NTy::Cap(Cap::Env), "get") => simple("marmot_env_get"),
@@ -461,8 +460,8 @@ impl FnGen<'_, '_, '_> {
         if name == crate::errors::UNINIT {
             return Ok((self.str_lit(""), t));
         }
-        // `json.stringify(json.encode(v))` writes the text straight from `v`, with no `Json` tree
-        if let ("json.stringify", [inner]) = (name, args) {
+        // `json.toString(json.encode(v))` writes the text straight from `v`, with no `Json` tree
+        if let ("json.toString", [inner]) = (name, args) {
             if let ExprKind::StdCall { name: n2, args: a2, .. } = &inner.kind {
                 if n2 == "json.encode" && a2.len() == 1 {
                     let v = &a2[0];
@@ -553,17 +552,18 @@ impl FnGen<'_, '_, '_> {
         }
         let refs: Vec<&Expr> = args.iter().collect();
         let f = match name {
-            "str.len" => Some("marmot_str_len"),
+            "str.charCount" => Some("marmot_str_len"),
             "str.chars" => Some("marmot_str_chars"),
-            "str.compare" => Some("marmot_str_compare"),
+            "str.cmp" => Some("marmot_str_compare"),
             "str.stripPrefix" => Some("marmot_str_strip_prefix"),
             "str.stripSuffix" => Some("marmot_str_strip_suffix"),
-            "str.slice" => Some("marmot_str_slice"),
+            "str.sliceChars" => Some("marmot_str_slice"),
             "str.toFloat" => Some("marmot_str_to_float"),
             "str.parseNumber" => Some("marmot_str_to_number"),
             "str.parseFloat" => Some("marmot_parse_float"),
             "str.fromInt" => Some("marmot_str_from_int"),
             "str.fromFloat" => Some("marmot_str_from_float"),
+            "crypto.randomUUID" => Some("marmot_crypto_random_uuid"),
             "dec.parse" => Some("marmot_dec_parse"),
             "dec.lit" => Some("marmot_dec_lit"),
             "dec.fromInt" => Some("marmot_dec_from_int"),
@@ -573,8 +573,8 @@ impl FnGen<'_, '_, '_> {
             "dec.cmp" => Some("marmot_dec_cmp"),
             "dec.round" => Some("marmot_dec_round"),
             "dec.toString" => Some("marmot_dec_to_string"),
-            "json.parse" => Some("marmot_json_parse"),
-            "json.stringify" => Some("marmot_json_stringify"),
+            "json.fromStr" => Some("marmot_json_parse"),
+            "json.toString" => Some("marmot_json_stringify"),
             "json.get" => Some("marmot_json_get"),
             "map.keys" => Some("marmot_map_keys"),
             "map.values" => Some("marmot_map_values"),

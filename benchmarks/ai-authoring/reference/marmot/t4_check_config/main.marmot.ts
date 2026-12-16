@@ -7,7 +7,7 @@ function report(errors: Problem[]): Result<Report, "NEVER"> {
 }
 
 export function check_config(text: string): Result<Report, "NEVER"> {
-  const parsed = json.parse(text);
+  const parsed = json.fromStr(text);
   if (parsed.kind === "err") return report([{ path: "", code: "INVALID_JSON" }]);
   const doc = parsed.value;
   if (doc.kind !== "object") return report([{ path: "", code: "NOT_OBJECT" }]);
@@ -46,7 +46,7 @@ export function check_config(text: string): Result<Report, "NEVER"> {
   }
 
   const unknown = map.keys(fields).filter((k) => k !== "name" && k !== "port" && k !== "tags");
-  for (const k of unknown.toSorted((a, b) => str.compare(a, b))) {
+  for (const k of unknown.toSorted((a, b) => str.cmp(a, b))) {
     errors.push({ path: k, code: "UNKNOWN_FIELD" });
   }
   return report(errors);

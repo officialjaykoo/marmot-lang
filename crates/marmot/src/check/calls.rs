@@ -72,7 +72,7 @@ impl Checker {
                 }
             }
         }
-        // namespace call `str.len(x)` → StdCall; constant `Math.PI` → StdCall without arguments
+        // namespace call `str.charCount(x)` → StdCall; constant `Math.PI` → StdCall without arguments
         if let ExprKind::Method { recv, name, args, targs } = &mut e.kind {
             if let ExprKind::Var(ns) = &recv.kind {
                 if stdlib::NAMESPACES.contains(&ns.as_str()) && self.lookup(ns).is_none() {

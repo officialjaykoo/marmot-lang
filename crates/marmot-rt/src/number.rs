@@ -375,7 +375,7 @@ pub extern "C" fn marmot_str_chars(a: V) -> V {
     str_array(s(a).chars().map(String::from).collect())
 }
 
-/// `str.compare(a, b)`: UTF-16 unit order, the order of TS's `a < b` and of `toSorted()`
+/// `str.cmp(a, b)`: UTF-16 unit order, the order of TS's `a < b` and of `toSorted()`
 /// (it differs from code point order only for characters past U+FFFF against U+E000–U+FFFF).
 #[no_mangle]
 pub extern "C" fn marmot_str_compare(a: V, b: V) -> i64 {

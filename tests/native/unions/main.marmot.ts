@@ -12,7 +12,7 @@ function area(s: Shape): int {
     case "rect":
       return s.w * s.h;
     case "label":
-      return str.len(s.text) * s.size;
+      return str.charCount(s.text) * s.size;
   }
 }
 
@@ -103,20 +103,20 @@ export function main(): int {
   const same = equals(shapes[1], some({ kind: "rect", w: 3, h: 4 }));
   const colors: Color[] = ["blue", "red", "green"];
   const hexes = colors.map((c) => hex(c)).join("");
-  const bad = json.parse("{oops");
+  const bad = json.fromStr("{oops");
   let badText = "";
   if (bad.kind === "err") {
     badText = bad.error;
   }
-  const good = json.parse("{\"b\":[1,2.5,\"x\",null,true],\"a\":{}}");
+  const good = json.fromStr("{\"b\":[1,2.5,\"x\",null,true],\"a\":{}}");
   let goodText = "";
   if (good.kind === "ok") {
-    goodText = json.stringify(good.value);
+    goodText = json.toString(good.value);
   }
-  const text = `${hexes}|${badText}|${goodText}|${total}|${acc}|${names}|${log}|${unwrapOr(fb, -1)}|${unwrapOr(nb, -1)}|${lt}|${same}|${json.stringify(json.encode(shapes))}`;
+  const text = `${hexes}|${badText}|${goodText}|${total}|${acc}|${names}|${log}|${unwrapOr(fb, -1)}|${unwrapOr(nb, -1)}|${lt}|${same}|${json.toString(json.encode(shapes))}`;
   let h = 7;
   for (const c of str.chars(text)) {
-    h = (h * 31 + str.compare(c, "a") + str.len(c) + 3) % 1000000007;
+    h = (h * 31 + str.cmp(c, "a") + str.charCount(c) + 3) % 1000000007;
   }
   return h;
 }

@@ -12,11 +12,11 @@
 //! and package is compiled together), so their joined effects bound it.
 //!
 //! Effects are reached only through capability values (`fs: Fs` …; no global I/O), so every
-//! effect starts at a capability method call (`fs.readText(p)`) or a C function call; the
+//! effect starts at a capability method call (`fs.readToString(p)`) or a C function call; the
 //! analysis needs no other source. Each effect keeps what the checker can tell about its
 //! argument (the path, the URL, the variable or program name): literal text, the text of a
 //! parameter (filled in at call sites), or unknown from some point on. Permissions are checked
-//! against that: `"read": ["data"]` allows `fs.readText(\`data/${name}\`)` because the runtime
+//! against that: `"read": ["data"]` allows `fs.readToString(\`data/${name}\`)` because the runtime
 //! refuses `..` (`OUTSIDE_ROOT`), so the path stays in `data/`.
 //!
 //! Permission names and scopes follow Deno (`--allow-read=<paths>`, `--allow-write`,
@@ -841,8 +841,8 @@ impl<'a> Walk<'a> {
             }
         };
         match (c, name) {
-            (Cap::Fs, "readText" | "listFiles" | "readLines") => with(self, Kind::Read),
-            (Cap::Fs, "writeText" | "createWriteStream" | "createAppendStream") => with(self, Kind::Write),
+            (Cap::Fs, "readToString" | "listFiles" | "lines") => with(self, Kind::Read),
+            (Cap::Fs, "writeString" | "createWriter" | "appendWriter") => with(self, Kind::Write),
             (Cap::Net, "get") => with(self, Kind::Net),
             (Cap::Env, "get") => with(self, Kind::Env),
             (Cap::Proc, "run") => with(self, Kind::Run),
@@ -924,7 +924,12 @@ impl<'a> Walk<'a> {
                     self.std_args(args);
                 }
             }
-            ExprKind::StdCall { args, .. } => self.std_args(args),
+            ExprKind::StdCall { name, args, .. } => {
+                if name == "crypto.randomUUID" {
+                    self.emit(Kind::Rand, None, e.span);
+                }
+                self.std_args(args)
+            }
             ExprKind::Apply { callee, args } => {
                 let n = args.len();
                 let f = self.fn_abs(callee, n);

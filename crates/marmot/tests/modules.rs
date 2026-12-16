@@ -23,7 +23,7 @@ export function total(lines: Line[]): int {
   return n;
 }
 export function save(fs: Fs, text: string): Result<int, FsError> {
-  return fs.writeText("out.txt", text);
+  return fs.writeString("out.txt", text);
 }
 function hidden(): int {
   return 1;

@@ -8,5 +8,5 @@ function testFixedClock(clock: Clock): Check[] {
 function testSeededIds(rand: Rand, clock: Clock): Check[] {
   const a = rand.uuidV7(clock);
   const b = rand.uuidV7(clock);
-  return [assertEqual(rand.uuid(), "cb30d718-36c3-4fa9-bd5e-3bab6b2e4ff2"), assertEqual(a.slice(0, 13), "019b76da-a800"), assertTrue(a < b)];
+  return [assertEqual(a.slice(0, 13), "019b76da-a800"), assertTrue(a < b)];
 }

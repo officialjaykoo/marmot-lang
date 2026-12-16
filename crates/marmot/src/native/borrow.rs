@@ -33,7 +33,7 @@ const READS_FIRST: &[&str] = &[
     "#nil.chain",
     "#arr.get",
     "#arr.row",
-    "str.len",
+    "str.charCount",
 ];
 
 fn heap_param(t: &Ty) -> bool {

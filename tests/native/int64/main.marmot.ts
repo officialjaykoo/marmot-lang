@@ -18,8 +18,8 @@ export function main(cli: Cli): Exit {
     `${unwrapOr(toInt("9007199254740992"), 0)} ${toInt("9007199254740993").kind} ${unwrapOr(toInt("-9223372036854775808"), 0)} ${toInt("9223372036854775808").kind}`,
     `${unwrapOr(floatToInt(9007199254740992.0), 0)} ${unwrapOr(floatToInt(-9223372036854775808.0), 0)} ${floatToInt(9223372036854775808.0).kind}`,
     `${toFloat(safe)} ${toFloat(p60)}`,
-    `${s.length} ${str.len(s)} ${"".length} ${"abc".length}`,
-    json.stringify(json.encode({ big: p60, small: 42 })),
+    `${s.length} ${str.charCount(s)} ${"".length} ${"abc".length}`,
+    json.toString(json.encode({ big: p60, small: 42 })),
   ];
   return { code: 0, stdout: `${out.join("\n")}\n`, stderr: "" };
 }

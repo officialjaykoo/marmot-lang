@@ -34,7 +34,7 @@ function create(db: Db, rand: Rand, clock: Clock, body: string): HttpResponse {
     return fail(400, "BAD_REQUEST", input.error);
   }
   const title = input.value.title.trim();
-  if (str.len(title) === 0 || str.len(title) > 200) {
+  if (str.charCount(title) === 0 || str.charCount(title) > 200) {
     return fail(400, "BAD_REQUEST", "title must have 1 to 200 characters");
   }
   const saved = db.insert(todos, { id: rand.uuidV7(clock), title, done: false });

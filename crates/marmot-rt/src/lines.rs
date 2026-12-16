@@ -2,9 +2,9 @@ use super::*;
 use crate::capabilities::{fs_err, outside_root};
 use std::sync::Mutex;
 
-// ---------- `fs.createWriteStream`, `fs.readLines` ----------
+// ---------- `fs.createWriter`, `fs.lines` ----------
 // A write stream is a number (1, 2, ...) into a list of open writers. Each holds a buffer that
-// goes to its file in large chunks. Buffers are flushed by `end()`, before any other `fs`
+// goes to its file in large chunks. Buffers are flushed by `finish()`, before any other `fs`
 // call that could see the file, and when the process exits (so nothing is lost on a normal
 // end or a `return`; a crash that kills the process outright is the one case that loses the
 // last chunk, as with any buffered writer).
@@ -49,7 +49,7 @@ extern "C" fn flush_at_exit() {
     for w in writers().iter_mut().flatten() {
         w.flush();
         if w.failed {
-            eprintln!("marmot: writing to {} failed (call end() to get the error)", w.path);
+            eprintln!("marmot: writing to {} failed (call finish() to get the error)", w.path);
         }
     }
 }
@@ -147,7 +147,7 @@ pub extern "C" fn marmot_ws_end(h: V) -> V {
         panic_msg("a write stream was ended twice")
     };
     w.flush();
-    w.file = None; // closes the file (no fsync: Node's `end()` does not either)
+    w.file = None; // closes the file (no fsync: Node's `finish()` does not either)
     if w.failed {
         return fs_err("IO_ERROR");
     }
@@ -157,7 +157,7 @@ pub extern "C" fn marmot_ws_end(h: V) -> V {
 /// Files of at least this size are mapped instead of read into memory first.
 const MAP_FROM: u64 = 1 << 20;
 
-/// `fs.readLines(path)`: the lines as an array (`\n` or `\r\n` ends one; no empty last line).
+/// `fs.lines(path)`: the lines as an array (`\n` or `\r\n` ends one; no empty last line).
 #[no_mangle]
 pub extern "C" fn marmot_fs_read_lines(_fs: V, path: V) -> V {
     let p = s(path);

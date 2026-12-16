@@ -35,11 +35,11 @@ fn effects_follow_calls_and_parameters() {
         r#"
 const DATA = "data/";
 function load(fs: Fs, name: string): string {
-  const r = fs.readText(`${DATA}${name}.txt`);
+  const r = fs.readToString(`${DATA}${name}.txt`);
   return r.kind === "ok" ? r.value : "";
 }
 function save(fs: Fs, dir: string, text: string): int {
-  const r = fs.writeText(dir + "/out.txt", text);
+  const r = fs.writeString(dir + "/out.txt", text);
   return r.kind === "ok" ? r.value : 0;
 }
 function slug(s: string): string { return s.toLowerCase(); }
@@ -77,8 +77,8 @@ function logger(log: Log, prefix: string): (msg: string) => void {
 }
 type Job = { run: () => int };
 export function main(cli: Cli, fs: Fs, log: Log, clock: Clock): Exit {
-  each(["a.txt"], (p: string): void => { const r = fs.writeText(p, ""); });
-  inDir("site", (p: string): void => { const r = fs.readText(p); });
+  each(["a.txt"], (p: string): void => { const r = fs.writeString(p, ""); });
+  inDir("site", (p: string): void => { const r = fs.readToString(p); });
   const say = logger(log, "> ");
   const jobs: Job[] = [{ run: (): int => clock.nowMs() }];
   let n = 0;
@@ -107,7 +107,7 @@ fn recursion_and_workers_settle() {
         r#"
 function walk(fs: Fs, dir: string, depth: int): int {
   if (depth <= 0) { return 0; }
-  const r = fs.readText(dir);
+  const r = fs.readToString(dir);
   return walk(fs, `${dir}/sub`, depth - 1);
 }
 function work(n: int, clock: Clock): int { return n + clock.nowMs(); }
@@ -147,7 +147,7 @@ strlen(ffi, s): ffi \"strlen\"
 
 const APP: &str = r#"
 function load(fs: Fs, name: string): string {
-  const r = fs.readText(`data/${name}`);
+  const r = fs.readToString(`data/${name}`);
   return r.kind === "ok" ? r.value : "";
 }
 export function main(cli: Cli, fs: Fs, net: Net, clock: Clock, log: Log): Exit {
@@ -218,22 +218,22 @@ fn scopes_follow_deno() {
     };
     let cases: &[(&str, &str, bool)] = &[
         // folders: a path below an allowed folder, never a sibling with the same start
-        ("fs.readText(\"data/x/y.txt\");", r#"{"read": ["data"]}"#, true),
-        ("fs.readText(\"./data/y.txt\");", r#"{"read": ["data/"]}"#, true),
-        ("fs.readText(\"database.txt\");", r#"{"read": ["data"]}"#, false),
-        ("fs.readText(`data${cli.args[0]}`);", r#"{"read": ["data"]}"#, false),
-        ("fs.readText(`data/${cli.args[0]}`);", r#"{"read": ["data"]}"#, true),
-        ("fs.readText(cli.args[0] ?? \"\");", r#"{"read": ["data"]}"#, false),
-        ("fs.readText(cli.args[0] ?? \"\");", r#"{"read": true}"#, true),
-        ("fs.writeText(\"data/a\", \"\");", r#"{"read": true}"#, false),
+        ("fs.readToString(\"data/x/y.txt\");", r#"{"read": ["data"]}"#, true),
+        ("fs.readToString(\"./data/y.txt\");", r#"{"read": ["data/"]}"#, true),
+        ("fs.readToString(\"database.txt\");", r#"{"read": ["data"]}"#, false),
+        ("fs.readToString(`data${cli.args[0]}`);", r#"{"read": ["data"]}"#, false),
+        ("fs.readToString(`data/${cli.args[0]}`);", r#"{"read": ["data"]}"#, true),
+        ("fs.readToString(cli.args[0] ?? \"\");", r#"{"read": ["data"]}"#, false),
+        ("fs.readToString(cli.args[0] ?? \"\");", r#"{"read": true}"#, true),
+        ("fs.writeString(\"data/a\", \"\");", r#"{"read": true}"#, false),
         ("fs.listFiles(\"\");", r#"{"read": ["."]}"#, true),
-        ("fs.readLines(\"data/a.jsonl\");", r#"{"read": ["data"]}"#, true),
-        ("fs.readLines(\"other/a.jsonl\");", r#"{"read": ["data"]}"#, false),
-        ("fs.readLines(\"data/a.jsonl\");", r#"{"write": ["data"]}"#, false),
-        ("fs.createWriteStream(\"out/a.jsonl\");", r#"{"write": ["out"]}"#, true),
-        ("fs.createWriteStream(\"out/a.jsonl\");", r#"{"read": ["out"]}"#, false),
-        ("fs.createAppendStream(`out/${cli.args[0]}`);", r#"{"write": ["out"]}"#, true),
-        ("fs.createAppendStream(cli.args[0] ?? \"\");", r#"{"write": ["out"]}"#, false),
+        ("fs.lines(\"data/a.jsonl\");", r#"{"read": ["data"]}"#, true),
+        ("fs.lines(\"other/a.jsonl\");", r#"{"read": ["data"]}"#, false),
+        ("fs.lines(\"data/a.jsonl\");", r#"{"write": ["data"]}"#, false),
+        ("fs.createWriter(\"out/a.jsonl\");", r#"{"write": ["out"]}"#, true),
+        ("fs.createWriter(\"out/a.jsonl\");", r#"{"read": ["out"]}"#, false),
+        ("fs.appendWriter(`out/${cli.args[0]}`);", r#"{"write": ["out"]}"#, true),
+        ("fs.appendWriter(cli.args[0] ?? \"\");", r#"{"write": ["out"]}"#, false),
         // hosts: the authority must be complete; any port unless the entry names one
         ("net.get(\"https://API.example.com:8443/x\");", r#"{"net": ["api.example.com"]}"#, true),
         ("net.get(\"https://api.example.com:8443/x\");", r#"{"net": ["api.example.com:443"]}"#, false),
@@ -270,7 +270,7 @@ fn packages_need_their_own_permissions() {
     // (whose main does it in the end) as well
     let lib = r#"
 export function readAll(fs: Fs, path: string): string {
-  const r = fs.readText(path);
+  const r = fs.readToString(path);
   return r.kind === "ok" ? r.value : "";
 }
 export function stamp(clock: Clock): int { return clock.nowMs(); }
@@ -281,7 +281,7 @@ import { readAll, stamp, each } from "lib/main.marmot.ts";
 export function main(cli: Cli, fs: Fs, clock: Clock): Exit {
   const t = readAll(fs, "data/a.txt");
   const n = stamp(clock);
-  each(["x"], (p: string): void => { const w = fs.writeText(`out/${p}`, t); });
+  each(["x"], (p: string): void => { const w = fs.writeString(`out/${p}`, t); });
   return { code: 0, stdout: t, stderr: "" };
 }
 "#;

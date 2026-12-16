@@ -50,7 +50,7 @@ pub extern "C" fn marmot_entry_arg(name: V, name_len: i64, ptr: V, len: i64) -> 
     }
 }
 
-/// JSON text of a value of type `t`, as `json.stringify(json.encode(v))` writes it except that
+/// JSON text of a value of type `t`, as `json.toString(json.encode(v))` writes it except that
 /// an `int` keeps all its digits (a `Json` number is a `float`).
 pub(crate) fn json_text(v: V, t: &D, ds: &Descs) -> String {
     let mut out = String::new();
@@ -85,7 +85,7 @@ fn write_object(keys: &[String], out: &mut String, mut item: impl FnMut(usize, &
     out.push('}');
 }
 
-/// Writes `v` of type `t` into `out` as `json.stringify(json.encode(v))` does (an `int` keeps
+/// Writes `v` of type `t` into `out` as `json.toString(json.encode(v))` does (an `int` keeps
 /// all its digits within ±2^53, where a `float` would print the same), straight from the value:
 /// no `Json` tree and no text per member.
 pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
@@ -140,7 +140,7 @@ pub(crate) fn write_json(v: V, t: &D, ds: &Descs, out: &mut String) {
     }
 }
 
-/// `json.stringify(json.encode(v))` in one step.
+/// `json.toString(json.encode(v))` in one step.
 #[no_mangle]
 pub extern "C" fn marmot_json_encode_text(v: V, ptr: V, len: i64) -> V {
     let ds = descs(ptr, len);

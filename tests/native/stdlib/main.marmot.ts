@@ -6,7 +6,7 @@ function total(items: Item[]): int {
 
 export function main(cli: Cli, fs: Fs, net: Net): Exit {
   const words = "  alpha,베타,gamma ".trim().split(",");
-  const head = str.slice("한글abc", 1, 4);
+  const head = str.sliceChars("한글abc", 1, 4);
   const items: Item[] = [{ name: "a", qty: 2 }, { name: "b", qty: 5 }];
   const doubled = list.map(items, (it: Item) => str.fromInt(it.qty * 2));
   const big = list.filter(items, (it: Item) => it.qty > 3);
@@ -18,8 +18,8 @@ export function main(cli: Cli, fs: Fs, net: Net): Exit {
   const sum = map.fold(m, 0, (acc: int, k: string, v: int) => acc + v);
   const f = str.toFloat("2.5");
   const n = toInt("42");
-  const w = fs.writeText("out/a.txt", words.join("|"));
-  const r = fs.readText("out/a.txt");
+  const w = fs.writeString("out/a.txt", words.join("|"));
+  const r = fs.readToString("out/a.txt");
   const ls = fs.listFiles("out");
   const bad = net.get("ftp://x");
   const page = net.get(unwrapOr(cli.args[0], ""));

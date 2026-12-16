@@ -18,7 +18,7 @@ function boxed<T>(xs: T[], label: string): Box<T> {
 }
 
 function describe(fs: Fs, path: string): string {
-  const r = fs.readText(path);
+  const r = fs.readToString(path);
   switch (r.kind) {
     case "ok":
       return `${path}=${r.value}`;
@@ -35,23 +35,23 @@ export function main(cli: Cli, fs: Fs, rand: Rand, clock: Clock): Exit {
   const empty: int[] = [];
   const f = firstOr(nums.items, 0) + firstOr(empty, 9);
   const w = firstOr(words.items, "?");
-  const written = fs.writeText("data/out.txt", `${q.first}-${q.second}-${f}-${w}`);
+  const written = fs.writeString("data/out.txt", `${q.first}-${q.second}-${f}-${w}`);
   let wn = -1;
   if (written.kind === "ok") {
     wn = written.value;
   }
-  const w2 = fs.writeText("data/sub/z.txt", "héllo");
+  const w2 = fs.writeString("data/sub/z.txt", "héllo");
   const listed = fs.listFiles("data");
   let files = "";
   if (listed.kind === "ok") {
     files = listed.value.join(",");
   }
-  const id = rand.uuid();
-  const parts = id.split("-").map((x) => str.len(x));
+  const id = crypto.randomUUID();
+  const parts = id.split("-").map((x) => str.charCount(x));
   const t0 = clock.nowMs();
-  const sane = t0 > 1700000000000 && clock.nowMs() >= t0 && id !== rand.uuid();
+  const sane = t0 > 1700000000000 && clock.nowMs() >= t0 && id !== crypto.randomUUID();
   const lines = [
-    `uuid ${parts.map((n) => `${n}`).join(".")} ${str.slice(id, 14, 15)} ${sane}`,
+    `uuid ${parts.map((n) => `${n}`).join(".")} ${str.sliceChars(id, 14, 15)} ${sane}`,
     describe(fs, "data/out.txt"),
     describe(fs, "data/sub/z.txt"),
     describe(fs, "data/missing.txt"),

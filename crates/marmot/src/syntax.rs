@@ -72,8 +72,8 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
         }
         "JSON" => Diagnostic::new("MARMOT-E108", span, "the TS global `JSON` does not exist")
             .ts("JSON.parse throws when it fails.")
-            .hint("json.parse(text) returns Result<Json, string>; json.stringify(v) turns a Json into text; json.encode(value) turns a record into Json.")
-            .fix("const parsed = json.parse(text);  if (parsed.kind === \"err\") { ... }"),
+            .hint("json.fromStr(text) returns Result<Json, string>; json.toString(v) turns a Json into text; json.encode(value) turns a record into Json.")
+            .fix("const parsed = json.fromStr(text);  if (parsed.kind === \"err\") { ... }"),
         "Math" => Diagnostic::new("MARMOT-E108", span, "`Math` is a namespace, not a value")
             .ts("Math can be stored in a variable or passed around.")
             .hint("Call it directly, like Math.max(a, b) or Math.PI. Random numbers come only from the rand: Rand capability.")
@@ -87,7 +87,7 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
         "Promise" => Diagnostic::new("MARMOT-E109", span, "marmot is TS syntax but has no Promise")
             .ts("Asynchronous work uses Promise and async/await.")
             .hint("I/O is written synchronously: capability methods return their value directly.")
-            .fix("const text = fs.readText(path);"),
+            .fix("const text = fs.readToString(path);"),
         _ => Diagnostic::new("MARMOT-E103", span, format!("`{name}` does not exist in marmot"))
             .ts("Objects such as Error, Proxy and Reflect.")
             .hint("Return errors as err(...) of a Result<T, E>.")

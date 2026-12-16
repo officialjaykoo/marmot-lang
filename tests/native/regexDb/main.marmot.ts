@@ -32,7 +32,7 @@ export function main(cli: Cli, db: Db): Exit {
   const look = "price: 42 USD".split(/(?<=\d) (?=[A-Z])/);
   const tests = [/^\d+$/.test("123"), /^\d+$/.test("12a"), /colou?r/.test("my color"), /(?<!x)y/.test("xy"), /\bcat\b/.test("a cat!")];
   const lines = [
-    `${r1.kind} ${r2.kind} ${json.stringify(json.encode(dup))} ${up.kind} ${json.stringify(json.encode(missing))}`,
+    `${r1.kind} ${r2.kind} ${json.toString(json.encode(dup))} ${up.kind} ${json.toString(json.encode(missing))}`,
     gotText,
     none1.kind,
     all.join(" | "),

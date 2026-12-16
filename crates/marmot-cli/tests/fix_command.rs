@@ -96,7 +96,7 @@ fn marmot_fix_adds_missing_permissions_to_marmot_json() {
     let main = dir.join("main.marmot.ts");
     std::fs::write(
         &main,
-        "export function main(cli: Cli, fs: Fs, clock: Clock, log: Log): Exit {\n  const r = fs.readText(`data/${cli.args[0] ?? \"a.txt\"}`);\n  log.info(`${clock.nowMs()}`);\n  return { code: 0, stdout: r.kind === \"ok\" ? r.value : \"\", stderr: \"\" };\n}\n",
+        "export function main(cli: Cli, fs: Fs, clock: Clock, log: Log): Exit {\n  const r = fs.readToString(`data/${cli.args[0] ?? \"a.txt\"}`);\n  log.info(`${clock.nowMs()}`);\n  return { code: 0, stdout: r.kind === \"ok\" ? r.value : \"\", stderr: \"\" };\n}\n",
     )
     .expect("main");
     let path = main.to_string_lossy().into_owned();

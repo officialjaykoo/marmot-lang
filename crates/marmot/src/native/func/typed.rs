@@ -295,8 +295,8 @@ impl FnGen<'_, '_, '_> {
                 self.rt(if name == "#ta.sort" { "marmot_ta_sort" } else { "marmot_ta_reverse" }, &[tv])
             }
             ("#ta.toArray", [ta]) => self.rt_borrowed("marmot_ta_to_array", &[ta])?,
-            ("simd.add" | "simd.sub" | "simd.mul" | "simd.div" | "simd.min" | "simd.max", [a, b]) => {
-                let op = ["add", "sub", "mul", "div", "min", "max"]
+            ("simd.add" | "simd.sub" | "simd.mul" | "simd.div" | "simd.minimum" | "simd.maximum", [a, b]) => {
+                let op = ["add", "sub", "mul", "div", "minimum", "maximum"]
                     .iter()
                     .position(|o| name.strip_prefix("simd.") == Some(*o))
                     .unwrap_or(0);
@@ -311,8 +311,8 @@ impl FnGen<'_, '_, '_> {
             ("simd.scale", [a, k]) => self.rt_borrowed("marmot_simd_scale", &[a, k])?,
             ("simd.sum", [a]) => self.rt_borrowed("marmot_simd_sum", &[a])?,
             ("simd.dot", [a, b]) => self.rt_borrowed("marmot_simd_dot", &[a, b])?,
-            ("simd.minOf" | "simd.maxOf", [a]) => {
-                let m = c(self, i64::from(name == "simd.maxOf"));
+            ("simd.amin" | "simd.amax", [a]) => {
+                let m = c(self, i64::from(name == "simd.amax"));
                 self.rt_borrowed_with("marmot_simd_reduce", &[a], &[m])?
             }
             _ => return Err(self.err(e.span, &format!("the standard function `{name}`"))),

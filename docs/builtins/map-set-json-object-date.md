@@ -2,7 +2,7 @@
 
 | Name | Status | Notes and alternatives |
 |---|---|---|
-| `JSON.parse` | forbidden E108 | `json.parse(text): Result<Json, string>` |
+| `JSON.parse` | forbidden E108 | `json.fromStr(text): Result<Json, string>` |
 | `JSON.stringify(v, null, space?)` | as in Node (literal key order; E108 where the order is unknown) | for other records `json.encode(value)` |
 | `Map`: `get` `has` `size` | supported | `get` gives `Option<V>` |
 | `Map`: `for (const [k, v] of m)` | supported | insertion order |

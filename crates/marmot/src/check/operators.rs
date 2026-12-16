@@ -5,7 +5,7 @@ impl Checker {
         let r = self.resolve(rt);
         match &r {
             Ty::Unknown => return Ty::Unknown,
-            // TS `.length`: UTF-16 code units (`str.len` counts code points)
+            // TS `.length`: UTF-16 code units (`str.charCount` counts code points)
             Ty::Str | Ty::StrLit(_) if f == "length" => return Ty::Int,
             t if f == "length" && is_str_union(t) => return Ty::Int,
             Ty::Array(_) | Ty::Typed(_) if f == "length" => return Ty::Int,
@@ -371,12 +371,12 @@ impl Checker {
                 }
             }
         }
-        // `a < b` on strings: TS compares UTF-16 code units, as `str.compare` does
+        // `a < b` on strings: TS compares UTF-16 code units, as `str.cmp` does
         if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && strish(&a) && strish(&b) {
             let span_l = l.span;
             let left = std::mem::replace(&mut *l, Expr::new(ExprKind::Int(0), span_l));
             let right = std::mem::replace(&mut *r, Expr { kind: ExprKind::Int(0), span: span_l, ty: Ty::Int });
-            *l = Expr { kind: std_call("str.compare", vec![left, right]), span: span_l, ty: Ty::Int };
+            *l = Expr { kind: std_call("str.cmp", vec![left, right]), span: span_l, ty: Ty::Int };
             return Ty::Bool;
         }
         // the operands' own source, when both are written out (not made by lowering `x++`)
@@ -453,12 +453,12 @@ impl Checker {
                 } else if strish(a) || strish(b) {
                     let mut d = Diagnostic::new("MARMOT-E204", span, "strings are not compared with < or >")
                         .ts("String < compares UTF-16 units; for digit strings \"10\" < \"9\" is true.")
-                        .hint("str.compare(a, b) returns -1, 0 or 1 in the same UTF-16 order.")
-                        .fix("str.compare(a, b) < 0");
+                        .hint("str.cmp(a, b) returns -1, 0 or 1 in the same UTF-16 order.")
+                        .fix("str.cmp(a, b) < 0");
                     if let (Some((ls, rs)), true) = (sides, strish(a) && strish(b)) {
                         // the same order as TS's operator: same result
                         d = d.edit(
-                            Edit::new(span).t("str.compare(").s(ls).t(", ").s(rs).t(format!(") {} 0", op.text())),
+                            Edit::new(span).t("str.cmp(").s(ls).t(", ").s(rs).t(format!(") {} 0", op.text())),
                         );
                     }
                     self.err(d);

@@ -4,27 +4,27 @@
 
 `Json` values and `json.*`.
 
-## json.parse
+## json.fromStr
 
 ```ts
-json.parse(text: string): Result<Json, string>
+json.fromStr(text: string): Result<Json, string>
 ```
 
 JSON text as a `Json` value.
 
 - Differs from TS: `Result` instead of the exception of `JSON.parse`.
-- Example: `json.parse("[1, 2]")`
+- Example: `json.fromStr("[1, 2]")`
 
-## json.stringify
+## json.toString
 
 ```ts
-json.stringify(value: Json): string
+json.toString(value: Json): string
 ```
 
 A `Json` value as JSON text.
 
 - Differs from TS: Instead of `JSON.stringify`.
-- Example: `json.stringify(json.encode(1))`
+- Example: `json.toString(json.encode(1))`
 
 ## json.encode
 
@@ -32,7 +32,7 @@ A `Json` value as JSON text.
 json.encode<T>(value: T): Json
 ```
 
-Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{"done":…,"id":…,"title":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.parse` keep insertion order (as in JS).
+Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{"done":…,"id":…,"title":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.fromStr` keep insertion order (as in JS).
 
 - Differs from TS: `JSON.stringify` uses the order the object was built in (known only for literals), so it differs; hence the name `json.encode`.
 - Example: `json.encode({ id: "a", done: false })`

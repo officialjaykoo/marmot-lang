@@ -66,7 +66,7 @@ export function tensor$scale<S>(a: Tensor<S>, k: number): Tensor<S> {
 }
 
 export function tensor$relu<S>(a: Tensor<S>): Tensor<S> {
-  return { data: simd.max(a.data, new Float64Array(a.data.length)), shape: a.shape };
+  return { data: simd.maximum(a.data, new Float64Array(a.data.length)), shape: a.shape };
 }
 
 // adds the one row `row` (1 x N) to every row of `a` (M x N): a bias

@@ -9,7 +9,7 @@ export function main(cli: Cli, fs: Fs): Exit {
   const input = cli.args[0];
   if (input === undefined) return fail(2, "INVALID_ARGUMENTS", "input_path is required");
   const out = cli.flags.get("out") ?? "summary.json";
-  const read = fs.readText(input);
+  const read = fs.readToString(input);
   if (read.kind === "err") {
     if (read.error === "OUTSIDE_ROOT") return fail(1, "PATH_OUTSIDE_WORKSPACE", input);
     return fail(1, "FILE_NOT_FOUND", input);
@@ -40,8 +40,8 @@ export function main(cli: Cli, fs: Fs): Exit {
     );
   }
   const rows = lines.length - 1;
-  const categories = map.values(totals).toSorted((a, b) => str.compare(a.category, b.category));
-  const written = fs.writeText(out, json.stringify(json.encode({ rows, categories })));
+  const categories = map.values(totals).toSorted((a, b) => str.cmp(a.category, b.category));
+  const written = fs.writeString(out, json.toString(json.encode({ rows, categories })));
   if (written.kind === "err") return fail(1, "PATH_OUTSIDE_WORKSPACE", out);
   return { code: 0, stdout: `${JSON.stringify({ output_path: out, rows })}\n`, stderr: "" };
 }

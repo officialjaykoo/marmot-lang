@@ -3,7 +3,7 @@ function fail(exitCode: int, code: string, message: string): Exit {
   return {
     code: exitCode,
     stdout: "",
-    stderr: `${json.stringify(json.encode({ error: { code, message } }))}\n`,
+    stderr: `${json.toString(json.encode({ error: { code, message } }))}\n`,
   };
 }
 
@@ -43,20 +43,20 @@ export function main(cli: Cli, fs: Fs): Exit {
   const files = listed.value.filter((p) => p.endsWith(".md") && p !== "INDEX.md");
   let text = "# Index\n\n";
   for (const path of files) {
-    const content = fs.readText(`${dir.value}/${path}`);
+    const content = fs.readToString(`${dir.value}/${path}`);
     if (content.kind === "err") {
       return fsFail(content.error);
     }
     text = `${text}- [${titleOf(path, content.value)}](${path})\n`;
   }
   const output = `${dir.value}/INDEX.md`;
-  const written = fs.writeText(output, text);
+  const written = fs.writeString(output, text);
   if (written.kind === "err") {
     return fsFail(written.error);
   }
   return {
     code: 0,
-    stdout: `${json.stringify(json.encode({ count: files.length, output_path: output }))}\n`,
+    stdout: `${json.toString(json.encode({ count: files.length, output_path: output }))}\n`,
     stderr: "",
   };
 }
