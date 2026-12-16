@@ -340,7 +340,8 @@ pub(crate) mod tests {
     /// The direct writers print what the `Json` tree path and serde_json print.
     #[test]
     fn direct_json_text_matches_the_tree_path() {
-        for x in ["", "plain", "q\"uote\\", "tab\t nl\n cr\r bs\u{8} ff\u{c} \u{1} \u{1f}", "é ✓ 😀 \u{7f} \u{2028}"] {
+        for x in ["", "plain", "q\"uote\\", "tab\t nl\n cr\r bs\u{8} ff\u{c} \u{1} \u{1f}", "é ✓ 😀 \u{7f} \u{2028}"]
+        {
             let mut out = String::new();
             quote_json(x, &mut out);
             assert_eq!(out, serde_json::Value::from(x).to_string());

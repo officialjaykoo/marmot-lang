@@ -334,8 +334,8 @@ impl Drop for MapObj {
 mod capabilities;
 mod collections;
 mod db;
-mod decode;
 mod decimal;
+mod decode;
 mod entry;
 mod frames;
 mod http;
@@ -354,8 +354,8 @@ mod workers;
 
 use collections::*;
 use db::*;
-use decode::*;
 use decimal::*;
+use decode::*;
 use entry::*;
 use http::*;
 use json::*;

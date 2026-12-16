@@ -88,7 +88,13 @@ fn open_writer(path: V, append: bool) -> V {
         atexit(flush_at_exit);
     });
     let mut ws = writers();
-    let w = Writer { path: p.to_string(), file: Some(file), buf: Vec::with_capacity(CHUNK + 4096), written: 0, failed: false };
+    let w = Writer {
+        path: p.to_string(),
+        file: Some(file),
+        buf: Vec::with_capacity(CHUNK + 4096),
+        written: 0,
+        failed: false,
+    };
     ws.push(Some(w));
     ok(ws.len() as i64, false)
 }

@@ -320,7 +320,10 @@ impl Checker {
             "equals" => {
                 self.typed_data(name, args, span);
                 if let Some(a) = args.first() {
-                    if matches!(self.resolve(&a.ty), Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..) | Ty::Writer) {
+                    if matches!(
+                        self.resolve(&a.ty),
+                        Ty::Fn(..) | Ty::Regex | Ty::Table(_) | Ty::Worker(..) | Ty::Writer
+                    ) {
                         self.err(Diagnostic::new("MARMOT-E201", span, "equals compares only data values"));
                     }
                 }
