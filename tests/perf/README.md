@@ -177,3 +177,23 @@ the plain triple loop 1065 ms, marmot's exact kernel 39 ms (55 ms without CPU di
 `gemm` crate 13.7 ms and `matrixmultiply` 16.4 ms, whose results differ from the loop (and from
 each other) in the last bits. Inside marmot 20 products take about 0.95 s with `simd.matmul` and
 about 0.5 s with `simd.matmulFast` (`gemm`). Why the exact kernel is the default: `docs/builtins/simd.md`.
+
+## Batch 7: close the gap to Go
+
+Same machine, same run, median of 9, ms (Go included, all outputs identical). "before" is the
+previous release build run back to back (this machine swings 2-3x between runs, so compare rows
+inside one table only):
+
+| program | marmot before | marmot now | node | go | marmot now / go |
+|---|---:|---:|---:|---:|---:|
+| strings | 99 | 26 | 85 | 61 | 0.4 |
+| sort | 122 | 20 | 168 | 35 | 0.6 |
+| counting | 93 | 40 | 101 | 40 | 1.0 |
+| recursion | 159 | 108 | 188 | 105 | 1.0 |
+| numeric | 133 | 66 | 237 | 36 | 1.8 |
+
+What changed: `charAt` shares one-character strings, `s.codePointAt(i) ?? n` and `m.get(k) ?? n`
+make no `Option` record, `acc += x` appends in place, `toSorted((a, b) => a - b)` (or `b - a`) on
+numbers sorts natively (NaN or -0 in the array falls back to V8's TimSort), `main` does not free its
+locals at exit, `boolean[]` built by a literal is one byte per element, and the live-object and
+in-place-write counters run only under `MARMOT_LEAK_CHECK`. Details and what was dropped: `docs/HANDOFF.md` *batch 7*.

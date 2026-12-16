@@ -196,6 +196,34 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
 - **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
 
+## 끝난 묶음 7: Go 따라잡기 속도 작업 (2026-12-16, 사용자 지시, 커밋 `7ea4bb6` … `b1db200`)
+
+목표를 Node에서 Go로 바꾼 세션. Node는 출력이 같은지 보는 기준으로만 남음(출력은 전부 Node와 같음, `tests/diff/`에 새 시험 5개). 같은 기계에서 옛 빌드와 새 빌드를 번갈아 재서 비교(이 기계는 실행마다 2~3배 흔들림). 로컬에서는 관련 시험만 + 공유 코드(배열 모양·할당 세기·main 종료)를 건드린 항목은 golden 전체와 `node_diff`를 돌림.
+
+| 항목 | 결과 | 한 일 |
+|---|---|---|
+| 1 `charAt(i) === "a"` 비교 | 유지(변형) | 비교만 따로 만들지 않고 `charAt`이 ASCII 글자 하나를 **공유 문자열 128개**에서 돌려줌(할당 없음). 변수에 담아 여러 번 비교하는 보통 코드에도 듣는다. strings 85→66 |
+| 1+ `s.codePointAt(i) ?? 0` | 유지 | `Option` 레코드를 안 만들고 한 번 호출(`marmot_str_code_point_or`). strings 66→32 |
+| 2 `acc += x` 제자리 덧붙이기 | 유지 | 이 함수가 혼자 가진 문자열이면 그 자리에서 이어 붙임(`marmot_str_append`), 아니면 새 문자열. strings 32→23. ASCII 색인 표시는 덧붙인 뒤에도 유지(안 그러면 `acc.length`가 매번 O(n): 200k번 덧붙이기 10 s→11 ms) |
+| 3 ASCII 표시 | 이미 있었음 + 유지 보강 | 문자열마다 색인 캐시(ASCII면 바이트 위치)가 이미 있었음. 덧붙일 때 안 지우도록만 고침 |
+| 4 작은 문자열(SSO) | 안 함 | strings가 이미 Go보다 빠름(26 vs 61). 문자열 표현을 통째로 바꾸는 위험이 이득보다 큼 |
+| 5 `m.set(k, (m.get(k) ?? 0) + 1)` | 일부 유지 | 한 번 찾기로 합치기까지는 안 가고, `m.get(k) ?? 숫자` 쪽만 `Option` 없이 한 번 찾기(`marmot_map_get_or`). counting 92→54. 두 번째 찾기를 없애는 것은 해시가 짧은 키에서 싸서 안 함 |
+| 6 정렬 `(a, b) => a - b` / `b - a` | 유지 | 컴파일 때 알아보고 `marmot_arr_sort_num`: NaN·-0이 없으면 숫자 순서와 같으므로 정수 비교 정렬(`sort_unstable`)로 바로 정렬, 있으면 예전 V8 TimSort. sort 125→24 |
+| 7 map/filter/reduce 안쪽 화살표 | 이미 있었음 | `list_map`/`reduce`가 이미 화살표 함수를 반복문 안에 펼침. 바꿀 것 없음 |
+| 8 끝날 때 힙 안 비우기 | 유지 | `main`에서 반복문·화살표 함수 밖의 지역값 정리는 `marmot_drop_exit`(검사 모드 `MARMOT_LEAK_CHECK`/`MARMOT_RC_CHECK`일 때만 실제로 비움). 출력·flush 같음. 트리 만들기 115→80 |
+| 9 Cranelift inliner | 안 함 | 손으로 한 단계 펼친 fib로 재면 43→33 ms(이득은 있음). 하지만 ① 런타임 오류의 호출 사슬(`frames.rs`)이 반환 주소로 함수를 찾아서 펼친 함수는 사슬에서 사라지고 이름이 틀리게 나옴 ② 함수를 하나씩 바로 정의하는 구조를 "전부 만들고 → 펼치고 → 정의"로 바꿔야 함. 이득 대비 부작용이 커서 뒤로 미룸 |
+| 10 fib의 `+` 넘침 검사 | 해당 없음 | fib의 `number`는 float이라 처음부터 넘침 검사가 없음 |
+| 11 `boolean[]` 1바이트 | 유지 | 글자 그대로 `[...]` 리터럴로 만든 `boolean[]`은 `heap` 낱말이 2(PACKED)이고 원소가 1바이트. 컴파일된 코드는 읽기·쓰기·push에서 두 모양을 다 알고(`arrays.rs` `by_form`), 런타임의 나머지 함수는 `arr()`/`arr_mut()`에서 처음 만질 때 8바이트 모양으로 바꿈(`collections::unpack`). 복사·해제·워커 복사·check 모드 poison도 처리. numeric 133→66 |
+| 12 `flags[j]` 범위 검사 없애기 | 안 함 | 증명하려면 "배열 길이 ≥ n+1"을 push 반복문에서 기호로 따라가야 함. 재보니 시브의 남은 시간은 메모리 쪽이었고(1바이트 이후 `Uint8Array` 버전과 6 ms 차이) 검사 몇 개의 값어치가 작음 |
+| 13 `i * i` 넘침 검사 | 이미 있었음 | 묶음 4의 구간 분석이 이미 없앰(기계어에 `imul` 하나) |
+
+그 밖에 재다가 찾은 것(둘 다 유지): ① 배열 안쪽 쓰기가 전역 카운터(`marmot_reused_inline`)를 늘려서 모든 쓰기가 앞 쓰기를 기다림 → `MARMOT_LEAK_CHECK`일 때만 세게 함(sieve 70→43 ms). ② 할당·해제마다 `LIVE` 원자 덧셈 + 스레드 로컬 → 같은 조건일 때만(트리 만들기 75→48 ms). ③ `memory.rs`에서 정렬 코드가 `rc_check` 함수 안에 들어가 있던 것을 바로잡음(동작 같음, 들여쓰기만 큰 diff).
+
+**perf 표**(Go 포함, 9회 중앙값 ms, marmot/node/go): strings 26/85/61, sort 20/168/35, counting 40/101/40, recursion 108/188/105, numeric 66/237/36. 같은 실행의 옛 빌드: 99/122/93/159/133. Go 대비 marmot 배수: strings 0.4×, sort 0.6×, counting 1.0×, recursion 1.0×, numeric 1.8×. (Go 쪽 숫자도 실행마다 흔들림: 이 날 recursion Go가 80~105.)
+
+**남은 것**: numeric(`flags.push` 5M번과 시브 안쪽 쓰기에서 형태 분기·유일성 검사가 매번), recursion의 트리 만들기(레코드 할당 한 번 ≈ 40 ns), 항목 9, 항목 4. 알려진 이전부터의 차이: `charAt`이 UTF-16 짝 반쪽을 돌려줄 때 Node는 `"\ud83d"`, marmot는 `�`(문자열이 UTF-8이라서); 배열 리터럴 `[-0]`의 `-0`이 marmot에서 `0`.
+**주의**: `cargo build -p marmot-cli`만으로는 `target/debug/libmarmot_rt.a`가 안 갱신됨 — 런타임을 고친 뒤 golden을 돌리려면 `cargo build -p marmot-rt -p marmot-cli`.
+
 ## 끝난 묶음 5b: 행렬 곱과 텐서 모양 (2026-12-16, 사용자 지시, 커밋 `7b1df8e` `690c9e5` + 문서·perf)
 
 기록과 고른 이유는 08 8장 *행렬 곱과 텐서 모양*, 규칙은 `docs/builtins/simd.md`·`docs/builtins/tensor.md`·`docs/errors/E220.md`. Windows에서만 시험(관련 시험만: `check_errors`, `tensor_shapes`, `rules_sync`, `node_diff`, golden `matmul`·`tensorShapes`·`simd`; 전체는 CI).
