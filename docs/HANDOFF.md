@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-16, 묶음 5 성능 뒤)
+# 이어받기 문서 (2026-12-16, 묶음 5b 행렬 곱·텐서 모양 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -189,13 +189,23 @@ E217이 `some(xs)`·`ok`·`unwrapOr`·`[xs].filter`·`[...[xs]]`로 붙잡은 �
 - 새 Node 대조 시험 `tests/diff/`: `null-literal-eq`, `regex-replace`, `iteration-idioms`, `index-guards`.
 - **아직 안 한 것:** 고치기가 없는 드문 오류들, `Array.from`, `Object.keys`, `Math.max(...xs)`, `[...m.entries()]`, 숫자 `int` 아닌 `i`(`number`)의 범위 증명(`i: number`는 소수일 수 있어 못 증명), 정규식 `i`·`m` 플래그, `s.match`.
 
+## 끝난 묶음 5b: 행렬 곱과 텐서 모양 (2026-12-16, 사용자 지시, 커밋 `7b1df8e` `690c9e5` + 문서·perf)
+
+기록과 고른 이유는 08 8장 *행렬 곱과 텐서 모양*, 규칙은 `docs/builtins/simd.md`·`docs/builtins/tensor.md`·`docs/errors/E220.md`. Windows에서만 시험(관련 시험만: `check_errors`, `tensor_shapes`, `rules_sync`, `node_diff`, golden `matmul`·`tensorShapes`·`simd`; 전체는 CI).
+- **`simd.matmul(a, b, m, k, n)`**: 정해진 순서 커널(`crates/marmot-rt/src/typed/matmul.rs`: 4×8 타일, `pulp` 디스패치)로 TS 3중 반복문과 **비트까지 같은** 결과. 라이브러리 `gemm`·`matrixmultiply`는 FMA·블록으로 마지막 비트가 다르고 CPU마다 달라서 기본으로 못 씀(측정은 perf README). 대신 `simd.matmulFast`가 `gemm`(`std` 기능만, 병렬 없음, 약 2배 빠름)을 쓰되 결과가 CPU 의존이라 이름을 따로 줌.
+- **`Tensor<[R, C]>` + `tensor.*`**: 크기를 타입의 숫자 튜플로. 구현은 기존 제네릭 단일화 + 크기를 `Ty::StrLit("\u{1}n")`로 담는 것(`Ty::dim`/`any_dim`), `widen`이 크기를 유지, `sub_d`가 `number` 크기를 받아들이고 반대는 거부, `Tensor` 앱 타입과 별칭을 풀어 비교. 함수는 내장 마르못 모듈 `std/tensor`(`tensor_prelude.marmot.ts`, `tensor.rs`가 프로그램이 `tensor.`/`Tensor<`를 말할 때 붙임). `check/shapes.rs`: E220 문구와 고치기(`tensor.transpose`), `number`→고정 크기 자리의 실행 때 검사 끼워 넣기(`tensor$check`). `N extends number` 허용. 레코드 리터럴은 `Tensor`가 아님(내장 모듈만 만듦).
+- **시험**: `tests/diff/matmul`(Node + 프로그램 안 반복문과 같은 비트), `tests/diff/tensor`(Node의 `driver.mjs` 함수와 같은 출력), golden `matmul`·`tensorShapes`, `crates/marmot/tests/tensor_shapes.rs`, `rules_sync`(E220 페이지, 손으로 쓴 페이지 수 17).
+- **perf**(Go 포함, 중앙값 ms): matmul 197/1647/487, mlp 234/1718/473 (marmot/node/go), 다섯 기존 프로그램은 잡음 안. 표는 `tests/perf/README.md` *Batch 5b*.
+- **안 한 것**: `if (x.shape[0] === 784)` 좁히기, 3차원 이상·방송·`reshape`·뷰, 크기 식(`N + 1`), 정수·`Float32Array` 텐서, `tensor.` 호출의 `marmot fix`·LSP hover 확인(내장 모듈이라 되는지 눈으로 안 봄), 텐서 JSON/`equals` 시험, 학습(기울기), 다른 OS(`gemm`·`pulp`는 Linux·macOS·ARM에서 처음 돔 — CI는 Windows 하나). `tensor_prelude`의 진단은 사용자 파일에 안 나옴(시험 `the_built_in_module_is_clean`이 지킴).
+- **로컬 주의**: 새 실행 파일 `marmot`를 부른 시험은 `cargo build -p marmot-cli`로 바이너리를 다시 만들어야 한다(`cargo test -p marmot`만으로는 `target/debug/marmot`이 갱신 안 됨).
+
 ## 끝난 묶음 5: 성능 (2026-12-16, 커밋 `cbaa9fb` `5032cdb` `b240e95` `b70af2d`)
 
 - **IMMORTAL 비트 충돌 고침(`cbaa9fb`):** 불멸 표시를 16번 비트에서 62번 비트로 옮김. 필드 256개 이상인 레코드가 불멸으로 잘못 읽히던 문제(시험 `tests/native/wideRecord300`).
 - **빈 값이 있는 참조형(`T | null`, `Option`)을 포인터 하나로(`5032cdb`):** 힙 값의 Option은 값 자체이고, 없으면 프로세스 하나의 불멸 표지(`marmot_none_rec`)다. `int`/`float`/`bool`의 Option은 예전 `{kind,value}` 레코드 그대로. JSON 모양은 안 바뀜. **되돌림 규칙:** 프로그램이 Option 값의 `.kind`/`.value`를 직접 읽거나 Option을 겹치면 컴파일러가 처음부터 예전 레코드 방식으로 다시 만든다(`build_object` 재시도). 시험 `tests/native/nullableOption`, `tests/diff/nullable-option`.
 - **`Map.delete` O(1)(`b240e95`):** 지운 자리는 색인에서 바로 빼고 묘비로 남겼다가, 순서대로 읽을 때(또는 묘비가 절반을 넘을 때) 정리. 삽입 순서는 Node와 같음. 20만 번 지우기: Node 90초 → 1.2초(`tests/diff/map-delete`).
 - **빌림 추론(`b70af2d`, `native/borrow.rs`):** 읽기만 하는 매개변수는 참조 카운트 없이 넘긴다(Lean 4 방식 고정점). 읽기만 = 필드·색인 기준, `#nil.*` 읽기, 빌림 매개변수로 넘김. 진입 함수·값으로 쓰이는 함수·C 외부 함수는 소유. 레코드를 만드는 함수의 레코드 매개변수는 소유로 둠(메모리 재사용과 겹침). 시험 `tests/diff/borrowed-params`.
-- **안 한 것:** (3) 경계 검사 제거 — `numeric`이 이미 Node보다 빠르고 `xs[i]` 검사는 기계어 비교 한 번이라 이득 대비 흐름 분석 비용이 커서 미룸(설계 메모: `FnGen`에 `(xs, i)` 안쪽 사실을 `if`·`while` 조건에서 만들고 대입·루프에서 지움, `calls.rs`의 `index_parts` 빠른 경로와 `arr_assign`에서 씀). (5) AI 계산(gemm 계열, 텐서 모양 검사)은 시작하지 않음 — 언어 규칙·시험·문서가 크게 필요해 따로 한 묶음.
+- **안 한 것:** (3) 경계 검사 제거 — `numeric`이 이미 Node보다 빠르고 `xs[i]` 검사는 기계어 비교 한 번이라 이득 대비 흐름 분석 비용이 커서 미룸(설계 메모: `FnGen`에 `(xs, i)` 안쪽 사실을 `if`·`while` 조건에서 만들고 대입·루프에서 지움, `calls.rs`의 `index_parts` 빠른 경로와 `arr_assign`에서 씀). (5) AI 계산(gemm 계열, 텐서 모양 검사)은 묶음 5b에서 함(위).
 - 성능(같은 기계·같은 실행, ms, 중앙값): recursion 318→182, 나머지는 잡음 안. `tests/perf/README.md` 참고.
 - 다른 OS 확인 안 함(CI는 Windows 하나). 데이터 심볼 `marmot_none_rec` 가져오기는 Linux PIC에서 처음 돈다.
 

@@ -744,6 +744,17 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - 시험: `tests/diff/array-fast-paths`·`int-ranges`·`typed-arrays`(Node와 같은 출력), golden `tests/native/simd`, `tests/ffi/edges`(타입 배열 포인터), `check_errors.rs` `typed_arrays_refuse_what_differs`, 런타임 `rc_layout_matches_the_compiler`·`none_is_shared_and_never_unique`.
 - 남긴 것(묶음 5 이후): `T | null`·`Option`을 레코드 없이(널 포인터) — `recursion`(트리)의 남은 시간 대부분이 노드마다 `some` 레코드; Perceus 빌림 추론; 코드 생성 단계의 기호 범위 검사 제거(`i < xs.length` 사실); 타입 배열 콜백 메서드·`subarray` 뷰; C가 쓰는 버퍼; 레코드 256필드 이상에서 불멸 비트와 겹치는 문제(전부터 있던 것).
 
+#### 행렬 곱과 텐서 모양 (묶음 5b, 2026-12-16, 사용자 지시)
+
+목표 2(AI 소프트웨어)를 위해, 목표 1(TS 문법, TS와 같은 결과, 다르게 도는 것은 고치기가 달린 오류)을 깨지 않고 넣었다. 새 문법 없음: 타입 안의 숫자 튜플과 평범한 호출뿐이다.
+
+- **행렬 곱 `simd.matmul(a, b, m, k, n)` (고른 것):** 라이브러리가 아니라 **정해진 순서의 커널을 직접** 두었다. 이유: `gemm`·`matrixmultiply`·`faer`는 모두 곱셈-덧셈 융합(FMA)·블록 순서로 합계를 다시 짜서 마지막 비트가 TS 3중 반복문과 다르고, 같은 크레이트 안에서도 CPU(AVX2/AVX-512)마다 다르다(512×512에서 `gemm`과 `matrixmultiply`가 서로도 다른 값). "받아들인 TS는 Node와 같은 결과"(목표 1)와 "같은 입력은 같은 출력"을 지키려면 원소마다 `p` 오름차순 `s += a*b`(융합 없음)여야 한다. 그 순서를 지키면서 빠르게: 4×8 레지스터 타일(`b` 행을 네 행의 `a`가 함께 씀)을 모든 `p`에 걸쳐 계산하고 `pulp`(검증된 CPU별 SIMD 디스패치, `gemm`도 이걸 씀)로 AVX2 등으로 컴파일 — 폭이 넓어져도 산술은 같다(Rust는 `x*y+z`를 융합하지 않음). `Float32Array`는 doubles로 합해 저장 때 한 번 반올림. 측정(같은 기계, 512³, Rust 독립 측정): 직접 3중 반복문 1065 ms, 이 커널 39 ms(pulp 없이 55 ms), `gemm` 단일 스레드 13.7 ms, `matrixmultiply` 16.4 ms(둘 다 결과가 다름). 그래서 `simd.matmulFast`(같은 모양, `gemm` 크레이트, 병렬 없음)를 **따로 이름**으로 내놓았다: marmot 안에서 약 2배 빠르지만 마지막 비트는 CPU에 따라 다르다고 문서에 적음. AGENTS.md 2번의 "직접 알고리즘을 쓰지 말라"와는 — 이 커널은 순서 보장이 목적인 20줄 반복문이고, 속도는 검증된 크레이트(`pulp`, `gemm`)가 낸다.
+- **텐서 모양:** `Tensor<[R, C]>` = 레코드 `{ data: Float64Array; shape: int[] }`에 크기를 타입으로 붙인 것(런타임에는 `shape`뿐). 크기는 숫자 리터럴(`784`), 타입 매개변수(`N`, `extends number`만 허용 — TS가 요구하는 모양), `number`(실행 때만 아는 크기). 구현은 새 검사기 규칙이 아니라 기존 제네릭 단일화: 크기를 `Ty::StrLit("\u{1}784")`(소스에 쓸 수 없는 접두사)로 담아 `Tensor<[M, K]> × Tensor<[K, N]>`의 `K`가 같아야 한다. `tensor.*` 함수는 마르못 소스로 쓴 내장 모듈(`crates/marmot/src/tensor_prelude.marmot.ts`, `Error` 내장 모듈과 같은 방식으로 프로그램이 `tensor.`/`Tensor<`를 말할 때만 붙음)이라 효과 추론·네이티브 코드 생성·누수 검사가 그대로 적용된다. `tensor.zeros(2, 3)`처럼 리터럴 인자가 크기가 되고, 변수 크기는 `number`.
+- **모양이 안 맞으면 `MARMOT-E220`:** 어느 인자의 몇 번째 축이 다른지 말하고, 뒤집으면 맞는 2차원이면 `tensor.transpose(…)` 고치기(TS 동작이 바뀐다는 주의 표시). `number` 크기가 고정 크기 자리로 들어가면 컴파일러가 실행 때 검사(`tensor$check`)를 끼워 넣는다(실행 때 좁히기); 이름 `N` 자리에는 못 들어감(오류). 레코드 리터럴은 `Tensor`가 아니다(내장 모듈만 만듦 — 크기는 그 함수들이 지키는 주장). 별칭 `type Img = Tensor<[28, 28]>` 가능.
+- **안 한 것(이득이 줄어서 멈춤):** `if (x.shape[0] === 784)`로 좁히기(값에 따라 달라지는 타입이 필요한데 위의 매개변수 타입·`number` 검사가 같은 일을 함), 3차원 이상 곱·방송·`reshape`·뷰(값은 공유 안 함), `Tensor<[N + 1, 3]>` 같은 식, 정수·`Float32Array` 텐서(타입 배열에 `simd.matmul`).
+- 시험: `crates/marmot/tests/tensor_shapes.rs`(정확한 오류 문구), `tests/diff/matmul`(Node와 같은 비트 + 프로그램 안 3중 반복문과 같은 비트)·`tests/diff/tensor`(Node `driver.mjs`의 같은 함수들), golden `matmul`·`tensorShapes`, 오류 페이지 `docs/errors/E220.md`(`marmot explain E220`).
+- 성능(`tests/perf`, Go 포함, 중앙값 ms): matmul 512³×3 marmot 197 / Node 1647 / Go 487, mlp(256×784→512→10 순전파×4) 234 / 1718 / 473, 출력 모두 같음.
+
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
 - 7장 후보 중 하나를 골라 작은 실제 프로그램을 만든다. 같은 기능을 TS(또는 Go)+테스트로도 만든다.

@@ -1,6 +1,6 @@
 # Performance comparison: marmot vs Node vs Go
 
-Five small programs typical of AI-written code. Each exists three times:
+Seven small programs typical of AI-written code. Each exists three times:
 
 | program | what it does | files |
 |---|---|---|
@@ -126,3 +126,35 @@ Observations made before batch 4 switched it on (kept as the record):
 
 A fair test is to build `marmot-rt` with mimalloc as the global allocator and rerun this
 directory; the runner and `MARMOT_RT_LIB` make that a one-command comparison.
+
+## Batch 5b: matrix product and tensors (2026-12-16)
+
+Two programs, same TS for marmot and Node, a hand-written Go version printing the same text:
+
+| program | what it does | files |
+|---|---|---|
+| `matmul` | 512x512 times 512x512 doubles, three products in a row (`simd.matmul`, `simd.scale`) | `programs/matmul.marmot.ts`, `go/matmul.go` |
+| `mlp` | forward pass of a 256x784 -> 512 (relu) -> 10 network on a batch, four times, with `Tensor<[N, 784]>` shapes in the types | `programs/mlp.marmot.ts`, `go/mlp.go` |
+
+Node runs `simd.matmul` / `tensor.*` as loops defined in `tests/diff/driver.mjs` (the cache-friendly
+i-p-j order a Node programmer writes; the same bits as the i-j-p loop). Go uses the same i-p-j loop.
+Both give exactly marmot's digits because each output element adds its products in `p` order.
+
+Same machine, same run, median of 7, ms (Go included; all outputs identical):
+
+| program | marmot | node | go |
+|---|---:|---:|---:|
+| strings | 273 | 247 | 117 |
+| sort | 396 | 533 | 104 |
+| counting | 298 | 313 | 118 |
+| recursion | 446 | 596 | 245 |
+| numeric | 297 | 613 | 112 |
+| matmul | 197 | 1647 | 487 |
+| mlp | 234 | 1718 | 473 |
+
+(This machine was slow that day, as the Node column shows against earlier tables: compare rows
+within this table.) The kernel itself, 512x512 doubles, standalone Rust run on the same machine:
+the plain triple loop 1065 ms, marmot's exact kernel 39 ms (55 ms without CPU dispatch), the
+`gemm` crate 13.7 ms and `matrixmultiply` 16.4 ms, whose results differ from the loop (and from
+each other) in the last bits. Inside marmot 20 products take about 0.95 s with `simd.matmul` and
+about 0.5 s with `simd.matmulFast` (`gemm`). Why the exact kernel is the default: `docs/builtins/simd.md`.

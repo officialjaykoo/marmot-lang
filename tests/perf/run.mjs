@@ -21,7 +21,7 @@ const arg = (name, def) => {
 const runs = Number(arg("runs", "7"));
 const label = arg("label", "run");
 const noGo = process.argv.includes("--no-go");
-const all = ["strings", "sort", "counting", "recursion", "numeric"];
+const all = ["strings", "sort", "counting", "recursion", "numeric", "matmul", "mlp"];
 const only = arg("only", all.join(",")).split(",");
 const marmot = process.env.MARMOT ?? join(root, "target/release", `marmot${exe}`);
 const goBin = process.env.GO ?? (existsSync("C:/Program Files/Go/bin/go.exe") ? "C:/Program Files/Go/bin/go.exe" : "go");
