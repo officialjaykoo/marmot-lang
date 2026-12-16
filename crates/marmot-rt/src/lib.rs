@@ -50,6 +50,10 @@ static REUSED: AtomicI64 = AtomicI64::new(0);
 /// a plain load and store (a statistic for `MARMOT_LEAK_CHECK`; exact on one thread).
 #[no_mangle]
 pub static marmot_reused_inline: AtomicI64 = AtomicI64::new(0);
+/// 1 when `MARMOT_LEAK_CHECK` is set: only then does compiled code count those updates (a counter
+/// every write adds to would make all of them wait for the one before).
+#[no_mangle]
+pub static marmot_count_reuse: AtomicI64 = AtomicI64::new(0);
 thread_local! {
     /// Values made minus values freed on this thread (each thread has its own heap): a request
     /// or a worker message must leave it as it found it.

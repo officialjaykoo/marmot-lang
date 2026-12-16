@@ -153,9 +153,23 @@ impl FnGen<'_, '_, '_> {
             .declare_data("marmot_reused_inline", cranelift_module::Linkage::Import, true, false)
             .expect("data declaration");
         let at = self.data_addr(id);
+        let flag_id = self
+            .g
+            .module
+            .declare_data("marmot_count_reuse", cranelift_module::Linkage::Import, true, false)
+            .expect("data declaration");
+        let flag_at = self.data_addr(flag_id);
+        let flag = self.b.ins().load(I64, MemFlagsData::trusted(), flag_at, 0);
+        let (count, done) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(flag, count, &[], done, &[]);
+        self.b.switch_to_block(count);
+        self.b.seal_block(count);
         let n = self.b.ins().load(I64, MemFlagsData::trusted(), at, 0);
         let n = self.b.ins().iadd_imm_s(n, 1);
         self.b.ins().store(MemFlagsData::trusted(), n, at, 0);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
     }
 
     /// `xs[i] = x` on an owned array `a` (consumed, like `x`): stored in place when `a` is
