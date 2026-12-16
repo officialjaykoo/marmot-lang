@@ -55,16 +55,31 @@ impl PartialEq for SKey {
 impl Eq for SKey {}
 
 /// An entry of a `BinaryHeap`: the largest key first; among equal keys the one pushed first
-/// (so a pop order never depends on the heap's inner layout).
+/// (so a pop order never depends on the heap's inner layout). The key is kept as the integer
+/// that orders like `f64::total_cmp`, so a comparison is two integer compares.
 struct HeapItem {
-    key: f64,
+    ord: i64,
     seq: u64,
     val: V,
 }
 
+/// Flips the low bits of a negative word (its own inverse): the bits of a double become the
+/// integer that orders like `f64::total_cmp`, and back.
+fn flip(b: i64) -> i64 {
+    b ^ (((b >> 63) as u64) >> 1) as i64
+}
+
+fn total_key(key: f64) -> i64 {
+    flip(key.to_bits() as i64)
+}
+
+fn key_of_total(ord: i64) -> f64 {
+    f64::from_bits(flip(ord) as u64)
+}
+
 impl Ord for HeapItem {
     fn cmp(&self, o: &Self) -> Ordering {
-        self.key.total_cmp(&o.key).then(o.seq.cmp(&self.seq))
+        self.ord.cmp(&o.ord).then(o.seq.cmp(&self.seq))
     }
 }
 impl PartialOrd for HeapItem {
@@ -128,7 +143,7 @@ impl CollObj {
         let data = match &self.data {
             Data::Deque(q) => Data::Deque(q.iter().map(|x| dup_if(hv, *x)).collect()),
             Data::Heap(h, n) => {
-                Data::Heap(h.iter().map(|i| HeapItem { key: i.key, seq: i.seq, val: dup_if(hv, i.val) }).collect(), *n)
+                Data::Heap(h.iter().map(|i| HeapItem { ord: i.ord, seq: i.seq, val: dup_if(hv, i.val) }).collect(), *n)
             }
             Data::Sorted(m) => {
                 Data::Sorted(m.iter().map(|(k, v)| (SKey { word: dup_if(sk, k.word), ..*k }, dup_if(hv, *v))).collect())
@@ -329,7 +344,7 @@ pub extern "C" fn marmot_deque_to_vec(c: V) -> V {
 pub extern "C" fn marmot_heap_push(c: V, key: V, item: V) -> V {
     let c = make_mut::<CollObj>(c);
     if let Data::Heap(h, n) = &mut coll_mut(c).data {
-        h.push(HeapItem { key: f64::from_bits(key as u64), seq: *n, val: item });
+        h.push(HeapItem { ord: total_key(f64::from_bits(key as u64)), seq: *n, val: item });
         *n += 1;
     }
     c
@@ -358,7 +373,10 @@ pub extern "C" fn marmot_heap_peek(c: V) -> V {
     let o = coll(c);
     let Data::Heap(h, _) = &o.data else { panic_msg("not a BinaryHeap") };
     match h.peek() {
-        Some(i) => some(record(&[("0", i.key.to_bits() as V, false), ("1", dup_if(o.heap_v, i.val), o.heap_v)]), true),
+        Some(i) => some(
+            record(&[("0", key_of_total(i.ord).to_bits() as V, false), ("1", dup_if(o.heap_v, i.val), o.heap_v)]),
+            true,
+        ),
         None => none_h(),
     }
 }
@@ -504,4 +522,14 @@ pub extern "C" fn marmot_sorted_range(c: V, lo: V, hi: V) -> V {
         return new_arr(1, Vec::new());
     }
     new_arr(1, sorted(o).range(a..b).map(|(k, v)| entry(o, k, *v)).collect())
+}
+
+#[cfg(test)]
+pub(crate) fn total_key_for_test(k: f64) -> i64 {
+    total_key(k)
+}
+
+#[cfg(test)]
+pub(crate) fn key_back_for_test(o: i64) -> f64 {
+    key_of_total(o)
 }

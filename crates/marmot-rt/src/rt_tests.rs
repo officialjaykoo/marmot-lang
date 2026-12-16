@@ -552,3 +552,14 @@ pub(crate) mod tests {
         });
     }
 }
+
+#[test]
+fn heap_keys_order_like_total_cmp() {
+    let keys = [f64::NEG_INFINITY, -1e300, -2.5, -0.0, 0.0, 1e-300, 0.5, 3.0, f64::INFINITY, f64::NAN];
+    for a in keys {
+        for b in keys {
+            assert_eq!(colls::total_key_for_test(a).cmp(&colls::total_key_for_test(b)), a.total_cmp(&b), "{a} {b}");
+        }
+        assert_eq!(colls::key_back_for_test(colls::total_key_for_test(a)).to_bits(), a.to_bits());
+    }
+}
