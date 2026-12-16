@@ -41,6 +41,14 @@ export function main(cli: Cli): Exit {
   d.popBack();
   out.push(`${d.length}`);
 
+  // `?? default` on scalar elements makes no Option
+  let di = new VecDeque<int>();
+  di.pushBack(5);
+  di.pushBack(6);
+  out.push(`${di.front() ?? -1} ${di.back() ?? -1} ${di.get(1) ?? -1} ${di.get(3) ?? -1} ${di.get(-1) ?? -1}`);
+  di.clear();
+  out.push(`${di.front() ?? -1} ${di.back() ?? -1}`);
+
   // heap: largest key first, equal keys in the order pushed
   let h = new BinaryHeap<Job>();
   h.push(2, { name: "two", cost: 2 });

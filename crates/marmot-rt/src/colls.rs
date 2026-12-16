@@ -281,6 +281,29 @@ pub extern "C" fn marmot_deque_end(c: V, last: i64) -> V {
     }
 }
 
+/// `d.front() ?? x`, `d.back() ?? x` (`last` 1) of scalar elements: no `Option` is made.
+#[no_mangle]
+pub extern "C" fn marmot_deque_end_or(c: V, last: i64, default: V) -> V {
+    let q = deque(coll(c));
+    match if last != 0 { q.back() } else { q.front() } {
+        Some(x) => *x,
+        None => default,
+    }
+}
+
+/// `d.get(i) ?? x` of scalar elements.
+#[no_mangle]
+pub extern "C" fn marmot_deque_get_or(c: V, i: i64, default: V) -> V {
+    usize::try_from(i).ok().and_then(|i| deque(coll(c)).get(i)).copied().unwrap_or(default)
+}
+
+/// `m.get(k) ?? x` of scalar values.
+#[no_mangle]
+pub extern "C" fn marmot_sorted_get_or(c: V, k: V, default: V) -> V {
+    let o = coll(c);
+    sorted(o).get(&key_of(o, k)).copied().unwrap_or(default)
+}
+
 /// `d.get(i)`: an `Option` (a position outside is `undefined`).
 #[no_mangle]
 pub extern "C" fn marmot_deque_get(c: V, i: i64) -> V {

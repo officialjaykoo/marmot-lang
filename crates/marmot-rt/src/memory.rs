@@ -805,7 +805,8 @@ pub(crate) fn poison(p: V) {
 pub(crate) fn make_mut<T: Clone>(p: V) -> V {
     // SAFETY: `p` comes from `Rc::into_raw` of an `Rc<T>`, and the caller gives up its reference.
     let mut rc = unsafe { Rc::from_raw(p as *const T) };
-    if Rc::strong_count(&rc) == 1 {
+    // counted only for `MARMOT_LEAK_CHECK` (an atomic add on every update is not free)
+    if Rc::strong_count(&rc) == 1 && marmot_count_reuse.load(Ordering::Relaxed) != 0 {
         REUSED.fetch_add(1, Ordering::Relaxed);
     }
     Rc::make_mut(&mut rc);

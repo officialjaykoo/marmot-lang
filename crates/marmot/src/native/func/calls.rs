@@ -1,4 +1,5 @@
 use super::*;
+use crate::ir::CollKind;
 
 impl FnGen<'_, '_, '_> {
     // ---------- calls ----------
@@ -67,6 +68,7 @@ impl FnGen<'_, '_, '_> {
             }
             ("unwrapOr", [o, d]) => {
                 let t = t?;
+
                 let (p, ot, owned) = self.borrow(o)?;
                 let (dv, _) = self.expr(d)?;
                 let is_some = self.is_some_of(p, &ot);
@@ -885,6 +887,31 @@ impl FnGen<'_, '_, '_> {
                 let d = self.b.ins().iconst(I64, d);
                 Ok((self.rt_borrowed_with("marmot_str_code_point_or", &[recv, i], &[d])?, t))
             }
+            ("#nil.or", [x, lam]) if self.coll_or_parts(x, lam).is_some() => {
+                // `d.front() ?? 0`, `m.get(k) ?? 0` on a VecDeque or BTreeMap of numbers: no `Option` record
+                let (recv, f, arg, d) = self.coll_or_parts(x, lam).expect("collection read");
+                let (c, _, oc) = self.borrow(recv)?;
+                let mut vals = vec![c];
+                let mut temp = None;
+                match arg {
+                    Some(a) => {
+                        let (av, _, owned) = self.borrow(a)?;
+                        vals.push(av);
+                        temp = owned.then_some(av);
+                    }
+                    None => vals.push(self.b.ins().iconst(I64, i64::from(f == "marmot_deque_back_or"))),
+                }
+                vals.push(self.expr(d)?.0);
+                let r = self.rt(
+                    if f.ends_with("front_or") || f.ends_with("back_or") { "marmot_deque_end_or" } else { f },
+                    &vals,
+                );
+                if let Some(a) = temp {
+                    self.drop_val(a);
+                }
+                self.release(c, oc);
+                Ok((r, t))
+            }
             ("#nil.or", [x, lam]) if self.map_get_or(x, lam).is_some() => {
                 // `m.get(k) ?? 0` on a Map of numbers: one lookup, no `Option` record
                 let (recv, k, d) = self.map_get_or(x, lam).expect("map get");
@@ -1026,6 +1053,31 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// `m.get(k) ?? <number literal>` on a Map whose values are not heap values.
+    /// `d.front() ?? n`, `d.back() ?? n`, `d.get(i) ?? n` and `m.get(k) ?? n` on a `VecDeque` or
+    /// `BTreeMap` of numbers (`n` a literal): the collection, the runtime function, the
+    /// argument and the literal.
+    fn coll_or_parts<'e>(
+        &self,
+        x: &'e Expr,
+        lam: &'e Expr,
+    ) -> Option<(&'e Expr, &'static str, Option<&'e Expr>, &'e Expr)> {
+        let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };
+        let ExprKind::Lambda { body: LambdaBody::Expr(d), .. } = &lam.kind else { return None };
+        if !matches!(d.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_)) {
+            return None;
+        }
+        let NTy::Coll(kind, a, vt) = self.res(&self.ty_of(recv).ok()?) else { return None };
+        let (f, arg) = match (kind, name.as_str(), args.as_slice()) {
+            (CollKind::Deque, "front", []) => ("marmot_deque_front_or", None),
+            (CollKind::Deque, "back", []) => ("marmot_deque_back_or", None),
+            (CollKind::Deque, "get", [i]) => ("marmot_deque_get_or", Some(i)),
+            (CollKind::Sorted, "get", [k]) => ("marmot_sorted_get_or", Some(k)),
+            _ => return None,
+        };
+        let elem = if kind == CollKind::Deque { a } else { vt };
+        (!elem.heap() && self.res(&elem) == self.res(&self.ty_of(d).ok()?)).then_some((&**recv, f, arg, &**d))
+    }
+
     fn map_get_or<'e>(&self, x: &'e Expr, lam: &'e Expr) -> Option<(&'e Expr, &'e Expr, &'e Expr)> {
         let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };
         let ExprKind::Lambda { body: LambdaBody::Expr(d), .. } = &lam.kind else { return None };

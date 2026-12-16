@@ -64,11 +64,33 @@ pub(crate) fn shape(names: &[&str]) -> i64 {
     (h & 0x7fff_ffff_ffff_ffff) as i64
 }
 
-/// A record from (name, value, is-heap) in sorted name order.
+/// A record from (name, value, is-heap) in sorted name order. Up to 64 fields (every runtime
+/// record) are built with no allocation besides the record itself: the shape hash and the heap
+/// mask come from one pass over the fields.
 pub(crate) fn record(fields: &[(&str, V, bool)]) -> V {
-    let names: Vec<&str> = fields.iter().map(|f| f.0).collect();
-    let heap: Vec<bool> = fields.iter().map(|f| f.2).collect();
-    let p = alloc_rec(&heap, shape(&names));
+    let n = fields.len();
+    if n > 64 {
+        let names: Vec<&str> = fields.iter().map(|f| f.0).collect();
+        let heap: Vec<bool> = fields.iter().map(|f| f.2).collect();
+        let p = alloc_rec(&heap, shape(&names));
+        for (i, f) in fields.iter().enumerate() {
+            set_field(p, i, f.1);
+        }
+        return p;
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mask = 0i64;
+    for (i, f) in fields.iter().enumerate() {
+        if i > 0 {
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        for b in f.0.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        mask |= i64::from(f.2) << i;
+    }
+    let p = marmot_alloc(n as i64, mask, (h & 0x7fff_ffff_ffff_ffff) as i64);
     for (i, f) in fields.iter().enumerate() {
         set_field(p, i, f.1);
     }
@@ -113,7 +135,10 @@ pub(crate) fn some(v: V, heap: bool) -> V {
 
 /// Always the record `{ kind: "some", value }`.
 pub(crate) fn some_rec(v: V, heap: bool) -> V {
-    record(&[("kind", lit("some"), true), ("value", v, heap)])
+    thread_local! {
+        static SOME: V = lit("some");
+    }
+    record(&[("kind", SOME.with(|x| *x), true), ("value", v, heap)])
 }
 
 static NULLABLE_OPT: AtomicBool = AtomicBool::new(false);

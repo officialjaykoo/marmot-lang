@@ -3,7 +3,7 @@
   "runs": [
     {
       "args": [],
-      "stdout": "4 3 a,b,c,d b - -\na d b c bc 2\n0 - -\n0\nfive:5 five-b:5 two:2 neg:-1 true\n5 apple,fig,pear,😀,～ 10,2,3,7,8 10 false\napple ～\nfig=2\napple 3 pear=3,😀=7,～=8\n-2.5,0,3 zero zero -\n2 1\n499500 true\n",
+      "stdout": "4 3 a,b,c,d b - -\na d b c bc 2\n0 - -\n0\n5 6 6 -1 -1\n-1 -1\nfive:5 five-b:5 two:2 neg:-1 true\n5 apple,fig,pear,😀,～ 10,2,3,7,8 10 false\napple ～\nfig=2\napple 3 pear=3,😀=7,～=8\n-2.5,0,3 zero zero -\n2 1\n499500 true\n",
       "stderr": "",
       "code": 0
     }
