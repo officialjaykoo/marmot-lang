@@ -22,8 +22,8 @@ impl BitObj {
         let n = len.div_ceil(64);
         // an all-zero set is a zeroed allocation (the system hands out zero pages lazily)
         let mut v = ManuallyDrop::new(if value { vec![u64::MAX; n] } else { vec![0u64; n] });
-        if value && len % 64 != 0 {
-            v[n - 1] = (1u64 << (len % 64)) - 1;
+        if value && len & 63 != 0 {
+            v[n - 1] = (1u64 << (len & 63)) - 1;
         }
         BitObj { tag: T_BIT, pad: 0, ptr: v.as_mut_ptr(), len, words: v.capacity() }
     }

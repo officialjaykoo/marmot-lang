@@ -9,7 +9,7 @@ pub(crate) fn s<'a>(p: V) -> &'a str {
 }
 
 pub(crate) fn new_str(s: String) -> V {
-    new_obj(StrObj { tag: T_STR, s, view: Default::default() })
+    new_obj(StrObj::new(T_STR, s))
 }
 
 pub(crate) fn bytes<'a>(ptr: V, len: i64) -> &'a str {
@@ -41,12 +41,16 @@ pub extern "C" fn marmot_str_append(a: V, b: V) -> V {
         live(a);
         // SAFETY: `a` is a live string held by one reference, so nobody else reads it now.
         let o = unsafe { &mut *(a as *mut StrObj) };
-        // ASCII text stays ASCII: keep the index flag so `length` and `charAt` need no new scan
-        let keep = matches!(o.view.get(), Some(None)) && add.is_ascii();
+        // appending adds the units of `add` (no unit is ever split across the join); a string
+        // that was not counted yet stays uncounted
+        let len16 = o.len16.get();
         o.s.push_str(add);
-        if !keep {
-            o.view = Default::default();
+        let p = o.index.replace(std::ptr::null_mut());
+        if !p.is_null() {
+            // SAFETY: owned by this string (see `StrObj::reset_caches`).
+            drop(unsafe { Box::from_raw(p) });
         }
+        o.len16.set(if len16 == 0 { 0 } else { len16 + count16(add) });
         return a;
     }
     let r = marmot_str_concat(a, b);
@@ -65,7 +69,7 @@ pub(crate) fn sb<'a>(p: V) -> &'a mut String {
     // SAFETY: the builder is a fresh string with a single owner.
     unsafe {
         let o = &mut *(p as *mut StrObj);
-        o.view = Default::default();
+        o.reset_caches();
         &mut o.s
     }
 }
@@ -155,29 +159,161 @@ pub extern "C" fn marmot_str_upper(a: V) -> V {
     new_str(s(a).to_uppercase())
 }
 
-/// The byte offset of UTF-16 position `pos` (clamped to the string) and whether that position
-/// is at a character boundary (false: in the middle of a surrogate pair; the offset is the end
-/// of that character).
-pub(crate) fn byte_of_u16(x: &str, pos: i64) -> (usize, bool) {
-    let pos = pos.max(0) as u64;
-    let mut units = 0u64;
-    for (i, c) in x.char_indices() {
-        if units == pos {
-            return (i, true);
-        }
-        units += c.len_utf16() as u64;
-        if units > pos {
-            return (i + c.len_utf8(), false);
-        }
+/// The length of `x` in UTF-16 units: one per byte that starts a character, two for a 4-byte
+/// character. A single pass over the bytes (the compiler vectorizes it), no allocation.
+pub(crate) fn count16(x: &str) -> usize {
+    if x.is_ascii() {
+        return x.len();
     }
-    (x.len(), true)
+    // byte lanes (at most 255 bytes each, so the lane sums cannot overflow) vectorize well
+    let (mut cont, mut four) = (0usize, 0usize);
+    for chunk in x.as_bytes().chunks(255) {
+        let (mut c, mut f) = (0u8, 0u8);
+        for &b in chunk {
+            c += u8::from(b & 0xC0 == 0x80);
+            f += u8::from(b >= 0xF0);
+        }
+        (cont, four) = (cont + usize::from(c), four + usize::from(f));
+    }
+    x.len() - cont + four
+}
+
+/// `s.length` (compiled code reads `len16` itself and comes here when it is 0). Counted by one
+/// vectorized pass and kept on the string; text that is already indexed gets it from the index.
+pub(crate) fn len16(a: V) -> usize {
+    len16_of(obj(a))
+}
+
+/// The live string object `a` (stops in check mode when it was freed).
+#[inline]
+fn obj<'a>(a: V) -> &'a StrObj {
+    live(a);
+    // SAFETY: a is a live string; its caches live as long as the string.
+    unsafe { &*(a as *const StrObj) }
+}
+
+#[inline]
+fn len16_of(o: &StrObj) -> usize {
+    let n = o.len16.get();
+    if n != 0 {
+        return n;
+    }
+    let n = count16(&o.s);
+    o.len16.set(n);
+    n
+}
+
+/// Strings at most this many bytes long are cut and searched by scanning, with no table kept.
+const SHORT: usize = 256;
+
+/// Checkpoints of a long non-ASCII string: `(unit position, byte offset)` of a character start
+/// about every 64 units.
+fn checkpoints(x: &str) -> Vec<(usize, usize)> {
+    let mut t = vec![(0usize, 0usize)];
+    let mut units = 0usize;
+    for (i, c) in x.char_indices() {
+        if units - t[t.len() - 1].0 >= 64 {
+            t.push((units, i));
+        }
+        units += c.len_utf16();
+    }
+    t
+}
+
+/// Converts between UTF-16 positions and byte offsets of one string. ASCII text needs no table
+/// (a position is a byte offset), short text is scanned from its start, and a long non-ASCII
+/// string keeps a checkpoint every 64 units or so, so a conversion scans at most one stretch
+/// instead of the whole prefix (a loop of `s.indexOf(x, from)` calls would otherwise be
+/// quadratic).
+pub(crate) struct Marks<'a> {
+    x: &'a str,
+    mode: Mode<'a>,
+}
+
+enum Mode<'a> {
+    Ascii,
+    Scan,
+    Table(&'a [(usize, usize)], &'a std::cell::Cell<(usize, usize)>),
+}
+
+pub(crate) fn marks<'a>(a: V) -> Marks<'a> {
+    let x = s(a);
+    let mode = if len16(a) == x.len() {
+        Mode::Ascii
+    } else if x.len() <= SHORT {
+        Mode::Scan
+    } else {
+        let ix = index(a);
+        Mode::Table(ix.marks.get_or_init(|| checkpoints(x)), &ix.hint)
+    };
+    Marks { x, mode }
+}
+
+impl Marks<'_> {
+    /// The byte offset of UTF-16 position `pos` (clamped to the string) and whether that position
+    /// is at a character boundary (false: in the middle of a surrogate pair; the offset is the
+    /// end of that character).
+    pub(crate) fn byte_of(&self, pos: i64) -> (usize, bool) {
+        let pos = pos.max(0) as usize;
+        let (t, hint): (&[(usize, usize)], _) = match self.mode {
+            Mode::Ascii => return (pos.min(self.x.len()), true),
+            Mode::Scan => (&[(0, 0)], None),
+            Mode::Table(t, h) => (t, Some(h)),
+        };
+        // a scan that moves forward starts at the last conversion, else at a checkpoint
+        let near = hint.map(|h| h.get()).filter(|h| h.0 <= pos && pos - h.0 <= 256);
+        let (mut units, from) = near.unwrap_or_else(|| {
+            let (u, b) = t[t.partition_point(|m| m.0 <= pos) - 1];
+            hint.map(|h| h.get()).filter(|h| h.0 <= pos && h.0 > u).unwrap_or((u, b))
+        });
+        for (i, c) in self.x[from..].char_indices() {
+            if units == pos {
+                if let Some(h) = hint {
+                    h.set((units, from + i));
+                }
+                return (from + i, true);
+            }
+            units += c.len_utf16();
+            if units > pos {
+                return (from + i + c.len_utf8(), false);
+            }
+        }
+        (self.x.len(), true)
+    }
+
+    /// The UTF-16 position of byte offset `at` (a character boundary).
+    pub(crate) fn u16_of(&self, at: usize) -> usize {
+        let (t, hint): (&[(usize, usize)], _) = match self.mode {
+            Mode::Ascii => return at,
+            Mode::Scan => (&[(0, 0)], None),
+            Mode::Table(t, h) => (t, Some(h)),
+        };
+        let near = hint.map(|h| h.get()).filter(|h| h.1 <= at && at - h.1 <= 768);
+        let (units, from) = near.unwrap_or_else(|| {
+            let (u, b) = t[t.partition_point(|m| m.1 <= at) - 1];
+            hint.map(|h| h.get()).filter(|h| h.1 <= at && h.1 > b).unwrap_or((u, b))
+        });
+        let n = units + count16(&self.x[from..at]);
+        if let Some(h) = hint {
+            h.set((n, at));
+        }
+        n
+    }
+
+    /// The length in UTF-16 units.
+    pub(crate) fn len16(&self) -> usize {
+        self.u16_of(self.x.len())
+    }
 }
 
 /// `startsWith(search, position)`; `position` 0 when left out.
 #[no_mangle]
 pub extern "C" fn marmot_str_starts(a: V, b: V, pos: i64) -> i64 {
     let (x, p) = (s(a), s(b));
-    let (at, whole) = byte_of_u16(x, pos);
+    if pos <= 0 {
+        return i64::from(x.starts_with(p));
+    }
+    let (at, whole) = marks(a).byte_of(pos);
     i64::from(if whole { x[at..].starts_with(p) } else { p.is_empty() })
 }
 
@@ -185,7 +321,7 @@ pub extern "C" fn marmot_str_starts(a: V, b: V, pos: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_str_ends(a: V, b: V, end: i64) -> i64 {
     let (x, p) = (s(a), s(b));
-    let (at, whole) = byte_of_u16(x, end);
+    let (at, whole) = marks(a).byte_of(end);
     i64::from(if whole { x[..at].ends_with(p) } else { p.is_empty() })
 }
 
@@ -193,7 +329,8 @@ pub extern "C" fn marmot_str_ends(a: V, b: V, end: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_str_includes(a: V, b: V, pos: i64) -> i64 {
     let x = s(a);
-    i64::from(memchr::memmem::find(&x.as_bytes()[byte_of_u16(x, pos).0..], s(b).as_bytes()).is_some())
+    let at = if pos <= 0 { 0 } else { marks(a).byte_of(pos).0 };
+    i64::from(memchr::memmem::find(&x.as_bytes()[at..], s(b).as_bytes()).is_some())
 }
 
 pub(crate) fn str_array(items: Vec<String>) -> V {
@@ -369,14 +506,32 @@ impl Units<'_> {
     }
 }
 
-pub(crate) fn units<'a>(a: V) -> Units<'a> {
-    let x = s(a);
-    // SAFETY: a is a live string (checked by `s`); the cache lives as long as the string.
-    let cache = unsafe { &(*(a as *const StrObj)).view };
-    match cache.get_or_init(|| if x.is_ascii() { None } else { Some(x.encode_utf16().collect()) }) {
-        None => Units::Ascii(x),
-        Some(u) => Units::Wide(u),
+/// The index of non-ASCII string `a` (made empty on first use).
+fn index<'a>(a: V) -> &'a StrIndex {
+    // SAFETY: a is a live string (checked by the caller's `s`); the index lives as long as the
+    // text and is replaced only through `&mut` access (builder), never while a reader holds it.
+    let o = unsafe { &*(a as *const StrObj) };
+    let mut p = o.index.get();
+    if p.is_null() {
+        p = Box::into_raw(Box::new(StrIndex {
+            units: Default::default(),
+            marks: Default::default(),
+            hint: Default::default(),
+        }));
+        o.index.set(p);
     }
+    // SAFETY: `p` is the live box owned by the string.
+    unsafe { &*p }
+}
+
+#[inline]
+pub(crate) fn units<'a>(a: V) -> Units<'a> {
+    let o = obj(a);
+    let x: &str = &o.s;
+    if len16_of(o) == x.len() {
+        return Units::Ascii(x);
+    }
+    Units::Wide(index(a).units.get_or_init(|| x.encode_utf16().collect()))
 }
 
 pub(crate) fn from_utf16(u: &[u16]) -> V {
@@ -441,11 +596,22 @@ pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
 
 /// The code point starting at UTF-16 position `i` (a lone surrogate gives itself).
 fn code_point(a: V, i: i64) -> Option<i64> {
-    let u = match units(a) {
-        Units::Ascii(x) => {
-            return if i >= 0 { x.as_bytes().get(i as usize).map(|&b| i64::from(b)) } else { None };
+    // text already known to be ASCII (its UTF-16 length is its byte length): one byte
+    let o = obj(a);
+    let b = o.s.as_bytes();
+    if o.len16.get() == b.len() && !b.is_empty() {
+        return if i >= 0 { b.get(i as usize).map(|&b| i64::from(b)) } else { None };
+    }
+    // SAFETY: the index pointer is null or the box this string owns.
+    let u = if let Some(u) = unsafe { o.index.get().as_ref() }.and_then(|ix| ix.units.get()) {
+        u
+    } else {
+        match units(a) {
+            Units::Ascii(x) => {
+                return if i >= 0 { x.as_bytes().get(i as usize).map(|&b| i64::from(b)) } else { None };
+            }
+            Units::Wide(u) => u,
         }
-        Units::Wide(u) => u,
     };
     if i < 0 || i as usize >= u.len() {
         return None;
@@ -471,38 +637,81 @@ pub extern "C" fn marmot_str_code_point_or(a: V, i: i64, d: i64) -> i64 {
     code_point(a, i).unwrap_or(d)
 }
 
-pub(crate) fn utf16_len(x: &str) -> i64 {
-    if x.is_ascii() {
-        return x.len() as i64;
-    }
-    x.encode_utf16().count() as i64
-}
-
 #[no_mangle]
 pub extern "C" fn marmot_str_index_of(a: V, b: V, from: i64) -> i64 {
-    let x = s(a);
+    let (x, m) = (s(a), marks(a));
     if s(b).is_empty() {
         // an empty string is found at any position, also inside a surrogate pair
-        return from.clamp(0, utf16_len(x));
+        return from.clamp(0, m.len16() as i64);
     }
-    let at = byte_of_u16(x, from).0;
-    memchr::memmem::find(&x.as_bytes()[at..], s(b).as_bytes()).map_or(-1, |p| utf16_len(&x[..at + p]))
+    let at = m.byte_of(from).0;
+    memchr::memmem::find(&x.as_bytes()[at..], s(b).as_bytes()).map_or(-1, |p| m.u16_of(at + p) as i64)
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_str_last_index_of(a: V, b: V, from: i64) -> i64 {
-    let x = s(a);
-    if s(b).is_empty() {
-        return from.clamp(0, utf16_len(x));
+    let (x, m, needle) = (s(a), marks(a), s(b));
+    if needle.is_empty() {
+        return from.clamp(0, m.len16() as i64);
     }
     // the last match that starts at or before `from` (a position inside a pair counts as before)
-    let (at, whole) = byte_of_u16(x, from);
+    let (at, whole) = m.byte_of(from);
     let limit = if whole { at } else { at - x[..at].chars().next_back().map_or(0, char::len_utf8) };
-    memchr::memmem::rfind_iter(x.as_bytes(), s(b).as_bytes()).find(|p| *p <= limit).map_or(-1, |p| utf16_len(&x[..p]))
+    let end = x.len().min(limit.saturating_add(needle.len()));
+    memchr::memmem::rfind(&x.as_bytes()[..end], needle.as_bytes()).map_or(-1, |p| m.u16_of(p) as i64)
+}
+
+/// Byte offset of UTF-16 position `pos` by scanning from the start, and whether it is at a
+/// character boundary (false: inside a surrogate pair).
+fn scan_byte_of(x: &str, pos: usize) -> (usize, bool) {
+    let mut units = 0usize;
+    for (i, c) in x.char_indices() {
+        if units == pos {
+            return (i, true);
+        }
+        units += c.len_utf16();
+        if units > pos {
+            return (i, false);
+        }
+    }
+    (x.len(), true)
+}
+
+/// `a.slice(start, end)` of a short non-ASCII string that has no index yet: cut by scanning, so
+/// no table of its units is built for one slice. `None`: not that case (or the cut is inside a
+/// surrogate pair), use the index.
+fn slice_short(a: V, start: i64, end: i64, substring: bool) -> Option<V> {
+    let x = s(a);
+    // SAFETY: a is a live string (checked by `s`).
+    let o = unsafe { &*(a as *const StrObj) };
+    // SAFETY: the index pointer is null or owned by the string.
+    let indexed = unsafe { o.index.get().as_ref() }.is_some_and(|i| i.units.get().is_some());
+    if indexed || x.len() > SHORT {
+        return None;
+    }
+    // ASCII text is cut by byte, and no index is made for it either
+    let ascii = x.is_ascii();
+    let n = if ascii { x.len() } else { count16(x) };
+    let (from, to) = if substring {
+        let clamp = |v: i64| v.clamp(0, n as i64) as usize;
+        let (p, q) = (clamp(start), clamp(end));
+        (p.min(q), p.max(q))
+    } else {
+        let (f, t) = (relative(start, n), relative(end, n));
+        (f, t.max(f))
+    };
+    if ascii {
+        return Some(new_str(x[from..to].to_string()));
+    }
+    let ((bf, wf), (bt, wt)) = (scan_byte_of(x, from), scan_byte_of(x, to));
+    (wf && wt).then(|| new_str(x[bf..bt].to_string()))
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
+    if let Some(r) = slice_short(a, start, end, false) {
+        return r;
+    }
     let u = units(a);
     let (from, to) = (relative(start, u.len()), relative(end, u.len()));
     u.piece(from, to.max(from))
@@ -510,6 +719,9 @@ pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_str_substring(a: V, start: i64, end: i64) -> V {
+    if let Some(r) = slice_short(a, start, end, true) {
+        return r;
+    }
     let u = units(a);
     let clamp = |x: i64| x.clamp(0, u.len() as i64) as usize;
     let (p, q) = (clamp(start), clamp(end));

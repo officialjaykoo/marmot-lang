@@ -362,7 +362,7 @@ pub extern "C" fn marmot_int_to_radix(x: i64, radix: i64) -> V {
 /// TS `s.length`: UTF-16 code units.
 #[no_mangle]
 pub extern "C" fn marmot_str_utf16_len(a: V) -> i64 {
-    units(a).len() as i64
+    len16(a) as i64
 }
 
 #[no_mangle]

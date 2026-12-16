@@ -76,6 +76,96 @@ pub(crate) mod tests {
         });
     }
 
+    /// `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` with a position agree with
+    /// a plain UTF-16 reference on text with 1-, 2-, 3- and 4-byte characters, for every position
+    /// (also inside a surrogate pair), long enough to cross several checkpoints.
+    #[test]
+    fn string_positions_match_the_utf16_reference() {
+        for reps in [3usize, 40] {
+            let unit = "ab가나😀é-";
+            let text: String = unit.repeat(reps);
+            let u: Vec<u16> = text.encode_utf16().collect();
+            let a = str_v(&text);
+            for needle in ["가", "😀é", "b가", "-", "zz", "", "é-ab"] {
+                let (n, nu) = (str_v(needle), needle.encode_utf16().collect::<Vec<u16>>());
+                for from in -2..(u.len() as i64 + 3) {
+                    let f = from.max(0) as usize;
+                    let first =
+                        (f..=u.len()).find(|&i| u[i.min(u.len())..].starts_with(&nu) && i + nu.len() <= u.len());
+                    let want_first = first.map_or(-1, |i| i as i64);
+                    let want_first = if nu.is_empty() { from.clamp(0, u.len() as i64) } else { want_first };
+                    assert_eq!(marmot_str_index_of(a, n, from), want_first, "indexOf {needle:?} from {from}");
+                    assert_eq!(
+                        marmot_str_includes(a, n, from),
+                        i64::from(want_first >= 0 || nu.is_empty()),
+                        "includes"
+                    );
+                    let last = (0..=f.min(u.len())).rev().find(|&i| i + nu.len() <= u.len() && u[i..].starts_with(&nu));
+                    let want_last =
+                        if nu.is_empty() { from.clamp(0, u.len() as i64) } else { last.map_or(-1, |i| i as i64) };
+                    assert_eq!(marmot_str_last_index_of(a, n, from), want_last, "lastIndexOf {needle:?} from {from}");
+                    let at = f.min(u.len());
+                    assert_eq!(
+                        marmot_str_starts(a, n, from),
+                        i64::from(u[at..].starts_with(&nu)),
+                        "startsWith {needle:?} {from}"
+                    );
+                    let end = f.min(u.len());
+                    assert_eq!(
+                        marmot_str_ends(a, n, from),
+                        i64::from(u[..end].ends_with(&nu)),
+                        "endsWith {needle:?} {from}"
+                    );
+                }
+                marmot_drop(n);
+            }
+            marmot_drop(a);
+        }
+        // ASCII text needs no table (short, then long)
+        let ascii = str_v(&"xyz-".repeat(80));
+        let z = str_v("-");
+        assert_eq!(marmot_str_index_of(ascii, z, 5), 7);
+        assert_eq!(marmot_str_last_index_of(ascii, z, 300), 299);
+        assert_eq!(marmot_str_last_index_of(ascii, z, 4000), 319);
+        marmot_drop(z);
+        marmot_drop(ascii);
+    }
+
+    /// `length`, `slice` and `substring` of short and long text, with and without an index built
+    /// first, agree with a UTF-16 reference (a cut inside a surrogate pair gives U+FFFD).
+    #[test]
+    fn string_length_and_slices_match_the_utf16_reference() {
+        for src in ["", "abc", "가나다", "a😀b", &"ab가😀é".repeat(3), &"ab가😀é".repeat(60)] {
+            let u: Vec<u16> = src.encode_utf16().collect();
+            for indexed in [false, true] {
+                let a = str_v(src);
+                if indexed {
+                    let c = marmot_str_char_at(a, 0);
+                    marmot_drop(c);
+                }
+                assert_eq!(marmot_str_utf16_len(a), u.len() as i64, "length of {src:?}");
+                let n = u.len() as i64;
+                for start in (-n - 2..n + 2).step_by(3) {
+                    for end in (-n - 2..n + 2).step_by(5) {
+                        let rel = |i: i64| (if i < 0 { (n + i).max(0) } else { i.min(n) }) as usize;
+                        let (f, t) = (rel(start), rel(end));
+                        let want = String::from_utf16_lossy(&u[f..t.max(f)]);
+                        let r = marmot_str_slice16(a, start, end);
+                        assert_eq!(text(r), want, "{src:?}.slice({start}, {end}) indexed {indexed}");
+                        marmot_drop(r);
+                        let clamp = |i: i64| i.clamp(0, n) as usize;
+                        let (p, q) = (clamp(start), clamp(end));
+                        let want = String::from_utf16_lossy(&u[p.min(q)..p.max(q)]);
+                        let r = marmot_str_substring(a, start, end);
+                        assert_eq!(text(r), want, "{src:?}.substring({start}, {end}) indexed {indexed}");
+                        marmot_drop(r);
+                    }
+                }
+                marmot_drop(a);
+            }
+        }
+    }
+
     #[test]
     fn strings_dup_and_drop() {
         both(|| {

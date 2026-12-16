@@ -87,7 +87,7 @@ pub(crate) fn lit(s: &'static str) -> V {
 /// A string that is never freed (literals): `dup` and `drop` skip it, one extra reference
 /// keeps it from being updated in place, and it is not counted as live.
 pub(crate) fn immortal(s: String) -> V {
-    let p = Rc::into_raw(Rc::new(StrObj { tag: T_STR | IMMORTAL, s, view: Default::default() })) as V;
+    let p = Rc::into_raw(Rc::new(StrObj::new(T_STR | IMMORTAL, s))) as V;
     // SAFETY: just made from `Rc::into_raw`.
     unsafe { Rc::increment_strong_count(p as *const StrObj) };
     p

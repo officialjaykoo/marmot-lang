@@ -763,6 +763,8 @@ pub(crate) fn poison(p: V) {
             }),
             T_STR => contents(p as *const StrObj, |o| {
                 o.s = String::new();
+                // compiled `s.length` reads `len16`: 0 sends it to the runtime, which stops
+                o.reset_caches();
                 o.tag = POISON;
             }),
             T_ARR => contents(p as *const ArrObj, |o| {

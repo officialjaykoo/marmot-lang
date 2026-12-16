@@ -27,6 +27,27 @@ impl FnGen<'_, '_, '_> {
         self.load(p, ARR_LEN)
     }
 
+    /// `s.length` of string `p`: the runtime keeps the UTF-16 length in the string's second word
+    /// (`StrObj::len16`, 0 until counted), so a string that was measured once is one load; the
+    /// runtime counts the rest.
+    pub(crate) fn str_length(&mut self, p: Value) -> Value {
+        let known = self.load(p, 1);
+        let (fast, slow, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        self.b.ins().brif(known, fast, &[], slow, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        self.b.seal_block(slow);
+        let r = self.rt("marmot_str_utf16_len", &[p]);
+        self.b.ins().jump(done, &[r.into()]);
+        self.b.switch_to_block(fast);
+        self.b.seal_block(fast);
+        self.b.ins().jump(done, &[known.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        self.b.block_params(done)[0]
+    }
+
     /// The address of element `i` of array `p`.
     fn arr_slot(&mut self, p: Value, i: Value) -> Value {
         let data = self.load(p, ARR_PTR);

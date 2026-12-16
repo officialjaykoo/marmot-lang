@@ -95,11 +95,44 @@ extern "C" {
 #[repr(C)]
 struct StrObj {
     tag: i64,
+    /// The length in UTF-16 units once known (0: not counted yet; an empty string is 0 anyway).
+    /// Compiled code reads this word for `s.length` and calls the runtime only when it is 0.
+    /// The text is ASCII exactly when this equals the byte length. Reset when the builder
+    /// changes the text, kept up to date when an append extends it.
+    len16: std::cell::Cell<usize>,
     s: String,
-    /// Index cache for UTF-16 positions: `None` inside means the text is ASCII (positions are
-    /// byte offsets); `Some(units)` holds its UTF-16 units. Filled on first use, cleared when
-    /// the builder appends.
-    view: std::cell::OnceCell<Option<Box<[u16]>>>,
+    /// The index of a non-ASCII string, made when a position is first needed (null: none; ASCII
+    /// text never gets one, its positions are byte offsets). An owned `Box<StrIndex>`, freed when
+    /// the string is, replaced or cleared when the builder changes the text.
+    index: std::cell::Cell<*mut StrIndex>,
+}
+
+/// What a non-ASCII string keeps for UTF-16 positions, each part made when first used.
+struct StrIndex {
+    /// Its UTF-16 units.
+    units: std::cell::OnceCell<Box<[u16]>>,
+    /// Checkpoints between UTF-16 positions and byte offsets of a long string (`strings.rs`,
+    /// `Marks`): `(unit position, byte offset)` of a character start about every 64 units.
+    marks: std::cell::OnceCell<Vec<(usize, usize)>>,
+    /// The last converted `(unit position, byte offset)`: a scan that moves forward (a loop of
+    /// `indexOf(x, from)` calls) starts there instead of at a checkpoint.
+    hint: std::cell::Cell<(usize, usize)>,
+}
+
+impl StrObj {
+    fn new(tag: i64, s: String) -> StrObj {
+        StrObj { tag, len16: Default::default(), s, index: std::cell::Cell::new(std::ptr::null_mut()) }
+    }
+
+    /// Forgets everything derived from the text (it changed).
+    fn reset_caches(&self) {
+        self.len16.set(0);
+        let p = self.index.replace(std::ptr::null_mut());
+        if !p.is_null() {
+            // SAFETY: `p` came from `Box::into_raw` in `index` and is owned by this string.
+            drop(unsafe { Box::from_raw(p) });
+        }
+    }
 }
 
 /// Words `[tag, heap, ptr, len, cap]`: compiled code reads the last three (see `RVec`).
@@ -267,7 +300,7 @@ struct DecObj {
 impl Clone for StrObj {
     fn clone(&self) -> Self {
         live_add(1);
-        StrObj { tag: T_STR, s: self.s.clone(), view: Default::default() }
+        StrObj::new(T_STR, self.s.clone())
     }
 }
 
@@ -301,6 +334,7 @@ impl Clone for MapObj {
 impl Drop for StrObj {
     fn drop(&mut self) {
         live_add(-1);
+        self.reset_caches();
     }
 }
 
