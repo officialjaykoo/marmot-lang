@@ -185,8 +185,15 @@ impl<'de> Visitor<'de> for Rec<'_> {
         use serde::de::Error;
         let (fs, shape, outer) = (self.0, self.1, self.2);
         let n = fs.len();
-        let mut slots: Vec<Option<Owned>> = Vec::with_capacity(n);
-        slots.resize_with(n, || None);
+        // the fields' values wait here until all are known (on the stack for ordinary records)
+        let mut small: [Option<Owned>; 16] = Default::default();
+        let mut wide: Vec<Option<Owned>> = Vec::new();
+        let slots: &mut [Option<Owned>] = if n <= 16 {
+            &mut small[..n]
+        } else {
+            wide.resize_with(n, || None);
+            &mut wide
+        };
         let mut next = 0;
         while let Some(i) = map.next_key_seed(Key(fs, next))? {
             match i {
@@ -226,8 +233,8 @@ impl<'de> Visitor<'de> for Rec<'_> {
             &wide
         };
         let p = alloc_rec(hb, shape);
-        for (i, slot) in slots.into_iter().enumerate() {
-            set_field(p, i, slot.map_or(0, Owned::take));
+        for (i, slot) in slots.iter_mut().enumerate() {
+            set_field(p, i, slot.take().map_or(0, Owned::take));
         }
         Ok(Owned(p, true))
     }
