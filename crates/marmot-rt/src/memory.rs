@@ -182,541 +182,541 @@ pub extern "C" fn marmot_drop(p: V) {
     }
 }
 
-pub(crate) fn rc_check() -> bool {
-    // ---------- sort with a compare function: V8's TimSort ----------
+// ---------- sort with a compare function: V8's TimSort ----------
 
-    /// `xs.toSorted(cmp)` (and `xs.sort(cmp)`): a sorted copy of `a` (borrowed). `cmp` is a
-    /// function value `(a, b) => number` (borrowed), called as compiled code calls one: its code
-    /// with the closure and the two elements (owned). The order of the calls is V8's (Node's)
-    /// TimSort, `third_party/v8/builtins/array-sort.tq`, which follows CPython's `listsort`: the
-    /// same comparisons in the same order, so a compare function that is not a consistent order,
-    /// or that counts its calls, gives what Node gives. A NaN result counts as 0. When the
-    /// compare function throws, the copy is freed and 0 returned (the caller sees the exception).
-    #[no_mangle]
-    pub extern "C" fn marmot_arr_sort_fn(a: V, cmp: V) -> V {
-        let c = marmot_arr_copy(a);
-        let heap = arr(c).heap == 1;
-        let mut work = std::mem::take(&mut arr_mut(c).v).into_vec();
-        let code = unsafe { *(cmp as *const i64).add(REC_HEADER) };
-        // SAFETY: a closure's first field is the address of its code, compiled with the C calling
-        // convention of the platform; it takes the closure and owned arguments and returns a word.
-        let f: extern "C" fn(V, V, V) -> V = unsafe { std::mem::transmute::<i64, extern "C" fn(V, V, V) -> V>(code) };
-        let mut compare = |x: V, y: V| -> Option<f64> {
-            let r = f(cmp, dup_if(heap, x), dup_if(heap, y));
-            if marmot_exc_pending() != 0 {
-                return None;
-            }
-            let v = f64::from_bits(r as u64);
-            Some(if v.is_nan() { 0.0 } else { v })
-        };
-        let orig = work.clone();
-        let done = TimSort { work: &mut work, min_gallop: MIN_GALLOP, runs: Vec::new(), cmp: &mut compare }.sort();
-        // a merge stopped half way holds some elements twice: free the elements as copied
-        arr_mut(c).v = if done.is_some() { work } else { orig }.into();
-        if done.is_none() {
-            marmot_drop(c);
-            return 0;
+/// `xs.toSorted(cmp)` (and `xs.sort(cmp)`): a sorted copy of `a` (borrowed). `cmp` is a
+/// function value `(a, b) => number` (borrowed), called as compiled code calls one: its code
+/// with the closure and the two elements (owned). The order of the calls is V8's (Node's)
+/// TimSort, `third_party/v8/builtins/array-sort.tq`, which follows CPython's `listsort`: the
+/// same comparisons in the same order, so a compare function that is not a consistent order,
+/// or that counts its calls, gives what Node gives. A NaN result counts as 0. When the
+/// compare function throws, the copy is freed and 0 returned (the caller sees the exception).
+#[no_mangle]
+pub extern "C" fn marmot_arr_sort_fn(a: V, cmp: V) -> V {
+    let c = marmot_arr_copy(a);
+    let heap = arr(c).heap == 1;
+    let mut work = std::mem::take(&mut arr_mut(c).v).into_vec();
+    let code = unsafe { *(cmp as *const i64).add(REC_HEADER) };
+    // SAFETY: a closure's first field is the address of its code, compiled with the C calling
+    // convention of the platform; it takes the closure and owned arguments and returns a word.
+    let f: extern "C" fn(V, V, V) -> V = unsafe { std::mem::transmute::<i64, extern "C" fn(V, V, V) -> V>(code) };
+    let mut compare = |x: V, y: V| -> Option<f64> {
+        let r = f(cmp, dup_if(heap, x), dup_if(heap, y));
+        if marmot_exc_pending() != 0 {
+            return None;
         }
-        c
+        let v = f64::from_bits(r as u64);
+        Some(if v.is_nan() { 0.0 } else { v })
+    };
+    let orig = work.clone();
+    let done = TimSort { work: &mut work, min_gallop: MIN_GALLOP, runs: Vec::new(), cmp: &mut compare }.sort();
+    // a merge stopped half way holds some elements twice: free the elements as copied
+    arr_mut(c).v = if done.is_some() { work } else { orig }.into();
+    if done.is_none() {
+        marmot_drop(c);
+        return 0;
+    }
+    c
+}
+
+const MIN_GALLOP: usize = 7;
+
+struct TimSort<'a> {
+    work: &'a mut Vec<V>,
+    min_gallop: usize,
+    /// (base, length) of the pending runs
+    runs: Vec<(usize, usize)>,
+    cmp: &'a mut dyn FnMut(V, V) -> Option<f64>,
+}
+
+/// `None`: the compare function threw.
+type Sorted<T> = Option<T>;
+
+impl TimSort<'_> {
+    fn sort(&mut self) -> Sorted<()> {
+        let length = self.work.len();
+        if length < 2 {
+            return Some(());
+        }
+        let mut remaining = length;
+        let mut low = 0;
+        let min_run = min_run_length(remaining);
+        while remaining != 0 {
+            let mut run = self.count_and_make_run(low, low + remaining)?;
+            if run < min_run {
+                let forced = min_run.min(remaining);
+                self.binary_insertion_sort(low, low + run, low + forced)?;
+                run = forced;
+            }
+            self.runs.push((low, run));
+            self.merge_collapse()?;
+            low += run;
+            remaining -= run;
+        }
+        self.merge_force_collapse()
     }
 
-    const MIN_GALLOP: usize = 7;
-
-    struct TimSort<'a> {
-        work: &'a mut Vec<V>,
-        min_gallop: usize,
-        /// (base, length) of the pending runs
-        runs: Vec<(usize, usize)>,
-        cmp: &'a mut dyn FnMut(V, V) -> Option<f64>,
-    }
-
-    /// `None`: the compare function threw.
-    type Sorted<T> = Option<T>;
-
-    impl TimSort<'_> {
-        fn sort(&mut self) -> Sorted<()> {
-            let length = self.work.len();
-            if length < 2 {
-                return Some(());
-            }
-            let mut remaining = length;
-            let mut low = 0;
-            let min_run = min_run_length(remaining);
-            while remaining != 0 {
-                let mut run = self.count_and_make_run(low, low + remaining)?;
-                if run < min_run {
-                    let forced = min_run.min(remaining);
-                    self.binary_insertion_sort(low, low + run, low + forced)?;
-                    run = forced;
-                }
-                self.runs.push((low, run));
-                self.merge_collapse()?;
-                low += run;
-                remaining -= run;
-            }
-            self.merge_force_collapse()
-        }
-
-        fn binary_insertion_sort(&mut self, low: usize, start: usize, high: usize) -> Sorted<()> {
-            let mut start = if low == start { start + 1 } else { start };
-            while start < high {
-                let (mut left, mut right) = (low, start);
-                let pivot = self.work[start];
-                while left < right {
-                    let mid = left + ((right - left) >> 1);
-                    let order = (self.cmp)(pivot, self.work[mid])?;
-                    if order < 0.0 {
-                        right = mid;
-                    } else {
-                        left = mid + 1;
-                    }
-                }
-                let mut p = start;
-                while p > left {
-                    self.work[p] = self.work[p - 1];
-                    p -= 1;
-                }
-                self.work[left] = pivot;
-                start += 1;
-            }
-            Some(())
-        }
-
-        fn count_and_make_run(&mut self, low_arg: usize, high: usize) -> Sorted<usize> {
-            let low = low_arg + 1;
-            if low == high {
-                return Some(1);
-            }
-            let mut run = 2;
-            let element_low = self.work[low];
-            let element_low_pre = self.work[low - 1];
-            let order = (self.cmp)(element_low, element_low_pre)?;
-            let descending = order < 0.0;
-            let mut previous = element_low;
-            let mut idx = low + 1;
-            while idx < high {
-                let current = self.work[idx];
-                let order = (self.cmp)(current, previous)?;
-                if descending {
-                    if order >= 0.0 {
-                        break;
-                    }
-                } else if order < 0.0 {
-                    break;
-                }
-                previous = current;
-                run += 1;
-                idx += 1;
-            }
-            if descending {
-                self.work[low_arg..low_arg + run].reverse();
-            }
-            Some(run)
-        }
-
-        fn invariant(&self, n: usize) -> bool {
-            if n < 2 {
-                return true;
-            }
-            let len = |i: usize| self.runs[i].1;
-            len(n - 2) > len(n - 1) + len(n)
-        }
-
-        fn merge_collapse(&mut self) -> Sorted<()> {
-            while self.runs.len() > 1 {
-                let mut n = self.runs.len() - 2;
-                if !self.invariant(n + 1) || !self.invariant(n) {
-                    if self.runs[n - 1].1 < self.runs[n + 1].1 {
-                        n -= 1;
-                    }
-                    self.merge_at(n)?;
-                } else if self.runs[n].1 <= self.runs[n + 1].1 {
-                    self.merge_at(n)?;
+    fn binary_insertion_sort(&mut self, low: usize, start: usize, high: usize) -> Sorted<()> {
+        let mut start = if low == start { start + 1 } else { start };
+        while start < high {
+            let (mut left, mut right) = (low, start);
+            let pivot = self.work[start];
+            while left < right {
+                let mid = left + ((right - left) >> 1);
+                let order = (self.cmp)(pivot, self.work[mid])?;
+                if order < 0.0 {
+                    right = mid;
                 } else {
-                    break;
+                    left = mid + 1;
                 }
             }
-            Some(())
+            let mut p = start;
+            while p > left {
+                self.work[p] = self.work[p - 1];
+                p -= 1;
+            }
+            self.work[left] = pivot;
+            start += 1;
         }
+        Some(())
+    }
 
-        fn merge_force_collapse(&mut self) -> Sorted<()> {
-            while self.runs.len() > 1 {
-                let mut n = self.runs.len() - 2;
-                if n > 0 && self.runs[n - 1].1 < self.runs[n + 1].1 {
+    fn count_and_make_run(&mut self, low_arg: usize, high: usize) -> Sorted<usize> {
+        let low = low_arg + 1;
+        if low == high {
+            return Some(1);
+        }
+        let mut run = 2;
+        let element_low = self.work[low];
+        let element_low_pre = self.work[low - 1];
+        let order = (self.cmp)(element_low, element_low_pre)?;
+        let descending = order < 0.0;
+        let mut previous = element_low;
+        let mut idx = low + 1;
+        while idx < high {
+            let current = self.work[idx];
+            let order = (self.cmp)(current, previous)?;
+            if descending {
+                if order >= 0.0 {
+                    break;
+                }
+            } else if order < 0.0 {
+                break;
+            }
+            previous = current;
+            run += 1;
+            idx += 1;
+        }
+        if descending {
+            self.work[low_arg..low_arg + run].reverse();
+        }
+        Some(run)
+    }
+
+    fn invariant(&self, n: usize) -> bool {
+        if n < 2 {
+            return true;
+        }
+        let len = |i: usize| self.runs[i].1;
+        len(n - 2) > len(n - 1) + len(n)
+    }
+
+    fn merge_collapse(&mut self) -> Sorted<()> {
+        while self.runs.len() > 1 {
+            let mut n = self.runs.len() - 2;
+            if !self.invariant(n + 1) || !self.invariant(n) {
+                if self.runs[n - 1].1 < self.runs[n + 1].1 {
                     n -= 1;
                 }
                 self.merge_at(n)?;
-            }
-            Some(())
-        }
-
-        fn merge_at(&mut self, i: usize) -> Sorted<()> {
-            let (mut base_a, mut len_a) = self.runs[i];
-            let (base_b, mut len_b) = self.runs[i + 1];
-            self.runs[i].1 = len_a + len_b;
-            self.runs.remove(i + 1);
-            let key_right = self.work[base_b];
-            let k = gallop_right(self.cmp, self.work, key_right, base_a, len_a, 0)?;
-            base_a += k;
-            len_a -= k;
-            if len_a == 0 {
-                return Some(());
-            }
-            let key_left = self.work[base_a + len_a - 1];
-            len_b = gallop_left(self.cmp, self.work, key_left, base_b, len_b, len_b - 1)?;
-            if len_b == 0 {
-                return Some(());
-            }
-            if len_a <= len_b {
-                self.merge_low(base_a, len_a, base_b, len_b)
+            } else if self.runs[n].1 <= self.runs[n + 1].1 {
+                self.merge_at(n)?;
             } else {
-                self.merge_high(base_a, len_a, base_b, len_b)
+                break;
             }
         }
+        Some(())
+    }
 
-        fn merge_low(&mut self, base_a: usize, len_a: usize, base_b: usize, len_b: usize) -> Sorted<()> {
-            let (mut len_a, mut len_b) = (len_a, len_b);
-            let temp: Vec<V> = self.work[base_a..base_a + len_a].to_vec();
-            let (mut dest, mut cursor_temp, mut cursor_b) = (base_a, 0usize, base_b);
-            self.work[dest] = self.work[cursor_b];
-            dest += 1;
-            cursor_b += 1;
-            // 0: succeed, 1: copy B (the last element of A goes at the end)
-            let end = 'merge: {
-                len_b -= 1;
-                if len_b == 0 {
-                    break 'merge 0;
-                }
-                if len_a == 1 {
-                    break 'merge 1;
-                }
-                let mut min_gallop = self.min_gallop;
+    fn merge_force_collapse(&mut self) -> Sorted<()> {
+        while self.runs.len() > 1 {
+            let mut n = self.runs.len() - 2;
+            if n > 0 && self.runs[n - 1].1 < self.runs[n + 1].1 {
+                n -= 1;
+            }
+            self.merge_at(n)?;
+        }
+        Some(())
+    }
+
+    fn merge_at(&mut self, i: usize) -> Sorted<()> {
+        let (mut base_a, mut len_a) = self.runs[i];
+        let (base_b, mut len_b) = self.runs[i + 1];
+        self.runs[i].1 = len_a + len_b;
+        self.runs.remove(i + 1);
+        let key_right = self.work[base_b];
+        let k = gallop_right(self.cmp, self.work, key_right, base_a, len_a, 0)?;
+        base_a += k;
+        len_a -= k;
+        if len_a == 0 {
+            return Some(());
+        }
+        let key_left = self.work[base_a + len_a - 1];
+        len_b = gallop_left(self.cmp, self.work, key_left, base_b, len_b, len_b - 1)?;
+        if len_b == 0 {
+            return Some(());
+        }
+        if len_a <= len_b {
+            self.merge_low(base_a, len_a, base_b, len_b)
+        } else {
+            self.merge_high(base_a, len_a, base_b, len_b)
+        }
+    }
+
+    fn merge_low(&mut self, base_a: usize, len_a: usize, base_b: usize, len_b: usize) -> Sorted<()> {
+        let (mut len_a, mut len_b) = (len_a, len_b);
+        let temp: Vec<V> = self.work[base_a..base_a + len_a].to_vec();
+        let (mut dest, mut cursor_temp, mut cursor_b) = (base_a, 0usize, base_b);
+        self.work[dest] = self.work[cursor_b];
+        dest += 1;
+        cursor_b += 1;
+        // 0: succeed, 1: copy B (the last element of A goes at the end)
+        let end = 'merge: {
+            len_b -= 1;
+            if len_b == 0 {
+                break 'merge 0;
+            }
+            if len_a == 1 {
+                break 'merge 1;
+            }
+            let mut min_gallop = self.min_gallop;
+            loop {
+                let (mut wins_a, mut wins_b) = (0usize, 0usize);
                 loop {
-                    let (mut wins_a, mut wins_b) = (0usize, 0usize);
-                    loop {
-                        let order = (self.cmp)(self.work[cursor_b], temp[cursor_temp])?;
-                        if order < 0.0 {
-                            self.work[dest] = self.work[cursor_b];
-                            dest += 1;
-                            cursor_b += 1;
-                            wins_b += 1;
-                            len_b -= 1;
-                            wins_a = 0;
-                            if len_b == 0 {
-                                break 'merge 0;
-                            }
-                            if wins_b >= min_gallop {
-                                break;
-                            }
-                        } else {
-                            self.work[dest] = temp[cursor_temp];
-                            dest += 1;
-                            cursor_temp += 1;
-                            wins_a += 1;
-                            len_a -= 1;
-                            wins_b = 0;
-                            if len_a == 1 {
-                                break 'merge 1;
-                            }
-                            if wins_a >= min_gallop {
-                                break;
-                            }
-                        }
-                    }
-                    min_gallop += 1;
-                    let mut first = true;
-                    while wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP || first {
-                        first = false;
-                        min_gallop = min_gallop.saturating_sub(1).max(1);
-                        self.min_gallop = min_gallop;
-                        wins_a = gallop_right(self.cmp, &temp, self.work[cursor_b], cursor_temp, len_a, 0)?;
-                        if wins_a > 0 {
-                            self.work[dest..dest + wins_a].copy_from_slice(&temp[cursor_temp..cursor_temp + wins_a]);
-                            dest += wins_a;
-                            cursor_temp += wins_a;
-                            len_a -= wins_a;
-                            if len_a == 1 {
-                                break 'merge 1;
-                            }
-                            // impossible for a consistent compare function, but it may not be one
-                            if len_a == 0 {
-                                break 'merge 0;
-                            }
-                        }
+                    let order = (self.cmp)(self.work[cursor_b], temp[cursor_temp])?;
+                    if order < 0.0 {
                         self.work[dest] = self.work[cursor_b];
                         dest += 1;
                         cursor_b += 1;
+                        wins_b += 1;
                         len_b -= 1;
+                        wins_a = 0;
                         if len_b == 0 {
                             break 'merge 0;
                         }
-                        wins_b = gallop_left(self.cmp, self.work, temp[cursor_temp], cursor_b, len_b, 0)?;
-                        if wins_b > 0 {
-                            self.work.copy_within(cursor_b..cursor_b + wins_b, dest);
-                            dest += wins_b;
-                            cursor_b += wins_b;
-                            len_b -= wins_b;
-                            if len_b == 0 {
-                                break 'merge 0;
-                            }
+                        if wins_b >= min_gallop {
+                            break;
                         }
+                    } else {
                         self.work[dest] = temp[cursor_temp];
                         dest += 1;
                         cursor_temp += 1;
+                        wins_a += 1;
                         len_a -= 1;
+                        wins_b = 0;
                         if len_a == 1 {
                             break 'merge 1;
                         }
+                        if wins_a >= min_gallop {
+                            break;
+                        }
                     }
-                    min_gallop += 1;
+                }
+                min_gallop += 1;
+                let mut first = true;
+                while wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP || first {
+                    first = false;
+                    min_gallop = min_gallop.saturating_sub(1).max(1);
                     self.min_gallop = min_gallop;
-                }
-            };
-            if end == 0 {
-                if len_a > 0 {
-                    self.work[dest..dest + len_a].copy_from_slice(&temp[cursor_temp..cursor_temp + len_a]);
-                }
-            } else {
-                self.work.copy_within(cursor_b..cursor_b + len_b, dest);
-                self.work[dest + len_b] = temp[cursor_temp];
-            }
-            Some(())
-        }
-
-        fn merge_high(&mut self, base_a: usize, len_a: usize, base_b: usize, len_b: usize) -> Sorted<()> {
-            let (mut len_a, mut len_b) = (len_a, len_b);
-            let temp: Vec<V> = self.work[base_b..base_b + len_b].to_vec();
-            // signed cursors: they may step to one before the start
-            let mut dest = (base_b + len_b - 1) as isize;
-            let mut cursor_temp = len_b as isize - 1;
-            let mut cursor_a = (base_a + len_a - 1) as isize;
-            let w = |i: isize| i as usize;
-            self.work[w(dest)] = self.work[w(cursor_a)];
-            dest -= 1;
-            cursor_a -= 1;
-            // 0: succeed, 1: copy A (the first element of B goes at the start)
-            let end = 'merge: {
-                len_a -= 1;
-                if len_a == 0 {
-                    break 'merge 0;
-                }
-                if len_b == 1 {
-                    break 'merge 1;
-                }
-                let mut min_gallop = self.min_gallop;
-                loop {
-                    let (mut wins_a, mut wins_b) = (0usize, 0usize);
-                    loop {
-                        let order = (self.cmp)(temp[w(cursor_temp)], self.work[w(cursor_a)])?;
-                        if order < 0.0 {
-                            self.work[w(dest)] = self.work[w(cursor_a)];
-                            dest -= 1;
-                            cursor_a -= 1;
-                            wins_a += 1;
-                            len_a -= 1;
-                            wins_b = 0;
-                            if len_a == 0 {
-                                break 'merge 0;
-                            }
-                            if wins_a >= min_gallop {
-                                break;
-                            }
-                        } else {
-                            self.work[w(dest)] = temp[w(cursor_temp)];
-                            dest -= 1;
-                            cursor_temp -= 1;
-                            wins_b += 1;
-                            len_b -= 1;
-                            wins_a = 0;
-                            if len_b == 1 {
-                                break 'merge 1;
-                            }
-                            if wins_b >= min_gallop {
-                                break;
-                            }
-                        }
-                    }
-                    min_gallop += 1;
-                    let mut first = true;
-                    while wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP || first {
-                        first = false;
-                        min_gallop = min_gallop.saturating_sub(1).max(1);
-                        self.min_gallop = min_gallop;
-                        let k = gallop_right(self.cmp, self.work, temp[w(cursor_temp)], base_a, len_a, len_a - 1)?;
-                        wins_a = len_a - k;
-                        if wins_a > 0 {
-                            dest -= wins_a as isize;
-                            cursor_a -= wins_a as isize;
-                            self.work.copy_within(w(cursor_a + 1)..w(cursor_a + 1) + wins_a, w(dest + 1));
-                            len_a -= wins_a;
-                            if len_a == 0 {
-                                break 'merge 0;
-                            }
-                        }
-                        self.work[w(dest)] = temp[w(cursor_temp)];
-                        dest -= 1;
-                        cursor_temp -= 1;
-                        len_b -= 1;
-                        if len_b == 1 {
+                    wins_a = gallop_right(self.cmp, &temp, self.work[cursor_b], cursor_temp, len_a, 0)?;
+                    if wins_a > 0 {
+                        self.work[dest..dest + wins_a].copy_from_slice(&temp[cursor_temp..cursor_temp + wins_a]);
+                        dest += wins_a;
+                        cursor_temp += wins_a;
+                        len_a -= wins_a;
+                        if len_a == 1 {
                             break 'merge 1;
                         }
-                        let k = gallop_left(self.cmp, &temp, self.work[w(cursor_a)], 0, len_b, len_b - 1)?;
-                        wins_b = len_b - k;
-                        if wins_b > 0 {
-                            dest -= wins_b as isize;
-                            cursor_temp -= wins_b as isize;
-                            let from = w(cursor_temp + 1);
-                            self.work[w(dest + 1)..w(dest + 1) + wins_b].copy_from_slice(&temp[from..from + wins_b]);
-                            len_b -= wins_b;
-                            if len_b == 1 {
-                                break 'merge 1;
-                            }
-                            // impossible for a consistent compare function, but it may not be one
-                            if len_b == 0 {
-                                break 'merge 0;
-                            }
-                        }
-                        self.work[w(dest)] = self.work[w(cursor_a)];
-                        dest -= 1;
-                        cursor_a -= 1;
-                        len_a -= 1;
+                        // impossible for a consistent compare function, but it may not be one
                         if len_a == 0 {
                             break 'merge 0;
                         }
                     }
-                    min_gallop += 1;
+                    self.work[dest] = self.work[cursor_b];
+                    dest += 1;
+                    cursor_b += 1;
+                    len_b -= 1;
+                    if len_b == 0 {
+                        break 'merge 0;
+                    }
+                    wins_b = gallop_left(self.cmp, self.work, temp[cursor_temp], cursor_b, len_b, 0)?;
+                    if wins_b > 0 {
+                        self.work.copy_within(cursor_b..cursor_b + wins_b, dest);
+                        dest += wins_b;
+                        cursor_b += wins_b;
+                        len_b -= wins_b;
+                        if len_b == 0 {
+                            break 'merge 0;
+                        }
+                    }
+                    self.work[dest] = temp[cursor_temp];
+                    dest += 1;
+                    cursor_temp += 1;
+                    len_a -= 1;
+                    if len_a == 1 {
+                        break 'merge 1;
+                    }
+                }
+                min_gallop += 1;
+                self.min_gallop = min_gallop;
+            }
+        };
+        if end == 0 {
+            if len_a > 0 {
+                self.work[dest..dest + len_a].copy_from_slice(&temp[cursor_temp..cursor_temp + len_a]);
+            }
+        } else {
+            self.work.copy_within(cursor_b..cursor_b + len_b, dest);
+            self.work[dest + len_b] = temp[cursor_temp];
+        }
+        Some(())
+    }
+
+    fn merge_high(&mut self, base_a: usize, len_a: usize, base_b: usize, len_b: usize) -> Sorted<()> {
+        let (mut len_a, mut len_b) = (len_a, len_b);
+        let temp: Vec<V> = self.work[base_b..base_b + len_b].to_vec();
+        // signed cursors: they may step to one before the start
+        let mut dest = (base_b + len_b - 1) as isize;
+        let mut cursor_temp = len_b as isize - 1;
+        let mut cursor_a = (base_a + len_a - 1) as isize;
+        let w = |i: isize| i as usize;
+        self.work[w(dest)] = self.work[w(cursor_a)];
+        dest -= 1;
+        cursor_a -= 1;
+        // 0: succeed, 1: copy A (the first element of B goes at the start)
+        let end = 'merge: {
+            len_a -= 1;
+            if len_a == 0 {
+                break 'merge 0;
+            }
+            if len_b == 1 {
+                break 'merge 1;
+            }
+            let mut min_gallop = self.min_gallop;
+            loop {
+                let (mut wins_a, mut wins_b) = (0usize, 0usize);
+                loop {
+                    let order = (self.cmp)(temp[w(cursor_temp)], self.work[w(cursor_a)])?;
+                    if order < 0.0 {
+                        self.work[w(dest)] = self.work[w(cursor_a)];
+                        dest -= 1;
+                        cursor_a -= 1;
+                        wins_a += 1;
+                        len_a -= 1;
+                        wins_b = 0;
+                        if len_a == 0 {
+                            break 'merge 0;
+                        }
+                        if wins_a >= min_gallop {
+                            break;
+                        }
+                    } else {
+                        self.work[w(dest)] = temp[w(cursor_temp)];
+                        dest -= 1;
+                        cursor_temp -= 1;
+                        wins_b += 1;
+                        len_b -= 1;
+                        wins_a = 0;
+                        if len_b == 1 {
+                            break 'merge 1;
+                        }
+                        if wins_b >= min_gallop {
+                            break;
+                        }
+                    }
+                }
+                min_gallop += 1;
+                let mut first = true;
+                while wins_a >= MIN_GALLOP || wins_b >= MIN_GALLOP || first {
+                    first = false;
+                    min_gallop = min_gallop.saturating_sub(1).max(1);
                     self.min_gallop = min_gallop;
+                    let k = gallop_right(self.cmp, self.work, temp[w(cursor_temp)], base_a, len_a, len_a - 1)?;
+                    wins_a = len_a - k;
+                    if wins_a > 0 {
+                        dest -= wins_a as isize;
+                        cursor_a -= wins_a as isize;
+                        self.work.copy_within(w(cursor_a + 1)..w(cursor_a + 1) + wins_a, w(dest + 1));
+                        len_a -= wins_a;
+                        if len_a == 0 {
+                            break 'merge 0;
+                        }
+                    }
+                    self.work[w(dest)] = temp[w(cursor_temp)];
+                    dest -= 1;
+                    cursor_temp -= 1;
+                    len_b -= 1;
+                    if len_b == 1 {
+                        break 'merge 1;
+                    }
+                    let k = gallop_left(self.cmp, &temp, self.work[w(cursor_a)], 0, len_b, len_b - 1)?;
+                    wins_b = len_b - k;
+                    if wins_b > 0 {
+                        dest -= wins_b as isize;
+                        cursor_temp -= wins_b as isize;
+                        let from = w(cursor_temp + 1);
+                        self.work[w(dest + 1)..w(dest + 1) + wins_b].copy_from_slice(&temp[from..from + wins_b]);
+                        len_b -= wins_b;
+                        if len_b == 1 {
+                            break 'merge 1;
+                        }
+                        // impossible for a consistent compare function, but it may not be one
+                        if len_b == 0 {
+                            break 'merge 0;
+                        }
+                    }
+                    self.work[w(dest)] = self.work[w(cursor_a)];
+                    dest -= 1;
+                    cursor_a -= 1;
+                    len_a -= 1;
+                    if len_a == 0 {
+                        break 'merge 0;
+                    }
                 }
-            };
-            if end == 0 {
-                if len_b > 0 {
-                    let at = w(dest - (len_b as isize - 1));
-                    self.work[at..at + len_b].copy_from_slice(&temp[..len_b]);
-                }
-            } else {
-                dest -= len_a as isize;
-                cursor_a -= len_a as isize;
-                self.work.copy_within(w(cursor_a + 1)..w(cursor_a + 1) + len_a, w(dest + 1));
-                self.work[w(dest)] = temp[w(cursor_temp)];
+                min_gallop += 1;
+                self.min_gallop = min_gallop;
             }
-            Some(())
-        }
-    }
-
-    fn min_run_length(mut n: usize) -> usize {
-        let mut r = 0;
-        while n >= 64 {
-            r |= n & 1;
-            n >>= 1;
-        }
-        n + r
-    }
-
-    /// The position in the sorted `a[base..base + length]` where `key` goes, before equal
-    /// elements; the search starts at `hint`.
-    fn gallop_left(
-        cmp: &mut dyn FnMut(V, V) -> Option<f64>,
-        a: &[V],
-        key: V,
-        base: usize,
-        length: usize,
-        hint: usize,
-    ) -> Sorted<usize> {
-        let (mut last_ofs, mut offset): (isize, isize) = (0, 1);
-        let hint = hint as isize;
-        let length = length as isize;
-        let at = |i: isize| a[(base as isize + i) as usize];
-        let order = cmp(at(hint), key)?;
-        if order < 0.0 {
-            let max_ofs = length - hint;
-            while offset < max_ofs {
-                if cmp(at(hint + offset), key)? >= 0.0 {
-                    break;
-                }
-                last_ofs = offset;
-                offset = (offset << 1) + 1;
+        };
+        if end == 0 {
+            if len_b > 0 {
+                let at = w(dest - (len_b as isize - 1));
+                self.work[at..at + len_b].copy_from_slice(&temp[..len_b]);
             }
-            offset = offset.min(max_ofs);
-            last_ofs += hint;
-            offset += hint;
         } else {
-            let max_ofs = hint + 1;
-            while offset < max_ofs {
-                if cmp(at(hint - offset), key)? < 0.0 {
-                    break;
-                }
-                last_ofs = offset;
-                offset = (offset << 1) + 1;
-            }
-            offset = offset.min(max_ofs);
-            let tmp = last_ofs;
-            last_ofs = hint - offset;
-            offset = hint - tmp;
+            dest -= len_a as isize;
+            cursor_a -= len_a as isize;
+            self.work.copy_within(w(cursor_a + 1)..w(cursor_a + 1) + len_a, w(dest + 1));
+            self.work[w(dest)] = temp[w(cursor_temp)];
         }
-        last_ofs += 1;
-        while last_ofs < offset {
-            let m = last_ofs + ((offset - last_ofs) >> 1);
-            if cmp(at(m), key)? < 0.0 {
-                last_ofs = m + 1;
-            } else {
-                offset = m;
-            }
-        }
-        Some(offset as usize)
+        Some(())
     }
+}
 
-    /// As `gallop_left`, but after equal elements.
-    fn gallop_right(
-        cmp: &mut dyn FnMut(V, V) -> Option<f64>,
-        a: &[V],
-        key: V,
-        base: usize,
-        length: usize,
-        hint: usize,
-    ) -> Sorted<usize> {
-        let (mut last_ofs, mut offset): (isize, isize) = (0, 1);
-        let hint = hint as isize;
-        let length = length as isize;
-        let at = |i: isize| a[(base as isize + i) as usize];
-        let order = cmp(key, at(hint))?;
-        if order < 0.0 {
-            let max_ofs = hint + 1;
-            while offset < max_ofs {
-                if cmp(key, at(hint - offset))? >= 0.0 {
-                    break;
-                }
-                last_ofs = offset;
-                offset = (offset << 1) + 1;
+fn min_run_length(mut n: usize) -> usize {
+    let mut r = 0;
+    while n >= 64 {
+        r |= n & 1;
+        n >>= 1;
+    }
+    n + r
+}
+
+/// The position in the sorted `a[base..base + length]` where `key` goes, before equal
+/// elements; the search starts at `hint`.
+fn gallop_left(
+    cmp: &mut dyn FnMut(V, V) -> Option<f64>,
+    a: &[V],
+    key: V,
+    base: usize,
+    length: usize,
+    hint: usize,
+) -> Sorted<usize> {
+    let (mut last_ofs, mut offset): (isize, isize) = (0, 1);
+    let hint = hint as isize;
+    let length = length as isize;
+    let at = |i: isize| a[(base as isize + i) as usize];
+    let order = cmp(at(hint), key)?;
+    if order < 0.0 {
+        let max_ofs = length - hint;
+        while offset < max_ofs {
+            if cmp(at(hint + offset), key)? >= 0.0 {
+                break;
             }
-            offset = offset.min(max_ofs);
-            let tmp = last_ofs;
-            last_ofs = hint - offset;
-            offset = hint - tmp;
+            last_ofs = offset;
+            offset = (offset << 1) + 1;
+        }
+        offset = offset.min(max_ofs);
+        last_ofs += hint;
+        offset += hint;
+    } else {
+        let max_ofs = hint + 1;
+        while offset < max_ofs {
+            if cmp(at(hint - offset), key)? < 0.0 {
+                break;
+            }
+            last_ofs = offset;
+            offset = (offset << 1) + 1;
+        }
+        offset = offset.min(max_ofs);
+        let tmp = last_ofs;
+        last_ofs = hint - offset;
+        offset = hint - tmp;
+    }
+    last_ofs += 1;
+    while last_ofs < offset {
+        let m = last_ofs + ((offset - last_ofs) >> 1);
+        if cmp(at(m), key)? < 0.0 {
+            last_ofs = m + 1;
         } else {
-            let max_ofs = length - hint;
-            while offset < max_ofs {
-                if cmp(key, at(hint + offset))? < 0.0 {
-                    break;
-                }
-                last_ofs = offset;
-                offset = (offset << 1) + 1;
-            }
-            offset = offset.min(max_ofs);
-            last_ofs += hint;
-            offset += hint;
+            offset = m;
         }
-        last_ofs += 1;
-        while last_ofs < offset {
-            let m = last_ofs + ((offset - last_ofs) >> 1);
-            if cmp(key, at(m))? < 0.0 {
-                offset = m;
-            } else {
-                last_ofs = m + 1;
-            }
-        }
-        Some(offset as usize)
     }
+    Some(offset as usize)
+}
 
+/// As `gallop_left`, but after equal elements.
+fn gallop_right(
+    cmp: &mut dyn FnMut(V, V) -> Option<f64>,
+    a: &[V],
+    key: V,
+    base: usize,
+    length: usize,
+    hint: usize,
+) -> Sorted<usize> {
+    let (mut last_ofs, mut offset): (isize, isize) = (0, 1);
+    let hint = hint as isize;
+    let length = length as isize;
+    let at = |i: isize| a[(base as isize + i) as usize];
+    let order = cmp(key, at(hint))?;
+    if order < 0.0 {
+        let max_ofs = hint + 1;
+        while offset < max_ofs {
+            if cmp(key, at(hint - offset))? >= 0.0 {
+                break;
+            }
+            last_ofs = offset;
+            offset = (offset << 1) + 1;
+        }
+        offset = offset.min(max_ofs);
+        let tmp = last_ofs;
+        last_ofs = hint - offset;
+        offset = hint - tmp;
+    } else {
+        let max_ofs = length - hint;
+        while offset < max_ofs {
+            if cmp(key, at(hint + offset))? < 0.0 {
+                break;
+            }
+            last_ofs = offset;
+            offset = (offset << 1) + 1;
+        }
+        offset = offset.min(max_ofs);
+        last_ofs += hint;
+        offset += hint;
+    }
+    last_ofs += 1;
+    while last_ofs < offset {
+        let m = last_ofs + ((offset - last_ofs) >> 1);
+        if cmp(key, at(m))? < 0.0 {
+            offset = m;
+        } else {
+            last_ofs = m + 1;
+        }
+    }
+    Some(offset as usize)
+}
+
+pub(crate) fn rc_check() -> bool {
     #[cfg(test)]
     return rt_tests::tests::RC_CHECK_HERE.with(std::cell::Cell::get);
     #[cfg(not(test))]

@@ -186,6 +186,31 @@ pub extern "C" fn marmot_arr_copy(a: V) -> V {
     new_arr(o.heap, o.v.iter().map(|x| dup_if(o.heap == 1, *x)).collect())
 }
 
+/// `xs.toSorted((a, b) => a - b)` (`desc` 0) or `(a, b) => b - a` (`desc` 1) on numbers, without
+/// calling the compare function: with no NaN that difference orders by value (equal values
+/// keep their places), so a native sort gives what V8's TimSort gives. A NaN anywhere makes
+/// the difference an inconsistent order: then the TimSort path runs with `cmp` as always.
+#[no_mangle]
+pub extern "C" fn marmot_arr_sort_num(a: V, cmp: V, desc: i64) -> V {
+    const NEG_ZERO: i64 = i64::MIN;
+    let odd = arr(a).v.iter().any(|&b| f64::from_bits(b as u64).is_nan() || b == NEG_ZERO);
+    if odd {
+        return marmot_arr_sort_fn(a, cmp);
+    }
+    let c = marmot_arr_copy(a);
+    // the bits of a double, turned into an integer that orders like the double (an involution)
+    let key = |b: i64| if b < 0 { b ^ i64::MAX } else { b };
+    let w = &mut arr_mut(c).v;
+    w.iter_mut().for_each(|b| *b = key(*b));
+    if desc == 0 {
+        w.sort_unstable();
+    } else {
+        w.sort_unstable_by(|x, y| y.cmp(x));
+    }
+    w.iter_mut().for_each(|b| *b = key(*b));
+    c
+}
+
 /// TS `xs.at(i)`: negative counts from the end.
 #[no_mangle]
 pub extern "C" fn marmot_arr_at_js(a: V, i: i64) -> V {

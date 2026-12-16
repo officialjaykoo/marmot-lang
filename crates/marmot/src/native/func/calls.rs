@@ -429,6 +429,12 @@ impl FnGen<'_, '_, '_> {
             ("flatMap", [lam]) => self.flat_map(e, recv, &et, lam),
             ("map" | "filter", [lam]) => self.list_map(e, name == "map", recv, &et, lam, true),
             ("some" | "every", [lam]) => self.some_every(recv, &et, lam, name == "some"),
+            ("toSorted", [cmp]) if self.diff_order(cmp).is_some() && et == NTy::Float => {
+                // `(a, b) => a - b` on numbers: sorted natively (the TimSort path runs on NaN)
+                let desc = self.diff_order(cmp).expect("order");
+                let desc = self.b.ins().iconst(I64, i64::from(desc));
+                Ok((self.rt_borrowed_with("marmot_arr_sort_num", &all, &[desc])?, self.ty_of(e)?))
+            }
             ("toSorted", [_]) => {
                 // V8's TimSort in the runtime, calling the compare function value
                 let r = self.rt_borrowed("marmot_arr_sort_fn", &all)?;
@@ -860,6 +866,24 @@ impl FnGen<'_, '_, '_> {
 }
 
 impl FnGen<'_, '_, '_> {
+    /// A compare function that is `(a, b) => a - b` (`Some(false)`) or `(a, b) => b - a`
+    /// (`Some(true)`): a closure without captures whose body only returns that difference.
+    fn diff_order(&self, cmp: &Expr) -> Option<bool> {
+        let ExprKind::Closure { func, captures, .. } = &cmp.kind else { return None };
+        let (_, f) = self.g.fns.get(func)?;
+        let ([p, q], [Stmt { kind: StmtKind::Return(r), .. }], true) =
+            (f.params.as_slice(), f.body.as_slice(), captures.is_empty())
+        else {
+            return None;
+        };
+        let ExprKind::Binary(BinOp::Sub, l, r) = &r.kind else { return None };
+        match (&l.kind, &r.kind) {
+            (ExprKind::Var(x), ExprKind::Var(y)) if *x == p.name && *y == q.name => Some(false),
+            (ExprKind::Var(x), ExprKind::Var(y)) if *x == q.name && *y == p.name => Some(true),
+            _ => None,
+        }
+    }
+
     /// `m.get(k) ?? <number literal>` on a Map whose values are not heap values.
     fn map_get_or<'e>(&self, x: &'e Expr, lam: &'e Expr) -> Option<(&'e Expr, &'e Expr, &'e Expr)> {
         let ExprKind::Method { recv, name, args, .. } = &x.kind else { return None };
