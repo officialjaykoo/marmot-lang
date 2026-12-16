@@ -32,6 +32,19 @@ pub extern "C" fn marmot_str_concat(a: V, b: V) -> V {
     new_str(format!("{}{}", s(a), s(b)))
 }
 
+/// `a += b` on a string the caller owns (the reference is given away): appended in place when
+/// nobody else holds `a` (Perceus reuse), else a new string and `a` released.
+#[no_mangle]
+pub extern "C" fn marmot_str_append(a: V, b: V) -> V {
+    if !is_immortal(a) && strong(a) == 1 && a != b {
+        sb(a).push_str(s(b));
+        return a;
+    }
+    let r = marmot_str_concat(a, b);
+    marmot_drop(a);
+    r
+}
+
 /// A new, empty string to append to (the compiler owns it alone while building a template).
 #[no_mangle]
 pub extern "C" fn marmot_sb_new() -> V {

@@ -140,6 +140,20 @@ impl FnGen<'_, '_, '_> {
         r
     }
 
+    /// For `name = name + rest` on an owned string variable (`name` not read in `rest`): `rest`.
+    fn append_rest<'e>(&self, name: &str, value: &'e Expr) -> Option<&'e Expr> {
+        let ExprKind::Binary(BinOp::Add, l, rest) = &value.kind else { return None };
+        if !matches!(&l.kind, ExprKind::Var(n) if n == name) || !self.held.contains(name) {
+            return None;
+        }
+        if self.res(&self.ty_of(l).ok()?) != NTy::Str {
+            return None;
+        }
+        let mut seen = BTreeMap::new();
+        crate::native::live::count_vars(rest, &mut seen);
+        (!seen.contains_key(name)).then_some(&**rest)
+    }
+
     fn stmt_inner(&mut self, s: &Stmt, after: &Set) -> R<bool> {
         let j = self.jumps();
         match &s.kind {
@@ -156,6 +170,18 @@ impl FnGen<'_, '_, '_> {
                 let mut a = after.clone();
                 a.remove(name);
                 self.set_ctx(&[value], &a);
+                if let Some(rest) = self.append_rest(name, value) {
+                    // `s += x` on a string this function owns: the runtime appends in place
+                    // when no one else holds it, else makes a new string
+                    let (var, _) = self.vars.get(name).cloned().ok_or_else(|| self.err(s.span, "this assignment"))?;
+                    let (x, _, owned) = self.borrow(rest)?;
+                    let old = self.b.use_var(var);
+                    let v = self.rt("marmot_str_append", &[old, x]);
+                    self.release(x, owned);
+                    self.b.def_var(var, v);
+                    self.set_range(name, value);
+                    return Ok(false);
+                }
                 let (v, _) = self.expr(value)?;
                 let (var, t) = self.vars.get(name).cloned().ok_or_else(|| self.err(s.span, "this assignment"))?;
                 if t.heap() {
