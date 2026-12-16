@@ -44,6 +44,25 @@ All three outputs identical for every program.
 Timings on this laptop move by 2x when other builds run; the table above was taken on an
 otherwise idle machine. Treat differences under about 30% as noise.
 
+## Batch 6: run-time stack traces (2026-12-16)
+
+Run-time stops and uncaught exceptions print the call chain (`docs/rules/08-runtime-errors.md`). The
+mechanism costs nothing on a normal call: no frame pointer, no shadow stack; the runtime scans the
+stack only when something fails. A/B of the release build before and after (`MARMOT` and `MARMOT_RT_LIB`
+select the old build), same machine, interleaved, median of 15 runs, ms, recursion (`fib(35)` + tree):
+
+| run | before | after |
+|---|---:|---:|
+| 1 | 154 | 157 |
+| 2 | 179 | 170 |
+| 3 | 175 | 174 |
+
+`mlp` 292 / 257 and `sort` 319 / 320 in the same style of pair; a 6 MB program grows by about 10 KB
+(the frame table). The full run with Go after the change (7 runs, ms): strings 236 / node 192 / go 102,
+sort 330 / 508 / 75, counting 253 / 295 / 98, recursion 510 / 497 / 191, numeric 295 / 540 / 95,
+matmul 201 / 1455 / 435, mlp 267 / 1547 / 465, all outputs identical. The machine moved by 2-3x between
+runs (the Node column shows it); compare only inside one pair.
+
 ## `s[i]` / `charAt` / `at` fix (UTF-16 position cache)
 
 Before, every `at`, `charAt`, `codePointAt`, `slice`, `substring` and `length` re-encoded the

@@ -6,7 +6,7 @@
         "add"
       ],
       "stdout": "",
-      "stderr": "marmot: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "marmot: int overflow: 4611686018427387904 + 4611686018427387904 does not fit in a 64-bit int\n    at pick (main.marmot.ts:3:12)\n    at main (main.marmot.ts:22:13)\n",
       "code": 101
     },
     {
@@ -14,7 +14,7 @@
         "sub"
       ],
       "stdout": "",
-      "stderr": "marmot: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "marmot: int overflow: -9223372036854775808 - 4611686018427387904 does not fit in a 64-bit int\n    at pick (main.marmot.ts:6:12)\n    at main (main.marmot.ts:22:13)\n",
       "code": 101
     },
     {
@@ -22,7 +22,7 @@
         "mul"
       ],
       "stdout": "",
-      "stderr": "marmot: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "marmot: int overflow: 4611686018427387904 * 4611686018427387904 does not fit in a 64-bit int\n    at pick (main.marmot.ts:9:12)\n    at main (main.marmot.ts:22:13)\n",
       "code": 101
     },
     {
@@ -30,7 +30,7 @@
         "neg"
       ],
       "stdout": "",
-      "stderr": "marmot: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "marmot: int overflow: -(-9223372036854775808) does not fit in a 64-bit int\n    at pick (main.marmot.ts:12:12)\n    at main (main.marmot.ts:22:13)\n",
       "code": 101
     },
     {
@@ -38,7 +38,7 @@
         "div"
       ],
       "stdout": "",
-      "stderr": "marmot: int overflow (beyond 64-bit signed range)\n",
+      "stderr": "marmot: int overflow: intDiv(-9223372036854775808, -1) does not fit in a 64-bit int\n    at pick (main.marmot.ts:15:12)\n    at main (main.marmot.ts:22:13)\n",
       "code": 101
     },
     {

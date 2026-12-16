@@ -11,5 +11,6 @@ The rules are split by topic. Read only the file you need (an error message name
 - [5. Capabilities, effects and permissions (the only way to side effects)](rules/05-capabilities.md)
 - [6. Entry points](rules/06-entry-points.md)
 - [7. What is guaranteed and what is not](rules/07-guarantees.md)
+- [8. Reading run-time errors (message, values, call chain)](rules/08-runtime-errors.md)
 - [Error codes](errors/README.md): one file per code, `marmot explain E209`
 - [Standard function reference](reference/README.md)

@@ -3,8 +3,8 @@
   "runs": [
     {
       "args": [],
-      "stdout": "a=a 14 7.0 3\nb=b 332833500 3328335.00 1000\nc=c 0 0 0\n16 9 err(no message is waiting for an answer (postMessage first))\n25\nerr(worker crashed: division by zero in intDiv)\nerr(worker crashed: division by zero in intDiv)\nHI\n",
-      "stderr": "info: worker got hi\n",
+      "stdout": "a=a 14 7.0 3\nb=b 332833500 3328335.00 1000\nc=c 0 0 0\n16 9 err(no message is waiting for an answer (postMessage first))\n25\nerr(worker crashed: division by zero: intDiv(100, 0))\nerr(worker crashed: division by zero: intDiv(100, 0))\nHI\n",
+      "stderr": "marmot: division by zero: intDiv(100, 0)\n    at invert (main.marmot.ts:22:10)\ninfo: worker got hi\n",
       "code": 0
     }
   ]

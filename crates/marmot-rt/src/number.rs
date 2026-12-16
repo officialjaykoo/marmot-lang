@@ -13,7 +13,7 @@ pub(crate) fn bits(x: f64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_int_abs(x: i64) -> i64 {
     if x == i64::MIN {
-        marmot_panic(1);
+        panic_msg("int overflow: Math.abs(-9223372036854775808) does not fit in a 64-bit int");
     }
     x.abs()
 }
@@ -137,7 +137,7 @@ pub extern "C" fn marmot_num_is(code: i64, x: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn marmot_float_to_fixed(x: i64, digits: i64) -> V {
     if !(0..=100).contains(&digits) {
-        panic_msg("RangeError: toFixed() digits argument must be between 0 and 100");
+        panic_msg(&format!("RangeError: toFixed() digits argument must be between 0 and 100 (got {digits})"));
     }
     let x = fl(x);
     if !x.is_finite() || x.abs() >= 1e21 {
@@ -222,7 +222,7 @@ pub(crate) fn exp_text(digs: &[u8], e: i32) -> String {
 pub extern "C" fn marmot_float_to_exponential(x: i64, digits: i64) -> V {
     let x = fl(x);
     if !(-1..=100).contains(&digits) {
-        panic_msg("RangeError: toExponential() argument must be between 0 and 100");
+        panic_msg(&format!("RangeError: toExponential() argument must be between 0 and 100 (got {digits})"));
     }
     if !x.is_finite() {
         return new_str(js_num(x));
@@ -252,7 +252,7 @@ pub extern "C" fn marmot_float_to_precision(x: i64, p: i64) -> V {
         return new_str(js_num(x));
     }
     if !(1..=100).contains(&p) {
-        panic_msg("RangeError: toPrecision() argument must be between 1 and 100");
+        panic_msg(&format!("RangeError: toPrecision() argument must be between 1 and 100 (got {p})"));
     }
     let n = p as usize;
     let sign = if x < 0.0 { "-" } else { "" };
@@ -278,7 +278,7 @@ pub extern "C" fn marmot_float_to_precision(x: i64, p: i64) -> V {
 /// digits only as far as the double's precision, rounded to even.
 pub(crate) fn to_radix(value: f64, radix: i64) -> String {
     if !(2..=36).contains(&radix) {
-        panic_msg("RangeError: toString() radix must be between 2 and 36");
+        panic_msg(&format!("RangeError: toString() radix must be between 2 and 36 (got {radix})"));
     }
     if radix == 10 || !value.is_finite() || value == 0.0 {
         return js_num(value);
@@ -325,7 +325,9 @@ pub(crate) fn to_radix(value: f64, radix: i64) -> String {
     // V8 fills digits beyond the double's precision in a way a power-of-two radix does not
     // meet (it is exact there); for other radixes stop instead of printing a different text
     if integer >= 9007199254740992.0 && !radix.is_power_of_two() {
-        panic_msg("RangeError: toString(radix) of a number beyond 2^53 is supported only for radix 2, 4, 8, 16 and 32");
+        panic_msg(&format!(
+            "RangeError: toString({radix}) of {value} (beyond 2^53) is supported only for radix 2, 4, 8, 16 and 32"
+        ));
     }
     loop {
         let rem = integer % f64::from(radix);

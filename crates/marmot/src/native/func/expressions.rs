@@ -3,7 +3,16 @@ use super::*;
 impl FnGen<'_, '_, '_> {
     // ---------- expressions ----------
 
+    /// Compiles `e`; the instructions it makes (calls the stack trace names) carry its position.
     pub(crate) fn expr(&mut self, e: &Expr) -> R<(Value, NTy)> {
+        let outer = self.loc;
+        self.set_loc(e.span);
+        let r = self.expr_inner(e);
+        self.set_loc(Span::new(outer, outer));
+        r
+    }
+
+    fn expr_inner(&mut self, e: &Expr) -> R<(Value, NTy)> {
         match &e.kind {
             ExprKind::Int(n) => {
                 if self.ty_of(e)? == NTy::Float {
@@ -75,7 +84,7 @@ impl FnGen<'_, '_, '_> {
                     }
                     (UnOp::Neg, _) => {
                         let min = self.b.ins().icmp_imm_s(IntCC::Equal, v, i64::MIN);
-                        self.panic_if(min, P_OVERFLOW);
+                        self.panic_if2(min, P_NEG, v, v);
                         (self.b.ins().ineg(v), NTy::Int)
                     }
                     (UnOp::Not, _) => (self.b.ins().bxor_imm_s(v, 1), NTy::Bool),
@@ -449,25 +458,25 @@ impl FnGen<'_, '_, '_> {
         let v = match op {
             BinOp::Add => {
                 let (v, of) = self.b.ins().sadd_overflow(a, b);
-                self.panic_if(of, P_OVERFLOW);
+                self.panic_if2(of, P_OVERFLOW, a, b);
                 self.exact(v);
                 v
             }
             BinOp::Sub => {
                 let (v, of) = self.b.ins().ssub_overflow(a, b);
-                self.panic_if(of, P_OVERFLOW);
+                self.panic_if2(of, P_SUB, a, b);
                 self.exact(v);
                 v
             }
             BinOp::Mul => {
                 let (v, of) = self.b.ins().smul_overflow(a, b);
-                self.panic_if(of, P_OVERFLOW);
+                self.panic_if2(of, P_MUL, a, b);
                 self.exact(v);
                 v
             }
             BinOp::Rem => {
                 let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
-                self.panic_if(zero, P_REM0);
+                self.panic_if2(zero, P_REM0, a, b);
                 // `x % -1` is 0 (the machine instruction faults on i64::MIN % -1)
                 let minus1 = self.b.ins().icmp_imm_s(IntCC::Equal, b, -1);
                 let one = self.b.ins().iconst(I64, 1);

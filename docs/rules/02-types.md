@@ -74,6 +74,6 @@ try {
 - An error class: constructor starting with `super(…)` (or no constructor: the parent's parameters), its own typed fields, no methods and no type parameters (E119). It is a class value (E106 applies). Without `this.name = …` its `name` is `"Error"`, as in TS.
 - `return`, `break` and `continue` cannot leave a `try` that has `finally` (E102: set a variable and act after the statement).
 - An arrow function given to a standard function (`map`, `filter`, `??`, `?.` …) runs inside it and cannot throw (E102): write the loop or condition as statements.
-- An exception nothing catches ends the program with code 1 (as Node) and `marmot: uncaught exception: Name: message` on stderr; in `handle` the request gets 500 and changes nothing in the database. A stop (`marmot: …`, code 101: division by zero, overflow, a stack overflow) is not an exception and cannot be caught.
+- An exception nothing catches ends the program with code 1 (as Node) and `marmot: uncaught exception: Name: message` plus the call chain at the `throw` (`    at function (file:line:col)`) on stderr; in `handle` the request gets 500 and changes nothing in the database. A stop (`marmot: …`, code 101: division by zero, overflow, a stack overflow) is not an exception and cannot be caught.
 - `Result<T, E>` stays the way for expected failures the caller must check (E207).
 

@@ -12,7 +12,7 @@
         "for"
       ],
       "stdout": "",
-      "stderr": "marmot: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
+      "stderr": "marmot: int result 9007199254740993 is not exact as a TS number (beyond 2^53 a double rounds it; TS would print a different value)\n    at main (main.marmot.ts:24:7)\n",
       "code": 101
     },
     {
@@ -20,7 +20,7 @@
         "range"
       ],
       "stdout": "",
-      "stderr": "marmot: int result not exact as a TS number (beyond 2^53 a double rounds it)\n",
+      "stderr": "marmot: int result 9007199254740993 is not exact as a TS number (beyond 2^53 a double rounds it; TS would print a different value)\n    at main (main.marmot.ts:29:20)\n",
       "code": 101
     }
   ]

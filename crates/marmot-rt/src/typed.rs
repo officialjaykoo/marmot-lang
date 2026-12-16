@@ -409,7 +409,7 @@ pub extern "C" fn marmot_ta_with(t: V, i: i64, x: V, is_float: i64) -> V {
     let n = o.len as i64;
     let at = if i < 0 { i + n } else { i };
     if !(0..n).contains(&at) {
-        range_error("Invalid typed array index");
+        range_error(&format!("Invalid typed array index: with({i}, …) on an array of length {n}"));
     }
     let mut c = o.copy();
     c.put(at as usize, num(x, is_float));
@@ -450,7 +450,10 @@ pub extern "C" fn marmot_ta_set(t: V, src: V, src_kind: i64, offset: i64) -> V {
         k => arr(src).v.iter().map(|x| num(*x, k)).collect(),
     };
     if offset < 0 || offset as usize + vals.len() > n {
-        range_error("offset is out of bounds");
+        range_error(&format!(
+            "offset is out of bounds: set at offset {offset} of {} values into a length of {n}",
+            vals.len()
+        ));
     }
     let t = make_mut::<TaObj>(t);
     let o = ta_mut(t);

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F64, I64};
-use cranelift_codegen::ir::{Block as CBlock, FuncRef, InstBuilder, MemFlagsData, TrapCode, Value};
+use cranelift_codegen::ir::{Block as CBlock, FuncRef, InstBuilder, MemFlagsData, SourceLoc, TrapCode, Value};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataId, FuncId, Module as _};
 
@@ -30,7 +30,12 @@ type R<T> = Result<T, String>;
 
 /// Words before a record's fields: `[0 | n << 8, heap-field mask, shape]`.
 const HEADER: i32 = 3;
+// codes of `marmot_panic(code, a, b)`; `a` and `b` are the operands (the runtime's message)
 const P_OVERFLOW: i64 = 1;
+const P_SUB: i64 = 7;
+const P_MUL: i64 = 8;
+const P_NEG: i64 = 9;
+const P_DIV_OVERFLOW: i64 = 10;
 // `marmot_math1`/`marmot_math2` codes beyond the `MATH_F1` positions
 const F1_ABS: i64 = 100;
 const F1_SIGN: i64 = 101;
@@ -180,6 +185,7 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             handlers: Vec::new(),
             frefs: BTreeMap::new(),
             panics: Vec::new(),
+            loc: 0,
             occ: BTreeMap::new(),
             after: Set::new(),
             cond_depth: 0,
@@ -209,7 +215,20 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
         f.panic_blocks();
         f.b.finalize(frontend);
     }
-    g.module.define_function(id, &mut ctx).map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))
+    g.module
+        .define_function(id, &mut ctx)
+        .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))?;
+    g.note_frame(id, m, &q, &ctx);
+    Ok(())
+}
+
+/// A run-time stop compiled at the end of the function: its block, code, operands and position.
+struct Panic {
+    block: CBlock,
+    code: i64,
+    a: Value,
+    b: Value,
+    loc: u32,
 }
 
 enum Jump {
@@ -252,7 +271,9 @@ struct FnGen<'g, 'p, 'b> {
     /// The enclosing `try` statements with a `catch`, innermost last.
     handlers: Vec<Handler>,
     frefs: BTreeMap<FuncId, FuncRef>,
-    panics: Vec<(CBlock, i64)>,
+    panics: Vec<Panic>,
+    /// Byte offset in the file of the expression or statement being compiled (`set_loc`).
+    loc: u32,
     /// Mentions of each local not yet evaluated in the current statement, and what is live after it.
     occ: BTreeMap<String, usize>,
     after: Set,

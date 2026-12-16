@@ -12,7 +12,7 @@
         "x"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: simd.matmul: a has 6 elements and b has 6, but 2x2 times 2x2 needs 4 and 4\n",
+      "stderr": "marmot: RangeError: simd.matmul: a has 6 elements and b has 6, but 2x2 times 2x2 needs 4 and 4\n    at main (main.marmot.ts:41:19)\n",
       "code": 101
     }
   ]

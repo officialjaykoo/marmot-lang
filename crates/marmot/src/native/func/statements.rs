@@ -127,6 +127,7 @@ impl FnGen<'_, '_, '_> {
     }
 
     pub(crate) fn stmt(&mut self, s: &Stmt, after: &Set) -> R<bool> {
+        self.set_loc(s.span);
         // `for...of`, `switch` and `try` forget the range facts of what they assign (`ranges.rs`)
         if !matches!(s.kind, StmtKind::ForOf { .. } | StmtKind::Switch { .. } | StmtKind::Try { .. }) {
             return self.stmt_inner(s, after);

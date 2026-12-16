@@ -119,10 +119,10 @@ pub(crate) fn ensure_table(conn: &rusqlite::Connection, t: &str) -> rusqlite::Re
 
 /// A row read back from its JSON text.
 pub(crate) fn decode_row(t: &str, data: &str, ds: &Descs) -> V {
-    serde_json::from_str::<serde_json::Value>(data)
-        .ok()
-        .and_then(|v| decode(&v, &ds.main, ds))
-        .unwrap_or_else(|| panic_msg(&format!("bad row in table {t}")))
+    serde_json::from_str::<serde_json::Value>(data).ok().and_then(|v| decode(&v, &ds.main, ds)).unwrap_or_else(|| {
+        let shown: String = data.chars().take(120).collect();
+        panic_msg(&format!("bad row in table {t}: the stored JSON {shown} does not decode as the table's row type"))
+    })
 }
 
 /// (id, JSON text) of a row record.

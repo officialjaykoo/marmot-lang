@@ -44,7 +44,7 @@ pub extern "C" fn marmot_arr_row(a: V, i: i64) -> V {
     match o.v.get(i as usize) {
         Some(x) if i >= 0 => *x,
         _ => panic_msg(&format!(
-            "TypeError: Cannot read properties of undefined (position {i} of an array of length {})",
+            "TypeError: Cannot read properties of undefined: row {i} of an array of length {} (xs[i][j] needs 0 <= i < length; use xs[i] ?? d first)",
             o.v.len()
         )),
     }
@@ -229,7 +229,7 @@ pub extern "C" fn marmot_arr_with(a: V, i: i64, x: V) -> V {
     let n = o.v.len() as i64;
     let k = if i < 0 { n + i } else { i };
     if k < 0 || k >= n {
-        panic_msg("RangeError: with() index out of range");
+        panic_msg(&format!("RangeError: Invalid index : {i} (with() on an array of length {n})"));
     }
     let h = o.heap == 1;
     new_arr(o.heap, o.v.iter().enumerate().map(|(j, y)| dup_if(h, if j as i64 == k { x } else { *y })).collect())

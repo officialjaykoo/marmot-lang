@@ -42,7 +42,10 @@ fn deep_recursion_runs_and_too_deep_stops_with_a_message() {
     if cfg!(windows) {
         let res = Command::new(&exe).arg("100000000").output().expect("runs");
         assert_eq!(res.status.code(), Some(101));
-        assert_eq!(String::from_utf8_lossy(&res.stderr), "marmot: stack overflow (recursion too deep)\n");
+        // the message, then the innermost calls (what recursed) and how many are not shown
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(err.starts_with("marmot: stack overflow (recursion too deep)\n    at "), "{err}");
+        assert!(err.contains("\n    ...\n"), "{err}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -4,7 +4,7 @@
     {
       "args": [],
       "stdout": "",
-      "stderr": "marmot: division by zero in intDiv\n",
+      "stderr": "marmot: division by zero: intDiv(30, 0)\n    at avg (main.marmot.ts:2:10)\n    at main (main.marmot.ts:9:12)\n",
       "code": 101
     }
   ]

@@ -8,6 +8,7 @@ TypeScript syntax in `.marmot.ts` files, checked and built to a native executabl
 - Names TS lacks: `int`, `Result<T, E>` (`{ kind: "ok", value } | { kind: "err", error }`; `ok(v)`, `err("CODE")`; test `r.kind`), `equals(a, b)`, `decreases(n)` (recursion and `while` must be shown to end), `decimal`.
 - Numeric work: typed arrays (`Float64Array`), `simd.matmul(a, b, m, k, n)`, and `Tensor<[rows, cols]>` with `tensor.matmul(a, b)` (shape mismatch = E220 at compile time). See `docs/builtins/tensor.md`.
 - Tests: `function testX(): Check[]` with `assertEqual(actual, expected)` in `*.test.marmot.ts`.
+- A run-time stop or uncaught `throw` prints `marmot: <reason with the values>` then `    at function (file:line:col)` lines, innermost first (exit 101 for a stop, 1 for an exception): fix at the first `at` line; see `docs/rules/08-runtime-errors.md`.
 - Commands: `marmot check f.marmot.ts`, `marmot fix f.marmot.ts` (applies the exact edits errors carry), `marmot run`, `marmot test`, `marmot explain E209`, `marmot --version`. Done = `check` and `test` exit 0.
 
 Every error ends with `marmot explain <code>`: one short page (cause, fix, example). Read nothing else first. Reference when needed: `docs/rules/`, `docs/builtins/`, `docs/syntax/`, `docs/reference/`.

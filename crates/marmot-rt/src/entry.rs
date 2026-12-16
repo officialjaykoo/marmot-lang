@@ -202,7 +202,8 @@ pub extern "C" fn marmot_test_report(checks: V) -> i64 {
     let one_line = |x: &str| x.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n");
     if let Some(t) = take_uncaught() {
         println!("FAIL\t{name}");
-        println!("AT\t-\t{}", one_line(&format!("uncaught exception: {t}")));
+        let at = frames::thrown_top().unwrap_or_else(|| "-".to_string());
+        println!("AT\t{at}\t{}", one_line(&format!("uncaught exception: {t}")));
         return 1;
     }
     let bad: Vec<V> = arr(checks).v.iter().copied().filter(|c| field(*c, 2) == 0).collect();
@@ -223,13 +224,22 @@ pub extern "C" fn marmot_test_report(checks: V) -> i64 {
 // ---------- printing and entry ----------
 
 #[no_mangle]
-pub extern "C" fn marmot_print_int(v: i64) {
+pub extern "C" fn marmot_print_int(v: i64) -> i64 {
+    // an exception that left `main` is reported instead of its (meaningless) result
+    if let Some(code) = uncaught_exit() {
+        return code;
+    }
     println!("{v}");
+    0
 }
 
 #[no_mangle]
-pub extern "C" fn marmot_print_bool(v: i64) {
+pub extern "C" fn marmot_print_bool(v: i64) -> i64 {
+    if let Some(code) = uncaught_exit() {
+        return code;
+    }
     println!("{}", v != 0);
+    0
 }
 
 /// Stack of the thread that runs `main`, and of server and worker threads. Only reserved: the
@@ -272,14 +282,24 @@ pub(crate) fn catch_stack_overflow() {
         unsafe extern "system" fn on_exception(p: *mut Pointers) -> i32 {
             // SAFETY: Windows passes valid exception pointers to a vectored handler.
             if unsafe { (*(*p).record).code } == STACK_OVERFLOW {
-                let msg = b"marmot: stack overflow (recursion too deep)\n";
+                let mut text = frames::StackText { buf: [0; 4096], len: 0 };
+                let _ = std::fmt::Write::write_str(&mut text, "marmot: stack overflow (recursion too deep)\n");
+                #[cfg(target_arch = "x86_64")]
+                {
+                    // SAFETY: the x64 CONTEXT holds Rsp at byte 152 and Rip at byte 248.
+                    let (sp, ip) = unsafe {
+                        let c = (*p).context as *const u8;
+                        (*(c.add(152) as *const usize), *(c.add(248) as *const usize))
+                    };
+                    frames::overflow_trace(ip, sp, &mut text);
+                }
                 let mut written = 0;
-                // SAFETY: plain kernel32 calls with a static buffer; nothing runs after them.
+                // SAFETY: plain kernel32 calls with a buffer on this stack; nothing runs after them.
                 unsafe {
                     WriteFile(
                         GetStdHandle(STD_ERROR),
-                        msg.as_ptr(),
-                        msg.len() as u32,
+                        text.buf.as_ptr(),
+                        text.len as u32,
                         &mut written,
                         std::ptr::null_mut(),
                     );
@@ -323,6 +343,7 @@ pub(crate) fn run() {
     // argument), so it can go deep on big inputs
     let main = std::thread::Builder::new().name("marmot-main".into()).stack_size(MAIN_STACK).spawn(|| {
         stack_guarantee();
+        frames::mark_stack_top();
         // SAFETY: `marmot_main` is the compiled program's entry, defined in the linked object.
         unsafe { marmot_main(0, 0) }
     });

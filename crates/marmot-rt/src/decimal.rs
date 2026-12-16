@@ -23,9 +23,19 @@ pub(crate) fn checked(x: Option<i128>) -> i128 {
     x.unwrap_or_else(|| panic_msg(DEC_RANGE))
 }
 
-pub(crate) fn align(a: &DecObj, b: &DecObj) -> (i128, i128, i64) {
+pub(crate) fn align(a: &DecObj, b: &DecObj) -> Option<(i128, i128, i64)> {
     let sc = a.scale.max(b.scale);
-    (checked(a.units.checked_mul(pow10(sc - a.scale))), checked(b.units.checked_mul(pow10(sc - b.scale))), sc)
+    let p = |n: i64| u32::try_from(n).ok().and_then(|n| 10i128.checked_pow(n));
+    Some((a.units.checked_mul(p(sc - a.scale)?)?, b.units.checked_mul(p(sc - b.scale)?)?, sc))
+}
+
+/// Stops: `a op b` does not fit in 38 digits.
+fn dec_over(op: &str, a: V, b: V) -> ! {
+    panic_msg(&format!(
+        "decimal out of range: {} {op} {} needs more than 38 digits (round with dec.round(d, places) first)",
+        dec_text(a),
+        dec_text(b)
+    ))
 }
 
 pub(crate) fn parse_dec(x: &str) -> Option<(i128, i64)> {
@@ -74,20 +84,27 @@ pub extern "C" fn marmot_dec_from_int(n: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_dec_add(a: V, b: V) -> V {
-    let (x, y, sc) = align(d(a), d(b));
-    new_dec(checked(x.checked_add(y)), sc)
+    match align(d(a), d(b)).and_then(|(x, y, sc)| Some((x.checked_add(y)?, sc))) {
+        Some((u, sc)) => new_dec(u, sc),
+        None => dec_over("+", a, b),
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_dec_sub(a: V, b: V) -> V {
-    let (x, y, sc) = align(d(a), d(b));
-    new_dec(checked(x.checked_sub(y)), sc)
+    match align(d(a), d(b)).and_then(|(x, y, sc)| Some((x.checked_sub(y)?, sc))) {
+        Some((u, sc)) => new_dec(u, sc),
+        None => dec_over("-", a, b),
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_dec_mul(a: V, b: V) -> V {
     let (x, y) = (d(a), d(b));
-    new_dec(checked(x.units.checked_mul(y.units)), x.scale + y.scale)
+    match x.units.checked_mul(y.units) {
+        Some(u) => new_dec(u, x.scale + y.scale),
+        None => dec_over("*", a, b),
+    }
 }
 
 /// `dec.round(d, places)`: exactly `places` decimal places (0 to 38), a half rounded away from
@@ -111,7 +128,7 @@ pub extern "C" fn marmot_dec_round(a: V, places: i64) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_dec_cmp(a: V, b: V) -> i64 {
-    let (x, y, _) = align(d(a), d(b));
+    let Some((x, y, _)) = align(d(a), d(b)) else { dec_over("compared with", a, b) };
     match x.cmp(&y) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,

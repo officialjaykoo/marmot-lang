@@ -12,7 +12,7 @@
         "grow"
       ],
       "stdout": "",
-      "stderr": "marmot: decimal out of range (38 digits; each dec.mul adds the factors' decimal places: round with dec.round(d, places))\n",
+      "stderr": "marmot: decimal out of range: 218.2874588381935620606994628906250000 * 1.05 needs more than 38 digits (round with dec.round(d, places) first)\n    at main (main.marmot.ts:23:11)\n",
       "code": 101
     },
     {
@@ -20,7 +20,7 @@
         "places"
       ],
       "stdout": "",
-      "stderr": "marmot: dec.round: places must be 0 to 38 (got 39)\n",
+      "stderr": "marmot: dec.round: places must be 0 to 38 (got 39)\n    at r (main.marmot.ts:6:43)\n    at main (main.marmot.ts:28:20)\n",
       "code": 101
     }
   ]

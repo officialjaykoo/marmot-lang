@@ -2,22 +2,30 @@ use super::*;
 
 // ---------- panics ----------
 
+/// Stops the program (exit code 101): `marmot: msg`, then the call chain (`frames.rs`). On a
+/// server or worker thread only that request or worker stops.
+#[inline(never)]
 pub(crate) fn panic_msg(msg: &str) -> ! {
     let _ = std::io::stdout().flush();
+    eprint!("marmot: {msg}\n{}", frames::trace_here());
     handler_crashed(msg);
-    eprintln!("marmot: {msg}");
     std::process::exit(101);
 }
 
+/// A stop compiled into a program: `code` says which, `a` and `b` are the operands.
 #[no_mangle]
-pub extern "C" fn marmot_panic(code: i64) -> ! {
-    panic_msg(match code {
-        1 => "int overflow (beyond 64-bit signed range)",
-        2 => "division by zero in intDiv",
-        3 => "remainder by zero (%)",
-        4 => "unreachable switch case",
-        6 => "int result not exact as a TS number (beyond 2^53 a double rounds it)",
-        _ => "out of memory",
+pub extern "C" fn marmot_panic(code: i64, a: i64, b: i64) -> ! {
+    const OVER: &str = "does not fit in a 64-bit int";
+    panic_msg(&match code {
+        1 => format!("int overflow: {a} + {b} {OVER}"),
+        7 => format!("int overflow: {a} - {b} {OVER}"),
+        8 => format!("int overflow: {a} * {b} {OVER}"),
+        9 => format!("int overflow: -({a}) {OVER}"),
+        10 => format!("int overflow: intDiv({a}, {b}) {OVER}"),
+        2 => format!("division by zero: intDiv({a}, {b})"),
+        3 => format!("remainder by zero: {a} % {b}"),
+        4 => "no switch case matched and there is no default (the checker should have shown the cases cover every value: compiler bug)".to_string(),
+        _ => "out of memory".to_string(),
     })
 }
 
@@ -32,7 +40,9 @@ pub fn exact_int(n: i64) -> bool {
 #[no_mangle]
 pub extern "C" fn marmot_int_exact(n: i64) {
     if !exact_int(n) {
-        marmot_panic(6);
+        panic_msg(&format!(
+            "int result {n} is not exact as a TS number (beyond 2^53 a double rounds it; TS would print a different value)"
+        ));
     }
 }
 
@@ -211,6 +221,7 @@ pub extern "C" fn marmot_throw(v: V, name: V, message: V) {
     };
     EXC_TEXT.with(|t| *t.borrow_mut() = text);
     EXC.with(|c| c.set(v));
+    frames::note_throw();
 }
 
 #[no_mangle]
@@ -238,6 +249,6 @@ pub(crate) fn take_uncaught() -> Option<String> {
 pub(crate) fn uncaught_exit() -> Option<i64> {
     let t = take_uncaught()?;
     let _ = std::io::stdout().flush();
-    eprintln!("marmot: uncaught exception: {t}");
+    eprint!("marmot: uncaught exception: {t}\n{}", frames::thrown_trace());
     Some(1)
 }

@@ -12,7 +12,7 @@
         "split"
       ],
       "stdout": "",
-      "stderr": "marmot: s.split(\"\") would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "stderr": "marmot: s.split(\"\") would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n    at main (main.marmot.ts:30:25)\n",
       "code": 101
     },
     {
@@ -20,7 +20,7 @@
         "regex"
       ],
       "stdout": "",
-      "stderr": "marmot: s.split(/…/) would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n",
+      "stderr": "marmot: s.split(/…/) would cut '😀' (U+1F600) into two UTF-16 halves as TS does; use str.chars(s) for whole characters\n    at main (main.marmot.ts:33:25)\n",
       "code": 101
     }
   ]

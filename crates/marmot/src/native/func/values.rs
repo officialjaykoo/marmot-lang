@@ -221,9 +221,10 @@ impl FnGen<'_, '_, '_> {
 
     // ---------- panics and numbers ----------
 
-    pub(crate) fn panic_if(&mut self, cond: Value, code: i64) {
+    /// Like `panic_if`; `a` and `b` (the operands) go into the message.
+    pub(crate) fn panic_if2(&mut self, cond: Value, code: i64, a: Value, b: Value) {
         let pb = self.b.create_block();
-        self.panics.push((pb, code));
+        self.panics.push(Panic { block: pb, code, a, b, loc: self.loc });
         let cont = self.b.create_block();
         self.b.ins().brif(cond, pb, &[], cont, &[]);
         self.b.switch_to_block(cont);
@@ -247,17 +248,31 @@ impl FnGen<'_, '_, '_> {
     }
 
     pub(crate) fn panic_now(&mut self, code: i64) {
+        let zero = self.b.ins().iconst(I64, 0);
+        self.panic_now2(code, zero, zero);
+    }
+
+    pub(crate) fn panic_now2(&mut self, code: i64, a: Value, b: Value) {
         let c = self.b.ins().iconst(I64, code);
-        self.rt("marmot_panic", &[c]);
+        self.rt("marmot_panic", &[c, a, b]);
         self.b.ins().trap(TrapCode::unwrap_user(1));
     }
 
     pub(crate) fn panic_blocks(&mut self) {
-        for (pb, code) in std::mem::take(&mut self.panics) {
-            self.b.switch_to_block(pb);
-            self.b.seal_block(pb);
-            self.panic_now(code);
+        for p in std::mem::take(&mut self.panics) {
+            self.b.switch_to_block(p.block);
+            self.b.seal_block(p.block);
+            // the call site the run-time stack trace names is the operation that failed
+            self.b.set_srcloc(SourceLoc::new(p.loc));
+            self.panic_now2(p.code, p.a, p.b);
         }
+    }
+
+    /// Source position (byte offset in this function's file) of the instructions that follow:
+    /// the run-time stack trace maps a return address back to it (`frames.rs`).
+    pub(crate) fn set_loc(&mut self, span: Span) {
+        self.loc = span.start;
+        self.b.set_srcloc(SourceLoc::new(span.start));
     }
 
     pub(crate) fn as_float(&mut self, v: Value) -> Value {

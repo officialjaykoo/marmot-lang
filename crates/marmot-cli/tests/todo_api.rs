@@ -215,7 +215,7 @@ export function handle(req: HttpRequest, db: Db): HttpResponse {
 
     drop(server);
     let err = std::fs::read_to_string(&log).expect("stderr text");
-    assert_eq!(err.matches("GET /crash crashed: division by zero in intDiv").count(), 2, "{err}");
+    assert_eq!(err.matches("GET /crash crashed: division by zero: intDiv(").count(), 2, "{err}");
     assert!(err.contains("bad header \"x-bad\""), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

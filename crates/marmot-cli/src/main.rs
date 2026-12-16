@@ -682,7 +682,10 @@ fn cmd_test(args: &[String]) -> u8 {
                 failed += 1;
                 println!("  fail  {name}");
                 let msg = String::from_utf8_lossy(&output.stderr);
-                println!("        crashed: {}", msg.trim());
+                // the message, then the call chain (`    at fn (file:line:col)`)
+                for (i, l) in msg.trim().lines().enumerate() {
+                    println!("        {}{l}", if i == 0 { "crashed: " } else { "" });
+                }
             }
         }
     }

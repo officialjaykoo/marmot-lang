@@ -301,6 +301,7 @@ mod collections;
 mod db;
 mod decimal;
 mod entry;
+mod frames;
 mod http;
 mod json;
 mod memory;

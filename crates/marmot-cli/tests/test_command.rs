@@ -23,7 +23,10 @@ fn marmot_test_reports_passes_failures_and_stops() {
     assert!(lines.contains(&"fail  testWrong"), "{stdout}");
     assert!(lines.contains(&"tests/test-command/math.test.marmot.ts:6:38  assertEqual: expected 5, got 4"), "{stdout}");
     assert!(lines.contains(&"fail  testStop"), "{stdout}");
-    assert!(lines.iter().any(|l| l.starts_with("crashed: marmot: int result not exact as a TS number")), "{stdout}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("crashed: marmot: int result 9007199254740993 is not exact as a TS number")),
+        "{stdout}"
+    );
     // a test's clock is fixed and its randomness seeded (tests/test-command/fakes.test.marmot.ts)
     assert!(lines.contains(&"pass  testFixedClock"), "{stdout}");
     assert!(lines.contains(&"pass  testSeededIds"), "{stdout}");

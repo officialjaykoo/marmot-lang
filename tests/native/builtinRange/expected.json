@@ -6,7 +6,7 @@
         "repeat"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: repeat count must be non-negative\n",
+      "stderr": "marmot: RangeError: Invalid count value: -1 (repeat count must be non-negative)\n    at main (main.marmot.ts:7:11)\n",
       "code": 101
     },
     {
@@ -14,7 +14,7 @@
         "with"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: with() index out of range\n",
+      "stderr": "marmot: RangeError: Invalid index : 3 (with() on an array of length 3)\n    at main (main.marmot.ts:9:14)\n",
       "code": 101
     },
     {
@@ -22,7 +22,7 @@
         "toFixed"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: toFixed() digits argument must be between 0 and 100\n",
+      "stderr": "marmot: RangeError: toFixed() digits argument must be between 0 and 100 (got 101)\n    at main (main.marmot.ts:11:11)\n",
       "code": 101
     },
     {
@@ -30,7 +30,7 @@
         "withNegative"
       ],
       "stdout": "",
-      "stderr": "marmot: RangeError: with() index out of range\n",
+      "stderr": "marmot: RangeError: Invalid index : -4 (with() on an array of length 3)\n    at main (main.marmot.ts:13:14)\n",
       "code": 101
     },
     {

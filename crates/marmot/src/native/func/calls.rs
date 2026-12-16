@@ -32,12 +32,12 @@ impl FnGen<'_, '_, '_> {
             ("intDiv", [a, b]) => {
                 let (a, b) = (int(self, a)?, int(self, b)?);
                 let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
-                self.panic_if(zero, P_DIV0);
+                self.panic_if2(zero, P_DIV0, a, b);
                 // i64::MIN / -1 does not fit
                 let minus1 = self.b.ins().icmp_imm_s(IntCC::Equal, b, -1);
                 let min = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
                 let both = self.b.ins().band(minus1, min);
-                self.panic_if(both, P_OVERFLOW);
+                self.panic_if2(both, P_DIV_OVERFLOW, a, b);
                 // TS's `Math.trunc(a / b)` in doubles (every int is an exact double): above 2^53
                 // the double quotient can round to the next integer, which the integer one would not
                 let (fa, fb) = (self.b.ins().fcvt_from_sint(F64, a), self.b.ins().fcvt_from_sint(F64, b));

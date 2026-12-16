@@ -17,6 +17,7 @@
 //! else holds them (reuse).
 
 mod borrow;
+mod frames;
 mod func;
 mod live;
 
@@ -231,8 +232,7 @@ fn build_object_with(prog: &Program, tests: bool, nullable: bool) -> Result<Vec<
         g.drain()?;
         g.check_fallback()?;
         g.entry_wrapper(main_id, kind, main.params.len())?;
-        let product = g.module.finish();
-        return product.emit().map_err(|e| e.to_string());
+        return g.finish_object();
     }
     // `handle`: an HTTP server that calls it for every request.
     let qh = prog.qualify(entry, "handle");
@@ -241,7 +241,7 @@ fn build_object_with(prog: &Program, tests: bool, nullable: bool) -> Result<Vec<
         g.drain()?;
         g.check_fallback()?;
         g.server_wrapper(id, h.params.len())?;
-        return g.module.finish().emit().map_err(|e| e.to_string());
+        return g.finish_object();
     }
     // No `main`: every exported non-generic function is an entry, called by name with its
     // arguments as one JSON object (`marmot run file function '{"name": value}'`).
@@ -328,10 +328,14 @@ pub struct Gen<'p> {
     /// Set when the program does something the nullable layout cannot do (reads `.kind` or
     /// `.value` of an optional value, nests optional types): it is built again without it.
     pub fallback: std::cell::Cell<bool>,
+    /// What the run-time stack trace needs of each compiled function (`frames.rs`).
+    frames: Vec<frames::Frame>,
+    frame_table: DataId,
 }
 
 impl<'p> Gen<'p> {
-    fn new(prog: &'p Program, module: ObjectModule) -> Self {
+    fn new(prog: &'p Program, mut module: ObjectModule) -> Self {
+        let frame_table = Self::declare_frame_table(&mut module);
         let mut aliases = BTreeMap::new();
         let mut fns = BTreeMap::new();
         let mut consts = BTreeMap::new();
@@ -370,6 +374,8 @@ impl<'p> Gen<'p> {
             none_data: None,
             borrowed: BTreeMap::new(),
             fallback: std::cell::Cell::new(false),
+            frames: Vec::new(),
+            frame_table,
         }
     }
 
@@ -793,6 +799,11 @@ impl<'p> Gen<'p> {
 
     /// First thing a program's `marmot_main` does.
     fn prologue(&mut self, b: &mut FunctionBuilder) {
+        let set = self.rt_fn("marmot_set_frames", 1, false);
+        let set = self.module.declare_func_in_func(set, b.func);
+        let gv = self.module.declare_data_in_func(self.frame_table, b.func);
+        let table = b.ins().symbol_value(I64, gv);
+        b.ins().call(set, &[table]);
         if self.nullable {
             let id = self.rt_fn("marmot_set_nullable_opt", 0, false);
             let r = self.module.declare_func_in_func(id, b.func);
@@ -1043,7 +1054,7 @@ impl<'p> Gen<'p> {
         self.module
             .define_function(id, &mut ctx)
             .map_err(|e| format!("native code generation failed (compiler bug): {e:?}"))?;
-        self.module.finish().emit().map_err(|e| e.to_string())
+        self.finish_object()
     }
 
     /// `marmot_handler(req) -> res` calls `handle(req, capabilities...)`; `marmot_main` runs the
@@ -1108,8 +1119,8 @@ impl<'p> Gen<'p> {
         sig.returns.push(AbiParam::new(I64));
         let id = self.module.declare_function("marmot_main", Linkage::Export, &sig).map_err(|e| e.to_string())?;
         let print = match kind {
-            Entry::Int => self.rt_fn("marmot_print_int", 1, false),
-            Entry::Bool => self.rt_fn("marmot_print_bool", 1, false),
+            Entry::Int => self.rt_fn("marmot_print_int", 1, true),
+            Entry::Bool => self.rt_fn("marmot_print_bool", 1, true),
             Entry::Cli => self.rt_fn("marmot_cli_exit", 1, true),
         };
         let cli = self.rt_fn("marmot_cli", 2, true);
@@ -1138,7 +1149,7 @@ impl<'p> Gen<'p> {
             let call = b.ins().call(main_ref, &args);
             let v = b.inst_results(call)[0];
             let p = b.ins().call(print_ref, &[v]);
-            let code = if kind == Entry::Cli { b.inst_results(p)[0] } else { b.ins().iconst(I64, 0) };
+            let code = b.inst_results(p)[0];
             b.ins().return_(&[code]);
             b.finalize(frontend);
         }

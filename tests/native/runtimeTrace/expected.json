@@ -1,0 +1,53 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [
+        "method"
+      ],
+      "stdout": "",
+      "stderr": "marmot: division by zero: intDiv(100, 0)\n    at Account.split (main.marmot.ts:9:12)\n    at main (main.marmot.ts:51:9)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "throw"
+      ],
+      "stdout": "",
+      "stderr": "marmot: uncaught exception: Error: 30 is over the limit 10\n    at check (main.marmot.ts:23:5)\n    at total (main.marmot.ts:31:10)\n    at main (main.marmot.ts:53:9)\n",
+      "code": 1
+    },
+    {
+      "args": [
+        "deep"
+      ],
+      "stdout": "",
+      "stderr": "marmot: division by zero: intDiv(78, 0)\n    at deep (main.marmot.ts:38:12)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    at deep (main.marmot.ts:40:10)\n    ...\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "closure"
+      ],
+      "stdout": "",
+      "stderr": "marmot: division by zero: intDiv(100, 0)\n    at main.<anonymous> (main.marmot.ts:57:32)\n    at main (main.marmot.ts:58:9)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "row"
+      ],
+      "stdout": "",
+      "stderr": "marmot: TypeError: Cannot read properties of undefined: row 5 of an array of length 2 (xs[i][j] needs 0 <= i < length; use xs[i] ?? d first)\n    at row (main.marmot.ts:44:10)\n    at main (main.marmot.ts:60:9)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "caught"
+      ],
+      "stdout": "23\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

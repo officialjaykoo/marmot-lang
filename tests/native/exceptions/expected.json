@@ -12,7 +12,7 @@
         "x"
       ],
       "stdout": "",
-      "stderr": "marmot: uncaught exception: Bad: uncaught one\n",
+      "stderr": "marmot: uncaught exception: Bad: uncaught one\n    at main (main.marmot.ts:210:5)\n",
       "code": 1
     }
   ]

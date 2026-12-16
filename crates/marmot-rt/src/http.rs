@@ -175,6 +175,7 @@ pub(crate) fn spawn_worker(
     let (tx, rx) = std::sync::mpsc::channel::<(Job, std::sync::mpsc::Sender<Reply>)>();
     let spawned = std::thread::Builder::new().name("marmot-handle".into()).stack_size(THREAD_STACK).spawn(move || {
         stack_guarantee();
+        frames::mark_stack_top();
         for (job, reply) in rx {
             CRASH.with(|c| *c.borrow_mut() = Some(reply.clone()));
             let before = here_live();
@@ -199,7 +200,10 @@ pub(crate) fn spawn_worker(
             // an exception that left `handle`: 500, and nothing changes in the database
             let thrown = take_uncaught();
             let parts = match &thrown {
-                Some(t) => Err(format!("uncaught exception: {t}")),
+                Some(t) => {
+                    eprint!("marmot: uncaught exception: {t}\n{}", frames::thrown_trace());
+                    Err(format!("uncaught exception: {t}"))
+                }
                 None => {
                     let p = response_parts(res);
                     marmot_drop(res);

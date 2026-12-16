@@ -474,7 +474,7 @@ pub extern "C" fn marmot_str_pad(a: V, len: i64, fill: V, start: i64) -> V {
 #[no_mangle]
 pub extern "C" fn marmot_str_repeat(a: V, n: i64) -> V {
     if n < 0 {
-        panic_msg("RangeError: repeat count must be non-negative");
+        panic_msg(&format!("RangeError: Invalid count value: {n} (repeat count must be non-negative)"));
     }
     new_str(s(a).repeat(n as usize))
 }

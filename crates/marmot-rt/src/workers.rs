@@ -140,6 +140,7 @@ pub extern "C" fn marmot_worker_start(entry: i64, out_heap: i64) -> i64 {
     let (atx, rx) = std::sync::mpsc::channel::<Answer>();
     let spawned = std::thread::Builder::new().name("marmot-worker".into()).stack_size(THREAD_STACK).spawn(move || {
         stack_guarantee();
+        frames::mark_stack_top();
         WORKER_CRASH.with(|c| *c.borrow_mut() = Some(atx.clone()));
         for msg in inbox {
             let before = here_live();
@@ -147,6 +148,7 @@ pub extern "C" fn marmot_worker_start(entry: i64, out_heap: i64) -> i64 {
             let answer = f(from_plain(msg));
             if let Some(t) = take_uncaught() {
                 let _ = unit_release(false, false);
+                eprint!("marmot: uncaught exception: {t}\n{}", frames::thrown_trace());
                 let _ = atx.send(Err(format!("uncaught exception: {t}")));
                 break;
             }
