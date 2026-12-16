@@ -415,7 +415,7 @@ impl FnGen<'_, '_, '_> {
                 let mut items = self.rt("marmot_arr_new", &[h]);
                 for x in rest.iter().skip(1) {
                     let (v, _) = self.expr(x)?;
-                    items = self.arr_push(items, v);
+                    items = self.arr_push(items, v, &et);
                 }
                 let st = self.expr(start)?.0;
                 let (a, _, oa) = self.borrow(recv)?;
@@ -654,12 +654,12 @@ impl FnGen<'_, '_, '_> {
                 Ok((v, t))
             }
             ("#arr.assign", [xs, i, x]) => {
-                let heap = match self.res(&self.ty_of(xs)?) {
-                    NTy::Arr(et) => et.heap(),
-                    _ => true,
+                let et = match self.res(&self.ty_of(xs)?) {
+                    NTy::Arr(et) => (*et).clone(),
+                    _ => NTy::Str,
                 };
                 let vals = self.owned_args(&[xs, i, x])?;
-                Ok((self.arr_assign(vals[0], vals[1], vals[2], heap), t))
+                Ok((self.arr_assign(vals[0], vals[1], vals[2], &et), t))
             }
             ("#arr.pop" | "#arr.shift", [xs]) => {
                 let a = self.owned_args(&[xs])?[0];

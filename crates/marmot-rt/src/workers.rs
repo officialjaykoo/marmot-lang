@@ -37,8 +37,7 @@ pub(crate) fn to_plain(v: V, heap: bool) -> Plain {
         T_STR => Plain::Str(s(v).to_string()),
         T_DEC => Plain::Dec(d(v).units, d(v).scale),
         T_ARR => {
-            // SAFETY: the tag says `v` is an array.
-            let a = unsafe { &*(v as *const ArrObj) };
+            let a = arr(v);
             Plain::Arr(a.heap, a.v.iter().map(|x| to_plain(*x, a.heap == 1)).collect())
         }
         T_MAP => {

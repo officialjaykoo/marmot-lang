@@ -96,10 +96,15 @@ struct StrObj {
 #[repr(C)]
 struct ArrObj {
     tag: i64,
-    /// 1 when elements are heap values.
+    /// 1 when elements are heap values; `PACKED` (2) when they are booleans stored one byte each
+    /// (made by an array literal of booleans; compiled code reads both forms; any other use
+    /// from the runtime turns the array into the word form first, `collections::unpack`).
     heap: i64,
     v: RVec,
 }
+
+/// `ArrObj::heap` of an array of booleans stored one byte each.
+const PACKED: i64 = 2;
 
 /// The elements of an array: a `Vec<V>` with a fixed C layout `[ptr, len, cap]`, so that
 /// compiled code reads and writes elements and the length without calling the runtime
@@ -122,6 +127,23 @@ impl RVec {
         let me = ManuallyDrop::new(self);
         // SAFETY: the three words come from a `Vec<V>` (`from_vec`) and nothing else owns them.
         unsafe { Vec::from_raw_parts(me.ptr, me.len, me.cap) }
+    }
+
+    pub(crate) fn from_bytes(v: Vec<u8>) -> Self {
+        let mut v = ManuallyDrop::new(v);
+        RVec { ptr: v.as_mut_ptr() as *mut V, len: v.len(), cap: v.capacity() }
+    }
+
+    /// The bytes of a packed array (`PACKED`).
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        let me = ManuallyDrop::new(self);
+        // SAFETY: the three words come from a `Vec<u8>` (`from_bytes`) and nothing else owns them.
+        unsafe { Vec::from_raw_parts(me.ptr as *mut u8, me.len, me.cap) }
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        // SAFETY: `ptr` points to `len` initialized bytes of a packed array.
+        unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
     }
 
     /// Changes the elements as a `Vec` (its length may change).
@@ -242,6 +264,9 @@ impl Clone for StrObj {
 impl Clone for ArrObj {
     fn clone(&self) -> Self {
         live_add(1);
+        if self.heap == PACKED {
+            return ArrObj { tag: T_ARR, heap: PACKED, v: RVec::from_bytes(self.v.bytes().to_vec()) };
+        }
         let v: Vec<V> = self.v.iter().map(|x| dup_if(self.heap == 1, *x)).collect();
         ArrObj { tag: T_ARR, heap: self.heap, v: v.into() }
     }
@@ -278,7 +303,9 @@ impl Drop for DecObj {
 impl Drop for ArrObj {
     fn drop(&mut self) {
         live_add(-1);
-        if self.heap == 1 {
+        if self.heap == PACKED {
+            drop(std::mem::take(&mut self.v).into_bytes());
+        } else if self.heap == 1 {
             self.v.iter().for_each(|x| marmot_drop(*x));
         }
     }

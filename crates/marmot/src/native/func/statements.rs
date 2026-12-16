@@ -329,7 +329,7 @@ impl FnGen<'_, '_, '_> {
                         let i = f.b.use_var(iv);
                         match (&pat, &t) {
                             (ForPat::One(x), NTy::Arr(e)) if !map => {
-                                let v = f.arr_load(it, i);
+                                let v = f.arr_load(it, i, e);
                                 f.bind(x, v, (**e).clone(), false);
                             }
                             (ForPat::One(x), NTy::Typed(k)) => {

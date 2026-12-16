@@ -346,7 +346,9 @@ impl FnGen<'_, '_, '_> {
         let NTy::Arr(et) = &t else {
             return Err(self.err(e.span, "this array"));
         };
-        let heap = self.b.ins().iconst(I64, i64::from(et.heap()));
+        // booleans are stored one byte each (the runtime's `PACKED` form), the rest as words
+        let form = if self.res(et) == NTy::Bool { 2 } else { i64::from(et.heap()) };
+        let heap = self.b.ins().iconst(I64, form);
         let (mut base, rest) = match items.first() {
             Some(ArrElem::Spread(x)) => (self.expr(x)?.0, &items[1..]),
             _ => (self.rt("marmot_arr_new", &[heap]), items),
@@ -355,7 +357,7 @@ impl FnGen<'_, '_, '_> {
             match it {
                 ArrElem::Item(x) => {
                     let (v, _) = self.expr(x)?;
-                    base = self.arr_push(base, v);
+                    base = self.arr_push(base, v, et);
                 }
                 ArrElem::Spread(x) => {
                     let (p, _, owned) = self.borrow(x)?;

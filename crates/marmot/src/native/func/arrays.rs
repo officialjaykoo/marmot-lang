@@ -34,10 +34,81 @@ impl FnGen<'_, '_, '_> {
         self.b.ins().iadd(data, off)
     }
 
-    /// Element `i` (known to be inside), borrowed.
-    pub(crate) fn arr_load(&mut self, p: Value, i: Value) -> Value {
+    /// 1 when array `p` of booleans is packed (one byte per element; the runtime's `PACKED`).
+    fn arr_packed(&mut self, p: Value) -> Value {
+        let heap = self.load(p, 1);
+        self.b.ins().icmp_imm_s(IntCC::Equal, heap, 2)
+    }
+
+    /// Runs `packed` or `words` (each makes the result) by the form of array `p` of booleans.
+    fn by_form(
+        &mut self,
+        p: Value,
+        packed: &mut dyn FnMut(&mut Self) -> Value,
+        words: &mut dyn FnMut(&mut Self) -> Value,
+    ) -> Value {
+        let is_packed = self.arr_packed(p);
+        let (pb, wb, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(done, I64);
+        self.b.ins().brif(is_packed, pb, &[], wb, &[]);
+        self.b.switch_to_block(pb);
+        self.b.seal_block(pb);
+        let v = packed(self);
+        self.b.ins().jump(done, &[v.into()]);
+        self.b.switch_to_block(wb);
+        self.b.seal_block(wb);
+        let v = words(self);
+        self.b.ins().jump(done, &[v.into()]);
+        self.b.switch_to_block(done);
+        self.b.seal_block(done);
+        self.b.block_params(done)[0]
+    }
+
+    fn arr_is_bool(&self, et: &NTy) -> bool {
+        self.res(et) == NTy::Bool
+    }
+
+    /// Element `i` (known to be inside), borrowed; `et`: the element type.
+    pub(crate) fn arr_load(&mut self, p: Value, i: Value, et: &NTy) -> Value {
+        if self.arr_is_bool(et) {
+            return self.by_form(
+                p,
+                &mut |f| {
+                    let data = f.load(p, ARR_PTR);
+                    let at = f.b.ins().iadd(data, i);
+                    f.b.ins().uload8(I64, MemFlagsData::trusted(), at, 0)
+                },
+                &mut |f| {
+                    let at = f.arr_slot(p, i);
+                    f.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
+                },
+            );
+        }
         let at = self.arr_slot(p, i);
         self.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
+    }
+
+    /// Stores `x` at element `i` (inside) of an array held alone.
+    fn arr_store(&mut self, p: Value, i: Value, x: Value, et: &NTy) {
+        if self.arr_is_bool(et) {
+            self.by_form(
+                p,
+                &mut |f| {
+                    let data = f.load(p, ARR_PTR);
+                    let at = f.b.ins().iadd(data, i);
+                    f.b.ins().istore8(MemFlagsData::trusted(), x, at, 0);
+                    x
+                },
+                &mut |f| {
+                    let at = f.arr_slot(p, i);
+                    f.b.ins().store(MemFlagsData::trusted(), x, at, 0);
+                    x
+                },
+            );
+            return;
+        }
+        let at = self.arr_slot(p, i);
+        self.b.ins().store(MemFlagsData::trusted(), x, at, 0);
     }
 
     /// 1 when `0 <= i < xs.length` (one unsigned compare).
@@ -48,7 +119,7 @@ impl FnGen<'_, '_, '_> {
 
     /// Element `i` of `p`; outside the array the runtime stops with `what`'s message (checked
     /// first for a freed array in check mode).
-    pub(crate) fn arr_load_checked(&mut self, p: Value, i: Value, slow: &'static str) -> Value {
+    pub(crate) fn arr_load_checked(&mut self, p: Value, i: Value, slow: &'static str, et: &NTy) -> Value {
         let ok = self.arr_in_range(p, i);
         let (fast, bad, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         self.b.append_block_param(done, I64);
@@ -60,7 +131,7 @@ impl FnGen<'_, '_, '_> {
         self.b.ins().jump(done, &[v.into()]);
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
-        let v = self.arr_load(p, i);
+        let v = self.arr_load(p, i, et);
         self.b.ins().jump(done, &[v.into()]);
         self.b.switch_to_block(done);
         self.b.seal_block(done);
@@ -89,8 +160,8 @@ impl FnGen<'_, '_, '_> {
 
     /// `xs[i] = x` on an owned array `a` (consumed, like `x`): stored in place when `a` is
     /// unique, `i` inside and the elements are not heap values; else the runtime.
-    pub(crate) fn arr_assign(&mut self, a: Value, i: Value, x: Value, heap: bool) -> Value {
-        if heap {
+    pub(crate) fn arr_assign(&mut self, a: Value, i: Value, x: Value, et: &NTy) -> Value {
+        if et.heap() {
             return self.rt("marmot_arr_assign", &[a, i, x]);
         }
         let inside = self.arr_in_range(a, i);
@@ -105,8 +176,7 @@ impl FnGen<'_, '_, '_> {
         self.b.ins().jump(done, &[r.into()]);
         self.b.switch_to_block(fb);
         self.b.seal_block(fb);
-        let at = self.arr_slot(a, i);
-        self.b.ins().store(MemFlagsData::trusted(), x, at, 0);
+        self.arr_store(a, i, x, et);
         self.note_reuse_inline();
         self.b.ins().jump(done, &[a.into()]);
         self.b.switch_to_block(done);
@@ -116,7 +186,7 @@ impl FnGen<'_, '_, '_> {
 
     /// `xs.push(x)` on an owned array `a` (consumed, like `x`): written in place when `a` is
     /// unique and has room; else the runtime (which grows or copies it).
-    pub(crate) fn arr_push(&mut self, a: Value, x: Value) -> Value {
+    pub(crate) fn arr_push(&mut self, a: Value, x: Value, et: &NTy) -> Value {
         let n = self.arr_len(a);
         let cap = self.load(a, ARR_CAP);
         let room = self.b.ins().icmp(IntCC::UnsignedLessThan, n, cap);
@@ -131,8 +201,7 @@ impl FnGen<'_, '_, '_> {
         self.b.ins().jump(done, &[r.into()]);
         self.b.switch_to_block(fb);
         self.b.seal_block(fb);
-        let at = self.arr_slot(a, n);
-        self.b.ins().store(MemFlagsData::trusted(), x, at, 0);
+        self.arr_store(a, n, x, et);
         let n1 = self.b.ins().iadd_imm_s(n, 1);
         self.b.ins().store(MemFlagsData::trusted(), n1, a, ARR_LEN * 8);
         self.note_reuse_inline();

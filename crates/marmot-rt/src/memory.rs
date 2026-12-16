@@ -763,6 +763,10 @@ pub(crate) fn poison(p: V) {
                 o.tag = POISON;
             }),
             T_ARR => contents(p as *const ArrObj, |o| {
+                if o.heap == PACKED {
+                    drop(std::mem::take(&mut o.v).into_bytes());
+                    o.heap = 0;
+                }
                 let v = std::mem::take(&mut o.v);
                 if o.heap == 1 {
                     v.into_iter().for_each(|x| marmot_drop(x));

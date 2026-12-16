@@ -51,8 +51,17 @@ impl FnGen<'_, '_, '_> {
     pub(crate) fn elem_load(&mut self, xs: &Expr, p: Value, i: Value, checked: bool) -> R<Value> {
         let k = match self.res(&self.ty_of(xs)?) {
             NTy::Typed(k) => k,
-            _ if checked => return Ok(self.arr_load_checked(p, i, "marmot_arr_row")),
-            _ => return Ok(self.arr_load(p, i)),
+            other => {
+                let et = match other {
+                    NTy::Arr(et) => (*et).clone(),
+                    _ => NTy::Int,
+                };
+                return Ok(if checked {
+                    self.arr_load_checked(p, i, "marmot_arr_row", &et)
+                } else {
+                    self.arr_load(p, i, &et)
+                });
+            }
         };
         if !checked {
             return Ok(self.ta_load(p, i, k));

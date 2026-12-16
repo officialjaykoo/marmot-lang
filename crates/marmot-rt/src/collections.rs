@@ -4,14 +4,29 @@ use super::*;
 
 /// Reads array `p` (several may be read at once, even the same one twice).
 pub(crate) fn arr<'a>(p: V) -> &'a ArrObj {
-    live(p);
+    unpack(p);
     // SAFETY: p is a live array.
     unsafe { &*(p as *const ArrObj) }
 }
 
+/// A packed array (booleans one byte each) becomes the word form every runtime function reads.
+pub(crate) fn unpack(p: V) {
+    live(p);
+    // SAFETY: p is a live array; no reference into it is alive while it changes form (every
+    // accessor unpacks before it hands one out).
+    unsafe {
+        let o = &mut *(p as *mut ArrObj);
+        if o.heap == PACKED {
+            let bytes = std::mem::take(&mut o.v).into_bytes();
+            o.v = bytes.iter().map(|b| V::from(*b)).collect::<Vec<V>>().into();
+            o.heap = 0;
+        }
+    }
+}
+
 /// Updates array `p`, which the caller holds alone (made here, or from `make_mut`).
 pub(crate) fn arr_mut<'a>(p: V) -> &'a mut ArrObj {
-    live(p);
+    unpack(p);
     // SAFETY: p is a live array with a single holder, and no other view of it is alive.
     unsafe { &mut *(p as *mut ArrObj) }
 }
@@ -22,12 +37,17 @@ pub(crate) fn new_arr(heap: i64, v: Vec<V>) -> V {
 
 #[no_mangle]
 pub extern "C" fn marmot_arr_new(heap: i64) -> V {
+    if heap == PACKED {
+        return new_obj(ArrObj { tag: T_ARR, heap, v: RVec::from_bytes(Vec::new()) });
+    }
     new_arr(heap, Vec::new())
 }
 
 #[no_mangle]
 pub extern "C" fn marmot_arr_len(a: V) -> i64 {
-    arr(a).v.len() as i64
+    live(a);
+    // SAFETY: a is a live array; the length word is the same in both forms.
+    unsafe { (*(a as *const ArrObj)).v.len as i64 }
 }
 
 /// Element `i` (in range), borrowed.
@@ -59,7 +79,16 @@ pub(crate) fn unique_arr(a: V) -> V {
 #[no_mangle]
 pub extern "C" fn marmot_arr_push(a: V, x: V) -> V {
     let a = unique_arr(a);
-    arr_mut(a).v.push(x);
+    live(a);
+    // SAFETY: `a` is held alone (`unique_arr`).
+    let o = unsafe { &mut *(a as *mut ArrObj) };
+    if o.heap == PACKED {
+        let mut bytes = std::mem::take(&mut o.v).into_bytes();
+        bytes.push(u8::from(x != 0));
+        o.v = RVec::from_bytes(bytes);
+        return a;
+    }
+    o.v.push(x);
     a
 }
 

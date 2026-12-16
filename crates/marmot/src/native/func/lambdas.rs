@@ -106,7 +106,7 @@ impl FnGen<'_, '_, '_> {
         self.b.def_var(out, empty);
         let et = et.clone();
         self.counted(n, &mut |f: &mut Self, i| {
-            let x = f.arr_load(a, i);
+            let x = f.arr_load(a, i, &et);
             let mut args = vec![(x, et.clone())];
             if index {
                 args.push((i, NTy::Int));
@@ -114,7 +114,7 @@ impl FnGen<'_, '_, '_> {
             let v = f.lambda(lam, &args)?;
             if is_map {
                 let o = f.b.use_var(out);
-                let o = f.arr_push(o, v);
+                let o = f.arr_push(o, v, &out_t);
                 f.b.def_var(out, o);
             } else {
                 let (keep, skip, next) = (f.b.create_block(), f.b.create_block(), f.b.create_block());
@@ -125,7 +125,7 @@ impl FnGen<'_, '_, '_> {
                     f.dup(x);
                 }
                 let o = f.b.use_var(out);
-                let o = f.arr_push(o, x);
+                let o = f.arr_push(o, x, &et);
                 f.b.def_var(out, o);
                 f.b.ins().jump(next, &[]);
                 f.b.switch_to_block(skip);
@@ -148,7 +148,7 @@ impl FnGen<'_, '_, '_> {
         self.b.def_var(res, init);
         let et = et.clone();
         self.counted(n, &mut |f: &mut Self, i| {
-            let x = f.arr_load(a, i);
+            let x = f.arr_load(a, i, &et);
             let v = f.lambda(lam, &[(x, et.clone()), (i, NTy::Int)])?;
             // some: stop at the first true; every: stop at the first false.
             let stop = if some { v } else { f.b.ins().bxor_imm_s(v, 1) };
@@ -204,7 +204,7 @@ impl FnGen<'_, '_, '_> {
                 let h = self.b.ins().iconst(I64, 0);
                 let mut arr = self.rt("marmot_arr_new", &[h]);
                 for x in xs {
-                    arr = self.arr_push(arr, *x);
+                    arr = self.arr_push(arr, *x, &NTy::Float);
                 }
                 let r = self.rt("marmot_math_hypot", &[arr]);
                 self.drop_val(arr);
@@ -243,7 +243,7 @@ impl FnGen<'_, '_, '_> {
             } else {
                 i
             };
-            let x = f.arr_load(a, j);
+            let x = f.arr_load(a, j, &et);
             let v = f.lambda(lam, &[(x, et.clone()), (j, NTy::Int)])?;
             let cur = f.b.use_var(res);
             let r = f.b.ins().select(v, j, cur);
@@ -280,7 +280,7 @@ impl FnGen<'_, '_, '_> {
             } else {
                 i
             };
-            let x = f.arr_load(a, j);
+            let x = f.arr_load(a, j, &et);
             let cur = f.b.use_var(acc);
             let v = f.lambda(lam, &[(cur, tt.clone()), (x, et.clone()), (j, NTy::Int)])?;
             if tt.heap() {
@@ -307,7 +307,7 @@ impl FnGen<'_, '_, '_> {
         let n = self.arr_len(a);
         let et = et.clone();
         self.counted(n, &mut |f: &mut Self, i| {
-            let x = f.arr_load(a, i);
+            let x = f.arr_load(a, i, &et);
             let v = f.lambda(lam, &[(x, et.clone()), (i, NTy::Int)])?;
             let cur = f.b.use_var(acc);
             let next = f.rt("marmot_arr_extend", &[cur, v]);
@@ -331,7 +331,7 @@ impl FnGen<'_, '_, '_> {
         let n = self.arr_len(a);
         let tt = t.clone();
         self.counted(n, &mut |f: &mut Self, i| {
-            let x = f.arr_load(a, i);
+            let x = f.arr_load(a, i, &et);
             let cur = f.b.use_var(acc);
             let v = f.lambda(lam, &[(cur, tt.clone()), (x, (*et).clone())])?;
             if tt.heap() {
