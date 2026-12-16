@@ -655,14 +655,14 @@ impl pulp::WithSimd for SumFast<'_> {
         let (head, tail) = S::as_simd_f64s(self.0);
         let z = simd.splat_f64s(0.0);
         let (mut a0, mut a1, mut a2, mut a3) = (z, z, z, z);
-        let mut groups = head.chunks_exact(4);
-        for c in &mut groups {
+        let (groups, rest) = head.as_chunks::<4>();
+        for c in groups {
             a0 = simd.add_f64s(a0, c[0]);
             a1 = simd.add_f64s(a1, c[1]);
             a2 = simd.add_f64s(a2, c[2]);
             a3 = simd.add_f64s(a3, c[3]);
         }
-        for v in groups.remainder() {
+        for v in rest {
             a0 = simd.add_f64s(a0, *v);
         }
         let all = simd.add_f64s(simd.add_f64s(a0, a1), simd.add_f64s(a2, a3));
