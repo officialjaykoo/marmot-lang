@@ -42,6 +42,8 @@ MarmotLang is **"a language that verifies AI-written code before it runs"**: wri
    - Native output that differs from the golden files, heap values left over (`MARMOT_LEAK_CHECK=1`), or the check mode (`MARMOT_RC_CHECK=1`) stopping with a memory error is a **compiler bug**.
 9. **Stage gates:** start the next stage only after the previous stage passed its success criteria; if a stop criterion is hit, stop and report (08 chapter 8). The stage 1 budget is 4 weeks of real work.
 
+10. **Speed (owner decision 2026-12-16):** even if something is already fast, make it faster; drop a speed-up only if its gain is within measurement noise. Never skip one because the gain is "only 1.5x" or because marmot is "already faster than Go": build it, measure it (A/B in one interleaved run against the old build and against Go, min or median of many runs), keep it unless the gain is noise, and write the numbers (x Go) in `tests/perf/README.md`. A speed-up that gives the same result goes into the original function, not under a new name (`docs/rules/09-naming.md` rule 3).
+
 ## 2. Standard execution loop
 
 Repeat these 5 steps for every task.

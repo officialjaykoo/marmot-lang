@@ -252,3 +252,115 @@ full table) runs, ms, whole process; Go and Node in the same run. All outputs id
 - **`BitSet` not built:** a proxy sieve to 200M in Go, `[]bool` 2889 ms against a `uint64` bit array 1939 ms
   (1.5x); marmot `boolean[]` was 3199 ms (1.1x Go). No gain at 5M. Memory 8x smaller is the real gain; kept as a follow-up.
 - Programs added: `fill`, `sortkey` (`programs/`, `go/`); the Node shim `tests/diff/driver.mjs` got `list.sortByKey`, `simd.sumFast`.
+
+## Batch 10: `BitSet` and string scan loops (2026-12-16)
+
+Owner rule: *even if it is already fast, make it faster; drop an extra only if the gain is within
+measurement noise.* Everything below was built first and measured second. Machine as above. Timings
+on this laptop moved 2x within one session (the Go column shows it), so every comparison is
+interleaved in one run; "x Go" is marmot / Go from the same run.
+
+### `BitSet` (`docs/builtins/bitset.md`): sieve of Eratosthenes, all four programs in one run
+
+Programs: `bitsieve`, `boolsieve` (5M) and `bitsieveBig`, `boolsieveBig` (200M) in `programs/`, with
+Go twins in `go/` (`[]bool`, and `[]uint64` with shifts and masks). `node tests/perf/run.mjs --only
+bitsieve,boolsieve,bitsieveBig,boolsieveBig --no-node` (Node cannot hold 200M booleans).
+
+| 5M (median of 9, ms) | marmot | Go | x Go |
+|---|---:|---:|---:|
+| bit set (`BitSet` / Go `[]uint64`) | 31 | 23 | 1.35 |
+| byte per number (`boolean[]` / Go `[]bool`) | 43 | 32 | 1.34 |
+| marmot `BitSet` against marmot `boolean[]` | 0.72 | | |
+
+| 200M (median of 5, ms) | marmot | Go | x Go |
+|---|---:|---:|---:|
+| bit set | 2447 | 1789 | 1.37 |
+| byte per number | 3100 | 2756 | 1.12 |
+| marmot `BitSet` against Go `[]bool` | 0.89 | | |
+
+A second run in a slow phase of the machine (interleaved, min of 15 / 5): 5M BitSet 59, boolean[] 85,
+Go bits 35, Go `[]bool` 46; 200M BitSet 4206, boolean[] 5065, Go bits 3999, Go `[]bool` 4978: the
+same order (BitSet 0.69x / 0.83x of `boolean[]`).
+
+Peak working set (polled every 3 ms, max of 3 runs):
+
+| | 5M | 200M |
+|---|---:|---:|
+| marmot `BitSet` | 6.0 MiB | 29.2 MiB |
+| marmot `boolean[]` | 14.7 MiB | 262.7 MiB |
+| Go bits (`[]uint64`) | 6.3 MiB | 30.3 MiB |
+| Go `[]bool` | 11.3 MiB | 197.4 MiB |
+
+Kept: `BitSet` is 1.4x faster than `boolean[]` at 5M and 1.27x at 200M (8-9x less memory), and as
+small as Go's bit array. Two things made it fast: `get`/`set` are inline (bounds compare, shift, one
+load; `set` also needs the set to be held alone, else the runtime copies it), and a literal `true`
+or `false` argument to `set` compiles to one `or` or `and-not` instead of a `select` (5M: 44 -> 31).
+Gap that stays: the inner loop reloads the pointer, length and count word each iteration (no
+loop-invariant hoisting in Cranelift). `boolean[]` at 200M uses 65 MiB more than Go's `[]bool`
+(not looked into; candidate).
+
+### Strings: the TS-exact UTF-16 functions in scan loops
+
+`programs/strbench.marmot.ts` (and `go/strbench.go`; run by hand, it prints its own milliseconds and
+the sums differ by design: UTF-16 against bytes) does six jobs on 300k lines of ASCII and of Korean
+text (11 MB / 19.5 MB): split + `length`, `indexOf` of every word, `codePointAt` of every position,
+`slice` per line, `startsWith`/`includes` per line, `toUpperCase` per line.
+
+**Bug found (quadratic):** `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith` with a
+position re-scanned the string from its start on every call (`byte_of_u16` and a prefix
+`encode_utf16().count()`), so a loop `text.indexOf(word, at + 1)` was O(n^2): 20,000 hits in 700 KB
+took **4503 ms** (ASCII) and **8634 ms** (Korean); the full 300k-line program did not finish in
+5 minutes. Now **1 ms** and **3 ms** for those 20k-line inputs, and 19 / 34 ms at 300k lines. No new
+name: same results, so the original got faster (naming rule 3).
+
+What changed in the runtime (`crates/marmot-rt/src/strings.rs`, same semantics, `tests/diff/string-scan`):
+
+- `s.length` is counted once (one vectorized pass over the bytes, no allocation, no UTF-16 copy),
+  kept in the string, maintained through `+=`, and read inline by compiled code (`len16`, word 1 of the string).
+- ASCII text is recognised by `length == byte length`; it needs no index.
+- Long non-ASCII text keeps a checkpoint every 64 UTF-16 units plus the last conversion, so a position
+  <-> byte conversion scans a few characters, not the prefix.
+- Short non-ASCII strings are sliced by scanning instead of building a UTF-16 copy first.
+- The string object stays 48 bytes (a first version with two extra cache fields made ASCII slice,
+  `startsWith` and `toUpperCase` 20-50% slower; the A/B caught it).
+
+A/B against the build before the change (same program without the `indexOf` stage, interleaved,
+min of 21 runs, ms):
+
+| stage | ASCII old -> new | x | Korean old -> new | x |
+|---|---:|---:|---:|---:|
+| split + length | 32 -> 30 | 0.94 | 56 -> 30 | 0.54 |
+| `codePointAt` of every position | 71 -> 51 | 0.72 | 59 -> 54 | 0.95 |
+| `slice` per line | 10 -> 11 | 1.10 | 31 -> 18 | 0.58 |
+| `startsWith` + `includes` per line | 13 -> 14 | 1.08 | 19 -> 20 | 1.05 |
+| `toUpperCase` per line | 23 -> 24 | 1.04 | 122 -> 96 | 0.79 |
+
+(Same binary against a copy of itself: within +-5% except `codePointAt` +-15%.)
+
+Against Go, same program (min of 11, ms; Go slices strings without copying, marmot copies):
+ASCII split 36 vs 2, `indexOf` 19 vs 3, `codePointAt` 58 vs 62 (0.94), `slice` 14 vs 0,
+`startsWith` 16 vs 0, `toUpperCase` 30 vs 54 (0.56); Korean split 38 vs 7, `indexOf` 42 vs 13,
+`codePointAt` 61 vs 81 (0.75), `slice` 20 vs 0, `startsWith` 17 vs 2, `toUpperCase` 114 vs 89. What is
+left is allocation of every substring: string views (a slice that shares its parent's bytes) would
+close most of it and are the next candidate.
+
+### Byte-based helpers: built, measured, dropped
+
+Built as `str.byteLen`, `str.byteAt`, `str.sliceBytes`, `str.find` (Rust names, byte offsets) and
+timed against the TS function in the same program (300k lines, min of 15, ms; after the fixes above):
+
+| job | TS function | byte helper |
+|---|---|---|
+| length of every line (ASCII / Korean) | `length` 3 / 3 | `byteLen` 1 / 1 |
+| every occurrence in the whole text (ASCII / Korean) | `indexOf` 16 / 80 -> 34 after the scan hint | `find` 37 / 36 |
+| first occurrence in each line (ASCII / Korean) | `indexOf` 16 / 18 | `find` 32 / 38 |
+| every position, length hoisted (ASCII / Korean) | `codePointAt` 50 / 31 | `byteAt` 49 / 59 |
+| `slice` of each line (ASCII / Korean) | `slice` 11 / 17 | `sliceBytes` 22 / 21 |
+
+`byteLen` was 7-10 ms against 1-2 ms before `length` was cached and counted without allocating; now
+the gap (2 ms over 300k calls) is at timer resolution, so it was dropped. `find` returns an `Option`
+(a heap record per hit) and lost everywhere once `indexOf` got its fix; its one win (Korean whole-text
+loop, 2.2x) disappeared with the scan hint. `byteAt` and `sliceBytes` were equal or slower. None of
+the four is in the language. `str.lines` was not built: `split("\n")` already searches with `memmem`
+and allocates the same substrings (`split + length` above), and Rust's `lines` also drops `\r` and
+the last empty line, which is a semantic change, not a speed one.
