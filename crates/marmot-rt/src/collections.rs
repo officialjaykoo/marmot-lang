@@ -327,6 +327,25 @@ pub extern "C" fn marmot_arr_sorted_str(a: V) -> V {
     c
 }
 
+/// `list.sortByKey(xs, key)`: a sorted copy of `a` ordered by `keys[i]` (the key of `a[i]`, computed
+/// once by the caller; both borrowed). Stable: equal keys keep their order. `kind` 0: integer keys;
+/// 1: doubles (`total_cmp`); 2: string keys in UTF-16 unit order (the order of `toSorted()` and `<`).
+#[no_mangle]
+pub extern "C" fn marmot_arr_sort_by_key(a: V, keys: V, kind: i64) -> V {
+    let (o, k) = (arr(a), arr(keys));
+    let mut order: Vec<usize> = (0..o.v.len()).collect();
+    if kind == 2 {
+        order.sort_by(|&x, &y| s(k.v[x]).encode_utf16().cmp(s(k.v[y]).encode_utf16()));
+    } else if kind == 1 {
+        // doubles in the total order: -0 before +0, NaN last
+        order.sort_by(|&x, &y| fl(k.v[x]).total_cmp(&fl(k.v[y])));
+    } else {
+        order.sort_by_key(|&i| k.v[i]);
+    }
+    let h = o.heap == 1;
+    new_arr(o.heap, order.into_iter().map(|i| dup_if(h, o.v[i])).collect())
+}
+
 /// `flat()` of an array of arrays (depth 1); `heap` says whether the inner elements are values on the heap.
 #[no_mangle]
 pub extern "C" fn marmot_arr_flat(a: V, heap: i64) -> V {

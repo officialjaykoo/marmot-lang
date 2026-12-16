@@ -278,6 +278,17 @@ The namespace form of `xs.filter`.
 
 - Example: `list.filter([1, 2], (x) => x > 1)`
 
+## list.sortByKey
+
+```ts
+list.sortByKey<T, U>(xs: T[], key: (a0: T) => U): T[]
+```
+
+A new array sorted by the key of each element (`int`, `number` or `string`; strings in UTF-16 order, numbers with -0 before +0 and NaN last). Stable: equal keys keep their order. `key` runs once per element, so it is faster than `toSorted` with a compare function.
+
+- Differs from TS: Not in TS: `toSorted((a, b) => key(a) - key(b))` runs the key function about n log n times.
+- Example: `list.sortByKey(["pear", "fig"], (w) => w.length)`
+
 ## list.fold
 
 ```ts

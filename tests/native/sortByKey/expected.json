@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "id abcde\ngroup bdcae\nneg edcba\nwords fig,pear,kiwi,plum,apple\nutf16 97,128512,57344\nnone 0 rows cabde\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

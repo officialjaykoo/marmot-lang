@@ -140,6 +140,44 @@ impl FnGen<'_, '_, '_> {
         Ok((self.b.use_var(out), t))
     }
 
+    /// `list.sortByKey(xs, (x) => key)`: the keys are computed once, then a stable native sort.
+    pub(crate) fn list_sort_by_key(&mut self, xs: &Expr, lam: &Expr, t: NTy) -> R<(Value, NTy)> {
+        let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else {
+            return Err(self.err(xs.span, "this list"));
+        };
+        let ExprKind::Lambda { ret: Some(r), .. } = &lam.kind else {
+            return Err(self.err(lam.span, "this key function"));
+        };
+        let key_t = self.ty(r).ok_or_else(|| self.err(lam.span, "this key type"))?;
+        let kind = match self.res(&key_t) {
+            NTy::Int => 0,
+            NTy::Float => 1,
+            NTy::Str => 2,
+            _ => return Err(self.err(lam.span, "this sort key")),
+        };
+        let (a, _, owned) = self.borrow(xs)?;
+        let n = self.arr_len(a);
+        let heap = self.b.ins().iconst(I64, i64::from(key_t.heap()));
+        let keys = self.b.declare_var(I64);
+        let empty = self.rt("marmot_arr_new", &[heap]);
+        self.b.def_var(keys, empty);
+        let et = (*et).clone();
+        self.counted(n, &mut |f: &mut Self, i| {
+            let x = f.arr_load(a, i, &et);
+            let k = f.lambda(lam, &[(x, et.clone())])?;
+            let o = f.b.use_var(keys);
+            let o = f.arr_push(o, k, &key_t);
+            f.b.def_var(keys, o);
+            Ok(None)
+        })?;
+        let ks = self.b.use_var(keys);
+        let kv = self.b.ins().iconst(I64, kind);
+        let out = self.rt("marmot_arr_sort_by_key", &[a, ks, kv]);
+        self.drop_val(ks);
+        self.release(a, owned);
+        Ok((out, t))
+    }
+
     pub(crate) fn some_every(&mut self, xs: &Expr, et: &NTy, lam: &Expr, some: bool) -> R<(Value, NTy)> {
         let (a, _, owned) = self.borrow(xs)?;
         let n = self.arr_len(a);

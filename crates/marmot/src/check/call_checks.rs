@@ -225,6 +225,21 @@ impl Checker {
                     );
                 }
             }
+            "list.sortByKey" => {
+                if let Some(ExprKind::Lambda { ret: Some(key), .. }) = args.get(1).map(|f| &f.kind) {
+                    if !matches!(self.resolve(key), Ty::Int | Ty::Float | Ty::Str | Ty::Unknown) {
+                        self.err(
+                            Diagnostic::new(
+                                "MARMOT-E201",
+                                span,
+                                format!("list.sortByKey needs an int, number or string key (got {})", key.show()),
+                            )
+                            .hint("For other keys sort with toSorted and a compare function.")
+                            .fix("list.sortByKey(xs, (x) => x.id)"),
+                        );
+                    }
+                }
+            }
             "json.encode" => {
                 self.typed_data(name, args, span);
                 if args.first().is_some_and(|a| self.holds_fn(&a.ty, &mut BTreeSet::new())) {

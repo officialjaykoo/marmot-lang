@@ -172,6 +172,7 @@ pub const ENTRIES: &[Entry] = &[
     e(M(Arr), "with", "index, value", "A new array with only the element at `index` changed. Out of range stops the program (RangeError).", "The original stays as it is (`xs[i] = v` changes that variable).", "[1, 2, 3].with(0, 9)"),
     e(N("list"), "map", "xs, f", "The namespace form of `xs.map` (the callback takes one argument).", "", "list.map([1, 2], (x) => x + 1)"),
     e(N("list"), "filter", "xs, f", "The namespace form of `xs.filter`.", "", "list.filter([1, 2], (x) => x > 1)"),
+    e(N("list"), "sortByKey", "xs, key", "A new array sorted by the key of each element (`int`, `number` or `string`; strings in UTF-16 order, numbers with -0 before +0 and NaN last). Stable: equal keys keep their order. `key` runs once per element, so it is faster than `toSorted` with a compare function.", "Not in TS: `toSorted((a, b) => key(a) - key(b))` runs the key function about n log n times.", "list.sortByKey([\"pear\", \"fig\"], (w) => w.length)"),
     e(N("list"), "fold", "xs, initial, f", "Combines from the front.", "", "list.fold([1, 2], 0, (acc, x) => acc + x)"),
     e(N("list"), "get", "xs, i", "The element at `i` (`none` out of range). The same as `xs[i]`.", "", "list.get([1, 2], 5)"),
     e(N("list"), "set", "xs, i, value", "A new array with the element at `i` changed (`none` out of range).", "The original stays as it is; does not stop out of range.", "list.set([1, 2], 0, 9)"),

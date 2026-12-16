@@ -718,6 +718,7 @@ impl FnGen<'_, '_, '_> {
                 };
                 self.list_map(e, name == "list.map", xs, &et, lam, false)
             }
+            ("list.sortByKey", [xs, lam]) => self.list_sort_by_key(xs, lam, t),
             ("list.fold", [xs, init, lam]) => self.list_fold(e, xs, init, lam),
             ("map.map" | "map.filter" | "map.fold", _) => self.map_hof(e, name, args),
             ("#bit.and" | "#bit.or" | "#bit.xor" | "#bit.shl" | "#bit.shr" | "#bit.ushr" | "#bit.not", _) => {
