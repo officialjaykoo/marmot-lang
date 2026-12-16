@@ -9,6 +9,7 @@ description = "MarmotLang native runtime, linked into every program `marmot buil
 crate-type = ["staticlib"]
 doctest = false
 [dependencies]
+serde = "1"
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 regress = { version = "0.12", features = ["utf16"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }

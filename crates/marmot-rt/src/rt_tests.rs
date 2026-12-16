@@ -296,6 +296,47 @@ pub(crate) mod tests {
         });
     }
 
+    /// The one-pass decoder accepts what the tree path accepts and builds the same value.
+    #[test]
+    fn one_pass_decode_agrees_with_the_tree_path() {
+        const T: &str = "r5:1:ai1:bf1:cs1:dar1:1:xi1:ens";
+        both(|| {
+            let (ptr, len) = desc(T);
+            let ds = descs(ptr, len);
+            for (lenient, doc) in [
+                (true, r#"{"a":1,"b":2.5,"c":"x","d":[{"x":1},{"x":-2}],"e":"y"}"#),
+                (true, r#"{"e":null,"d":[],"c":"é\n\u00e9","b":1e3,"a":3.0}"#),
+                (true, r#"{"a":1,"b":2,"c":"x","d":[]}"#),
+                (true, r#"{"a":1,"a":2,"b":2,"c":"x","d":[],"zzz":[1,{"q":null}]}"#),
+                (true, r#"{"a":9007199254740993,"b":2,"c":"x","d":[]}"#),
+                (true, r#"{"a":1.5,"b":2,"c":"x","d":[]}"#),
+                (true, r#"{"a":1,"b":"2","c":"x","d":[]}"#),
+                (true, r#"{"a":1,"b":2,"c":"x","d":[{"x":true}]}"#),
+                (true, r#"{"a":1,"b":2,"d":[]}"#),
+                (true, r#"{"a":1,"b":2,"c":"x","d":[]} x"#),
+                (true, r#"[1]"#),
+                (true, "not json"),
+                (false, r#"{"a":1,"b":2,"c":"x","d":[],"e":null}"#),
+                (false, r#"{"a":1,"b":2,"c":"x","d":[],"e":null,"extra":1}"#),
+                (false, r#"{"a":1,"b":2,"c":"x","d":[]}"#),
+            ] {
+                let slow = serde_json::from_str::<serde_json::Value>(doc)
+                    .ok()
+                    .and_then(|v| decode_at(&v, &ds.main, &ds, lenient, &mut "$".to_string()).ok());
+                let fast = decode_fast(doc, &ds.main, &ds, lenient);
+                match (slow, fast) {
+                    (Some(a), Some(b)) => {
+                        assert!(eq(a, b, &ds.main, &ds), "{doc}");
+                        marmot_drop(a);
+                        marmot_drop(b);
+                    }
+                    (None, None) => {}
+                    (a, b) => panic!("{doc}: tree path {a:?}, one pass {b:?}"),
+                }
+            }
+        });
+    }
+
     #[test]
     fn json_decode_errors_free_what_was_built() {
         both(|| {

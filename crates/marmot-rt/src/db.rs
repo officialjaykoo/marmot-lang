@@ -119,6 +119,9 @@ pub(crate) fn ensure_table(conn: &rusqlite::Connection, t: &str) -> rusqlite::Re
 
 /// A row read back from its JSON text.
 pub(crate) fn decode_row(t: &str, data: &str, ds: &Descs) -> V {
+    if let Some(x) = decode_fast(data, &ds.main, ds, false) {
+        return x;
+    }
     serde_json::from_str::<serde_json::Value>(data).ok().and_then(|v| decode(&v, &ds.main, ds)).unwrap_or_else(|| {
         let shown: String = data.chars().take(120).collect();
         panic_msg(&format!("bad row in table {t}: the stored JSON {shown} does not decode as the table's row type"))
@@ -538,6 +541,9 @@ pub(crate) fn decode_at(
 #[no_mangle]
 pub extern "C" fn marmot_json_decode(text: V, ptr: V, len: i64) -> V {
     let ds = descs(ptr, len);
+    if let Some(x) = decode_fast(s(text), &ds.main, &ds, true) {
+        return ok(x, heap(&ds.main, &ds));
+    }
     match serde_json::from_str::<serde_json::Value>(s(text)) {
         Err(_) => err(new_str("invalid JSON".into()), true),
         Ok(v) => match decode_at(&v, &ds.main, &ds, true, &mut "$".to_string()) {

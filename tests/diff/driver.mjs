@@ -89,8 +89,42 @@ Object.assign(globalThis.simd, {
   scale: (a, k) => a.map((x) => x * k),
 });
 
+
+// `json` namespace and `fs` capability for programs that read and write files (tests/perf/json*):
+// `json.encode` is a copy whose record keys are in name order (marmot's order); `json.decode`
+// is JSON.parse (no type check: the perf programs only decode what they wrote).
+const sorted = (x) =>
+  Array.isArray(x) ? x.map(sorted)
+  : x !== null && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])]))
+  : x;
+globalThis.json = {
+  encode: sorted,
+  stringify: (j) => JSON.stringify(j),
+  decode(text) {
+    try {
+      return { kind: "ok", value: JSON.parse(text) };
+    } catch {
+      return { kind: "err", error: "invalid JSON" };
+    }
+  },
+};
+const nodeFs = await import("node:fs");
+const fsShim = {
+  readText(path) {
+    try {
+      return { kind: "ok", value: nodeFs.readFileSync(path, "utf8") };
+    } catch {
+      return { kind: "err", error: "NOT_FOUND" };
+    }
+  },
+  writeText(path, text) {
+    nodeFs.writeFileSync(path, text);
+    return { kind: "ok", value: text.length };
+  },
+};
+
 const m = await import(pathToFileURL(process.argv[2]).href);
-const r = m.main({ args: process.argv.slice(3), flags: new Map() });
+const r = m.main({ args: process.argv.slice(3), flags: new Map() }, fsShim);
 process.stdout.write(r.stdout);
 process.stderr.write(r.stderr);
 process.exitCode = r.code;
