@@ -469,3 +469,46 @@ written with the old API (`--old-program wkpingOld`, `wkstreamOld`); x Go is by 
   to Go is the element loop `t[i] = t[i] * 2`, not the messages.
 - No change for programs without workers (the runtime's typed arrays gained a detached flag): `fill`
   median 125.5 → 127.9 ms (min 87.8 / 120.3, noise; Go 38.6), `matmul` median 199.4 → 196.5 ms (Go 421.7).
+
+## Batch 13: bounds checks in loops (2026-12-17)
+
+Loop versioning (`crates/marmot/src/native/func/versions.rs`, after LLVM's loop versioning and
+IRCE and the induction-variable facts of Go's prove pass and V8 TurboFan): a counted loop whose
+counter starts at 0 or more and only grows is compiled twice, and one test before the loop
+(`bound <= xs.length` for every array, typed array or `BitSet` indexed by the counter, plus "held
+alone", "booleans packed" and "reuse counting off" when the body writes) picks the copy without
+index, uniqueness and form checks, with the element pointer and length loaded once. `BitSet`
+`get`/`set` read and write the word in compiled code. Also in this batch: `for (i = a; i <= b; i++)
+xs.push(lit)` became a fill (before only `<`), float values no longer go through an integer
+register between two float operations, and a runtime bug was fixed: `#arr.pushN` turned a packed
+`boolean[]` (one byte per element) into words (eight bytes), so the first fill of a `boolean[]`
+made it 8x larger and every later loop took the slow path.
+
+Same machine, `node tests/perf/ab.mjs <program> --old <batch 12 runtime> --old-marmot <batch 12
+compiler>`, interleaved, 15 runs (9 for the `Big` programs), ms (min / median); x Go by median.
+
+| program | what | old | new | go | old x go | new x go |
+|---|---|---:|---:|---:|---:|---:|
+| `numeric` | fill 5M `boolean[]`, sieve, float sum | 110 / 178 | 99 / 117 | 90 / 96 | 1.86 | 1.22 |
+| `bitsieve` | `BitSet` sieve to 50M | 79 / 90 | 65 / 68 | 56 / 59 | 1.53 | 1.17 |
+| `wktransfer` | 32 MB `Float64Array` doubled in a worker, 20 round trips | 331 / 345 | 162 / 205 | 155 / 171 | 2.02 | 1.20 |
+| `fill` | 20M `boolean[]` and 5M `number[]` by push loops | 100 / 125 | 23 / 26 | 39 / 43 | 2.88 | 0.60 |
+| `boolsieve` | `boolean[]` sieve | 111 / 124 | 80 / 86 | 70 / 77 | 1.61 | 1.12 |
+| `bitsieveBig` | `BitSet` sieve, large | 5651 / 6408 | 3656 / 4009 | 4070 / 4126 | 1.55 | 0.97 |
+| `boolsieveBig` | `boolean[]` sieve, large | 5840 / 6412 | 4302 / 5091 | 5043 / 5107 | 1.26 | 1.00 |
+
+- `numeric` split in two (same run style, 11 runs): the sieve half 99 / 122 → 81 / 86 ms; the
+  float half (`x += 1 / (i * i)`) 55.6 / 57.0 → 50.7 / 54.2 ms, from removing the `vmovq` round
+  trips (small, same direction in min and median, kept). The first release build of this batch
+  measured `numeric` at 173 / 215 ms (slower than before): that was the `pushN` bug above, which
+  the new `<=` fill exposed in this program.
+- `numeric`'s inner sieve loop `for (j = i * 2; j <= n; j += i) flags[j] = false` is now four
+  instructions in its fast copy (store a byte, add, compare, branch; `j + i` cannot overflow by
+  the counter's range), as in Go.
+- `wktransfer`'s loop `t[i] = t[i] * 2` is now load, multiply, store; the rest is the transfers.
+- `recarr` by stage (min, 15 runs): `forOf` 63 → 35 ms; `indexed` 19 → 26 and `map` 103 → 117
+  are noise: the loop's instructions are the same in both builds (only the registers differ).
+- No change (9 runs, medians old → new, Go): `recursion` 203 → 199 (193), `sort` 55 → 51 (79),
+  `sortkey` 135 → 138 (616), `strings` 61 → 59 (94), `strviews` by stage equal, `matmul` 189 → 172
+  (437), `sortedmap` 422 → 429 (226), `heapq` 740 → 737 (707), `dequeq` 119 → 114 (83), `wkping`
+  352 → 362 (136), `counting` 99 → 101 (102).

@@ -128,6 +128,8 @@ impl FnGen<'_, '_, '_> {
 
     pub(crate) fn stmt(&mut self, s: &Stmt, after: &Set) -> R<bool> {
         self.set_loc(s.span);
+        // positions proven for a counter hold until a statement assigns it (`versions.rs`)
+        self.forget_known(s);
         // `for...of`, `switch` and `try` forget the range facts of what they assign (`ranges.rs`)
         if !matches!(s.kind, StmtKind::ForOf { .. } | StmtKind::Switch { .. } | StmtKind::Try { .. }) {
             return self.stmt_inner(s, after);
@@ -258,36 +260,43 @@ impl FnGen<'_, '_, '_> {
                 let entry = self.ranges.clone();
                 let end_hi = self.range_of(end).1;
                 let var_r = (start_r.0, end_hi.saturating_sub(1));
-                self.run_loop(
-                    body,
-                    after,
-                    &head,
-                    &lb,
-                    None,
-                    &mut |f: &mut Self| {
-                        f.set_ctx(&[end], &end_after);
-                        let (ev, _) = f.expr(end)?;
-                        let i = f.b.use_var(iv);
-                        Ok(f.b.ins().icmp(IntCC::SignedLessThan, i, ev))
-                    },
-                    &mut |f: &mut Self| {
-                        let i = f.b.use_var(iv);
-                        let next = f.b.ins().iadd_imm_s(i, 1);
-                        // past 2^53 TS's `i++` stays put (the loop never ends): stop instead;
-                        // no check when `i < end <= 2^53` (`ranges.rs`)
-                        if end_hi > super::ranges::MAX {
-                            f.exact(next);
-                        }
-                        f.b.def_var(iv, next);
-                        Ok(())
-                    },
-                    &mut |f: &mut Self| {
-                        if var_r.0 <= var_r.1 {
-                            f.ranges.insert(var.clone(), var_r);
-                        }
-                        Ok(())
-                    },
-                )?;
+                let plan = self.plan_range(var, start, end, body);
+                let mut go = |f: &mut Self| {
+                    f.run_loop(
+                        body,
+                        after,
+                        &head,
+                        &lb,
+                        None,
+                        &mut |f: &mut Self| {
+                            f.set_ctx(&[end], &end_after);
+                            let (ev, _) = f.expr(end)?;
+                            let i = f.b.use_var(iv);
+                            Ok(f.b.ins().icmp(IntCC::SignedLessThan, i, ev))
+                        },
+                        &mut |f: &mut Self| {
+                            let i = f.b.use_var(iv);
+                            let next = f.b.ins().iadd_imm_s(i, 1);
+                            // past 2^53 TS's `i++` stays put (the loop never ends): stop instead;
+                            // no check when `i < end <= 2^53` (`ranges.rs`)
+                            if end_hi > super::ranges::MAX {
+                                f.exact(next);
+                            }
+                            f.b.def_var(iv, next);
+                            Ok(())
+                        },
+                        &mut |f: &mut Self| {
+                            if var_r.0 <= var_r.1 {
+                                f.ranges.insert(var.clone(), var_r);
+                            }
+                            Ok(())
+                        },
+                    )
+                };
+                match plan {
+                    Some(p) => self.versioned(p, sv, &mut go)?,
+                    None => go(self)?,
+                }
                 self.ranges = entry;
                 Ok(false)
             }
@@ -382,7 +391,18 @@ impl FnGen<'_, '_, '_> {
                         f.guard(cond);
                         Ok(())
                     };
-                    self.run_loop(body, after, &head, &lb, None, &mut test, &mut |_| Ok(()), &mut guard)?;
+                    let plan = self.plan_while(cond, body);
+                    let mut go = |f: &mut Self| {
+                        f.run_loop(body, after, &head, &lb, None, &mut test, &mut |_| Ok(()), &mut guard)
+                    };
+                    match plan {
+                        Some(p) => {
+                            let (c, _) = self.vars.get(p.counter()).cloned().ok_or("loop counter (compiler bug)")?;
+                            let start = self.b.use_var(c);
+                            self.versioned(p, start, &mut go)?;
+                        }
+                        None => go(self)?,
+                    }
                 }
                 self.ranges = entry;
                 Ok(false)
@@ -462,6 +482,8 @@ impl FnGen<'_, '_, '_> {
         step: &mut dyn FnMut(&mut Self) -> R<()>,
         elem: &mut dyn FnMut(&mut Self) -> R<()>,
     ) -> R<()> {
+        // the facts of a versioned copy hold where the body starts, after the test (`versions.rs`)
+        let facts = std::mem::take(&mut self.next_known);
         let (header, body_b, latch, exit_hdr, exit) = (
             self.b.create_block(),
             self.b.create_block(),
@@ -478,11 +500,14 @@ impl FnGen<'_, '_, '_> {
         self.b.switch_to_block(body_b);
         self.b.seal_block(body_b);
         elem(self)?;
+        let known_outer = self.known.clone();
+        self.known.extend(facts);
         self.drop_dead(lb);
         let pinned_base = self.pinned.len() - usize::from(pinned.is_some());
         self.jumps.push(Jump::Loop { latch, exit, head: head.clone(), after: after.clone(), pinned: pinned_base });
         let done = self.block(body, head)?;
         self.jumps.pop();
+        self.known = known_outer;
         if !done {
             self.b.ins().jump(latch, &[]);
         }

@@ -650,7 +650,7 @@ const map = {
   keys: <K, V>(m: Map<K, V>): K[] => [...m.keys()],
   values: <K, V>(m: Map<K, V>): V[] => [...m.values()],
 };
-const str = { slice: (s: string, a: number, b: number): string => [...s].slice(a, b).join("") };
+const str = { sliceChars: (s: string, a: number, b: number): string => [...s].slice(a, b).join("") };
 "#;
 
 fn bun() -> Option<PathBuf> {

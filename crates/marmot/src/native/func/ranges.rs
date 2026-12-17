@@ -134,7 +134,7 @@ impl FnGen<'_, '_, '_> {
             ExprKind::Int(k) => (*k, *k),
             ExprKind::Var(v) => self.ranges.get(v).copied().unwrap_or(FULL),
             ExprKind::Field(x, f) if f == "length" => match self.ty_of(x).map(|t| self.res(&t)) {
-                Ok(NTy::Arr(_) | NTy::Str) => (0, MAX - 1),
+                Ok(NTy::Arr(_) | NTy::Str | NTy::Typed(_) | NTy::BitSet) => (0, MAX - 1),
                 _ => FULL,
             },
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
@@ -192,19 +192,7 @@ impl FnGen<'_, '_, '_> {
         for n in names.iter().filter(|n| self.is_int_var(n)) {
             let mut vals = Vec::new();
             assignments(body, n, &mut vals);
-            let step = |e: &Expr| -> Option<i64> {
-                // `n + d` / `d + n` → +1 when d >= 0; `n - d` → -1 when d >= 0
-                let ExprKind::Binary(op, a, b) = &e.kind else { return None };
-                let is_n = |x: &Expr| matches!(&x.kind, ExprKind::Var(v) if v == n);
-                let d = match op {
-                    BinOp::Add if is_n(a) => b,
-                    BinOp::Add if is_n(b) => a,
-                    BinOp::Sub if is_n(a) => b,
-                    _ => return None,
-                };
-                (self.range_of(d).0 >= 0).then_some(if *op == BinOp::Sub { -1 } else { 1 })
-            };
-            let dirs: Vec<Option<i64>> = vals.iter().map(|e| step(e)).collect();
+            let dirs: Vec<Option<i64>> = vals.iter().map(|e| self.step_dir(n, e)).collect();
             let start = before.get(n).copied().unwrap_or(FULL);
             if dirs.iter().all(|d| *d == Some(1)) && start.0 != FULL.0 {
                 keep.push((n.clone(), (start.0, FULL.1)));
@@ -215,6 +203,27 @@ impl FnGen<'_, '_, '_> {
         for (n, r) in keep {
             self.ranges.insert(n, r);
         }
+    }
+
+    /// `n + d` / `d + n` → +1 when d >= 0; `n - d` → -1 when d >= 0 (as known here).
+    fn step_dir(&self, n: &str, e: &Expr) -> Option<i64> {
+        let ExprKind::Binary(op, a, b) = &e.kind else { return None };
+        let is_n = |x: &Expr| matches!(&x.kind, ExprKind::Var(v) if v == n);
+        let d = match op {
+            BinOp::Add if is_n(a) => b,
+            BinOp::Add if is_n(b) => a,
+            BinOp::Sub if is_n(a) => b,
+            _ => return None,
+        };
+        (self.range_of(d).0 >= 0).then_some(if *op == BinOp::Sub { -1 } else { 1 })
+    }
+
+    /// Whether every assignment to `int` local `n` in `body` increases it (after `loop_entry`:
+    /// what the body assigns is not known).
+    pub(crate) fn only_grows(&self, n: &str, body: &[Stmt]) -> bool {
+        let mut vals = Vec::new();
+        assignments(body, n, &mut vals);
+        vals.iter().all(|e| self.step_dir(n, e) == Some(1))
     }
 
     /// Narrows counters by a loop test that holds where the body starts (`i < n && …`).

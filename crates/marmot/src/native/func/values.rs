@@ -294,12 +294,25 @@ impl FnGen<'_, '_, '_> {
         self.b.set_srcloc(SourceLoc::new(span.start));
     }
 
+    /// The `f64` of a `number`'s bits. Bits just made from an `f64` give that `f64` back (no move
+    /// from a float register to an integer register and back).
     pub(crate) fn as_float(&mut self, v: Value) -> Value {
-        self.b.ins().bitcast(F64, MemFlagsData::new(), v)
+        self.unbitcast(v, F64).unwrap_or_else(|| self.b.ins().bitcast(F64, MemFlagsData::new(), v))
     }
 
     pub(crate) fn float_bits(&mut self, v: Value) -> Value {
-        self.b.ins().bitcast(I64, MemFlagsData::new(), v)
+        self.unbitcast(v, I64).unwrap_or_else(|| self.b.ins().bitcast(I64, MemFlagsData::new(), v))
+    }
+
+    /// `x` when `v` is `bitcast(x)` and `x` has type `want`.
+    pub(crate) fn unbitcast(&self, v: Value, want: cranelift_codegen::ir::Type) -> Option<Value> {
+        let dfg = &self.b.func.dfg;
+        let cranelift_codegen::ir::ValueDef::Result(inst, 0) = dfg.value_def(v) else { return None };
+        if dfg.insts[inst].opcode() != cranelift_codegen::ir::Opcode::Bitcast {
+            return None;
+        }
+        let x = dfg.inst_args(inst)[0];
+        (dfg.value_type(x) == want).then_some(x)
     }
 
     pub(crate) fn bool_of(&mut self, c: Value) -> Value {

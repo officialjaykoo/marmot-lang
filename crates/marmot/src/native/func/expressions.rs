@@ -65,6 +65,13 @@ impl FnGen<'_, '_, '_> {
                         }
                     }
                 }
+                // the length of an array a versioned loop loaded before it (`versions.rs`)
+                if let ExprKind::Var(a) = &base.kind {
+                    if let Some(h) = self.hoists.get(a).copied().filter(|_| f == "length") {
+                        self.visit(a);
+                        return Ok((h.len, t));
+                    }
+                }
                 let (p, bt, owned) = self.borrow(base)?;
                 let v = match self.res(&bt) {
                     NTy::Arr(_) | NTy::Typed(_) | NTy::BitSet if f == "length" => self.arr_len(p),

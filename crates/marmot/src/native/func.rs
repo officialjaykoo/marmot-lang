@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::types::{F64, I64};
+use cranelift_codegen::ir::types::{F64, I64, I8};
 use cranelift_codegen::ir::{Block as CBlock, FuncRef, InstBuilder, MemFlagsData, SourceLoc, TrapCode, Value};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataId, FuncId, Module as _};
@@ -27,6 +27,7 @@ mod ranges;
 mod statements;
 mod typed;
 mod values;
+mod versions;
 mod workers;
 
 type R<T> = Result<T, String>;
@@ -198,6 +199,9 @@ pub fn compile(g: &mut Gen, key: &str) -> R<()> {
             jumps: Vec::new(),
             ret_target: None,
             ranges: BTreeMap::new(),
+            known: Vec::new(),
+            next_known: Vec::new(),
+            hoists: BTreeMap::new(),
             exit_fn,
             lambda_depth: 0,
         };
@@ -291,6 +295,12 @@ struct FnGen<'g, 'p, 'b> {
     ret_target: Option<CBlock>,
     /// What `int` locals hold here, where known (`ranges.rs`).
     ranges: BTreeMap<String, ranges::Rg>,
+    /// `(xs, c)`: `0 <= c < xs.length` here (`versions.rs`).
+    known: Vec<(String, String)>,
+    /// The facts the next loop body starts with (`versions.rs`).
+    next_known: Vec<(String, String)>,
+    /// Arrays whose element pointer and length were loaded before the loop (`versions.rs`).
+    hoists: BTreeMap<String, versions::Hoist>,
     /// The entry function `main`: what it still holds when it returns is left to the operating
     /// system (`marmot_drop_exit`), not freed value by value.
     exit_fn: bool,

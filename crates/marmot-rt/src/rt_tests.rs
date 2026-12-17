@@ -65,6 +65,22 @@ pub(crate) mod tests {
         });
     }
 
+    /// A fill of booleans keeps them one byte each (the compiled sieve reads that form).
+    #[test]
+    fn push_n_keeps_booleans_packed() {
+        both(|| {
+            let a = marmot_arr_new(PACKED);
+            let a = marmot_arr_push(a, 1);
+            let a = marmot_arr_push_n(a, 1, 5);
+            let a = marmot_arr_push_n(a, 0, 2);
+            // SAFETY: `a` is a live array.
+            let o = unsafe { &*(a as *const ArrObj) };
+            assert_eq!(o.heap, PACKED);
+            assert_eq!(o.v.bytes(), &[1, 1, 1, 1, 1, 1, 0, 0]);
+            marmot_drop(a);
+        });
+    }
+
     #[test]
     fn none_is_shared_and_never_unique() {
         both(|| {

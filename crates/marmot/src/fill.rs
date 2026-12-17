@@ -1,4 +1,6 @@
-//! `for (let i = a; i < b; i++) xs.push(literal);` → one fill (native code generation only).
+//! `for (let i = a; i < b; i++) xs.push(literal);` → one fill (native code generation only); also
+//! `i <= b` with `int` bounds (written out as `{ let i = a; while (i <= b) { ...; i = i + 1 } }`,
+//! whose `i` is not seen after the loop): `b - a + 1` pushes.
 //!
 //! The loop pushes the same scalar literal `b - a` times. Run as written it costs a length check
 //! and a store per element; here it is one reservation and one `memset`/`fill`
@@ -21,7 +23,12 @@ pub fn rewrite(prog: &mut Program) {
 fn block(b: &mut Block) {
     for s in b.iter_mut() {
         match &mut s.kind {
-            StmtKind::If { then, els, .. } => {
+            StmtKind::If { cond, then, els } => {
+                if matches!(cond.kind, ExprKind::Bool(true)) && els.is_none() {
+                    if let Some(k) = fill_while(then) {
+                        then[1].kind = k;
+                    }
+                }
                 block(then);
                 if let Some(e) = els {
                     block(e);
@@ -70,6 +77,37 @@ fn plain(e: &Expr, skip: &str, var: &str) -> bool {
 fn fill(s: &Stmt) -> Option<StmtKind> {
     let StmtKind::ForRange { var, start, end, body } = &s.kind else { return None };
     let [only] = body.as_slice() else { return None };
+    push_n(var, start, end, false, only, s.span)
+}
+
+/// `[let i = a, while (i <= b) { xs = [...xs, literal]; i = i + 1 }]` with `int` `a` and `b`: the
+/// fill that replaces the `while`.
+fn fill_while(then: &[Stmt]) -> Option<StmtKind> {
+    let [Stmt { kind: StmtKind::Let { name: var, value: start, .. }, .. }, w] = then else { return None };
+    let StmtKind::While { cond, body, do_while: false } = &w.kind else { return None };
+    let ExprKind::Binary(BinOp::Le, l, end) = &cond.kind else { return None };
+    if !matches!(&l.kind, ExprKind::Var(v) if v == var) || start.ty != Ty::Int || end.ty != Ty::Int {
+        return None;
+    }
+    let [only, step] = body.as_slice() else { return None };
+    let StmtKind::Assign { name: u, value: next, .. } = &step.kind else { return None };
+    let ExprKind::Binary(BinOp::Add, a, b) = &next.kind else { return None };
+    if u != var || !matches!(&a.kind, ExprKind::Var(v) if v == var) || !matches!(b.kind, ExprKind::Int(1)) {
+        return None;
+    }
+    push_n(var, start, end, true, only, w.span)
+}
+
+/// `only` (the loop's one statement) as `#arr.pushN` of `end - start` (`+ 1` when `inclusive`)
+/// elements, when it pushes a literal.
+fn push_n(
+    var: &str,
+    start: &Expr,
+    end: &Expr,
+    inclusive: bool,
+    only: &Stmt,
+    span: crate::diag::Span,
+) -> Option<StmtKind> {
     let StmtKind::Assign { name, value, mutation: true } = &only.kind else { return None };
     let ExprKind::Array(items) = &value.kind else { return None };
     let [ArrElem::Spread(xs), ArrElem::Item(lit)] = items.as_slice() else { return None };
@@ -82,11 +120,12 @@ fn fill(s: &Stmt) -> Option<StmtKind> {
     if !plain(start, name, var) || !plain(end, name, var) {
         return None;
     }
-    let count = Expr {
-        kind: ExprKind::Binary(BinOp::Sub, Box::new(end.clone()), Box::new(start.clone())),
-        span: s.span,
-        ty: Ty::Int,
-    };
+    let mut count =
+        Expr { kind: ExprKind::Binary(BinOp::Sub, Box::new(end.clone()), Box::new(start.clone())), span, ty: Ty::Int };
+    if inclusive {
+        let one = Expr { kind: ExprKind::Int(1), span, ty: Ty::Int };
+        count = Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(count), Box::new(one)), span, ty: Ty::Int };
+    }
     let call = Expr {
         kind: ExprKind::StdCall {
             name: "#arr.pushN".into(),

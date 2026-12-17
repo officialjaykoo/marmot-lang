@@ -34,7 +34,7 @@ impl Lower<'_> {
         };
         let from = match self.worker_url(url) {
             Ok(f) => f,
-            Err(d) => return fail(self, d),
+            Err(d) => return fail(self, *d),
         };
         match args.get(1).and_then(|x| x.as_expression()) {
             Some(a::Expression::ObjectExpression(o)) if self.module_options(o) => {}
@@ -71,7 +71,7 @@ impl Lower<'_> {
     }
 
     /// `new URL("./w.marmot.ts", import.meta.url)` (or its `.href`): the module path.
-    fn worker_url(&mut self, url: &a::Expression) -> Result<String, Diagnostic> {
+    fn worker_url(&mut self, url: &a::Expression) -> Result<String, Box<Diagnostic>> {
         let at = sp(url.span());
         let inner = match url {
             a::Expression::StaticMemberExpression(m) if m.property.name.as_str() == "href" => &m.object,
@@ -93,29 +93,29 @@ impl Lower<'_> {
                 match (p, meta) {
                     (Some(p), true) => p,
                     _ => {
-                        return Err(Diagnostic::new(
+                        return Err(Box::new(Diagnostic::new(
                             "MARMOT-E113",
                             at,
                             "the worker URL must be new URL(\"./file.marmot.ts\", import.meta.url)",
-                        ))
+                        )))
                     }
                 }
             }
             a::Expression::StringLiteral(_) => {
                 let p = lit(inner).unwrap_or_default();
-                return Err(Diagnostic::new(
+                return Err(Box::new(Diagnostic::new(
                     "MARMOT-E113",
                     at,
                     "a worker URL string is resolved against the page, not this file: use new URL(…, import.meta.url)",
                 )
-                .edit(Edit::new(at).t(format!("new URL({}, import.meta.url)", crate::json::quote(&p)))));
+                .edit(Edit::new(at).t(format!("new URL({}, import.meta.url)", crate::json::quote(&p))))));
             }
             _ => {
-                return Err(Diagnostic::new(
+                return Err(Box::new(Diagnostic::new(
                     "MARMOT-E113",
                     at,
                     "the worker URL must be new URL(\"./file.marmot.ts\", import.meta.url) with a string literal",
-                ))
+                )))
             }
         };
         if !(path.starts_with("./") || path.starts_with("../")) || !path.ends_with(".marmot.ts") {
@@ -130,7 +130,7 @@ impl Lower<'_> {
                     d = d.hint(format!("Write \"{rel}.marmot.ts\"."));
                 }
             }
-            return Err(d);
+            return Err(Box::new(d));
         }
         Ok(path)
     }

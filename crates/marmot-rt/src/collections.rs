@@ -221,9 +221,12 @@ pub extern "C" fn marmot_arr_push_n(a: V, x: V, n: i64) -> V {
     if n <= 0 {
         return a;
     }
-    unpack(a);
     live(a);
-    // SAFETY: `a` is held alone (`unique_arr`).
+    // SAFETY: `a` is a live array.
+    if unsafe { (*(a as *const ArrObj)).heap } != PACKED {
+        unpack(a);
+    }
+    // SAFETY: `a` is held alone (`unique_arr`); booleans stored one byte each stay packed.
     let o = unsafe { &mut *(a as *mut ArrObj) };
     if o.heap == PACKED {
         let mut bytes = std::mem::take(&mut o.v).into_bytes();

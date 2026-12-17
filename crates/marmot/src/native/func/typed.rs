@@ -16,9 +16,8 @@ const SEARCH_LAST: i64 = 1;
 const SEARCH_INCLUDES: i64 = 2;
 
 impl FnGen<'_, '_, '_> {
-    /// The address of element `i` of typed array `p`.
-    fn ta_slot(&mut self, p: Value, i: Value, k: TaKind) -> Value {
-        let data = self.load(p, 2);
+    /// The address of element `i` of the elements at `data`.
+    fn ta_slot_in(&mut self, data: Value, i: Value, k: TaKind) -> Value {
         let off = match k.size() {
             1 => i,
             n => self.b.ins().ishl_imm_u(i, i64::from(n.trailing_zeros())),
@@ -28,7 +27,13 @@ impl FnGen<'_, '_, '_> {
 
     /// Element `i` (inside) as compiled code holds it: an `int`, or a `number`'s bits.
     pub(crate) fn ta_load(&mut self, p: Value, i: Value, k: TaKind) -> Value {
-        let at = self.ta_slot(p, i, k);
+        let data = self.load(p, 2);
+        self.ta_load_in(data, i, k)
+    }
+
+    /// Element `i` of the elements at `data` (`ta_load`).
+    pub(crate) fn ta_load_in(&mut self, data: Value, i: Value, k: TaKind) -> Value {
+        let at = self.ta_slot_in(data, i, k);
         let fl = MemFlagsData::trusted();
         match k {
             TaKind::Int8 => self.b.ins().sload8(I64, fl, at, 0),
@@ -42,7 +47,11 @@ impl FnGen<'_, '_, '_> {
                 let d = self.b.ins().fpromote(F64, x);
                 self.float_bits(d)
             }
-            TaKind::Float64 => self.b.ins().load(I64, fl, at, 0),
+            TaKind::Float64 => {
+                // loaded as a double: arithmetic on it then needs no register move
+                let d = self.b.ins().load(F64, fl, at, 0);
+                self.float_bits(d)
+            }
         }
     }
 
@@ -87,16 +96,18 @@ impl FnGen<'_, '_, '_> {
     /// Stores number `x` (`int` when `!is_float`, else a `number`'s bits) as the kind's
     /// `[[Set]]` converts it, at element `i` (inside) of a typed array held alone.
     fn ta_store(&mut self, p: Value, i: Value, x: Value, is_float: bool, k: TaKind) {
-        let at = self.ta_slot(p, i, k);
+        let data = self.load(p, 2);
+        self.ta_store_in(data, i, x, is_float, k);
+    }
+
+    /// `ta_store` into the elements at `data`.
+    fn ta_store_in(&mut self, data: Value, i: Value, x: Value, is_float: bool, k: TaKind) {
+        let at = self.ta_slot_in(data, i, k);
         let fl = MemFlagsData::trusted();
         match k {
             TaKind::Float64 => {
-                let v = if is_float {
-                    x
-                } else {
-                    let d = self.b.ins().fcvt_from_sint(F64, x);
-                    self.float_bits(d)
-                };
+                let v =
+                    if is_float { self.unbitcast(x, F64).unwrap_or(x) } else { self.b.ins().fcvt_from_sint(F64, x) };
                 self.b.ins().store(fl, v, at, 0);
             }
             TaKind::Float32 => {
@@ -128,8 +139,9 @@ impl FnGen<'_, '_, '_> {
 
     /// `t[i] = x` on an owned typed array `t` (consumed): stored in place when `t` is unique and
     /// `i` inside; else the runtime (copies a shared array; outside, nothing happens).
-    pub(crate) fn ta_assign(&mut self, t: Value, i: Value, x: Value, is_float: bool, k: TaKind) -> Value {
-        let inside = self.arr_in_range(t, i);
+    /// `inside`: `i` is known to be a position.
+    pub(crate) fn ta_assign(&mut self, t: Value, i: Value, x: Value, is_float: bool, k: TaKind, inside: bool) -> Value {
+        let inside = if inside { self.b.ins().iconst(I8, 1) } else { self.arr_in_range(t, i) };
         let unique = self.unique_inline(t);
         let fast = self.b.ins().band(inside, unique);
         let (fb, sb, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
@@ -258,8 +270,16 @@ impl FnGen<'_, '_, '_> {
             ("#ta.assign", [ta, i, x]) => {
                 let k = self.kind_of(ta)?;
                 let fl = self.is_float_expr(x)?;
+                let at = self.known_at(ta, i);
                 let vals = self.owned_args(&[ta, i, x])?;
-                self.ta_assign(vals[0], vals[1], vals[2], fl, k)
+                match at {
+                    Some(Some(h)) => {
+                        self.took_array(ta)?;
+                        self.ta_store_in(h.data, vals[1], vals[2], fl, k);
+                        vals[0]
+                    }
+                    a => self.ta_assign(vals[0], vals[1], vals[2], fl, k, a.is_some()),
+                }
             }
             ("#ta.fill", [ta, x, rest @ ..]) => {
                 let fl = self.is_float_expr(x)?;

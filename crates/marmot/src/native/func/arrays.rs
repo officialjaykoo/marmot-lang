@@ -164,6 +164,8 @@ impl FnGen<'_, '_, '_> {
     pub(crate) fn elem_field(&mut self, xs: &Expr, i: &Expr, checked: bool, f: &str, span: Span) -> R<Option<Value>> {
         let NTy::Arr(et) = self.res(&self.ty_of(xs)?) else { return Ok(None) };
         let Some(layout) = self.inline_layout(&et) else { return Ok(None) };
+        // a position a versioned loop proved (`versions.rs`)
+        let checked = checked && self.known_at(xs, i).is_none();
         let (p, _, owned) = self.borrow(xs)?;
         let iv = self.expr(i)?.0;
         let base = if checked {
@@ -211,7 +213,23 @@ impl FnGen<'_, '_, '_> {
             self.ensure_boxed(p);
         }
         let at = self.arr_slot(p, i);
+        self.word_load(at, et)
+    }
+
+    /// The element word at `at`; a `number` is loaded as a double (arithmetic on it then needs no
+    /// register move).
+    pub(crate) fn word_load(&mut self, at: Value, et: &NTy) -> Value {
+        if self.res(et) == NTy::Float {
+            let d = self.b.ins().load(F64, MemFlagsData::trusted(), at, 0);
+            return self.float_bits(d);
+        }
         self.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
+    }
+
+    /// Stores element word `x` at `at` (a double made just before is stored as it is).
+    pub(crate) fn word_store(&mut self, at: Value, x: Value) {
+        let x = self.unbitcast(x, F64).unwrap_or(x);
+        self.b.ins().store(MemFlagsData::trusted(), x, at, 0);
     }
 
     /// Stores `x` at element `i` (inside) of an array held alone.
@@ -234,7 +252,7 @@ impl FnGen<'_, '_, '_> {
             return;
         }
         let at = self.arr_slot(p, i);
-        self.b.ins().store(MemFlagsData::trusted(), x, at, 0);
+        self.word_store(at, x);
     }
 
     /// 1 when `0 <= i < xs.length` (one unsigned compare).
@@ -272,6 +290,17 @@ impl FnGen<'_, '_, '_> {
 
     /// Counts an update in place made here (the runtime counts its own): `MARMOT_LEAK_CHECK`
     /// reports the sum, which the golden test `reuse` checks.
+    /// The runtime's `marmot_count_reuse` (not 0 under `MARMOT_LEAK_CHECK`).
+    pub(crate) fn reuse_flag(&mut self) -> Value {
+        let flag_id = self
+            .g
+            .module
+            .declare_data("marmot_count_reuse", cranelift_module::Linkage::Import, true, false)
+            .expect("data declaration");
+        let flag_at = self.data_addr(flag_id);
+        self.b.ins().load(I64, MemFlagsData::trusted(), flag_at, 0)
+    }
+
     fn note_reuse_inline(&mut self) {
         let id = self
             .g
@@ -279,13 +308,7 @@ impl FnGen<'_, '_, '_> {
             .declare_data("marmot_reused_inline", cranelift_module::Linkage::Import, true, false)
             .expect("data declaration");
         let at = self.data_addr(id);
-        let flag_id = self
-            .g
-            .module
-            .declare_data("marmot_count_reuse", cranelift_module::Linkage::Import, true, false)
-            .expect("data declaration");
-        let flag_at = self.data_addr(flag_id);
-        let flag = self.b.ins().load(I64, MemFlagsData::trusted(), flag_at, 0);
+        let flag = self.reuse_flag();
         let (count, done) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(flag, count, &[], done, &[]);
         self.b.switch_to_block(count);
@@ -299,12 +322,13 @@ impl FnGen<'_, '_, '_> {
     }
 
     /// `xs[i] = x` on an owned array `a` (consumed, like `x`): stored in place when `a` is
-    /// unique, `i` inside and the elements are not heap values; else the runtime.
-    pub(crate) fn arr_assign(&mut self, a: Value, i: Value, x: Value, et: &NTy) -> Value {
+    /// unique, `i` inside and the elements are not heap values; else the runtime. `inside`: `i`
+    /// is known to be a position.
+    pub(crate) fn arr_assign(&mut self, a: Value, i: Value, x: Value, et: &NTy, inside: bool) -> Value {
         if et.heap() {
             return self.rt("marmot_arr_assign", &[a, i, x]);
         }
-        let inside = self.arr_in_range(a, i);
+        let inside = if inside { self.b.ins().iconst(I8, 1) } else { self.arr_in_range(a, i) };
         let unique = self.unique_inline(a);
         let fast = self.b.ins().band(inside, unique);
         let (fb, sb, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());

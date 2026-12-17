@@ -489,6 +489,21 @@ impl FnGen<'_, '_, '_> {
                 }
             }
         }
+        // `paths.joinPath(a, b, c, ...)`: joined left to right (Rust's `a.join(b).join(c)`)
+        if name == "paths.joinPath" && args.len() != 2 {
+            let Some((first, rest)) = args.split_first() else {
+                return Err(self.err(e.span, "paths.joinPath with no argument"));
+            };
+            let (mut acc, _) = self.expr(first)?;
+            for a in rest {
+                let (x, _, owned) = self.borrow(a)?;
+                let r = self.rt("marmot_paths_join_path", &[acc, x]);
+                self.release(x, owned);
+                self.drop_val(acc);
+                acc = r;
+            }
+            return Ok((acc, t));
+        }
         if let Some(r) = self.bit_std_call(e, name, args) {
             return r;
         }
@@ -722,8 +737,8 @@ impl FnGen<'_, '_, '_> {
             ("#arr.get" | "#arr.row", [xs, i]) => {
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                // a proven position needs no bounds check (`check/index.rs` proved it)
-                let v = self.elem_load(xs, p, iv, name == "#arr.row")?;
+                // a proven position needs no bounds check (`check/index.rs` or `versions.rs` proved it)
+                let v = self.elem_read(xs, i, p, iv, name == "#arr.row")?;
                 if t.heap() {
                     self.dup(v);
                 }
@@ -735,8 +750,18 @@ impl FnGen<'_, '_, '_> {
                     NTy::Arr(et) => (*et).clone(),
                     _ => NTy::Str,
                 };
+                let at = self.known_at(xs, i);
                 let vals = self.owned_args(&[xs, i, x])?;
-                Ok((self.arr_assign(vals[0], vals[1], vals[2], &et), t))
+                match at {
+                    // a full-form versioned loop: the pointer was loaded before it (`versions.rs`)
+                    Some(Some(h)) => {
+                        self.took_array(xs)?;
+                        let xt = self.ty_of(xs)?;
+                        self.hoisted_store(h, vals[1], vals[2], &xt);
+                        Ok((vals[0], t))
+                    }
+                    k => Ok((self.arr_assign(vals[0], vals[1], vals[2], &et, k.is_some()), t)),
+                }
             }
             // `for (...) xs.push(literal)` as one fill (`fill.rs`)
             ("#arr.pushN", [xs, x, n]) => {
@@ -821,9 +846,10 @@ impl FnGen<'_, '_, '_> {
             // `xs[i]` tested for `undefined` at once: a bounds check, no `Option` record
             ("#nil.is" | "#nil.isUndefined", [x]) if self.index_parts(x).is_some() => {
                 let (xs, i) = self.index_parts(x).expect("index");
+                let known = self.known_at(xs, i).is_some();
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                let c = self.arr_in_range(p, iv);
+                let c = if known { self.b.ins().iconst(I8, 1) } else { self.arr_in_range(p, iv) };
                 let v = self.bool_of(c);
                 self.release(p, owned);
                 Ok((v, t))
@@ -832,7 +858,7 @@ impl FnGen<'_, '_, '_> {
                 let (xs, i) = self.index_parts(x).expect("index");
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                let v = self.elem_load(xs, p, iv, true)?;
+                let v = self.elem_read(xs, i, p, iv, true)?;
                 if t.heap() {
                     self.dup(v);
                 }
@@ -879,15 +905,16 @@ impl FnGen<'_, '_, '_> {
             ("#nil.or", [x, lam]) if self.index_parts(x).is_some() => {
                 // `xs[i] ?? d`: the element when `i` is a position, else d (evaluated only then)
                 let (xs, i) = self.index_parts(x).expect("index");
+                let known = self.known_at(xs, i).is_some();
                 let (p, _, owned) = self.borrow(xs)?;
                 let iv = self.expr(i)?.0;
-                let inside = self.arr_in_range(p, iv);
+                let inside = if known { self.b.ins().iconst(I8, 1) } else { self.arr_in_range(p, iv) };
                 let (sb, nb, mb) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
                 self.b.append_block_param(mb, I64);
                 self.b.ins().brif(inside, sb, &[], nb, &[]);
                 self.b.switch_to_block(sb);
                 self.b.seal_block(sb);
-                let v = self.elem_load(xs, p, iv, false)?;
+                let v = self.elem_read(xs, i, p, iv, false)?;
                 if t.heap() {
                     self.dup(v);
                 }
