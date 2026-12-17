@@ -15,6 +15,8 @@ pub(crate) enum D {
     /// A string literal type (only in `json.decode` descriptions).
     Lit(String),
     Dec,
+    /// A `Json` value: already JSON, written as it is.
+    Json,
     Arr(Box<D>),
     Map(Box<D>, Box<D>),
     Rec(Vec<(String, D)>, i64),
@@ -48,6 +50,7 @@ pub(crate) fn parse_d(b: &[u8], i: &mut usize) -> D {
         b'f' => D::Float,
         b's' => D::Str,
         b'd' => D::Dec,
+        b'J' => D::Json,
         b'l' => {
             let len = parse_num(b, i);
             let x = String::from_utf8_lossy(&b[*i..*i + len]).into_owned();
@@ -133,6 +136,7 @@ pub(crate) fn eq(a: V, b: V, t: &D, ds: &Descs) -> bool {
         D::Float => f64::from_bits(a as u64) == f64::from_bits(b as u64),
         D::Str | D::Lit(_) => s(a) == s(b),
         D::Dec => marmot_dec_cmp(a, b) == 0,
+        D::Json => json_eq(a, b),
         D::Arr(e) => {
             let (x, y) = (&arr(a).v, &arr(b).v);
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| eq(*p, *q, e, ds))
@@ -157,6 +161,32 @@ pub(crate) fn eq(a: V, b: V, t: &D, ds: &Descs) -> bool {
             eq(a, b, variant(vs, a, ds), ds)
         }
         D::Ref(_) => false,
+    }
+}
+
+/// Structural equality of two `Json` values (object entries compared by key, numbers as doubles).
+pub(crate) fn json_eq(a: V, b: V) -> bool {
+    let k = j_kind(a);
+    if k != j_kind(b) {
+        return false;
+    }
+    match k {
+        "null" => true,
+        "bool" => field(a, 1) == field(b, 1),
+        "number" => f64::from_bits(field(a, 1) as u64) == f64::from_bits(field(b, 1) as u64),
+        "string" => s(field(a, 1)) == s(field(b, 1)),
+        "array" => {
+            let (x, y) = (&arr(field(a, 0)).v, &arr(field(b, 0)).v);
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| json_eq(*p, *q))
+        }
+        _ => {
+            let (x, y) = (map(field(a, 0)), map(field(b, 0)));
+            x.keys.len() == y.keys.len()
+                && (0..x.keys.len()).all(|i| match map_find(y, x.keys[i]) {
+                    Some(j) => json_eq(x.vals[i], y.vals[j]),
+                    None => false,
+                })
+        }
     }
 }
 
@@ -225,6 +255,10 @@ pub(crate) fn encode(v: V, t: &D, ds: &Descs) -> V {
             j_str(v)
         }
         D::Dec => j_str(new_str(dec_text(v))),
+        D::Json => {
+            marmot_dup(v);
+            v
+        }
         D::Arr(e) => j_arr(arr(v).v.iter().map(|x| encode(*x, e, ds)).collect()),
         D::Map(_, vt) => {
             let o = map(v);

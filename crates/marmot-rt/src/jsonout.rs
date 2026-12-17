@@ -71,6 +71,7 @@ pub(crate) fn write_value(v: V, t: &D, ds: &Descs, out: &mut String) {
         D::Bool => out.push_str(if v != 0 { "true" } else { "false" }),
         D::Str | D::Lit(_) => quote_json(s(v), out),
         D::Dec => quote_json(&dec_text(v), out),
+        D::Json => stringify(v, out),
         D::Arr(e) => {
             out.push('[');
             for (i, x) in arr(v).v.iter().enumerate() {

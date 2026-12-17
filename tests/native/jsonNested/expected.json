@@ -1,0 +1,11 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "{\"items\":[{\"a\":1},\"s\",[1,2]]}\n[{\"a\":1},\"s\",[1,2]]\n{\"items\":[{\"a\":1},\"s\",[1,2]]}\n[{\"id\":\"r\",\"payload\":{\"n\":2.5,\"ok\":true}}]\n{\"k\":{\"z\":[1]}}\n{\"one\":{\"a\":1}}\n{\"kind\":\"some\",\"value\":{\"q\":1}}\n{\n  \"items\": [\n    {\n      \"a\": 1\n    },\n    \"s\",\n    [\n      1,\n      2\n    ]\n  ]\n}\nfinished\n{\"items\":[{\"a\":1},\"s\",[1,2]],\"rows\":[{\"id\":\"r\",\"payload\":{\"n\":2.5,\"ok\":true}}]}\n[{\"id\":\"r\",\"payload\":{\"n\":2.5,\"ok\":true}}]\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

@@ -286,6 +286,7 @@ pub(crate) fn decode_at(
             }
             Err(format!("{path}: matches none of the allowed forms"))
         }
+        D::Json => Ok(from_serde(v.clone())),
         D::Ref(_) => Err(format!("{path}: unreadable type")),
     }
 }

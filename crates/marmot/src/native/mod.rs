@@ -669,6 +669,7 @@ impl<'p> Gen<'p> {
                     tagged(vec![("error", b), ("kind", lit("err"))]),
                 ])
             }
+            Ty::Named(n) if n == "Json" && !self.aliases.contains_key("Json") => LitDesc::Desc("J".into()),
             Ty::Named(n) => self.lit_alias(n, &[], refs, stack)?,
             Ty::App(n, args) => self.lit_alias(n, args, refs, stack)?,
             _ => return None,
@@ -700,7 +701,21 @@ impl<'p> Gen<'p> {
         r
     }
 
+    /// Whether `t` is the `Json` type: a `Json` value is already JSON, so `json.encode` and
+    /// `json.toString` write it as it is and do not treat it as a plain record.
+    fn is_json(&self, t: &NTy) -> bool {
+        match t {
+            NTy::Ref(n, a) => n == "Json" && a.is_empty(),
+            NTy::Union(vs) if vs.len() == 6 => self.nty(&Ty::Named("Json".into())).is_some_and(|j| &j == t),
+            _ => false,
+        }
+    }
+
     fn desc_in(&self, t: &NTy, out: &mut String, refs: &mut Vec<NTy>) {
+        if self.is_json(t) {
+            out.push('J');
+            return;
+        }
         match t {
             NTy::Int => out.push('i'),
             NTy::Bool => out.push('b'),
