@@ -204,13 +204,8 @@ pub fn combined_runtime(pkgs: &[PackageInfo]) -> Result<PathBuf, String> {
         }
     }
     toml.push_str("\n[workspace]\n\n[profile.release]\nlto = true\ncodegen-units = 1\n");
-    // SQLite's C amalgamation is the longest step of a first build (about 150 s at -O3, 60 s at
-    // -O1: the whole first build of a DB program falls from 4m30s to 2m35s on 8 cores). The price:
-    // a 30,000-row insert/find/get program that waits for the disk ran in a median 1.3-1.4 s at
-    // -O1 against 1.1 s at -O3 (the disk's own noise is about 20%).
-    if deps.contains("rusqlite") {
-        toml.push_str("\n[profile.release.package.libsqlite3-sys]\nopt-level = 1\n");
-    }
+    // SQLite stays at the release optimization level: a first build is slow (about 4m30s on 8
+    // cores, 150 s of it SQLite's C source) but runtime speed matters more (owner decision 2026-12-17).
     std::fs::write(krate.join("Cargo.toml"), toml).map_err(|e| e.to_string())?;
     std::fs::write(krate.join("Cargo.lock"), merged_lock(pkgs)).map_err(|e| e.to_string())?;
     // the generated extension point
