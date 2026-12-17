@@ -45,7 +45,7 @@ func make_(n int) []Rec {
 
 
 func main() {
-	path := "jsonlwriteOld.out.jsonl"
+	path := "jsonlwriteStr.out.jsonl"
 	f, err := os.Create(path)
 	if err != nil {
 		panic(err)

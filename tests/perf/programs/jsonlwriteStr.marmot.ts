@@ -1,4 +1,4 @@
-// Write 300k records as JSONL with the old way: `json.toString(json.encode(r))` and `writeLine`.
+// Write 300k records as JSONL by stringifying first: `json.toString(json.encode(r))` and `writeLine`.
 // Fields are in name order: that is the order json.encode writes them.
 type Meta = { rank: number; ratio: number };
 type Rec = { active: boolean; id: number; meta: Meta; name: string; score: number; tags: string[] };
@@ -23,7 +23,7 @@ function make(n: number): Rec[] {
 }
 
 export function main(cli: Cli, fs: Fs): Exit {
-  const path = "jsonlwriteOld.out.jsonl";
+  const path = "jsonlwriteStr.out.jsonl";
   const w = fs.createWriter(path);
   if (w.kind === "err") {
     return { code: 1, stdout: "", stderr: w.error };

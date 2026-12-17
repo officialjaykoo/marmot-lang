@@ -376,9 +376,9 @@ Same machine as the batches above (i3-1315U, Windows, Go 1.2x `go build`, marmot
 | `heapq` | `BinaryHeap`, 1M pushes + 1M pops (Go: `container/heap`) | 722 | 691 | 1.04 |
 | `sortedmap` | `BTreeMap<int, int>`, 500k sets, 500k `has`, in-order walk (Go has no sorted map: `map` + `sort.Ints` of the keys) | 444 | 221 | 2.0 |
 | `jsonlread` | write 100k records, read them back with `fs.jsonLines<Rec>` (Go: `bufio.Scanner` + `json.Unmarshal`) | 359 | 523 | 0.69 |
-| `jsonlreadOld` | the same with `fs.readToString` + `split` + `json.decode` | 406 | 513 | 0.79 |
+| `jsonlreadAll` | the same with `fs.readToString` + `split` + `json.decode` | 406 | 513 | 0.79 |
 | `jsonlwrite` | 300k records with `json.toWriter` into a `BufWriter` (Go: `json.Encoder`, HTML escaping off) | 742 | 676 | 1.10 |
-| `jsonlwriteOld` | the same with `w.writeStr(json.toString(json.encode(r)))` (Go: `json.Marshal`) | 693 | 714 | 0.97 |
+| `jsonlwriteStr` | the same with `w.writeStr(json.toString(json.encode(r)))` (Go: `json.Marshal`) | 693 | 714 | 0.97 |
 
 What the measurements decided:
 
@@ -447,7 +447,7 @@ Workers became TS's `Worker` (`docs/rules/11-workers.md`): messages move when th
 them alone (else a deep copy), typed arrays can be transferred, channels are `crossbeam-channel`,
 and a receiver spins up to 50 µs before it sleeps. Same machine, `node tests/perf/ab.mjs`,
 interleaved, 15 runs, ms (min / median). "old" is the build before batch 6 running the same work
-written with the old API (`--old-program wkpingOld`, `wkstreamOld`); x Go is by min.
+written with the old API (those old-API programs were deleted afterwards; they cannot be built by the current compiler); x Go is by min.
 
 | program | what | old | new | go | old x go | new x go |
 |---|---|---:|---:|---:|---:|---:|

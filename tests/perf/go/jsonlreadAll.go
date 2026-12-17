@@ -48,7 +48,7 @@ func make_(n int) []Rec {
 func u16(s string) int { return len(utf16.Encode([]rune(s))) }
 
 func main() {
-	path := "jsonlreadOld.out.jsonl"
+	path := "jsonlreadAll.out.jsonl"
 	f, err := os.Create(path)
 	if err != nil {
 		panic(err)

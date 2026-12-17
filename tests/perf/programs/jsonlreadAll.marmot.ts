@@ -22,7 +22,7 @@ function make(n: number): Rec[] {
 }
 
 export function main(cli: Cli, fs: Fs): Exit {
-  const path = "jsonlreadOld.out.jsonl";
+  const path = "jsonlreadAll.out.jsonl";
   const w = fs.createWriter(path);
   if (w.kind === "err") {
     return { code: 1, stdout: "", stderr: w.error };

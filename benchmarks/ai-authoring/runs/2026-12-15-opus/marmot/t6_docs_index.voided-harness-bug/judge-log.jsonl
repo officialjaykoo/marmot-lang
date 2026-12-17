@@ -1,3 +1,0 @@
-{"t":1797338936819,"lang":"marmot","task":"t6_docs_index","staticOk":false,"staticErrors":1,"codes":["MARMOT-E201"],"total":12,"passed":0,"failures":[],"ms":177}
-{"t":1797338942400,"lang":"marmot","task":"t6_docs_index","staticOk":false,"staticErrors":1,"codes":["MARMOT-E400"],"total":12,"passed":0,"failures":[],"ms":146}
-{"t":1797338953404,"lang":"marmot","task":"t6_docs_index","staticOk":true,"staticErrors":0,"codes":[],"total":12,"passed":12,"failures":[],"ms":2825}
