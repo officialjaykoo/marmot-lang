@@ -1,11 +1,11 @@
 # Documents
 
-Every document an AI agent reads is English only. The Korean documents are the owner's: `spec/08-redesign.md` and `HANDOFF.md`.
+Every document an AI agent reads is English only. The Korean documents are the owner's (and `README.ko.md` for visitors): `spec/08-redesign.md` and `HANDOFF.md`.
 
 | Where | What |
 |---|---|
 | [`../AGENTS.md`](../AGENTS.md) | the working rules for every AI tool and person (`../CLAUDE.md` only imports it) |
-| [`../README.md`](../README.md) | what marmot is, usage, supported targets, the verification command |
+| [`../README.md`](../README.md) · [`../README.ko.md`](../README.ko.md) | what marmot is, install, rules in short, speed (English · Korean, same content) |
 | [`../llms.txt`](../llms.txt) | the summary for AI agents (what `marmot init` scaffolds around) |
 | [`marmot-rules.md`](marmot-rules.md) | the language rules on one page, an index to [`rules/`](rules/) (11 topics, from files and commands to workers). A rule that is not there is not in the checker. A test (`crates/marmot/tests/rules_sync.rs`) keeps it equal to the error code table |
 | [`errors/`](errors/README.md) | one page per error code (`marmot explain E209`) |
