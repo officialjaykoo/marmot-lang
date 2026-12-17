@@ -73,6 +73,12 @@ The full one-page rules: [`docs/marmot-rules.md`](docs/marmot-rules.md). Accepte
 ## Packages and C
 
 - **Packages** are git repositories of `.marmot.ts` files: `marmot add <git url>@<tag>`, then `import { f } from "name/file.marmot.ts"`. Heavy parts are official packages and are not in the core: `sqlite` (`db: Db`), `http-server` (`handle`, `http.*`) and `tensor` (`Tensor<[R, C]>`, `simd.matmulFast`). The error MARMOT-E305 prints the exact `marmot add` line. See [`docs/rules/10-packages.md`](docs/rules/10-packages.md).
+
+  ```bash
+  marmot add https://github.com/officialjaykoo/marmot-sqlite@v0.1.0 --as sqlite
+  marmot add https://github.com/officialjaykoo/marmot-http-server@v0.1.0 --as http-server
+  marmot add https://github.com/officialjaykoo/marmot-tensor@v0.1.0 --as tensor
+  ```
 - **C functions:** `declare function` plus the capability `ffi: Ffi` (`marmot build --link name`).
 
 ## Speed

@@ -73,6 +73,12 @@ cargo build --release                 # target/release/marmot (+ the runtime lib
 ## 패키지와 C
 
 - **패키지**는 `.marmot.ts` 파일이 든 git 저장소입니다: `marmot add <git url>@<tag>` 하고 `import { f } from "name/file.marmot.ts"`. 무거운 부분은 공식 패키지이고 코어에는 없습니다: `sqlite`(`db: Db`), `http-server`(`handle`, `http.*`), `tensor`(`Tensor<[R, C]>`, `simd.matmulFast`). 오류 MARMOT-E305가 정확한 `marmot add` 줄을 알려 줍니다. [`docs/rules/10-packages.md`](docs/rules/10-packages.md) 참고.
+
+  ```bash
+  marmot add https://github.com/officialjaykoo/marmot-sqlite@v0.1.0 --as sqlite
+  marmot add https://github.com/officialjaykoo/marmot-http-server@v0.1.0 --as http-server
+  marmot add https://github.com/officialjaykoo/marmot-tensor@v0.1.0 --as tensor
+  ```
 - **C 함수:** `declare function`과 능력 `ffi: Ffi`를 씁니다(`marmot build --link name`).
 
 ## 속도

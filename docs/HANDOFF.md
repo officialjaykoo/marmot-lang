@@ -7,7 +7,7 @@
 - 흐름은 하나: **TS 문법(`.marmot.ts`, oxc) → Rust 컴파일러 `marmot`(검증) → 네이티브 실행 파일(Cranelift + 런타임 `crates/marmot-rt`, Perceus 참조 카운트)**. TS 출력·Bun·옛 TS 구현은 없다(태그 `legacy-ts` = 지우기 직전).
 - 작업 규칙은 `AGENTS.md`가 유일한 원본이다(관련 시험만 로컬에서, 전체는 CI, CI는 보지도 기다리지도 않음, 파일 크기, 속도 보고, 이름 규칙). 여기에 다시 적지 않는다.
 - 개발 컴퓨터: Windows, Rust 호스트 `x86_64-pc-windows-gnu`. 다른 OS(Linux·macOS)는 CI만 돈다(크로스 컴파일 없음). 링크 옵션(`-Wl,--gc-sections -s`, macOS `-Wl,-dead_strip`)과 네이티브 패키지 빌드는 Windows에서만 직접 시험했다.
-- 코어에 없는 것(공식 패키지 `sqlite`·`http-server`·`tensor`, 아래 *패키지 설계*): `db`, `handle`·`http.*`, `tensor`·`simd.matmulFast`. 패키지 저장소는 로컬 폴더(`C:\marmot-sqlite`, `C:\marmot-http-server`, `C:\marmot-tensor`, 태그 `v0.1.0`)이고 GitHub에는 올리지 않았다. 주소는 `crates/marmot/src/official.rs` 한 곳.
+- 코어에 없는 것(공식 패키지 `sqlite`·`http-server`·`tensor`, 아래 *패키지 설계*): `db`, `handle`·`http.*`, `tensor`·`simd.matmulFast`. 패키지 저장소는 GitHub에 공개되어 있다(`officialjaykoo/marmot-sqlite`·`marmot-http-server`·`marmot-tensor`, 태그 `v0.1.0`, 2026-12-17에 `git ls-remote`로 확인; 로컬 작업 폴더는 `C:\marmot-sqlite` 등). 주소는 `crates/marmot/src/official.rs` 한 곳.
 - 시험 이름: golden `tests/native/<이름>/`, Node 대조 `tests/diff/`, 오류 `crates/marmot/tests/check_errors.rs`, 규칙 표 동기 `rules_sync.rs`, 참조 문서 `reference.rs`. golden은 `target/debug/libmarmot_rt.a`를 쓰므로 런타임을 바꾼 뒤에는 `cargo build`를 먼저 한다.
 
 ## 끝난 것 (한 줄씩; 자세한 것은 커밋과 08)
@@ -30,7 +30,7 @@
 
 ## 남은 일
 
-1. **패키지:** 공식 패키지 GitHub 저장소 만들기·올리기·태그(소유자 결정); 패키지 `Cargo.lock` 줄이기; 네이티브 패키지 첫 빌드가 느림(SQLite C 소스 152초 + `marmot-rt` fat LTO 85초, 약 4분 29초). **줄이지 않기로 소유자가 정했다**(속도가 첫 빌드 시간보다 중요; SQLite `opt-level=1`은 DB 프로그램이 느려져 되돌림). 안 해 본 것: LTO `thin`(코어 속도를 재야 함), 의존성 공유 대상 폴더.
+1. **패키지:** 패키지 `Cargo.lock` 줄이기; 네이티브 패키지 첫 빌드가 느림(SQLite C 소스 152초 + `marmot-rt` fat LTO 85초, 약 4분 29초). **줄이지 않기로 소유자가 정했다**(속도가 첫 빌드 시간보다 중요; SQLite `opt-level=1`은 DB 프로그램이 느려져 되돌림). 안 해 본 것: LTO `thin`(코어 속도를 재야 함), 의존성 공유 대상 폴더.
 2. **다른 OS:** CI가 Windows 하나로 줄어 있는지, 5개 대상으로 돌릴지 정하기(`check.yml`). 크로스 컴파일, MSVC 대상, 링커(lld) 같이 배포. Linux·macOS의 멈춘 스레드 정리·스택 넘침 메시지·스택 훑기.
 3. **TS 내장 함수 남은 것:** 2^53 이상 수의 `toString(radix)`, `toPrecision`·`toExponential`, `Number(x)`의 문자열 아닌 인자, `Object.keys` 같은 전역 도우미, 날짜, `flat(depth)`, `indexOf`·`includes`의 시작 위치 인자, 정규식 `i`·`m` 플래그와 `s.match`. 하나 더할 때마다 `docs/ts-syntax.md`·`docs/builtins.md`·`docs/marmot-rules.md`·`reference.rs`를 함께 고치고 `tests/diff/`에 Node 대조 파일을 더한다.
 4. **검증기·언어:** 사전식 측정 `decreases(a, b)`(아커만), 측정값 추론 넓히기, 2b에서 미룬 것(던지는 콜백, `finally`를 건너뛰는 `return`, 오류 클래스 메서드), 두 단계 이상 필드 대입(`q.p.x = v`), `xs[i] += …`, `charCodeAt`을 `while`·`i <= n` 루프에서도, 2a에서 남긴 것(숫자 `switch`, `enum` 거꾸로 찾기), 함수 단위 권한, `clock` 움직이기(`advance`), `--effects`의 JSON 출력, `--strict`를 `marmot.json` 설정으로.
