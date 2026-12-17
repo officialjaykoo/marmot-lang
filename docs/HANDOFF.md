@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-16, 묶음 6 동시성·흘려 보내기 뒤)
+# 이어받기 문서 (2026-12-17, 묶음 13 반복문 범위 검사·작은 기능 셋 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,16 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 13: 반복문 범위 검사 제거와 작은 기능 셋 (2026-12-17, 사용자 지시)
+
+설계 기록은 08 8장 *반복문 범위 검사 제거와 작은 기능 셋*, 숫자는 `tests/perf/README.md` 묶음 13 절. 커밋 `160a751`(속도), `eec6d99`(기능 셋).
+- **반복문 두 벌 (`native/func/versions.rs`):** 계수기가 0 이상에서 시작해 커지기만 하는 반복문(`for (i = s; i < e; i++)`, `while (i < e)`·`<=`·`>`·`>=` 꼴, `j += i`처럼 양수만큼 커지는 것)을 두 번 컴파일하고, 반복문 앞 검사 하나(`e ≤ length`, 쓸 때는 혼자 쥠·불리언 꾸러미·재사용 세기 꺼짐)로 빠른 벌을 고른다. 빠른 벌은 인덱스·고유·꼴 검사가 없고 자료 포인터·길이를 한 번만 읽는다. 일반 배열·타입 배열·`BitSet`·꾸러미 `boolean[]`. `BitSet.get/set`은 컴파일된 코드 안에서 직접. 두 벌의 소유(`held`)가 다르면 내부 오류.
+- **채우기 `<=`, 실수 왕복 제거, 런타임 버그:** `for (i = a; i <= b; i++) xs.push(lit)`도 채우기. 실수 연산 사이의 `bitcast` 짝 제거. `marmot_arr_push_n`이 꾸러미 `boolean[]`을 8바이트 낱말로 풀어 버리던 버그 고침(처음 release 측정에서 `numeric`이 느려져 찾음; 런타임 단위 시험 `push_n_keeps_booleans_packed`).
+- **속도 (x Go, 중앙값):** numeric 1.86 → 1.22, bitsieve 1.53 → 1.17, wktransfer 2.02 → 1.20, fill 2.88 → 0.60, boolsieve 1.61 → 1.12, bitsieveBig 1.55 → 0.97, boolsieveBig 1.26 → 1.00. 나머지 프로그램은 잡음 안.
+- **기능:** (4) `VecDeque`·`BTreeMap`·`BinaryHeap`의 `for...of`(시작 때 사본; 힙은 꺼내는 순서 `[priority, item]`, 트리 맵은 키 순 `[key, value]`; 덤으로 2-튜플 배열의 `for (const [a, b] of pairs)`). (5) `paths.joinPath(a, ...parts)`. (6) `json.toString(value)`/`toStringPretty`가 아무 데이터 값을 받음 — `JSON.stringify(record)`는 Node의 필드 순서(만든 순서)를 컴파일러가 늘 알 수 없어 그대로 E108, 고치기 문구는 `json.toString(value)`.
+- **시험:** `tests/diff/loop-bounds`(새), `tests/diff/destructuring`, golden `stdColls`·`fsOps`·`jsonOut`, 런타임 단위 시험 하나. 덤: clippy `result_large_err`(`syntax/workers.rs`, 새 clippy에서 남) 고침.
+- **안 한 것과 이유:** 반복문을 넘는 실수 변수를 Cranelift F64 변수로(고칠 곳 ~38곳, 이번 묶음 크기 밖 — 다음 후보). 줄어드는 계수기(`i--`)의 두 벌(지금은 커지는 것만). 인라인 레코드 배열의 꼴 검사 끌어올리기(`recarr indexed`에 남은 `cmp $3`). `Option` 필드의 JSON(`{"kind":"none"}`, 전부터). 범위 밖(사용자 지시): `terminate()` 중간 끊기, `MessageChannel`, `fs.lines` 보기 복사.
 
 ## 끝난 묶음 6 (동시성): 워커를 TS `Worker`로, 전달, 흘려 보내기 (2026-12-16, 사용자 지시)
 
