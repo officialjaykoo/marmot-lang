@@ -391,7 +391,7 @@ impl Checker {
                             // TS writes a typed array as its join(",")
                             "`${t.join()}`"
                         } else {
-                            "`${json.toString(json.encode(value))}`"
+                            "`${json.toString(value)}`"
                         };
                         self.err(
                             Diagnostic::new("MARMOT-E204", x.span, format!("a template cannot contain {}", t.show()))

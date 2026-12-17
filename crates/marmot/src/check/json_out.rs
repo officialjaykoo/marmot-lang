@@ -13,7 +13,7 @@
 //!
 //! A value of an `Option` type is left out of an object and is `null` in an array; as the whole
 //! argument it would give `undefined` (not text), so it is refused. Everything else (records
-//! from variables, spreads, Maps, functions) is refused with the way out: `json.encode(value)`
+//! from variables, spreads, Maps, functions) is refused with the way out: `json.toString(value)`
 //! writes record keys in name order.
 //!
 //! The checker gives the runtime (`marmot-rt/src/stringify.rs`) a description of the value:
@@ -65,7 +65,7 @@ impl Checker {
             Err((msg, fix)) => self.err(
                 Diagnostic::new("MARMOT-E108", span, format!("JSON.stringify cannot write this exactly as TS does: {msg}"))
                     .ts("JSON.stringify writes object keys in the order the object was built.")
-                    .hint("A record type has no key order in marmot, so only objects written out in the call (or with at most one key) have a known order. json.encode(value) writes record keys in name order instead.")
+                    .hint("A record type has no key order in marmot, so only objects written out in the call (or with at most one key) have a known order. json.toString(value) writes the JSON text with record keys in name order instead.")
                     .fix(fix),
             ),
         }
@@ -76,7 +76,7 @@ impl Checker {
     /// is never written (the other variants of a union around a literal), so any order will do.
     fn json_desc(&self, e: Option<&Expr>, t: &Ty, free: bool, depth: usize) -> Result<String, Refusal> {
         if depth > MAX_DEPTH {
-            return Err(why("this type is recursive", "json.encode(value)"));
+            return Err(why("this type is recursive", "json.toString(value)"));
         }
         if matches!(t, Ty::Named(n) if n == "Json") {
             return Ok("j".into());
@@ -200,7 +200,7 @@ impl Checker {
                     if !matches!(rv, Ty::Record(_)) {
                         return Err(why(
                             format!("a value of type {} cannot be written", t.show()),
-                            "json.encode(value)",
+                            "json.toString(value)",
                         ));
                     }
                     let literal_fits = match (e.map(|e| &e.kind), &rv) {
@@ -234,7 +234,7 @@ impl Checker {
                 ))
             }
             other => {
-                return Err(why(format!("a value of type {} cannot be written", other.show()), "json.encode(value)"))
+                return Err(why(format!("a value of type {} cannot be written", other.show()), "json.toString(value)"))
             }
         })
     }

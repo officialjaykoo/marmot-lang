@@ -92,6 +92,12 @@ export function main(cli: Cli, fs: Fs): Exit {
     out.push(json.toStringPretty(json.encode(row(1, 0))));
   }
 
+  // any data value straight to text (the compiler encodes it first)
+  const r2 = row(2, 1);
+  out.push(`direct ${json.toString(r2) === json.toString(json.encode(r2))} ${json.toStringPretty(r2) === json.toStringPretty(json.encode(r2))}`);
+  out.push(json.toString([1.5, 2]));
+  out.push(json.toString({ b: 1, a: "x" }));
+
   const j = json.fromStr(`{"name":"marmot","n":3.5,"ok":true,"xs":[1,2],"o":{"k":"v"},"z":null}`);
   if (j.kind === "ok") {
     const name = field(j.value, "name");

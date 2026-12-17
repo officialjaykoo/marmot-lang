@@ -381,6 +381,25 @@ pub extern "C" fn marmot_heap_peek(c: V) -> V {
     }
 }
 
+/// `for (const [key, item] of h)`: `[key, item][]` in the order `pop` would give them (largest key
+/// first, equal keys in push order), borrowed `c`. Rust's `iter()` order depends on the heap's
+/// layout; this one does not.
+#[no_mangle]
+pub extern "C" fn marmot_heap_items(c: V) -> V {
+    let o = coll(c);
+    let Data::Heap(h, _) = &o.data else { panic_msg("not a BinaryHeap") };
+    let mut items: Vec<&HeapItem> = h.iter().collect();
+    items.sort_unstable_by(|a, b| b.cmp(a));
+    let hv = o.heap_v;
+    new_arr(
+        1,
+        items
+            .into_iter()
+            .map(|i| record(&[("0", key_of_total(i.ord).to_bits() as V, false), ("1", dup_if(hv, i.val), hv)]))
+            .collect(),
+    )
+}
+
 // ---------- BTreeMap ----------
 
 fn key_of(o: &CollObj, k: V) -> SKey {

@@ -26,7 +26,7 @@
 | `Number(s)`, `parseInt(s, radix?)`, `parseFloat(s)`, `Number.parseInt/parseFloat` | `s` is a `string`; the result is a `number` exactly as in Node (white space, `0x`/`0o`/`0b`, `Infinity`, prefixes, `-0`, NaN; `parseInt` radix 2–36, `0x` stripped for 0 or 16) |
 | `[A, B]` tuple types | `t[0]` (literal index) is an `A`; `[a, b]` is a tuple where one is expected |
 | `x as T` (widening), `as const`, `satisfies T` | checked; no change at run time |
-| `const { a, b: c } = r;`, `const [x, y = 0] = t;` | destructuring (also in parameters, arrow parameters and `for (const { a } of xs)`) |
+| `const { a, b: c } = r;`, `const [x, y = 0] = t;` | destructuring (also in parameters, arrow parameters, `for (const { a } of xs)` and `for (const [a, b] of pairs)` over an array of 2-tuples) |
 | `[a, b] = [b, a];` | all right-hand values are read first |
 | `const f = (x: T): R => …;` at top level | a function |
 | `function` or `const f = (…): R => …` inside a function | a function value; it may use the variables around it (a closure) |

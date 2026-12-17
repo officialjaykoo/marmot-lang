@@ -68,6 +68,10 @@ impl FnGen<'_, '_, '_> {
                 ];
                 self.rt("marmot_coll_new", &vals)
             }
+            // what `for...of` goes over: an array made when the loop starts
+            ("items", [d]) => self.rt_borrowed("marmot_deque_to_vec", &[d])?,
+            ("entries", [m]) => self.rt_borrowed("marmot_sorted_entries", &[m])?,
+            ("sortedItems", [h]) => self.rt_borrowed("marmot_heap_items", &[h])?,
             ("pushBack" | "pushFront", [d, x]) => {
                 let mut vals = self.owned_args(&[d, x])?;
                 vals.push(self.b.ins().iconst(I64, i64::from(op == "pushFront")));

@@ -596,7 +596,44 @@ impl Checker {
                     Some(t) => t,
                     None => self.infer(iter, None),
                 };
-                let rt = self.resolve(&it);
+                let mut rt = self.resolve(&it);
+                // a VecDeque (front to back), a BTreeMap (`[key, value]` in key order) or a
+                // BinaryHeap (`[key, item]` in the order `pop` gives them): the loop goes over an
+                // array of them made when it starts (Rust's `iter()`, but a heap in pop order)
+                if let Ty::Coll(kind, a, b) = &rt {
+                    let (f, el) = match kind {
+                        CollKind::Deque => ("#coll.items", (**a).clone()),
+                        CollKind::Sorted => ("#coll.entries", Ty::tuple(vec![(**a).clone(), (**b).clone()])),
+                        CollKind::Heap => ("#coll.sortedItems", Ty::tuple(vec![Ty::Float, (**a).clone()])),
+                        CollKind::Lines => ("", Ty::Unknown),
+                    };
+                    if !f.is_empty() {
+                        wrap(iter, Ty::arr(el.clone()), |v| std_call(f, vec![v]));
+                        rt = Ty::arr(el);
+                    }
+                }
+                // `for (const [a, b] of pairs)` over an array of 2-tuples: one element, unpacked
+                // at the top of the body
+                if let (ForPat::Pair(k, v), Ty::Array(t)) = (pat.clone(), &rt) {
+                    if self.resolve(t).tuple_items().is_some_and(|ts| ts.len() == 2) {
+                        let tmp = format!("#fp{}", span.start);
+                        let at = |i: i64| {
+                            Expr::new(
+                                ExprKind::Index(
+                                    Box::new(Expr::new(ExprKind::Var(tmp.clone()), span)),
+                                    Box::new(Expr::new(ExprKind::Int(i), span)),
+                                ),
+                                span,
+                            )
+                        };
+                        let unpack = [(k, 0), (v, 1)].map(|(n, i)| Stmt {
+                            kind: StmtKind::Let { name: n, rebindable: false, ty: None, value: at(i) },
+                            span,
+                        });
+                        body.splice(0..0, unpack);
+                        *pat = ForPat::One(tmp);
+                    }
+                }
                 self.push();
                 match (pat.clone(), rt) {
                     (ForPat::One(n), Ty::Array(t)) => self.declare(&n, *t, VarKind::Loop, span),
@@ -632,7 +669,7 @@ impl Checker {
                         let hint = if other == Ty::Str {
                             "Iterate over the characters of a string with `for (const c of s)`; destructuring a character is not supported."
                         } else {
-                            "for...of iterates only over arrays, Sets, Maps and strings."
+                            "for...of iterates only over arrays, typed arrays, Sets, Maps, strings, VecDeque, BTreeMap and BinaryHeap."
                         };
                         // the loop names exist (with no type), so the body adds no E200 noise
                         match pat {

@@ -116,6 +116,20 @@ impl Checker {
                 }
             }
         }
+        // `json.toString(v)` / `json.toStringPretty(v)` of a data value that is not `Json`:
+        // `json.encode(v)` first (serde_json's `to_string` takes any value it can serialize)
+        if let ExprKind::StdCall { name, args, .. } = &mut e.kind {
+            if matches!(name.as_str(), "json.toString" | "json.toStringPretty") && args.len() == 1 {
+                let t = self.trial_type(&args[0]);
+                let is_json =
+                    matches!(&t, Ty::Named(n) if n == "Json") || self.resolve(&t) == self.resolve(&Ty::named("Json"));
+                if t != Ty::Unknown && !is_json {
+                    let at = args[0].span;
+                    let v = std::mem::replace(&mut args[0], Expr::new(ExprKind::Int(0), at));
+                    args[0] = Expr::new(std_call("json.encode", vec![v]), at);
+                }
+            }
+        }
         // a name an official package gives (`table`, `http.json`, `simd.matmulFast`)
         let gated_name = match &e.kind {
             ExprKind::StdCall { name, .. } => Some(name.clone()),

@@ -767,6 +767,20 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 - **바로잡은 것:** `main(): int`·`main(): boolean`에서 잡히지 않은 예외가 아무 말 없이 `0`을 찍고 종료 코드 0으로 끝나던 문제(`marmot_print_int`가 이제 예외를 먼저 보고, 종료 코드 1). 스택 넘침 메시지(Windows)에도 가장 안쪽 열 프레임. 워커·HTTP 핸들러가 죽으면 같은 줄들이 stderr에 나온다(응답·`worker crashed:` 값은 그대로 한 줄 이유).
 - **안 한 것:** 프로그램이 읽는 `error.stack`(오류 값에 필드를 더하면 모든 `new Error` 값이 커진다 — 필요하면 따로 정한다), Linux·macOS의 스택 넘침 메시지(OS 신호, 이전과 같음), `Map`/배열 일반 읽기(`xs[i]`는 `undefined`라 멈추지 않음), 맨 위 `main` 아래의 런타임 프레임, 다른 OS에서의 시험(Windows만; 호출 명령 판별은 x86-64와 aarch64를 코드로 넣었다).
 
+#### 반복문 범위 검사 제거와 작은 기능 셋 (묶음 13, 2026-12-17, 사용자 지시)
+
+목표 1·2 모두. 새 문법·새 오류 코드 없음.
+
+- **반복문 두 벌 만들기 (고른 것):** Go의 prove/BCE, LLVM IRCE, V8 TurboFan, Static Hermes를 보고 LLVM IRCE 방식(반복문 앞에서 한 번 조건을 보고 빠른 벌·검사하는 벌 중 하나로 간다)을 골랐다. 이유: 마르못의 배열은 반복문 안에서 `push`·대입으로 바뀔 수 있고 공유(`strong > 1`)·꾸러미(PACKED)·재사용 표시까지 매번 읽었는데, 이것들을 반복문 앞에서 한 번만 보면 빠른 벌 안에서는 길이·자료 포인터를 레지스터에 올려 두고(`hoist`) 인덱스 검사·고유 검사·꼴 검사를 모두 뺄 수 있다. Go처럼 증명만으로 지우면 `i < n`(n이 배열 길이가 아닌 수)인 흔한 꼴을 못 지운다. 대상: `for (i = s; i < e; i++)`와 `while (i < e) { … i++ }`(`<=`, `>`, `>=` 꼴 포함, 계수기가 줄지 않을 때만). 조건: `s ≥ 0`과 배열마다 `e ≤ length`(또는 `<`). 쓰기가 있으면 고유·재사용 표시 0도 본다. 배열을 클로저가 말하거나 다른 위치로 읽거나 다른 방식으로 쓰면 그 배열은 빼고, 빠른 벌과 느린 벌의 소유(`held`)가 같은지 컴파일러가 확인한다(다르면 내부 오류). 일반 배열·타입 배열·`BitSet`·꾸러미 불리언 배열 모두. `BitSet.get/set`은 런타임 호출 없이 컴파일된 코드 안에서 직접 낱말을 읽고 쓴다.
+- **채우기 `<=`:** `for (let i = a; i <= b; i++) xs.push(c)`도 `#arr.pushN`이 된다(전에는 `<`만).
+- **실수 계산의 왕복 제거:** 실수 값을 정수 레지스터에 담았다 꺼내는 `bitcast` 짝을 지운다(`unbitcast`), 실수 원소는 바로 F64로 읽고 쓴다. 반복문을 넘는 실수 변수 자체를 F64 변수로 바꾸는 것은 고칠 곳(~38곳)이 많아 남겨 둠.
+- **`for...of`로 `VecDeque`·`BTreeMap`·`BinaryHeap`:** 반복문 시작 때 배열 사본을 만든다(TS의 `Map`/`Set`과 같이 반복 중 바뀌어도 시작 때 모습). `VecDeque`는 앞에서 뒤로, `BTreeMap`은 키 순서로 `[key, value]` 튜플, `BinaryHeap`은 꺼내는 순서(높은 우선순위 먼저)로 `[priority, item]` — Rust `iter()`의 정해지지 않은 순서를 쓰지 않는다. 덕분에 2-튜플 배열의 `for (const [a, b] of pairs)`도 된다.
+- **`paths.joinPath(a, ...parts)`:** 인자 하나 이상, 왼쪽부터 Rust `Path::join`을 차례로(뒤 인자가 절대 경로면 앞을 버림 — 이전 2인자와 같은 규칙).
+- **레코드 → JSON 글: `json.toString(value)` (고른 것):** `JSON.stringify(record)`는 그대로 E108. Node는 객체가 만들어진 순서로 필드를 쓰는데, 레코드 변수는 어디서 만들어졌는지(어느 순서인지) 컴파일러가 늘 알 수 없어 "Node와 똑같은 결과"를 지킬 수 없기 때문이다. `json.toString`/`toStringPretty`가 이제 `Json`뿐 아니라 아무 데이터 값(레코드·배열·맵)을 받는다 — `json.toWriter`가 이미 하던 것과 같은 길(`json.encode` 후 글로). E108·E204의 고치기도 `json.toString(value)`로 바꿨다. 남은 것: `Option` 필드는 전처럼 `{"kind":"none"}`으로 쓰임(전부터).
+- **런타임 버그 고침:** `marmot_arr_push_n`(채우기)이 꾸러미 `boolean[]`(원소당 1바이트)을 낱말(8바이트)로 풀어 버렸다. 처음 release 측정에서 `numeric`이 느려져(새 `<=` 채우기가 이 길을 타게 됨) 찾았다.
+- **측정 (`tests/perf/README.md` 묶음 13, x Go 중앙값):** numeric 1.86 → 1.22, bitsieve 1.53 → 1.17, wktransfer 2.02 → 1.20, fill 2.88 → 0.60, boolsieve 1.61 → 1.12. 반복문이 없는 프로그램은 잡음 안.
+- 시험: `tests/diff/loop-bounds`(빠른 벌·느린 벌 양쪽, 예외, 쓰기, 타입 배열, `BitSet`, 꾸러미·잘린 배열 — Node와 같은 출력, `MARMOT_RC_CHECK`·`MARMOT_LEAK_CHECK` 깨끗), `tests/diff/destructuring`(2-튜플 for...of, joinPath), golden `stdColls`·`fsOps`·`jsonOut`.
+
 ### 2단계 — 쓸 곳 하나에 붙여 검증이 쓸모 있는지 본다
 
 - 7장 후보 중 하나를 골라 작은 실제 프로그램을 만든다. 같은 기능을 TS(또는 Go)+테스트로도 만든다.

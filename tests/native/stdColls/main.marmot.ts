@@ -23,6 +23,34 @@ function entries(es: [string, int][]): string {
   return es.map((e) => `${e[0]}=${e[1]}`).join(",");
 }
 
+// `for...of`: a VecDeque front to back, a BTreeMap as [key, value] in key order, a BinaryHeap as
+// [key, item] in pop order; the loop goes over what the collection held when it started
+function iterated(): string {
+  let d = new VecDeque<string>();
+  d.pushBack("b");
+  d.pushFront("a");
+  d.pushBack("c");
+  let m = new BTreeMap<string, int>();
+  m.set("z", 1);
+  m.set("a", 2);
+  let h = new BinaryHeap<string>();
+  h.push(1, "low");
+  h.push(5, "high");
+  h.push(5, "high2");
+  h.push(-2, "neg");
+  const parts: string[] = [];
+  for (const x of d) {
+    parts.push(x);
+    d.pushBack(x + "!");
+  }
+  for (const [k, v] of m) parts.push(`${k}=${v}`);
+  for (const e of m) parts.push(`${e[0]}:${e[1]}`);
+  for (const [key, item] of h) parts.push(`${key}/${item}`);
+  const pairs: [string, int][] = [["p", 1], ["q", 2]];
+  for (const [a, b] of pairs) parts.push(`${a}${b}`);
+  return `${parts.join(" ")} ${d.length} ${h.length}`;
+}
+
 export function main(cli: Cli): Exit {
   const out: string[] = [];
   // deque
@@ -115,5 +143,6 @@ export function main(cli: Cli): Exit {
     }
   }
   out.push(`${sum} ${ordered}`);
+  out.push(iterated());
   return { code: 0, stdout: out.join("\n") + "\n", stderr: "" };
 }

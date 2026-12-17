@@ -2,7 +2,17 @@
 
 Three marmot types for what arrays and `Map` are slow or unordered at. They are not TS built-ins (TS has none), so no TS name changes meaning; the names are Rust's (`std::collections`, `docs/rules/09-naming.md`).
 
-All three are values like arrays: a method that changes one is a statement on a local variable (`d.pushBack(x);`), storing the variable under a second name and then changing it is E217 (`clone()` makes a copy), and they are not data (no `json.encode`, `equals`, `===`, worker messages). Used as a value, a changing method is E106. There is no `for...of` over them: take `toVec()`, `keys()`, `values()` or `entries()`.
+All three are values like arrays: a method that changes one is a statement on a local variable (`d.pushBack(x);`), storing the variable under a second name and then changing it is E217 (`clone()` makes a copy), and they are not data (no `json.encode`, `equals`, `===`, worker messages). Used as a value, a changing method is E106.
+
+`for...of` goes over what the collection holds when the loop starts (changing it in the body does not change the loop):
+
+| Loop | Order |
+|---|---|
+| `for (const x of d)` on a `VecDeque<T>` | front to back (Rust's `iter()`) |
+| `for (const [k, v] of m)` on a `BTreeMap<K, V>` (`const e of m` gives the `[K, V]` tuple) | key order (Rust's `iter()`) |
+| `for (const [key, item] of h)` on a `BinaryHeap<T>` | the order `pop` gives: largest key first, equal keys in push order (Rust's `iter()` order depends on the heap's layout; this one does not) |
+
+Each loop first makes the array `toVec()` or `entries()` would give (for a heap, sorted), then runs over it.
 
 ## `VecDeque<T>` — queue, array `shift` copies, this does not
 

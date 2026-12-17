@@ -18,24 +18,24 @@ JSON text as a `Json` value.
 ## json.toString
 
 ```ts
-json.toString(value: Json): string
+json.toString<T>(value: T): string
 ```
 
-A `Json` value as JSON text.
+JSON text of a `Json` value, or of any data value (records, arrays, Maps …), which is `json.encode`d first: record fields in name order. One call, written straight from the value (no `Json` tree).
 
-- Differs from TS: Instead of `JSON.stringify`.
-- Example: `json.toString(json.encode(1))`
+- Differs from TS: Instead of `JSON.stringify`, whose key order is the order an object was built in (known only for literals); serde_json's `to_string` also takes any value.
+- Example: `json.toString({ id: "a", done: false })`
 
 ## json.toStringPretty
 
 ```ts
-json.toStringPretty(v: Json): string
+json.toStringPretty<T>(v: T): string
 ```
 
-A `Json` value as indented text: two spaces per level, `"key": value`, empty arrays and objects as `[]` and `{}` (serde_json's `to_string_pretty`).
+A `Json` value (or any data value, `json.encode`d first) as indented text: two spaces per level, `"key": value`, empty arrays and objects as `[]` and `{}` (serde_json's `to_string_pretty`).
 
 - Differs from TS: `JSON.stringify(v, null, 2)`, for a `Json` value (whose key order is known).
-- Example: `json.toStringPretty(json.encode({ a: 1 }))`
+- Example: `json.toStringPretty({ a: 1 })`
 
 ## json.toWriter
 

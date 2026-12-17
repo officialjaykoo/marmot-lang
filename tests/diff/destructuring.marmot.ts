@@ -22,12 +22,16 @@ export function main(cli: Cli): Exit {
   let a = 1;
   let b = 2;
   [a, b] = [b, a];
+  const pairs: [string, number][] = [["x", 1], ["y", 2.5]];
+  let joined = "";
+  for (const [key, val] of pairs) joined += `${key}=${val};`;
   const lines = [
     show(p),
     `${name} ${tags.length} ${k} ${v} ${first ?? "?"} ${second}`,
     names,
     ps.map(({ age }) => age * 2).join(","),
     `${a} ${b}`,
+    joined,
   ];
   return { code: 0, stdout: lines.join("\n") + "\n", stderr: "" };
 }

@@ -7,13 +7,13 @@
 ## paths.joinPath
 
 ```ts
-paths.joinPath(base: string, rel: string): string
+paths.joinPath(base: string, ...parts: string[]): string
 ```
 
-`rel` after `base` with one `/` between them. A `rel` that starts with `/` replaces `base`; an empty `base` gives `rel`.
+Each part after the path so far with one `/` between them, left to right (`joinPath(a, b, c)` is `joinPath(joinPath(a, b), c)`). A part that starts with `/` replaces the path so far; an empty path so far gives the part. One argument gives it back.
 
-- Differs from TS: Rust's `Path::join` on `/` text; Node's `path.join` also removes `.` and `..` (this does not).
-- Example: `paths.joinPath("out", "a.txt")`
+- Differs from TS: Rust's `Path::join` on `/` text, applied part by part; Node's `path.join` also removes `.` and `..` (this does not).
+- Example: `paths.joinPath("out", "logs", "a.txt")`
 
 ## paths.fileName
 

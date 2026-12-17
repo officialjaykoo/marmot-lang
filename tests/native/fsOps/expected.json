@@ -4,7 +4,7 @@
     {
       "args": [],
       "stdin": "first\r\nsecond\nthird\nfourth\n",
-      "stdout": "start\nstreamed line\né\nmade\nagain\nwrote 5\nwrote 1\na true\nnone false\ndeep true\n!OUTSIDE_ROOT\nmeta 5 false true\ndir true\n!NOT_FOUND\na.txt,deep/\n!NOT_A_DIR\n!NOT_FOUND\na.txt,deep/b.md\nmoved\na false\nhello\n!NOT_FOUND\nremoved\n!NOT_FOUND\ngone\nwork false\n!NOT_FOUND\n!OUTSIDE_ROOT\nwrote 5\nread 5: 0,255,10,13,128\nlen 5\n!NOT_FOUND\n!NOT_FOUND\na/b\na/b\nb\n/b\na/\na.txt|a|b|undefined|undefined|undefined\ntxt|gz|undefined||undefined|undefined\na||/|undefined|undefined|a\nslept true true\nstdin first | second | 13\neof - 0\nwrote 3\ngit 0 ce013625030ba8dba906f756967f9e9ca394464a\ngit 0 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n",
+      "stdout": "start\nstreamed line\né\nmade\nagain\nwrote 5\nwrote 1\na true\nnone false\ndeep true\n!OUTSIDE_ROOT\nmeta 5 false true\ndir true\n!NOT_FOUND\na.txt,deep/\n!NOT_A_DIR\n!NOT_FOUND\na.txt,deep/b.md\nmoved\na false\nhello\n!NOT_FOUND\nremoved\n!NOT_FOUND\ngone\nwork false\n!NOT_FOUND\n!OUTSIDE_ROOT\nwrote 5\nread 5: 0,255,10,13,128\nlen 5\n!NOT_FOUND\n!NOT_FOUND\na/b\na/b\nb\n/b\na/\nout/logs/a.txt\n/b/c\nc\nonly\na.txt|a|b|undefined|undefined|undefined\ntxt|gz|undefined||undefined|undefined\na||/|undefined|undefined|a\nslept true true\nstdin first | second | 13\neof - 0\nwrote 3\ngit 0 ce013625030ba8dba906f756967f9e9ca394464a\ngit 0 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n",
       "stderr": "",
       "code": 0
     }

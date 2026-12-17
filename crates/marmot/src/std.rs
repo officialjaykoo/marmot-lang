@@ -188,7 +188,7 @@ pub fn global_fn(name: &str) -> Option<Sig> {
 pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
     let dec2 = || sig(0, vec![Ty::Decimal, Ty::Decimal], Ty::Decimal);
     match (ns, name) {
-        ("paths", "joinPath") => sig(0, vec![Ty::Str, Ty::Str], Ty::Str),
+        ("paths", "joinPath") => opt(1, rest(sig(0, vec![Ty::Str, Ty::Str], Ty::Str))),
         ("paths", "fileName" | "extension" | "parent") => sig(0, vec![Ty::Str], Ty::opt(Ty::Str)),
         ("str", "charCount") => sig(0, vec![Ty::Str], Ty::Int),
         ("crypto", "randomUUID") => sig(0, vec![], Ty::Str),
@@ -231,6 +231,10 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("#coll", "set") => sig(2, vec![sorted(v(0), v(1)), v(0), v(1)], sorted(v(0), v(1))),
         ("#coll", "delete") => sig(2, vec![sorted(v(0), v(1)), v(0)], sorted(v(0), v(1))),
         ("#coll", "popFirst" | "popLast") => sig(2, vec![sorted(v(0), v(1))], sorted(v(0), v(1))),
+        // what `for...of` goes over (`check/statements.rs`)
+        ("#coll", "items") => sig(1, vec![deque(v(0))], Ty::arr(v(0))),
+        ("#coll", "entries") => sig(2, vec![sorted(v(0), v(1))], Ty::arr(pair(&v(0), &v(1)))),
+        ("#coll", "sortedItems") => sig(1, vec![heap(v(0))], Ty::arr(pair(&Ty::Float, &v(0)))),
         ("#arr", "assign") => sig(1, vec![Ty::arr(v(0)), Ty::Int, v(0)], Ty::arr(v(0))),
         ("#arr", "pop") | ("#arr", "shift") => sig(1, vec![Ty::arr(v(0))], Ty::arr(v(0))),
         ("#map", "delete") => sig(2, vec![Ty::map(v(0), v(1)), v(0)], Ty::map(v(0), v(1))),
@@ -257,7 +261,8 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("map", "map") => sig(3, vec![Ty::map(v(0), v(1)), Ty::fun(vec![v(0), v(1)], v(2))], Ty::map(v(0), v(2))),
         ("map", "fold") => sig(3, vec![Ty::map(v(0), v(1)), v(2), Ty::fun(vec![v(2), v(0), v(1)], v(2))], v(2)),
         ("json", "fromStr") => sig(0, vec![Ty::Str], Ty::res(Ty::named("Json"), Ty::Str)),
-        ("json", "toString" | "toStringPretty") => sig(0, vec![Ty::named("Json")], Ty::Str),
+        // any data value (a value that is not `Json` is `json.encode`d first: `check/calls.rs`)
+        ("json", "toString" | "toStringPretty") => sig(1, vec![v(0)], Ty::Str),
         ("json", "toWriter") => sig(1, vec![Ty::Writer, v(0)], Ty::Int),
         ("json", "asStr") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::Str)),
         ("json", "asF64") => sig(0, vec![Ty::named("Json")], Ty::opt(Ty::Float)),
