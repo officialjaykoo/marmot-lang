@@ -18,3 +18,14 @@ target/
 
 # marmot build output (default folder)
 .marmot-out/
+
+# Local leftovers: benchmark scratch, packaged extension, native temp outputs
+.work/
+*.vsix
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.tmp
+*.bak
+*.orig
