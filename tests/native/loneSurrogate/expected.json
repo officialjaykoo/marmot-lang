@@ -1,0 +1,115 @@
+{
+  "entry": "main.marmot.ts",
+  "runs": [
+    {
+      "args": [],
+      "stdout": "a b b a 😀 b 😀 aba😀b a😀b- 128512 4 ok \"😀\" a|😀|b\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "charAt"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.charAt(1) would give a lone UTF-16 surrogate (U+D83D, the first half of a character past U+FFFF, at position 1); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:22:30)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "charAt2"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.charAt(2) would give a lone UTF-16 surrogate (U+DE00, the second half of a character past U+FFFF, at position 2); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:23:31)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "at"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.at(2) would give a lone UTF-16 surrogate (U+DE00, the second half of a character past U+FFFF, at position 2); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:24:26)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "slice"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.slice(0, 2) would give a lone UTF-16 surrogate (U+D83D, the first half of a character past U+FFFF, at position 1); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:25:29)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "slice2"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.slice(2) would give a lone UTF-16 surrogate (U+DE00, the second half of a character past U+FFFF, at position 2); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:26:30)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "substring"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.substring(2, 4) would give a lone UTF-16 surrogate (U+DE00, the second half of a character past U+FFFF, at position 2); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:27:33)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "padStart"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.padStart(2, fill) would give a lone UTF-16 surrogate (U+D83D, the first half of a character past U+FFFF, at position 0); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:28:32)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "padEnd"
+      ],
+      "stdout": "",
+      "stderr": "marmot: s.padEnd(5, fill) would give a lone UTF-16 surrogate (U+D83D, the first half of a character past U+FFFF, at position 4); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)\n    at main (main.marmot.ts:29:30)\n",
+      "code": 101
+    },
+    {
+      "args": [
+        "jsonLone"
+      ],
+      "stdout": "err invalid JSON: the escape \\uD800 at byte 3 is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "jsonLow"
+      ],
+      "stdout": "err invalid JSON: the escape \\uDC00 at byte 1 is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "jsonHighThenOther"
+      ],
+      "stdout": "err invalid JSON: the escape \\uD83D at byte 1 is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "jsonKey"
+      ],
+      "stdout": "err invalid JSON: the escape \\uD800 at byte 2 is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)\n",
+      "stderr": "",
+      "code": 0
+    },
+    {
+      "args": [
+        "decode"
+      ],
+      "stdout": "err invalid JSON: the escape \\uD83D at byte 2 is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)\n",
+      "stderr": "",
+      "code": 0
+    }
+  ]
+}

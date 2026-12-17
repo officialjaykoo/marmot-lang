@@ -74,7 +74,7 @@ pub(crate) fn piece16(units: &[u16], r: std::ops::Range<usize>) -> V {
         let c = String::from_utf16_lossy(&units[at - 1..at + 1]);
         cut_pair_check(&c, "s.split(/…/)");
     }
-    new_str(String::from_utf16(&units[r]).unwrap_or_default())
+    from_utf16(&units[r], || "s.split(/…/)".to_string())
 }
 
 /// `s.split(/pattern/)`: the ECMAScript algorithm over UTF-16 units (an empty match never

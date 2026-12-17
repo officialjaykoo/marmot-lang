@@ -5,13 +5,13 @@ Positions and lengths are UTF-16 units, as in TS. To count code points use the d
 | Name | Status | Notes and alternatives |
 |---|---|---|
 | `length` | supported | number of UTF-16 units |
-| `at(i)` | supported | `Option<string>` (JS `undefined` → `none`) |
-| `charAt(i)` | supported | out of range gives `""` |
+| `at(i)` | supported | `Option<string>` (JS `undefined` → `none`). Stops the program when `i` is half of a character past U+FFFF (E213 page) |
+| `charAt(i)` | supported | out of range gives `""`. Stops the program when `i` is half of a character past U+FFFF (JS gives a lone surrogate; `s.codePointAt(i)` gives its number) |
 | `codePointAt(i)` | supported | `Option<int>` |
 | `indexOf(s, from?)` / `lastIndexOf(s, from?)` | supported | UTF-16 positions as in JS (`tests/diff/search-positions`) |
 | `includes(s, from?)` / `startsWith(s, from?)` / `endsWith(s, end?)` | supported | |
-| `slice(a, b?)` / `substring(a, b?)` | supported | negative and reversed ranges as in JS |
-| `padStart(n, s?)` / `padEnd(n, s?)` | supported | |
+| `slice(a, b?)` / `substring(a, b?)` | supported | negative and reversed ranges as in JS. A cut inside a character past U+FFFF stops the program (the message names the call and the position) |
+| `padStart(n, s?)` / `padEnd(n, s?)` | supported | stops the program when the fill is cut inside a character past U+FFFF |
 | `repeat(n)` | supported | a negative count stops the program |
 | `concat(...s)` | supported | |
 | `trim` / `trimStart` / `trimEnd` | supported | JS's definition of white space (Unicode spaces and line breaks) |

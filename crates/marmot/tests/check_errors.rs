@@ -1088,3 +1088,38 @@ fn official_package_names_need_their_package() {
     // without the names there is nothing to report
     assert!(!codes_of("function f(): int { return 1; }").contains(&"MARMOT-E305"));
 }
+
+#[test]
+fn lone_surrogate_literals_are_errors_with_a_hint() {
+    // a string holding half of a character past U+FFFF cannot exist (UTF-8): never a silent U+FFFD
+    for src in [
+        "function f(): string { return \"\\ud800\"; }",
+        "function f(): string { return \"a\\uDFFFb\"; }",
+        "function f(): string { return \"\\ud83d\\u0041\"; }",
+        "function f(): string { return `x\\ud800`; }",
+        "function f(c: string): int { switch (c) { case \"\\ud800\": return 1; default: return 0; } }",
+        "type T = \"\\ud800\" | \"a\";",
+    ] {
+        assert_code(src, "MARMOT-E213");
+    }
+    let d = check_source("t.marmot.ts", "function f(): string { return \"\\ud800\"; }").diags;
+    assert!(d[0].message.contains("unpaired UTF-16 surrogate"), "{}", d[0].message);
+    assert!(d[0].hint.as_deref().unwrap_or("").contains("codePointAt"), "{:?}", d[0].hint);
+    // a whole pair, a code point escape and the character itself are fine
+    assert_clean("function f(): string { return \"\\ud83d\\ude00\\u{1F600}😀\"; }");
+}
+
+#[test]
+fn negative_zero_is_a_number() {
+    // `-0` is TS's negative zero: a `number` (an `int` has no -0), so it cannot be an `int`
+    assert_clean("function f(): number { return -0; }");
+    assert_clean("function f(): number[] { return [-0, 1, 2]; }");
+    assert_clean("function f(): number { const x = -0; return 1 / x; }");
+    assert_clean("function f(): number { return 0 * -1; }");
+    assert_clean("function f(): number { return -4 % 2; }");
+    assert_clean("function f(): number { return -(0); }");
+    assert_code("function f(): int { return -0; }", "MARMOT-E201");
+    assert_code("function f(): int { return 0 * -3; }", "MARMOT-E201");
+    // a plain zero and a nonzero product stay integers
+    assert_clean("function f(): int { return 0 * 3 + -5 * 2 + 4 % 2 + -(1); }");
+}

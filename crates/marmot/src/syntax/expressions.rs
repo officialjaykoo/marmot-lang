@@ -13,11 +13,7 @@ impl<'s> Lower<'s> {
             a::Expression::StringLiteral(s) => match s.value.as_str() {
                 Some(v) => ExprKind::Str(v.to_string()),
                 None => {
-                    self.err(Diagnostic::new(
-                        "MARMOT-E213",
-                        span,
-                        "strings with unpaired surrogates are not supported",
-                    ));
+                    self.lone_surrogate_literal(span);
                     ExprKind::Str(String::new())
                 }
             },
@@ -368,6 +364,17 @@ impl<'s> Lower<'s> {
                 };
                 let l = self.expr(&b.left);
                 let r = self.expr(&b.right);
+                // a zero that TS makes negative (`0 * -1`, `-4 % 2`) is a `number`: an `int` has no -0
+                if let (ExprKind::Int(x), ExprKind::Int(y)) = (&l.kind, &r.kind) {
+                    let neg_zero = match op {
+                        BinOp::Mul => (*x == 0 || *y == 0) && (*x < 0 || *y < 0),
+                        BinOp::Rem => *y != 0 && *x < 0 && x.checked_rem(*y) == Some(0),
+                        _ => false,
+                    };
+                    if neg_zero {
+                        return Expr::new(ExprKind::Float(-0.0), span);
+                    }
+                }
                 ExprKind::Binary(op, Box::new(l), Box::new(r))
             }
             a::Expression::LogicalExpression(lg) => {
@@ -394,7 +401,12 @@ impl<'s> Lower<'s> {
                     if let a::Expression::NumericLiteral(n) = &u.argument {
                         return self.number(n.value, n.raw.map(|r| r.as_str()).unwrap_or(""), span, true);
                     }
-                    ExprKind::Unary(UnOp::Neg, Box::new(self.expr(&u.argument)))
+                    let arg = self.expr(&u.argument);
+                    // `-(0)` is TS's -0, which only a `number` can hold
+                    if matches!(arg.kind, ExprKind::Int(0)) {
+                        return Expr::new(ExprKind::Float(-0.0), span);
+                    }
+                    ExprKind::Unary(UnOp::Neg, Box::new(arg))
                 }
                 UnaryOperator::LogicalNot => ExprKind::Unary(UnOp::Not, Box::new(self.expr(&u.argument))),
                 UnaryOperator::UnaryPlus => {
@@ -662,12 +674,24 @@ impl<'s> Lower<'s> {
         nil(span, "#nil.chain", vec![cur, lam])
     }
 
+    /// E213 for a string literal with an unpaired \uD800-\uDFFF escape: TS holds such a string,
+    /// a marmot string (UTF-8) cannot, and it never becomes U+FFFD silently.
+    pub(crate) fn lone_surrogate_literal(&mut self, span: Span) {
+        self.err(
+            Diagnostic::new("MARMOT-E213", span, "a string literal with an unpaired UTF-16 surrogate (\\uD800 to \\uDFFF)")
+                .ts("A TS string is a list of UTF-16 units, so it can hold half of a character past U+FFFF.")
+                .hint("A marmot string holds whole characters only. Write the character (\"\\u{1F600}\" or \"😀\"), both halves together (\"\\ud83d\\ude00\"), or \"\\uFFFD\" if the replacement character is meant. For the number of a code unit use s.codePointAt(i)."),
+        );
+    }
+
     pub(crate) fn number(&mut self, value: f64, raw: &str, span: Span, neg: bool) -> Expr {
         let is_float = !raw.starts_with("0x")
             && !raw.starts_with("0X")
             && (raw.contains('.') || raw.contains('e') || raw.contains('E'));
         let v = if neg { -value } else { value };
-        if is_float {
+        // `-0` is a `number`: an `int` has no negative zero, and TS keeps it (`1 / -0`,
+        // `Object.is`, `console.log`), so the literal must not become the `int` 0
+        if is_float || (neg && v == 0.0) {
             return Expr::new(ExprKind::Float(v), span);
         }
         // exact from the source text (an f64 loses digits past 2^53)
@@ -842,9 +866,19 @@ impl<'s> Lower<'s> {
             None => String::new(),
             Some((ExprKind::Int(n), _)) => " ".repeat((*n).clamp(0, 10) as usize),
             Some((ExprKind::Float(x), _)) if x.is_finite() => " ".repeat(x.trunc().clamp(0.0, 10.0) as usize),
-            Some((ExprKind::Str(s), _)) => {
+            Some((ExprKind::Str(s), at)) => {
+                // JSON.stringify uses the first 10 UTF-16 units of the space; a cut inside a
+                // character past U+FFFF would leave a lone surrogate, which a marmot string cannot hold
                 let units: Vec<u16> = s.encode_utf16().take(10).collect();
-                String::from_utf16_lossy(&units)
+                String::from_utf16(&units).unwrap_or_else(|_| {
+                    bad(
+                        self,
+                        at,
+                        "the space of JSON.stringify is cut inside a character past U+FFFF (a lone UTF-16 surrogate)",
+                        "JSON.stringify(value, null, 2)",
+                    );
+                    String::new()
+                })
             }
             Some((_, at)) if nil_like(&args[2]) => {
                 let _ = at;

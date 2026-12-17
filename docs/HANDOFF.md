@@ -23,6 +23,16 @@
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
 
+## 끝난 묶음 14: `-0`과 짝 없는 서로게이트 (2026-12-17, 소유자 결정)
+
+Node와 달랐던 두 곳을 닫았다.
+
+- **`-0`:** 소스에 쓴 `-0`, `-(0)`, 정수 리터럴끼리의 `0 * -1`·`-4 % 2`(결과가 TS에서 음수 0)는 `int`가 아니라 `number`(`Float(-0.0)`)로 내린다(`syntax/expressions.rs`의 `number`·`Neg`·`Binary`). `[-0, 1, 2]`는 기존 규칙대로 `number[]`가 되어 부호가 남는다(`1 / x`, `JSON.stringify` → `0`, `` `${-0}` `` → `0`는 Node와 같음). 결과: `const i: int = -0`은 E201(번호표 그대로, `-0`은 정말 `-0`이라서). **남은 차이(문서 07):** 실행 중에 0이 되는 `int`(`n * -1`, `-n`, `x % y`, n=0)는 `+0` — `int`에 `-0`이 없으니 그대로 두었고, `toFloat`로 `number`가 될 때만 보인다.
+- **짝 없는 서로게이트:** 문자열은 계속 UTF-8(WTF-8·UTF-16으로 안 감, 소유자 결정). 짝 없는 반쪽을 만들 연산은 U+FFFD로 바꾸지 않고 멈춘다. 컴파일 때: 문자열·템플릿·타입 리터럴의 짝 없는 `\uD800`–`\uDFFF`는 E213(글 고쳐 쓰기 힌트 포함, `syntax/expressions.rs`의 `lone_surrogate_literal`), `JSON.stringify(v, null, "😀…")`의 간격이 10 유닛 자르기에서 반쪽이 되면 E108. 실행 때(`marmot-rt/src/strings.rs`의 `from_utf16`·`lone_surrogate`, 코드 101, 연산 이름·실제 인자·자리 표시): `charAt`·`at`·`slice`·`substring`·`padStart`/`padEnd`(채움이 쪼개질 때)·`split("")`·`replaceAll("", t)`·정규식 `split`/`replace`(앞의 셋은 전부터 멈췄음). `json.fromStr`·`json.decode`·`readJsonLines`는 멈추지 않고 `err("invalid JSON: the escape \uD800 at byte N is a lone UTF-16 surrogate …")`를 준다(전에도 `err("invalid JSON")`였고 `Result`가 이 언어의 오류 통로라서; `.unwrap()`하면 멈춤). `String.fromCharCode`·`fromCodePoint`는 원래 없음(E108)이라 만들 길이 없다. 숫자를 주는 `charCodeAt`(없음, `codePointAt`)·`codePointAt`는 그대로. 바이트→글(`TextDecoder`, 파일·stdin 잘못된 UTF-8 → U+FFFD)은 Node도 같은 규칙이라 그대로 둠.
+- **일반 경로 비용 0:** 쪼개짐 검사는 `String::from_utf16`(전의 `_lossy`와 같은 한 번의 검증)이고, 조각이 글자 경계이면 전부터 있던 뷰(`cut_units`) 빠른 길이 먼저 처리한다(경계 아님 → 느린 길 → 멈춤). 속도(`tests/perf/ab.mjs`, 15번, 최소 ms, x Go): `strings` 이전 56.8 / 이후 56.8 (0.71x Go 둘 다), `strbench` 729.6 → 725.6 (1.36x → 1.35x), `strviews` 810 → 690 (2.39x → 2.04x; 잡음 안팎). 이전 = HEAD `a96d462`의 런타임 라이브러리.
+- **시험:** Node 대조 `tests/diff/negative-zero.marmot.ts`, golden `tests/native/loneSurrogate`(경로마다 한 줄: 정상 경로 + 멈추는 8개 + JSON 5개, 검사 모드 포함), 검증기 `check_errors.rs`(`lone_surrogate_literals_…`, `negative_zero_is_a_number`), 오류 쪽 `docs/errors/E213.md`를 손으로 쓴 쪽으로(`rules_sync.rs` 개수 17 → 18). 서로게이트를 U+FFFD로 받던 시험 둘은 고쳤다: `rt_tests.rs`의 조각 기준 시험(쪼개는 자리는 건너뜀)과 `tests/diff/string-views.marmot.ts`(셋째 단위에서 😀를 BMP 글자로, 쪼개는 `slice(-30)`을 줄바꿈 뒤에서 시작하게).
+- **안 한 것:** 실행 중 `int` 0의 `-0`(위). 전체 시험은 로컬에서 돌리지 않음(관련 시험만: check_errors·rules_sync·reference·examples, golden `Surrogate`·`tring`·`json`·이모지 든 7개, rt 단위 시험, `-0`/`%` 든 Node 대조 23개).
+
 ## 끝난 묶음 13: 반복문 범위 검사 제거와 작은 기능 셋 (2026-12-17, 사용자 지시)
 
 설계 기록은 08 8장 *반복문 범위 검사 제거와 작은 기능 셋*, 숫자는 `tests/perf/README.md` 묶음 13 절. 커밋 `160a751`(속도), `eec6d99`(기능 셋).

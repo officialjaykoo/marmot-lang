@@ -693,7 +693,7 @@ impl<'s> Lower<'s> {
             match &c.test {
                 Some(a::Expression::StringLiteral(s)) => match s.value.as_str() {
                     Some(v) => pending.push((v.to_string(), sp(s.span))),
-                    None => self.err(Diagnostic::new("MARMOT-E213", sp(s.span), "string with an unpaired surrogate")),
+                    None => self.lone_surrogate_literal(sp(s.span)),
                 },
                 Some(a::Expression::NumericLiteral(x)) => pending.push((format!("{NUM_LABEL}{}", x.value), sp(x.span))),
                 Some(a::Expression::UnaryExpression(u))

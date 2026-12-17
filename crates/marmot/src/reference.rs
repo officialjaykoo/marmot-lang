@@ -97,7 +97,7 @@ const fn e(
 use At::{Cap as C, Const as K, Global as G, Method as M, Ns as N, Prop as P};
 use Recv::{Arr, ArrArr, Float, Int, Map, Regex, Str, TextDecoder, TextEncoder};
 
-const UTF16: &str = "Positions are UTF-16 units, as in TS.";
+const UTF16: &str = "Positions are UTF-16 units, as in TS. A cut inside a character past U+FFFF stops the program (TS would give a lone surrogate, a marmot string cannot hold one).";
 
 #[rustfmt::skip]
 pub const ENTRIES: &[Entry] = &[
@@ -232,7 +232,7 @@ pub const ENTRIES: &[Entry] = &[
     e(N("dec"), "cmp", "a, b", "Comparison (-1, 0, 1).", "`<` is not used.", "dec.cmp(dec.lit(\"1\"), dec.lit(\"2\"))"),
     e(N("dec"), "toString", "d", "As text (decimal places kept).", "", "dec.toString(dec.lit(\"1.50\"))"),
     // ---- json
-    e(N("json"), "fromStr", "text", "JSON text as a `Json` value.", "`Result` instead of the exception of `JSON.parse`.", "json.fromStr(\"[1, 2]\")"),
+    e(N("json"), "fromStr", "text", "JSON text as a `Json` value.", "`Result` instead of the exception of `JSON.parse`. A `\\ud800`-style escape that is not half of a pair gives an `err` (TS reads a string with a lone surrogate, a marmot string cannot hold one).", "json.fromStr(\"[1, 2]\")"),
     e(N("json"), "toString", "value", "JSON text of a `Json` value, or of any data value (records, arrays, Maps …), which is `json.encode`d first: record fields in name order. One call, written straight from the value (no `Json` tree).", "Instead of `JSON.stringify`, whose key order is the order an object was built in (known only for literals); serde_json's `to_string` also takes any value.", "json.toString({ id: \"a\", done: false })"),
     e(N("json"), "toStringPretty", "v", "A `Json` value (or any data value, `json.encode`d first) as indented text: two spaces per level, `\"key\": value`, empty arrays and objects as `[]` and `{}` (serde_json's `to_string_pretty`).", "`JSON.stringify(v, null, 2)`, for a `Json` value (whose key order is known).", "json.toStringPretty({ a: 1 })"),
     e(N("json"), "toWriter", "w, value", "Writes the JSON of any data value into a `BufWriter`'s buffer, as `json.toString(json.encode(value))` would write it (the same text, byte for byte), but from the value itself: no `Json` tree and no string. Returns the number of bytes added (no line ending: `w.writeStr(\"\\n\")` ends a JSONL line).", "serde_json's `to_writer`; not in TS.", "json.toWriter(out, { id: \"a\", done: false })"),
@@ -243,7 +243,7 @@ pub const ENTRIES: &[Entry] = &[
     e(N("json"), "asObject", "v", "The entries of an object value as a `Map<string, Json>` (insertion order), `undefined` for any other.", "serde_json's `Value::as_object`.", "json.asObject(json.encode({ a: 1 }))"),
     e(N("json"), "isNull", "v", "Whether the value is `null`.", "serde_json's `Value::is_null`.", "json.isNull(json.encode(1))"),
     e(N("json"), "encode", "value", "Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Record fields come **in name order** (`{ id, title, done }` → `{\"done\":…,\"id\":…,\"title\":…}`): record types have no field order (the same fields make the same type), so this rule always gives the same text. Maps and objects read with `json.fromStr` keep insertion order (as in JS).", "`JSON.stringify` uses the order the object was built in (known only for literals), so it differs; hence the name `json.encode`.", "json.encode({ id: \"a\", done: false })"),
-    e(N("json"), "decode", "text", "Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`\"home\" | \"work\"`) are checked too.", "Instead of the unchecked assertion `JSON.parse(text) as T`.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
+    e(N("json"), "decode", "text", "Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`\"home\" | \"work\"`) are checked too. A lone-surrogate escape (`\\ud800` without its pair) is an `err`, as in `json.fromStr`.", "Instead of the unchecked assertion `JSON.parse(text) as T`.", "json.decode<Note>(\"{\\\"id\\\": \\\"n1\\\", \\\"text\\\": \\\"hi\\\"}\")"),
     e(N("json"), "get", "value, key", "A field of an object.", "", "json.get(json.encode({ a: 1 }), \"a\")"),
     // ---- capabilities
     e(C(Cap::Fs), "readToString", "path", "Reads a file inside the working folder.", "A capability parameter instead of a global `fs`.", "fs.readToString(\"notes.txt\")"),

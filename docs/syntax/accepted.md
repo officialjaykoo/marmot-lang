@@ -4,6 +4,9 @@
 |---|---|
 | `number` | TS's number (a double). Integer literals, `.length`, indexes and `intDiv` are `int`, a number that is an integer; mixed with `number` it is the same double. `1 / 2` is `0.5`, `[1, 2.5]` is `number[]`, `let s = 0; s += 0.5;` makes `s` a `number`. |
 | `NaN`, `Infinity` | the numbers |
+| `-0`, `-(0)`, `0 * -1`, `-4 % 2`, `[-0, 1]` | TS's negative zero, as a `number` (an `int` has no `-0`, so such a literal or constant expression is never an `int`): `1 / -0` is `-Infinity`, `JSON.stringify(-0)` and `` `${-0}` `` are `"0"`, an array mixing it with integers is a `number[]` (`tests/diff/negative-zero.marmot.ts`). An `int` that is 0 at run time is `+0` (`docs/rules/07-guarantees.md`) |
+| `s.charAt(i)`, `s.at(i)`, `s.slice(a, b)`, `s.substring(a, b)`, `padStart`/`padEnd` at a position inside a character past U+FFFF | the program stops with the call and the position (TS gives a lone surrogate; a marmot string is UTF-8 and never turns it into U+FFFD). Cuts at character boundaries are as in TS; `s.codePointAt(i)` still gives the number (`tests/native/loneSurrogate`, `docs/errors/E213.md`) |
+| `"\ud800"` (an unpaired surrogate escape in a string, template or type literal) | E213, see the page; `"\ud83d\ude00"` (both halves) is the character |
 | `a + b` with a string and a number or boolean | the text, as TS writes the number (`"n = " + 1.5`) |
 | `a < b` on strings | UTF-16 order, as TS (`str.cmp`) |
 | `&`, `\|`, `^`, `~`, `<<`, `>>`, `>>>`, `**` (and `&=`, `\|=`, `**=` …) | ECMAScript ToInt32 / ToUint32 semantics; `**` is `Math.pow` |

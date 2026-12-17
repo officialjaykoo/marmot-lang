@@ -148,7 +148,8 @@ pub(crate) mod tests {
     }
 
     /// `length`, `slice` and `substring` of short and long text, with and without an index built
-    /// first, agree with a UTF-16 reference (a cut inside a surrogate pair gives U+FFFD).
+    /// first, agree with a UTF-16 reference (a cut inside a surrogate pair stops the program, so those
+    /// cuts are left out here; `tests/native/loneSurrogate` runs them).
     #[test]
     fn string_length_and_slices_match_the_utf16_reference() {
         for src in ["", "abc", "가나다", "a😀b", &"ab가😀é".repeat(3), &"ab가😀é".repeat(60)] {
@@ -165,16 +166,18 @@ pub(crate) mod tests {
                     for end in (-n - 2..n + 2).step_by(5) {
                         let rel = |i: i64| (if i < 0 { (n + i).max(0) } else { i.min(n) }) as usize;
                         let (f, t) = (rel(start), rel(end));
-                        let want = String::from_utf16_lossy(&u[f..t.max(f)]);
-                        let r = marmot_str_slice16(a, start, end);
-                        assert_eq!(text(r), want, "{src:?}.slice({start}, {end}) indexed {indexed}");
-                        marmot_drop(r);
+                        if let Ok(want) = String::from_utf16(&u[f..t.max(f)]) {
+                            let r = marmot_str_slice16(a, start, end);
+                            assert_eq!(text(r), want, "{src:?}.slice({start}, {end}) indexed {indexed}");
+                            marmot_drop(r);
+                        }
                         let clamp = |i: i64| i.clamp(0, n) as usize;
                         let (p, q) = (clamp(start), clamp(end));
-                        let want = String::from_utf16_lossy(&u[p.min(q)..p.max(q)]);
-                        let r = marmot_str_substring(a, start, end);
-                        assert_eq!(text(r), want, "{src:?}.substring({start}, {end}) indexed {indexed}");
-                        marmot_drop(r);
+                        if let Ok(want) = String::from_utf16(&u[p.min(q)..p.max(q)]) {
+                            let r = marmot_str_substring(a, start, end);
+                            assert_eq!(text(r), want, "{src:?}.substring({start}, {end}) indexed {indexed}");
+                            marmot_drop(r);
+                        }
                     }
                 }
                 marmot_drop(a);

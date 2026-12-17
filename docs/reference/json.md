@@ -12,7 +12,7 @@ json.fromStr(text: string): Result<Json, string>
 
 JSON text as a `Json` value.
 
-- Differs from TS: `Result` instead of the exception of `JSON.parse`.
+- Differs from TS: `Result` instead of the exception of `JSON.parse`. A `\ud800`-style escape that is not half of a pair gives an `err` (TS reads a string with a lone surrogate, a marmot string cannot hold one).
 - Example: `json.fromStr("[1, 2]")`
 
 ## json.toString
@@ -131,7 +131,7 @@ Any value (records, arrays, Maps …) as `Json`. `decimal` becomes a string. Rec
 json.decode<T>(text: string): Result<T, string>
 ```
 
-Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`"home" | "work"`) are checked too.
+Reads JSON text as a value of type `T` and checks it (`json.decode<T>(text)`). If it does not fit, says where and why (`$.items[2].title: expected a string, got a number`). A missing `Option` field and `null` are `none`, unknown fields are ignored, `decimal` is a string or a number. Literal types (`"home" | "work"`) are checked too. A lone-surrogate escape (`\ud800` without its pair) is an `err`, as in `json.fromStr`.
 
 - Differs from TS: Instead of the unchecked assertion `JSON.parse(text) as T`.
 - Example: `json.decode<Note>("{\"id\": \"n1\", \"text\": \"hi\"}")`

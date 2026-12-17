@@ -384,12 +384,51 @@ pub(crate) fn from_serde(v: serde_json::Value) -> V {
     }
 }
 
-/// `JSON.parse`; any failure is the fixed message `invalid JSON`.
+/// The message of a JSON text that did not parse: the fixed `invalid JSON`, except for a \uD800-style
+/// escape that is not half of a pair (TS reads it into a string with a lone surrogate, which a
+/// marmot string cannot hold: an error that says so, never a U+FFFD).
+pub(crate) fn json_error(text: &str) -> V {
+    err(new_str(lone_escape(text).map_or_else(|| "invalid JSON".to_string(), |(at, u)| {
+        format!("invalid JSON: the escape \\u{u:04X} at byte {at} is a lone UTF-16 surrogate (TS accepts it, a marmot string cannot hold one)")
+    })), true)
+}
+
+/// The byte offset and value of the first `\uXXXX` escape in `text` that is a surrogate without its
+/// partner (only looked for after the parse failed).
+fn lone_escape(text: &str) -> Option<(usize, u16)> {
+    let b = text.as_bytes();
+    let hex = |i: usize| -> Option<u16> {
+        let h = std::str::from_utf8(b.get(i + 2..i + 6)?).ok()?;
+        if b.get(i) != Some(&b'\\') || b.get(i + 1) != Some(&b'u') {
+            return None;
+        }
+        u16::from_str_radix(h, 16).ok()
+    };
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match hex(i) {
+            Some(u) if (0xD800..0xDC00).contains(&u) => match hex(i + 6) {
+                Some(l) if (0xDC00..0xE000).contains(&l) => i += 12,
+                _ => return Some((i, u)),
+            },
+            Some(u) if (0xDC00..0xE000).contains(&u) => return Some((i, u)),
+            Some(_) => i += 6,
+            None => i += 2,
+        }
+    }
+    None
+}
+
+/// `JSON.parse`; any failure is the fixed message `invalid JSON` (see `json_error`).
 #[no_mangle]
 pub extern "C" fn marmot_json_parse(a: V) -> V {
     match serde_json::from_str::<serde_json::Value>(s(a)) {
         Ok(v) => ok(from_serde(v), true),
-        Err(_) => err(new_str("invalid JSON".into()), true),
+        Err(_) => json_error(s(a)),
     }
 }
 

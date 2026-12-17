@@ -83,11 +83,7 @@ impl<'s> Lower<'s> {
                 a::TSLiteral::StringLiteral(s) => match s.value.as_str() {
                     Some(v) => Ty::lit(v),
                     None => {
-                        self.err(Diagnostic::new(
-                            "MARMOT-E213",
-                            span,
-                            "strings with unpaired surrogates are not supported",
-                        ));
+                        self.lone_surrogate_literal(span);
                         Ty::Unknown
                     }
                 },

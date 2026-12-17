@@ -512,3 +512,15 @@ compiler>`, interleaved, 15 runs (9 for the `Big` programs), ms (min / median); 
   `sortkey` 135 → 138 (616), `strings` 61 → 59 (94), `strviews` by stage equal, `matmul` 189 → 172
   (437), `sortedmap` 422 → 429 (226), `heapq` 740 → 737 (707), `dequeq` 119 → 114 (83), `wkping`
   352 → 362 (136), `counting` 99 → 101 (102).
+
+## Lone-surrogate stop (2026-12-17)
+
+`charAt`, `at`, `slice`, `substring`, `padStart`/`padEnd` and the JSON readers now stop (or give an `err`) where they used to put U+FFFD for half of a character past U+FFFF (`docs/errors/E213.md`). The check is the `String::from_utf16` that replaced `from_utf16_lossy` (one validation either way) and sits behind the existing view fast path, so a cut on character boundaries does no extra work. `node tests/perf/ab.mjs <program> --old <runtime lib of a96d462> --runs 15`, min ms (x Go = marmot / Go; below 1 is faster than Go), same interleaved run:
+
+| program | old | new | go | old x Go | new x Go |
+|---|---:|---:|---:|---:|---:|
+| strings | 56.8 | 56.8 | 80.0 | 0.71 | 0.71 |
+| strbench | 729.6 | 725.6 | 536.5 | 1.36 | 1.35 |
+| strviews | 810.0 | 689.7 | 338.4 | 2.39 | 2.04 |
+
+`strings` and `strbench` are equal within noise (medians 61.4 / 61.0 ms and 934 / 937 ms). `strviews` moved by more than the change can explain (it never cuts inside a pair), so it is machine drift, not a speed-up: its median moved 938 → 886 ms.

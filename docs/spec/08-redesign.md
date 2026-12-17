@@ -612,7 +612,7 @@ HTTP 요청 하나 동안 만든 값을 한 덩어리(아레나)에 모으고 �
 *TS 내장 함수 (owner decision 2026-12-13)* — TS 내장 함수를 같은 이름·같은 동작으로 채웠다. 목록과 상태(지원 / 금지+대안 / 제외)는 [`docs/builtins.md`](../builtins.md), 결정은 Q19.
 - 범위: `lib.es5.d.ts`~`lib.es2023.*.d.ts`에서 자주 쓰는 String·Array·Math·Number 메서드. `Math`·`Number`는 이름공간이 되었다(`Math.max(a, b)`, `Math.PI`). `JSON.*`·`parseInt`·`Object.*`·`Set`·`Date`·`Math.random`은 오류 메시지가 대안(`json.*`, `toInt`, `map.keys`, `Map<K, boolean>`, `clock`, `rand`)을 보여 준다.
 - 동작 기준: test262의 경계 사례를 옮긴 golden(`tests/native/builtin*`). 기대 출력은 같은 프로그램을 JS 엔진으로 돌린 결과와 같다. JS가 RangeError를 던지는 곳은 실행 중 멈춤(종료 코드 101).
-- 구현: 런타임에서 Rust 표준 라이브러리 위에 얇게(UTF-16 변환, `f64` 수학, 안정 정렬). JS와 다른 점은 서로게이트 반쪽(U+FFFD)과, 명세가 근삿값을 허용하는 함수(`sin`·`exp` 등)의 끝자리뿐이다.
+- 구현: 런타임에서 Rust 표준 라이브러리 위에 얇게(UTF-16 변환, `f64` 수학, 안정 정렬). JS와 다른 점은 (서로게이트 반쪽은 U+FFFD가 되지 않고 멈춤 — 소유자 결정 2026-12-17, 문자열은 UTF-8 유지; docs/errors/E213.md) 명세가 근삿값을 허용하는 함수(`sin`·`exp` 등)의 끝자리뿐이다.
 
 *다른 운영체제 (owner decision 2026-12-13)* — Windows(gnu)에 더해 Linux x86-64·ARM64, macOS Apple 실리콘·Intel에서 `marmot`가 그 컴퓨터용 실행 파일을 만든다. 바꾼 것은 Linux·macOS에서 Cranelift 목적 파일을 PIC로 내는 것뿐이다(형식·호출 규약·심볼 이름은 Cranelift가 대상에 맞춤, 링크 라이브러리는 `rustc --print native-static-libs`). GitHub Actions가 5개 대상에서 완료 판정 명령 전체를 돌린다(첫 실행에서 모두 통과). 표는 README "지원 대상". 크로스 컴파일과 MSVC 대상은 남음.
 

@@ -395,7 +395,7 @@ pub extern "C" fn marmot_str_replace_all(a: V, from: V, to: V) -> V {
                 out.push(*u);
             }
         }
-        return new_str(String::from_utf16_lossy(&out));
+        return from_utf16(&out, || "s.replaceAll(\"\", t)".to_string());
     } else {
         let mut i = 0;
         while let Some(j) = x[i..].find(f) {
@@ -518,10 +518,14 @@ impl Units<'_> {
         }
     }
     /// The text of positions `from..to` (both within `0..=len`, `from <= to`).
-    pub(crate) fn piece(&self, from: usize, to: usize) -> V {
+    /// `what` names the call for the stop when the cut leaves half of a character past U+FFFF.
+    pub(crate) fn piece(&self, from: usize, to: usize, what: impl FnOnce() -> String) -> V {
         match self {
             Units::Ascii(x) => new_str(x[from..to].to_string()),
-            Units::Wide(u) => from_utf16(&u[from..to]),
+            Units::Wide(u) => match String::from_utf16(&u[from..to]) {
+                Ok(x) => new_str(x),
+                Err(_) => lone_surrogate(&u[from..to], from, &what()),
+            },
         }
     }
 }
@@ -557,8 +561,45 @@ pub(crate) fn units<'a>(a: V) -> Units<'a> {
     Units::Wide(index(a).units.get_or_init(|| x.encode_utf16().collect()))
 }
 
-pub(crate) fn from_utf16(u: &[u16]) -> V {
-    new_str(String::from_utf16_lossy(u))
+/// The string of UTF-16 units `u`; `what` names the call for the stop when `u` holds a lone
+/// surrogate (a marmot string holds only whole characters, never a silent U+FFFD).
+pub(crate) fn from_utf16(u: &[u16], what: impl FnOnce() -> String) -> V {
+    match String::from_utf16(u) {
+        Ok(x) => new_str(x),
+        Err(_) => lone_surrogate(u, 0, &what()),
+    }
+}
+
+/// `s.slice(start, end)` as written (an omitted `end` is `i64::MAX`).
+fn range_call(name: &str, start: i64, end: i64) -> String {
+    if end == i64::MAX {
+        format!("s.{name}({start})")
+    } else {
+        format!("s.{name}({start}, {end})")
+    }
+}
+
+/// Stops the program: `what` would give a string with the lone UTF-16 surrogate in `u` (the
+/// first one; `base` is the position of `u[0]` in the text). JS has such strings, marmot does
+/// not (it keeps UTF-8), so it stops instead of changing the text to U+FFFD.
+#[cold]
+pub(crate) fn lone_surrogate(u: &[u16], base: usize, what: &str) -> ! {
+    let (mut at, mut unit) = (0, 0);
+    for (i, r) in char::decode_utf16(u.iter().copied()).scan(0usize, |p, r| {
+        let i = *p;
+        *p += r.as_ref().map_or(1, |c| c.len_utf16());
+        Some((i, r))
+    }) {
+        if let Err(e) = r {
+            (at, unit) = (i, e.unpaired_surrogate());
+            break;
+        }
+    }
+    let half = if (0xD800..0xDC00).contains(&unit) { "first" } else { "second" };
+    panic_msg(&format!(
+        "{what} would give a lone UTF-16 surrogate (U+{unit:04X}, the {half} half of a character past U+FFFF, at position {}); a marmot string cannot hold one. Work by whole characters: str.chars(s) or s.codePointAt(i)",
+        base + at
+    ))
 }
 
 /// ECMAScript relative index: negative counts from the end, then clamped to `0..=n`.
@@ -578,7 +619,7 @@ pub extern "C" fn marmot_str_at(a: V, i: i64) -> V {
     let u = units(a);
     let k = if i < 0 { i + u.len() as i64 } else { i };
     if k >= 0 && (k as usize) < u.len() {
-        some(u.piece(k as usize, k as usize + 1), true)
+        some(u.piece(k as usize, k as usize + 1, || format!("s.at({i})")), true)
     } else {
         none_h()
     }
@@ -623,7 +664,7 @@ pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
         },
         u => {
             if i >= 0 && (i as usize) < u.len() {
-                u.piece(i as usize, i as usize + 1)
+                u.piece(i as usize, i as usize + 1, || format!("s.charAt({i})"))
             } else {
                 new_str(String::new())
             }
@@ -741,7 +782,7 @@ pub extern "C" fn marmot_str_slice16(a: V, start: i64, end: i64) -> V {
     }
     let u = units(a);
     let (from, to) = (relative(start, u.len()), relative(end, u.len()));
-    u.piece(from, to.max(from))
+    u.piece(from, to.max(from), || range_call("slice", start, end))
 }
 
 #[no_mangle]
@@ -752,7 +793,7 @@ pub extern "C" fn marmot_str_substring(a: V, start: i64, end: i64) -> V {
     let u = units(a);
     let clamp = |x: i64| x.clamp(0, u.len() as i64) as usize;
     let (p, q) = (clamp(start), clamp(end));
-    u.piece(p.min(q), p.max(q))
+    u.piece(p.min(q), p.max(q), || range_call("substring", start, end))
 }
 
 // ---------- String views (zero-copy substrings) ----------
@@ -927,7 +968,7 @@ pub extern "C" fn marmot_str_pad(a: V, len: i64, fill: V, start: i64) -> V {
     }
     let pad: Vec<u16> = f.iter().copied().cycle().take(len as usize - u.len()).collect();
     let all: Vec<u16> = if start != 0 { [pad, u].concat() } else { [u, pad].concat() };
-    from_utf16(&all)
+    from_utf16(&all, || format!("s.{}({len}, fill)", if start != 0 { "padStart" } else { "padEnd" }))
 }
 
 #[no_mangle]

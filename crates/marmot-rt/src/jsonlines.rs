@@ -71,7 +71,7 @@ pub extern "C" fn marmot_lines_next(h: V) -> V {
             }
             return some(
                 match serde_json::from_str::<serde_json::Value>(text) {
-                    Err(_) => err(new_str("invalid JSON".into()), true),
+                    Err(_) => crate::json::json_error(text),
                     Ok(v) => match decode_at(&v, &ds.main, ds, true, &mut "$".to_string()) {
                         Ok(x) => ok(x, crate::json::heap(&ds.main, ds)),
                         Err(m) => err(new_str(m), true),

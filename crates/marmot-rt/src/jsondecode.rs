@@ -299,7 +299,7 @@ pub extern "C" fn marmot_json_decode(text: V, ptr: V, len: i64) -> V {
         return ok(x, heap(&ds.main, &ds));
     }
     match serde_json::from_str::<serde_json::Value>(s(text)) {
-        Err(_) => err(new_str("invalid JSON".into()), true),
+        Err(_) => json_error(s(text)),
         Ok(v) => match decode_at(&v, &ds.main, &ds, true, &mut "$".to_string()) {
             Ok(x) => ok(x, heap(&ds.main, &ds)),
             Err(m) => err(new_str(m), true),

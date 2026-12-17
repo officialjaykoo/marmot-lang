@@ -62,5 +62,5 @@ fn error_pages_exist_and_their_examples_hold() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 17, "the number of hand-written error pages changed: update this count");
+    assert_eq!(checked, 18, "the number of hand-written error pages changed: update this count");
 }

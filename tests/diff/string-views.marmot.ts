@@ -1,6 +1,7 @@
 // Substrings that point into their parent (zero-copy views in marmot): slice, substring, trim,
 // split, parts of views, views of long and non-ASCII text, views kept after the parent changes
 // or goes away, views as map keys and in comparisons, `+=` on a view. Output equals Node's.
+// (No character past U+FFFF here: a cut through one stops the program, see tests/native/loneSurrogate.)
 function digest(parts: string[]): string {
   let n = 0;
   let cp = 0;
@@ -23,7 +24,7 @@ function make(unit: string, count: number): string {
 
 export function main(cli: Cli): Exit {
   const out: string[] = [];
-  for (const unit of ["abcdefghijklmnopqrstuvwxyz", "가나다라마바사아자차카타파하 abc", "ab😀é-델타 ".repeat(6)]) {
+  for (const unit of ["abcdefghijklmnopqrstuvwxyz", "가나다라마바사아자차카타파하 abc", "abçé-델타 ".repeat(6)]) {
     const text = make(unit, 40);
     const lines = text.split("\n");
     out.push(`lines ${digest(lines)}`);
@@ -60,8 +61,8 @@ export function main(cli: Cli): Exit {
     for (const line of lines) m.set(line.slice(0, 20), (m.get(line.slice(0, 20)) ?? 0) + 1);
     out.push(`${m.size} ${m.get(get(lines, 3).slice(0, 20))}`);
     out.push(`${get(lines, 2) < get(lines, 3)} ${get(lines, 5) === get(text.split("\n"), 5)} ${get(lines, 1) + get(lines, 2) === get(lines, 1).concat(get(lines, 2))}`);
-    // the same view twice and the whole text
-    out.push(`${text.slice(0) === text} ${text.slice(0, text.length) === text} ${text.slice(5, 5) === ""} ${text.slice(-30).length}`);
+    // the same view twice and the whole text (a cut inside a character past U+FFFF would stop the program, so the tail starts after a line break)
+    out.push(`${text.slice(0) === text} ${text.slice(0, text.length) === text} ${text.slice(5, 5) === ""} ${text.slice(text.lastIndexOf("\n", text.length - 31) + 1).length}`);
     // JSON and arrays of views
     out.push(JSON.stringify(lines.slice(0, 2).map((x) => x.slice(1, 25))));
     const arr = lines.map((x) => x.slice(-12)).sort();

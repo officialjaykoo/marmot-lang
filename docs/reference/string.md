@@ -34,7 +34,7 @@ s.charAt(i: int): string
 
 The UTF-16 unit at `i`; `""` out of range.
 
-- Differs from TS: Positions are UTF-16 units, as in TS.
+- Differs from TS: Positions are UTF-16 units, as in TS. A cut inside a character past U+FFFF stops the program (TS would give a lone surrogate, a marmot string cannot hold one).
 - Example: `"abc".charAt(1)`
 
 ## s.codePointAt
@@ -106,7 +106,7 @@ s.slice(start: int, end?: int): string
 
 From `start` (inclusive) to `end` (exclusive); negative counts from the end.
 
-- Differs from TS: Positions are UTF-16 units, as in TS.
+- Differs from TS: Positions are UTF-16 units, as in TS. A cut inside a character past U+FFFF stops the program (TS would give a lone surrogate, a marmot string cannot hold one).
 - Example: `"héllo".slice(1, 3)`
 
 ## s.substring
@@ -117,7 +117,7 @@ s.substring(start: int, end?: int): string
 
 Like `slice`, but negative is 0 and swapped bounds are swapped back.
 
-- Differs from TS: Positions are UTF-16 units, as in TS.
+- Differs from TS: Positions are UTF-16 units, as in TS. A cut inside a character past U+FFFF stops the program (TS would give a lone surrogate, a marmot string cannot hold one).
 - Example: `"héllo".substring(3, 1)`
 
 ## s.padStart
