@@ -6,8 +6,9 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    // the commit the binary was built from (no date: the same commit gives the same text)
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    // the commit the binary was built from (no date: the same commit gives the same text).
+    // `.git/HEAD` holds only `ref: refs/heads/<branch>` and does not change on a commit, so the
+    // branch's own ref file and `packed-refs` are watched too (a new commit rewrites one of them).
     let git = |args: &[&str]| {
         Command::new("git")
             .args(args)
@@ -16,6 +17,16 @@ fn main() {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
+    for what in ["HEAD", "packed-refs"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", what]) {
+            println!("cargo:rerun-if-changed={}", p);
+        }
+    }
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &r]) {
+            println!("cargo:rerun-if-changed={}", p);
+        }
+    }
     let commit = git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into());
     let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
     println!("cargo:rustc-env=MARMOT_COMMIT={commit}{}", if dirty { "+dirty" } else { "" });
