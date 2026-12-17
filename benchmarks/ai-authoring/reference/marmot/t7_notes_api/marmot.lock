@@ -1,0 +1,16 @@
+{
+  "packages": {
+    "http-server": {
+      "commit": "2793dcfec3e4bb08642cec34d28410583fab4877",
+      "git": "https://github.com/officialjaykoo/marmot-http-server",
+      "hash": "sha256-a5383e5b837da7f574281748de8250cf414822e8524309bc6572e5b5bb575765",
+      "tag": "v0.1.0"
+    },
+    "sqlite": {
+      "commit": "a31966362335f1c0496e4ff2a528df4869c18b7b",
+      "git": "https://github.com/officialjaykoo/marmot-sqlite",
+      "hash": "sha256-e67c509c2a556b1e0394e35372062f0e7c25fd57528259478966f60f469691ea",
+      "tag": "v0.1.0"
+    }
+  }
+}

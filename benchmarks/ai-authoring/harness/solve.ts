@@ -83,7 +83,10 @@ async function setupWorkDir(lang: Lang, task: string, work: string, marmot: stri
     for (const f of ["marmot-rules.md", "ts-syntax.md", "builtins.md"]) {
       cpSync(join(REPO_ROOT, "docs", f), join(work, "docs", f));
     }
-    cpSync(join(REPO_ROOT, "docs", "reference"), join(work, "docs", "reference"), { recursive: true });
+    // since 2026-12-15 (47e9da7) the index pages above link to these folders (llms.txt names them)
+    for (const d of ["reference", "rules", "builtins", "syntax", "errors"]) {
+      cpSync(join(REPO_ROOT, "docs", d), join(work, "docs", d), { recursive: true });
+    }
   } else {
     writeFileSync(join(work, "TASK.md"), `${taskText(task)}\n${contract("ts")}${DONE_WHEN}`);
     writeFileSync(join(work, "package.json"), '{ "private": true, "type": "module" }\n');

@@ -1,0 +1,12 @@
+{
+  "t": 1797471892769,
+  "lang": "marmot",
+  "task": "t1_invoice_total",
+  "staticOk": true,
+  "staticErrors": 0,
+  "codes": [],
+  "total": 13,
+  "passed": 13,
+  "failures": [],
+  "ms": 2854
+}

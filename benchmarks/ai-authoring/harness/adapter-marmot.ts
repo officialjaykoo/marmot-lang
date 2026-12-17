@@ -3,6 +3,7 @@
 // functions by `exe <name> '<json>'`, CLI commands with the workspace as working folder,
 // HTTP by starting `exe --port 0` per test (fresh in-memory database).
 import { spawn } from "node:child_process";
+import { cpSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { CliResult, FnOutcome, TaskInstance } from "./types.ts";
@@ -51,6 +52,10 @@ function runExe(exe: string, args: readonly string[], cwd: string): Promise<CliR
 
 export async function prepareMarmot(workDir: string, judgeDir: string): Promise<Prepared> {
   const files = copySources(workDir, judgeDir, [".marmot.ts"]);
+  // the project manifest and lock: official packages (sqlite, http-server) are dependencies since 2026-12-16
+  for (const f of ["marmot.json", "marmot.lock"]) {
+    if (existsSync(join(workDir, f))) cpSync(join(workDir, f), join(judgeDir, f));
+  }
   if (!files.includes("main.marmot.ts")) {
     return { staticOk: false, staticMessages: ["main.marmot.ts is missing"], codes: [] };
   }

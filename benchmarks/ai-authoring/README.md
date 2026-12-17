@@ -58,3 +58,4 @@ One session: `harness/solve.ts <marmot|ts> <task> --run <id>`. `run-all.ts` skip
 
 - `results/2026-12-15-opus-scoreboard.md`: generated scoreboard of the first run (Opus 5.5 for both languages).
 - `results/2026-12-15-report.md`: the report on that run: totals, friction points, what to fix next.
+- `results/2026-12-17-report.md` (+ `2026-12-17-opus-scoreboard.md`, `.jsonl`): marmot only, re-run at `b0d7771` with the same tasks and prompts (TS result reused from 12-15). It lists the small harness changes needed since `7c049e3`: docs subfolders copied, `marmot.json`/`marmot.lock` passed to the judge, t7 reference with its packages, and `harness/docs-read.mjs` for analysis.

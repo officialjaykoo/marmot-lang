@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "http-server": {
+      "git": "https://github.com/officialjaykoo/marmot-http-server",
+      "tag": "v0.1.0"
+    },
+    "sqlite": {
+      "git": "https://github.com/officialjaykoo/marmot-sqlite",
+      "tag": "v0.1.0"
+    }
+  },
+  "name": "t7_notes_api",
+  "permissions": {
+    "db": true,
+    "rand": true
+  }
+}
