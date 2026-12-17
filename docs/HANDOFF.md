@@ -76,6 +76,5 @@
 
 - golden 만들기: `tests/native/<이름>/main.marmot.ts` + `expected.json`(`entry`, `runs[{args, stdout, stderr, code}]`). 근삿값 수학 함수(`sin`·`exp` …)는 엔진·OS마다 끝자리가 달라 `toFixed`로 자리를 정해 찍는다.
 - 커밋 작성자는 noreply 주소(`git -c user.name=officialjaykoo -c user.email=259229632+officialjaykoo@users.noreply.github.com commit`), 강제 푸시 금지, 기능마다 커밋·푸시, 짧게 보고.
-- 브랜치 `json-io`(로컬)에 푸시·병합되지 않은 커밋 둘이 있다: JSON 쓰기를 버퍼에 바로 쓰기(`itoa`, `ryu-js`), JSON 파일·JSONL 성능 프로그램. main에 넣을지는 소유자가 정한다(지우지 말 것).
 - `-0`: 소스의 `-0`, `-(0)`, 정수 리터럴끼리의 `0 * -1`은 `int`가 아니라 `number`로 내린다(Node와 같은 결과). 짝 없는 서로게이트는 UTF-8 문자열이라 `charAt`이 `�`를 준다(Node는 `"\ud83d"`) — `docs/errors/E213.md`.
 - 대화 용량이 85%를 넘으면 이 문서를 갱신하고 멈춘다.
