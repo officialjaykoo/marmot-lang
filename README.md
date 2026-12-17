@@ -6,7 +6,7 @@
 TS syntax (.marmot.ts) ──► Rust compiler marmot (oxc parser → Marmot IR → checks) ──► native executable (Cranelift + runtime)
 ```
 
-## Current state (2026-12-15)
+## Current state (2026-12-17)
 
 - **Goals (owner decision 2026-12-14):** the language AI agents write code in, and a language for building AI software (when the two conflict, the first wins). "Mojo for TypeScript": native, verified, for AI — not a Bun or Deno clone, so there is no event loop, no `Promise` and no npm.
 - The name is `marmot` (formerly `mmx`, renamed on 2026-12-15 because it clashed with Intel MMX). Errors have a `MARMOT-E###` code and an English message; `--format json` gives spans and machine-applicable fixes.
@@ -67,9 +67,9 @@ code --install-extension marmot-lang.vsix                 # marmot on PATH, or t
 
 ### Supported targets
 
-`marmot` builds executables **for the computer it runs on** (cross-compiling is not supported yet). GitHub Actions (`.github/workflows/check.yml`) runs the full completion command on every commit for the targets below.
+`marmot` builds executables **for the computer it runs on** (cross-compiling is not supported yet). The targets below are supported by design; only `x86_64-pc-windows-gnu` is tested (CI, `.github/workflows/check.yml`, `windows-latest`, and the development computer). The others have not been run since CI was reduced to Windows (2026-12-15).
 
-| Target | OS and CPU | Object file | Linker (default) | CI runner |
+| Target | OS and CPU | Object file | Linker (default) | Runner (not run now) |
 |---|---|---|---|---|
 | `x86_64-pc-windows-gnu` | Windows x86-64 | COFF | the mingw gcc shipped with Rust | `windows-latest` |
 | `x86_64-unknown-linux-gnu` | Linux x86-64 | ELF (PIC, linked as PIE) | `cc` | `ubuntu-latest` |
@@ -82,7 +82,9 @@ code --install-extension marmot-lang.vsix                 # marmot on PATH, or t
 - `marmot` built for Windows MSVC (`*-windows-msvc`) cannot link yet (use the gnu target).
 - The same on every OS: output line breaks are `\n`, the `fs` path separator is `/` (Windows also accepts `\`), absolute paths, drive letters and `..` are `OUTSIDE_ROOT`, `fs.listFiles` is in code point order, `clock.nowMs()` is milliseconds since 1970. Executable names get `.exe` only on Windows.
 
-## Verification (the completion command)
+## Verification (what CI runs)
+
+CI runs this on every push. Locally, run only the tests related to your change (`AGENTS.md` hard constraint 8).
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build -q && cargo test -q
@@ -93,8 +95,8 @@ cargo fmt --check && cargo clippy --all-targets -q -- -D warnings && cargo build
 - [`llms.txt`](llms.txt): the summary for AI agents (also what `marmot init` scaffolds around: `AGENTS.md`, `intent.md`, a test, a verified-build receipt).
 - [One-page rules](docs/marmot-rules.md) · [TS syntax table](docs/ts-syntax.md) · [API reference](docs/reference/README.md) · [TS built-ins table](docs/builtins.md) · [08 design (reference, Korean)](docs/spec/08-redesign.md)
 - [Working rules `AGENTS.md`](AGENTS.md) — hard constraints and the work loop every AI tool and person follows (`CLAUDE.md` only points to it)
-- AI-writing benchmark (the basis of the redesign): the reports and harness were deleted and remain in `benchmarks/` at tag `legacy-ts`
-- Old design records: [`docs/archive/`](docs/archive/)
+- [AI-writing benchmark](benchmarks/ai-authoring/README.md): the harness, tasks and results (7 tasks, marmot against TypeScript)
+- [Document index](docs/README.md): where every document is
 
 ## License
 
