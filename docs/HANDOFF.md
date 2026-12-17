@@ -1,4 +1,4 @@
-# 이어받기 문서 (2026-12-17, AI 7과제 marmot 다시 재기 뒤)
+# 이어받기 문서 (2026-12-17, 12-17 시험의 마찰 여덟 가지를 고친 뒤)
 
 다음 작업 세션이 처음 읽을 문서다. 결정의 근거는 `docs/spec/08-redesign.md`(8장 기록, 9장 Q1~Q19)에 있다.
 
@@ -22,6 +22,21 @@
 - 2026-12-13 기능 확장 차례 끝(소유자 지시, Windows에서만 시험): 상속 없는 `class`(`0965bbd`), 워커 메시지 주고받기(`0624ab6`), HTTP 요청 동시 처리 + 요청마다 DB 트랜잭션(`678b9bd`), README 맞춤(`de79b36`), VS Code(`marmot lsp` + `editors/vscode`, `e7ba6c6`). 설계 근거는 08 8장 *기능 확장*.
 - 2026-12-13 뒤이은 묶음(사용자 지시, Windows에서만 시험): 메모리·FFI 안전 시험, 줄어드는 재귀(`decreases`), TS와 다르게 도는 마찰 줄이기(숫자·값 의미·`marmot fix`) — 아래 각 절.
 - 다음 후보: 아래 "남은 일" 2~6. VS Code 확장을 실제 편집기 화면에서 눈으로 본 것은 아님(서버는 JSON-RPC 시험, .vsix는 설치까지 확인). 확장 개선 후보: 이름 바꾸기·참조 찾기, 열린 파일이 아닌 import된 파일의 진단, 서식.
+
+## 끝난 묶음 15: 12-17 시험의 마찰 여덟 가지 (2026-12-17, 사용자 지시)
+
+보고서 `benchmarks/ai-authoring/results/2026-12-17-report.md`의 마찰을 순서대로 고쳤다. 7과제는 다시 재지 않음(소유자가 정함).
+
+1. **버그: 레코드·배열·Map·옵션 안에 든 `Json`이 내부 모양으로 찍힘.** 원인: `json.encode`/`json.toString`/`json.toWriter`가 쓰는 타입 설명(`desc`)에 `Json`이 "레코드 여섯 개의 합집합"으로 들어가, 이미 JSON인 값을 일반 레코드처럼 다시 인코딩했다(최상위 `Json`만 맞았음). 고침: 설명에 코드 `J`를 새로 두고(`native/mod.rs`의 `is_json`, `desc_in`), 런타임 `D::Json`이 인코딩 때 값을 그대로 돌려주고(`json.rs`), 글로 쓸 때 `stringify`로 쓴다(`jsonout.rs`, `entry.rs`), 같은지 비교는 `json_eq`. `json.decode<T>`도 대칭으로 `Json` 자리는 아무 JSON이나 받는다(`check_desc`의 `J`, `jsondecode.rs`). 안 고친 것: 우연히 `Json`과 구조가 같은 사용자 정의 합집합도 `Json`으로 본다(같은 값 배치라 의미가 같음). 시험: golden `tests/native/jsonNested`(toString·toStringPretty·toWriter·Map·Option·decode), Node 대조 `tests/diff/json-nested.marmot.ts`.
+2. **패키지 문서.** `marmot add`/`marmot fetch`가 패키지의 `docs/reference.md`를 프로젝트의 `docs/packages/<이름>.md`로 복사(같은 바이트, 이미 같으면 건드리지 않음), `marmot explain sqlite|http-server|tensor|db|http`가 잠긴 패키지에서 같은 쪽을 찍는다(`packages.rs`의 `sync_docs`, `explain_package`). E305 메시지·`docs/errors/E305.md`·init `AGENTS.md`·`llms.txt`·`docs/rules/10-packages.md`가 가리킨다. 코어 `docs/reference/`에 합치지 않은 이유: 패키지가 코어 밖에서 버전이 달라질 수 있어 잠긴 버전의 문서를 보여 주는 쪽이 맞다. 일반화: 패키지 이름공간(`http.*`)·능력(`db.*`)의 모르는 멤버는 가장 가까운 이름을 제안(`official::members`/`nearest_member`, 철자 2자 차이 또는 글자가 순서대로 든 줄임 `fnd`→`findBy`), `db.table("notes")`는 기계 고치기 `table("notes")`, `Json`을 기대하는 자리에 데이터를 주면(`http.json(200, {…})`) 기계 고치기 `json.encode(…)`(`check/expressions.rs`의 `mismatch`).
+3. **E304.** init가 권한을 미리 채우지 않는다(권한 모델 그대로: 위반은 여전히 컴파일 오류). 대신 `marmot check`/`build`/`run`/`test` 출력 맨 위에 한 줄 "note: N permission error(s) (MARMOT-E304): `marmot fix <파일>` adds the permissions marmot.json lacks"(`main.rs`의 `report`), init `AGENTS.md`와 `llms.txt`에 "첫 check는 E304로 끝나니 `marmot fix`를 한 번" 명시. 처음 채우지 않은 이유: 어떤 권한이 필요한지는 프로그램이 정하고, 에이전트가 필요 없는 권한을 몰래 갖지 않게 하려는 모델이라서.
+4. **E108 `Array.from`.** `Array.from(x)` → 기계 고치기 `[...x]`(배열 복사·문자열을 코드 포인트로 쪼개기, TS와 같음), `Array.from(x, f)` → `[...x].map(f)`, `Array.of`·`Array.isArray`·`Object.keys/values/entries`도 각자 맞는 힌트(`syntax.rs`의 `member_global_diag`, 호출 자리 `syntax/expressions.rs`). 뒤따르는 E211 두 곳을 없앰: 인자 하나가 이미 오류(형을 모름)이면 `apply_sig`가 "타입을 못 정함"을 더 내지 않고, 막힌 `Array.from(…, (x) => …)`의 화살표 함수 인자는 버린다.
+5. **`charCodeAt`.** `0 <= i < s.length`가 증명될 때만 받는다(`xs[i]`와 같은 사실: 세는 `for (let i = 0; i < n; i++)`의 `i < s.length`가 한계이거나 몸 안의 `if`/`&&`). 값은 TS와 같은 UTF-16 코드 단위 `int`(런타임 `marmot_str_char_code_at`; 짝 글자의 앞 반쪽은 높은 서로게이트). 그 밖에는 E205 그대로(고치기 `codePointAt`, 힌트가 조건을 설명). **한계:** `while` 루프와 `i <= n` 세는 루프는 `ForRange`가 아니라 일반 `while`로 내려가 `i >= 0` 사실이 없어 못 받는다(보고서 t2가 이 모양이었으면 여전히 `codePointAt(i) ?? -1`을 써야 함). `docs/errors/E205.md`에 "없는 메서드" 단락도 더함. 시험: Node 대조 `tests/diff/char-code-at.marmot.ts`.
+6. **코드 포인트 순서 비교:** `str.cmpCodePoints(a, b)`(-1/0/1). 이름: Rust `str::cmp`(바이트=코드 포인트 순서), `str.cmp`는 TS `<`의 UTF-16 순서라 이미 쓰여 `cmp`를 못 씀; `codePointAt`와 같은 `CodePoints` (`09-naming.md` 8번).
+7. **`marmot --version`의 커밋:** `build.rs`가 `git rev-parse --git-path`로 `HEAD`, 현재 브랜치의 ref 파일, `packed-refs`를 모두 지켜본다.
+8. **네이티브 패키지 첫 빌드 4분29초.** `cargo --timings`로 쟀다(8코어, 같은 입력 t7): 가장 긴 줄은 SQLite C 소스(`libsqlite3-sys` 빌드 스크립트) **152초**, 그다음 `marmot-rt`의 fat LTO 85초(둘이 이어짐). 시도: SQLite만 `opt-level = 1`(생성 `Cargo.toml`에 `[profile.release.package.libsqlite3-sys]`, `native.rs`) → **2분36초(−42%)**, `opt-level = 2` → 3분25초(−24%). 값: 3만 행 insert/findBy/get 프로그램(디스크 대기가 큼, 잡음 약 20%)의 중앙값 O3 1.1초, O2 약 1.25초, O1 1.3–1.4초. **O1을 골랐다**(180초 한도 아래로 가는 유일한 값); 속도 규칙 10번과 부딪히는 선택이라 소유자가 되돌리고 싶으면 `native.rs`의 `if deps.contains("rusqlite")` 블록만 지우면 됨. 안 한 것: LTO를 `thin`으로(코어 런타임 속도에 영향을 재야 함), 의존성 공유 대상 폴더(복사로는 지문이 깨져 효과를 못 쟀음), 미리 빌드한 런타임 배포(호스팅 없음).
+
+시험(관련 시험만): `cargo test -p marmot --test reference --test rules_sync --test check_errors --test effects --test examples`, `-p marmot-cli --test golden --test node_diff --test init_command --test fix_command --test packages --test warnings`. 참고: golden은 `target/debug/libmarmot_rt.a`를 쓰므로 런타임을 바꾼 뒤에는 `cargo build`를 먼저 해야 한다(안 하면 옛 런타임이 새 설명 코드를 몰라 `json.rs`에서 범위 밖 패닉).
 
 ## 끝난 일: AI 7과제 시험 marmot만 다시 재기 (2026-12-17, 사용자 지시, 컴파일러는 바꾸지 않음)
 

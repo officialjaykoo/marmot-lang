@@ -20,10 +20,10 @@ Positions and lengths are UTF-16 units, as in TS. To count code points use the d
 | `replace(a, b)` / `replaceAll(a, b)` | supported | the pattern is a string. The replacement patterns `$&`, `` $` ``, `$'`, `$$` are as in JS |
 | `toString()` | supported | |
 | `s[i]` | forbidden E107 | `s.at(i)`, `s.charAt(i)` |
-| `charCodeAt` | forbidden E205 | `codePointAt(i)` (`none` instead of NaN out of range) |
+| `charCodeAt(i)` | supported where `0 <= i < s.length` is known (a counted loop `for (let i = 0; i < n; i++)` whose bound is `s.length`, or where `i < s.length && ...` / `if (i < s.length)` is tested inside it; the same facts as `xs[i]`; a `while` or `i <= n` loop is not enough); elsewhere E205 | the UTF-16 code unit as an `int` (the same as TS); otherwise `codePointAt(i)` (`none` instead of NaN out of range; the whole character instead of half of a pair) |
 | `substr` | forbidden E205 | `slice`, `substring` (a legacy method from Annex B of the specification) |
 | `match` / `matchAll` / `search` | forbidden E205 | `re.test(s)`, `s.split(re)`, `indexOf` + `slice` |
-| `localeCompare` / `normalize` / `toLocale*Case` | forbidden E205 | `str.cmp(a, b)` (UTF-16 order, the same as TS `<`) |
+| `localeCompare` / `normalize` / `toLocale*Case` | forbidden E205 | `str.cmp(a, b)` (UTF-16 order, the same as TS `<`); `str.cmpCodePoints(a, b)` for code point order |
 | `replace(re, t)` / `replaceAll(re, t)` with a regular expression | supported | the replacement is text (`$1`, `$&`, `` $` ``, `$'`, `$$` as in JS), not a function; the only flag is `g` (`replaceAll` needs it, as in TS); no named groups (E115). Matching runs in UTF-16 units; a match that would cut a character beyond U+FFFF stops the program (exit code 101) |
 | `String(x)` | supported | numbers, booleans, strings and values that may be missing; the same text as a template `` `${x}` `` |
 | `"a" + x` | supported | `x` a number, boolean or a value that may be missing (`"aundefined"`); other values are E204 (use a template) |

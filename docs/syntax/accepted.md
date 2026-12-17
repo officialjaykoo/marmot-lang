@@ -8,7 +8,7 @@
 | `s.charAt(i)`, `s.at(i)`, `s.slice(a, b)`, `s.substring(a, b)`, `padStart`/`padEnd` at a position inside a character past U+FFFF | the program stops with the call and the position (TS gives a lone surrogate; a marmot string is UTF-8 and never turns it into U+FFFD). Cuts at character boundaries are as in TS; `s.codePointAt(i)` still gives the number (`tests/native/loneSurrogate`, `docs/errors/E213.md`) |
 | `"\ud800"` (an unpaired surrogate escape in a string, template or type literal) | E213, see the page; `"\ud83d\ude00"` (both halves) is the character |
 | `a + b` with a string and a number or boolean | the text, as TS writes the number (`"n = " + 1.5`) |
-| `a < b` on strings | UTF-16 order, as TS (`str.cmp`) |
+| `a < b` on strings | UTF-16 order, as TS (`str.cmp`); code point order is `str.cmpCodePoints(a, b)` |
 | `&`, `\|`, `^`, `~`, `<<`, `>>`, `>>>`, `**` (and `&=`, `\|=`, `**=` …) | ECMAScript ToInt32 / ToUint32 semantics; `**` is `Math.pow` |
 | `xs.join(",")` on `number[]`, `int[]`, `boolean[]` | each value as TS writes it |
 | `T \| null`, `T \| undefined` | two different "maybe missing" types (`Option<T>` is `T \| undefined`). A present value goes where one may be missing. |

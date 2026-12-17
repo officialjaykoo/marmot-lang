@@ -258,7 +258,8 @@ pub fn cmd_add(args: &[String]) -> u8 {
     };
     let result = read_lock(&dir).and_then(|mut lock| {
         add_locked(&name, git_url, tag, &mut lock)?;
-        write_lock(&dir, &lock)
+        write_lock(&dir, &lock)?;
+        sync_docs(&dir, &lock)
     });
     if let Err(e) = result {
         eprintln!("{e}");
@@ -303,7 +304,62 @@ pub fn cmd_fetch(_args: &[String]) -> u8 {
             }
         }
     }
+    if let Err(e) = sync_docs(&dir, &lock) {
+        eprintln!("{e}");
+        return 1;
+    }
     0
+}
+
+/// The reference page of a locked package, if it has one (`docs/reference.md` in the package).
+fn package_reference(l: &Locked) -> Option<String> {
+    std::fs::read_to_string(package_dir(&l.hash).join("docs").join("reference.md")).ok()
+}
+
+/// Copies each locked package's reference page to `docs/packages/<name>.md` of the project, so
+/// an agent finds it the way it finds the core's `docs/` (the same bytes every time; a page
+/// that is already identical is left alone). The pages are generated: edit the package instead.
+fn sync_docs(dir: &Path, lock: &BTreeMap<String, Locked>) -> Result<(), String> {
+    for (name, l) in lock {
+        let Some(page) = package_reference(l) else { continue };
+        let text = format!(
+            "<!-- Copied by `marmot add` / `marmot fetch` from package `{name}` {} ({}). Do not edit; `marmot explain {name}` prints the same page. -->\n\n{page}",
+            l.tag,
+            l.commit.chars().take(12).collect::<String>()
+        );
+        let path = dir.join("docs").join("packages").join(format!("{name}.md"));
+        if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+            continue;
+        }
+        let parent = path.parent().unwrap_or(dir);
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("reference: docs/packages/{name}.md");
+    }
+    Ok(())
+}
+
+/// `marmot explain <package>`: the reference page of a package of this project (by its name, or
+/// by the feature it provides: `db`, `http`, `http-server`, `tensor`). `None`: not a package name.
+pub fn explain_package(word: &str) -> Option<Result<String, String>> {
+    let feature = match word {
+        "db" => "db",
+        "http" => "http-server",
+        w => w,
+    };
+    let name = crate::official_package_name(feature).unwrap_or(word);
+    let dir = project_dir(&std::env::current_dir().ok()?);
+    let lock = dir.as_deref().and_then(|d| read_lock(d).ok()).unwrap_or_default();
+    let known_official = crate::official_package_name(feature).is_some() || lock.contains_key(name);
+    if !known_official {
+        return None;
+    }
+    Some(match lock.get(name) {
+        None => Err(format!(
+            "package `{name}` is not in this project: add it first (the MARMOT-E305 message has the exact `marmot add` line)"
+        )),
+        Some(l) => package_reference(l).ok_or_else(|| format!("package `{name}` has no docs/reference.md")),
+    })
 }
 
 /// The `marmot.json` that governs `entry` (the nearest one at or above its folder), as a path

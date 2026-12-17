@@ -804,6 +804,23 @@ impl<'s> Lower<'s> {
                         return Expr::new(ExprKind::StdCall { name: f, args, targs }, span);
                     }
                 }
+                if let a::Expression::Identifier(o) = &m.object {
+                    if let Some(d) = member_global_diag(o.name.as_str(), m.property.name.as_str(), &args, span) {
+                        self.err(d);
+                        let recv = Expr::new(ExprKind::Var(o.name.to_string()), sp(o.span));
+                        return Expr::new(
+                            ExprKind::Method {
+                                recv: Box::new(recv),
+                                name: m.property.name.as_str().to_string(),
+                                // the arguments are dropped: the program is refused here, and an arrow function
+                                // among them would only add an error about its parameter types
+                                args: Vec::new(),
+                                targs,
+                            },
+                            span,
+                        );
+                    }
+                }
                 let mut recv = self.expr(&m.object);
                 // `xs.flat(2)` with a literal depth: `flat()` that many times (`flat(0)` is a copy)
                 if let ("flat", [Expr { kind: ExprKind::Int(depth @ 0..=8), .. }]) =

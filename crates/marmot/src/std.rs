@@ -193,7 +193,7 @@ pub fn ns_fn(ns: &str, name: &str) -> Option<Sig> {
         ("str", "charCount") => sig(0, vec![Ty::Str], Ty::Int),
         ("crypto", "randomUUID") => sig(0, vec![], Ty::Str),
         ("str", "chars") => sig(0, vec![Ty::Str], Ty::arr(Ty::Str)),
-        ("str", "cmp") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
+        ("str", "cmp" | "cmpCodePoints") => sig(0, vec![Ty::Str, Ty::Str], Ty::Int),
         ("str", "stripPrefix") | ("str", "stripSuffix") => sig(0, vec![Ty::Str, Ty::Str], Ty::opt(Ty::Str)),
         ("str", "sliceChars") => sig(0, vec![Ty::Str, Ty::Int, Ty::Int], Ty::Str),
         ("str", "toFloat") => sig(0, vec![Ty::Str], Ty::opt(Ty::Float)),
@@ -303,6 +303,8 @@ pub fn method(recv: &Ty, name: &str) -> Option<Sig> {
             "at" => sig(0, vec![Ty::Int], Ty::opt(Ty::Str)),
             "charAt" => sig(0, vec![Ty::Int], Ty::Str),
             "codePointAt" => sig(0, vec![Ty::Int], Ty::opt(Ty::Int)),
+            // only where `0 <= i < s.length` is known (checked in `check/calls.rs`)
+            "charCodeAt" => sig(0, vec![Ty::Int], Ty::Int),
             "indexOf" | "lastIndexOf" => opt(1, sig(0, vec![Ty::Str, Ty::Int], Ty::Int)),
             "slice" | "substring" => opt(1, sig(0, vec![Ty::Int, Ty::Int], Ty::Str)),
             "padStart" | "padEnd" => opt(1, sig(0, vec![Ty::Int, Ty::Str], Ty::Str)),
@@ -557,8 +559,8 @@ pub fn missing_method_advice(recv: &Ty, name: &str) -> Option<(&'static str, &'s
             )),
             "charCodeAt" => Some((
                 "MARMOT-E205",
-                "charCodeAt returns NaN out of range, so it does not exist. codePointAt(i) returns an Option<int>.",
-                "const c = s.codePointAt(0);",
+                "charCodeAt gives NaN out of range, so it is accepted only where the checker knows `0 <= i < s.length`: inside a counted loop `for (let i = 0; i < n; i++)`, when the bound is `s.length` or `i < s.length` is tested (`i < s.length && ...`, `if (i < s.length)`); a `while` or `i <= n` loop is not enough. Elsewhere codePointAt(i) returns an Option<int> (`s.codePointAt(i) ?? -1`; it gives the whole character where charCodeAt gives half of a pair).",
+                "const c = s.codePointAt(i) ?? -1;",
             )),
             "match" | "matchAll" | "search" => Some((
                 "MARMOT-E205",

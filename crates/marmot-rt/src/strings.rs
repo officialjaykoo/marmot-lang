@@ -674,6 +674,11 @@ pub extern "C" fn marmot_str_char_at(a: V, i: i64) -> V {
 
 /// The code point starting at UTF-16 position `i` (a lone surrogate gives itself).
 fn code_point(a: V, i: i64) -> Option<i64> {
+    unit_at(a, i, true)
+}
+
+/// The UTF-16 code unit at position `i` (`whole`: the code point that starts there instead).
+fn unit_at(a: V, i: i64, whole: bool) -> Option<i64> {
     // text already known to be ASCII (its UTF-16 length is its byte length): one byte
     let o = obj(a);
     let b = o.s.as_bytes();
@@ -695,10 +700,22 @@ fn code_point(a: V, i: i64) -> Option<i64> {
         return None;
     }
     let k = i as usize;
+    if !whole {
+        return Some(i64::from(u[k]));
+    }
     Some(match char::decode_utf16(u[k..].iter().copied()).next() {
         Some(Ok(c)) => c as i64,
         _ => i64::from(u[k]),
     })
+}
+
+/// `s.charCodeAt(i)` where the checker has shown `0 <= i < s.length`: the UTF-16 code unit.
+#[no_mangle]
+pub extern "C" fn marmot_str_char_code_at(a: V, i: i64) -> i64 {
+    match unit_at(a, i, false) {
+        Some(c) => c,
+        None => panic_msg(&format!("charCodeAt({i}) is outside the string")),
+    }
 }
 
 #[no_mangle]

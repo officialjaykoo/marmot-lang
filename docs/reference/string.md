@@ -48,6 +48,17 @@ The code point at position `i`.
 - Differs from TS: `Option` instead of `undefined`.
 - Example: `"abc".codePointAt(0)`
 
+## s.charCodeAt
+
+```ts
+s.charCodeAt(i: int): int
+```
+
+The UTF-16 code unit at position `i`, only where `0 <= i < s.length` is known.
+
+- Differs from TS: Accepted only where the checker shows the position is inside the string (TS gives NaN outside); elsewhere use `codePointAt`.
+- Example: `"abc".charCodeAt(0)`
+
 ## s.indexOf
 
 ```ts
@@ -307,6 +318,17 @@ An array of texts, one code point each.
 
 - Differs from TS: Like `[...s]`.
 - Example: `str.chars("héllo")`
+
+## str.cmpCodePoints
+
+```ts
+str.cmpCodePoints(a: string, b: string): int
+```
+
+Comparison in code point order (-1, 0, 1), Rust's `str::cmp`. It differs from `str.cmp` only for characters past U+FFFF against U+E000–U+FFFF.
+
+- Differs from TS: No TS equivalent (`a < b` is UTF-16 order).
+- Example: `str.cmpCodePoints("a", "b")`
 
 ## str.cmp
 

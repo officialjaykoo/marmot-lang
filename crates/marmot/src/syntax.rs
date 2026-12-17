@@ -96,6 +96,51 @@ pub fn global_diag(name: &str, span: Span) -> Diagnostic {
     }
 }
 
+/// `Array.from(x)`, `Array.of(a, b)`, `Object.keys(o)`: a call on a TS global with a fix that
+/// fits that member (the general advice of [`global_diag`] says nothing about it). `None` for
+/// anything else, which gets the general advice.
+pub fn member_global_diag(obj: &str, prop: &str, args: &[Expr], span: Span) -> Option<Diagnostic> {
+    let ts = |p: &str| format!("{obj}.{p} is a TS global helper.");
+    let d = |msg: String| Diagnostic::new("MARMOT-E108", span, msg);
+    let plain = |a: &Expr| !matches!(a.kind, ExprKind::Lambda { .. });
+    Some(match (obj, prop, args) {
+        ("Array", "from", [x]) if plain(x) => d("`Array.from(x)` does not exist".into())
+            .ts(ts("from"))
+            .hint("`[...x]` copies an array and splits a string into its characters (code points, as in TS). `str.chars(s)` is the same list of characters, and `str.charCount(s)` is `Array.from(s).length`.")
+            .fix("[...x]")
+            .edit(Edit::new(span).t("[...").s(x.span).t("]")),
+        ("Array", "from", [x, f]) if plain(x) && matches!(f.kind, ExprKind::Lambda { .. }) => {
+            d("`Array.from(x, f)` does not exist".into())
+                .ts(ts("from"))
+                .hint("Spread first, then map: `[...x].map(f)`. A list of numbers is `range(a, b)`; `Array.from({ length: n }, f)` is `range(0, n).map(f)`.")
+                .fix("[...x].map(f)")
+                .edit(Edit::new(span).t("[...").s(x.span).t("].map(").s(f.span).t(")"))
+        }
+        ("Array", "from", _) => d("`Array.from(...)` does not exist".into())
+            .ts(ts("from"))
+            .hint("`[...x]` copies an array or splits a string into characters; `[...x].map(f)` maps; `range(0, n).map(f)` replaces `Array.from({ length: n }, f)`.")
+            .fix("range(0, n).map((i) => i * 2)"),
+        ("Array", "of", _) => d("`Array.of(...)` does not exist".into())
+            .ts(ts("of"))
+            .hint("Write the array literal.")
+            .fix("[a, b, c]"),
+        ("Array", "isArray", _) => d("`Array.isArray(x)` does not exist".into())
+            .ts(ts("isArray"))
+            .hint("Every value has a type the checker knows, so there is nothing to test at run time.")
+            .fix("remove the test"),
+        ("Object", "keys" | "values", [x]) => d(format!("`Object.{prop}(...)` does not exist"))
+            .ts(ts(prop))
+            .hint("A Map has `map.keys(m)` and `map.values(m)`; a record has fixed fields you write out.")
+            .fix(format!("map.{prop}(m)"))
+            .edit(Edit::new(span).t(format!("map.{prop}(")).s(x.span).t(")")),
+        ("Object", "entries", _) => d("`Object.entries(...)` does not exist".into())
+            .ts(ts("entries"))
+            .hint("Loop over a Map directly: each step gives `[key, value]`.")
+            .fix("for (const [k, v] of m) { }"),
+        _ => return None,
+    })
+}
+
 pub struct Lowered {
     pub module: Module,
     pub diags: Vec<Diagnostic>,

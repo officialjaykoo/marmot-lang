@@ -386,6 +386,16 @@ pub extern "C" fn marmot_str_compare(a: V, b: V) -> i64 {
     }
 }
 
+/// `str.cmpCodePoints(a, b)`: code point order (Rust's `str::cmp`, UTF-8 byte order).
+#[no_mangle]
+pub extern "C" fn marmot_str_compare_code_points(a: V, b: V) -> i64 {
+    match s(a).cmp(s(b)) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn marmot_str_strip_prefix(a: V, p: V) -> V {
     match s(a).strip_prefix(s(p)) {

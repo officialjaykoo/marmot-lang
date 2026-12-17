@@ -18,7 +18,7 @@
 | `t.map(f)` and other callbacks on a typed array, `t.sort(cmp)` | E205 | `K.from([...t].map(f))`, `t = K.from([...t].toSorted(cmp));` |
 | `a === b`, `` `${t}` ``, `JSON.stringify(t)` on typed arrays | E209, E204, E108 | `equals([...a], [...b])`, `` `${t.join()}` ``, `JSON.stringify([...t])` |
 | `s[i]` | E107 | `marmot fix`: `s.at(i)` (an Option; says so) |
-| `s.charCodeAt(i)`, `s.substr(a, n)` | E205 | `marmot fix`: `s.codePointAt(i)` (an Option<int>; says so), `s.slice(a, a + n)` (non-negative literals only) |
+| `s.charCodeAt(i)` where `0 <= i < s.length` is not known, `s.substr(a, n)` | E205 | `marmot fix`: `s.codePointAt(i)` (an Option<int>; says so), `s.slice(a, a + n)` (non-negative literals only). `charCodeAt` itself is accepted where the position is known to be inside the string |
 | `x++` inside a larger expression (`f(i++)`, `xs[i++]`) | E106 | `const j = i++; f(j);` |
 | `void` as a parameter or variable type | E101 | `T \| undefined` |
 | `throw "text"`, `throw 1` | E201 | `marmot fix`: `throw new Error("text")` (`new Error(String(1))`; says that catch gets an Error) |

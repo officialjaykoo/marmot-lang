@@ -49,3 +49,60 @@ pub fn feature_of_type(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// The members an official package gives a namespace or capability, for "did you mean" on an
+/// unknown member (`http.jsn`, `db.fnd`): `("http", ..)` the functions of namespace `http`,
+/// `("db", ..)` the methods of the `Db` capability.
+pub fn members(owner: &str) -> &'static [&'static str] {
+    match owner {
+        "http" => &["empty", "json", "match", "text"],
+        "db" => &["all", "delete", "findBy", "get", "insert", "update"],
+        _ => &[],
+    }
+}
+
+/// The member of `owner` closest to `name` (one or two letters off, or the same in another case).
+pub fn nearest_member(owner: &str, name: &str) -> Option<&'static str> {
+    let dist = |a: &str, b: &str| {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut cur = vec![i];
+            for j in 1..=b.len() {
+                let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+                cur.push(sub.min(prev[j] + 1).min(cur[j - 1] + 1));
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    };
+    members(owner)
+        .iter()
+        .filter(|m| **m != name)
+        .map(|m| {
+            let (m_l, n_l) = (m.to_lowercase(), name.to_lowercase());
+            // `fnd` for `findBy`: the letters of the name appear in order in the member
+            let mut rest = m_l.chars();
+            let abbreviated = n_l.chars().count() >= 3 && n_l.chars().all(|c| rest.any(|x| x == c));
+            (if abbreviated { 1 } else { dist(&m_l, &n_l) }, *m)
+        })
+        .filter(|(d, _)| *d <= 2 && *d < name.chars().count())
+        .min()
+        .map(|(_, m)| m)
+}
+
+/// The advice for a name that is not a member of a package's namespace or capability but is a
+/// known mistake: `(hint, fix)`.
+pub fn member_advice(owner: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    match (owner, name) {
+        ("db", "table") => Some((
+            "`table` is a global function, not a method of `db`: it only names a table, and `db.get`, `db.all`, `db.insert` ... take it as their first argument.",
+            "const notes: Table<Note> = table(\"notes\");",
+        )),
+        ("http", "ok" | "send" | "respond" | "response" | "reply") => Some((
+            "A response is made by `http.json(status, json)`, `http.text(status, text)` or `http.empty(status)`.",
+            "http.json(200, json.encode(value))",
+        )),
+        _ => None,
+    }
+}

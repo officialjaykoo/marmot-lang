@@ -12,7 +12,7 @@ The core is fs, JSON, strings, collections, regular expressions, the HTTP client
 | `http-server` | `http-server` | `handle`, `HttpRequest`, `HttpResponse`, `http.match/json/text/empty` (tiny_http) | `marmot add https://github.com/officialjaykoo/marmot-http-server@v0.1.0 --as http-server` |
 | `tensor` | `tensor` | `tensor.*`, `Tensor<[R, C]>` (E220), `simd.matmulFast` (gemm) | `marmot add https://github.com/officialjaykoo/marmot-tensor@v0.1.0 --as tensor` |
 
-Using one of these names without the package is **MARMOT-E305**; the message has the exact `marmot add` line. With the package, nothing else changes: the same names, types, effects (`db` read/write, `net`) and permissions. The packages' documents (reference, rules, tests, examples) live in their repositories.
+Using one of these names without the package is **MARMOT-E305**; the message has the exact `marmot add` line. With the package, nothing else changes: the same names, types, effects (`db` read/write, `net`) and permissions. The packages' documents (reference, rules, tests, examples) live in their repositories. `marmot add` (and `marmot fetch`) copies each package's `docs/reference.md` to `docs/packages/<name>.md` of your project, next to your code, and `marmot explain sqlite` (or `http-server`, `tensor`; also `db` and `http`) prints the same page from the locked package: read it before using the package. An unknown member of `db` or `http` (E205) suggests the nearest real name.
 
 ## Native packages
 A package may carry Rust code for the runtime. Its own `marmot.json`:

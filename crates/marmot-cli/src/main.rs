@@ -24,7 +24,7 @@ check, build, run or test; --strict makes them errors.
   marmot fetch                                                       download the packages in marmot.lock (checks the content hash)
   marmot init [dir]                                                  new project: main.marmot.ts, a test, AGENTS.md, intent.md, marmot.json
   marmot lsp                                                         language server (standard input/output, started by the VS Code extension)
-  marmot explain <E209>                                              print the page of one error code (cause, fix, example)
+  marmot explain <E209|package>                                      print the page of one error code (cause, fix, example), or a package's reference (sqlite, http-server, tensor)
   marmot --version                                                   the version and the commit it was built from
 ";
 
@@ -53,6 +53,17 @@ fn main() -> ExitCode {
                     print!("{page}");
                     0
                 }
+                None if packages::explain_package(code).is_some() => match packages::explain_package(code) {
+                    Some(Ok(page)) => {
+                        print!("{page}");
+                        0
+                    }
+                    Some(Err(e)) => {
+                        eprintln!("{e}");
+                        1
+                    }
+                    None => 2,
+                },
                 None => {
                     eprintln!("no such error code: {code} (codes look like E209; the list is docs/errors/README.md)");
                     2
@@ -82,6 +93,11 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code)
+}
+
+/// The package an official feature comes from (`db` → `sqlite`).
+pub(crate) fn official_package_name(feature: &str) -> Option<&'static str> {
+    marmot::official::package_of(feature).map(|p| p.1)
 }
 
 /// `marmot doc [--out dir]`: writes the API reference generated from the std definitions.
@@ -189,6 +205,19 @@ fn counts(errors: usize, warnings: usize) -> String {
 fn report(prog: &marmot::program::Program, to_stderr: bool) -> usize {
     let mut text = diag_text(prog);
     let (n, w) = (prog.error_count(), prog.warning_count());
+    // a new project's marmot.json allows nothing, so the first check of a program that touches
+    // files, the network or a database ends with E304: say once, first, that one command fixes all
+    let missing = prog.diags.iter().flatten().filter(|d| d.code == "MARMOT-E304").count();
+    if missing > 0 {
+        text.insert_str(
+            0,
+            &format!(
+                "note: {missing} permission error{} (MARMOT-E304): `marmot fix {}` adds the permissions marmot.json lacks; add one only if the task needs it\n",
+                if missing == 1 { "" } else { "s" },
+                prog.files[prog.entry].path
+            ),
+        );
+    }
     if n + w > 0 {
         text.push_str(&format!("{}: {}\n", prog.files[prog.entry].path, counts(n, w)));
     }

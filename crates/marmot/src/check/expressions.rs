@@ -32,6 +32,11 @@ impl Checker {
                 d = d
                     .hint("`xs[i]` is undefined outside the array, as in TS. Give a default, or loop with `i < xs.length` so the position is known to exist.")
                     .fix("xs[i] ?? 0");
+            } else if matches!(want, Ty::Named(n) if n == "Json") && e.span.start < e.span.end {
+                d = d
+                    .hint("`Json` is the type of a JSON value. Turn data (a record, an array, a Map, a number or text) into one with json.encode(value).")
+                    .fix("json.encode(value)")
+                    .edit(Edit::new(e.span).t("json.encode(").s(e.span).t(")"));
             } else if matches!(self.resolve(want), Ty::Option(_)) && !matches!(self.resolve(t), Ty::Option(_)) {
                 d = d.hint("Where an Option<T> is expected, put some(value) or none().").fix("some(value)");
             } else if matches!(self.resolve(want), Ty::Result(..)) && !matches!(self.resolve(t), Ty::Result(..)) {

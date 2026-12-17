@@ -319,6 +319,20 @@ impl Checker {
                             );
                         } else if stdlib::ns_const(ns, f).is_some() {
                             // reported where the call was rewritten
+                        } else if ns == "http" {
+                            // a member of the `http-server` package's namespace
+                            let mut d =
+                                Diagnostic::new("MARMOT-E205", span, format!("unknown standard function `{name}`"));
+                            d = match (crate::official::member_advice(ns, f), crate::official::nearest_member(ns, f)) {
+                                (Some((hint, fix)), _) => d.hint(hint).fix(fix),
+                                (None, Some(near)) => d
+                                    .hint(format!("Did you mean `{ns}.{near}`? The members of `http` are {}; see docs/packages/http-server.md.", crate::official::members(ns).join(", ")))
+                                    .fix(format!("{ns}.{near}(...)")),
+                                (None, None) => d
+                                    .hint(format!("The members of `http` are {}; see docs/packages/http-server.md (made by `marmot add`; `marmot explain http-server` prints it).", crate::official::members(ns).join(", ")))
+                                    .fix("http.json(200, json.encode(value))"),
+                            };
+                            self.err(d);
                         } else {
                             self.err(
                                 match crate::reference::similar(None, f) {
@@ -430,7 +444,20 @@ impl Checker {
                 } else {
                     r
                 };
-                if let Some(mut sig) = stdlib::method(&r, &name) {
+                // `s.charCodeAt(i)` is TS's own call where `0 <= i < s.length` is known (the same facts
+                // that let `xs[i]` be an element); elsewhere it is NaN in TS, so it stays refused
+                let char_code_blocked = r == Ty::Str && name == "charCodeAt" && {
+                    let n = self.diags.len();
+                    let mut probe: Vec<Expr> = args.clone();
+                    for a in probe.iter_mut() {
+                        self.infer(a, None);
+                    }
+                    self.diags.truncate(n);
+                    !(probe.len() == 1
+                        && self.resolve(&probe[0].ty) == Ty::Int
+                        && self.in_range(&self.range_facts.clone(), recv, &probe[0], None))
+                };
+                if let Some(mut sig) = stdlib::method(&r, &name).filter(|_| !char_code_blocked) {
                     if let (Ty::Array(el), "toSorted", true) = (&r, name.as_str(), args.is_empty()) {
                         if !self.sub(el, &Ty::Str) {
                             self.err(
@@ -551,6 +578,23 @@ impl Checker {
                         _ => None,
                     };
                     let mut d = Diagnostic::new("MARMOT-E205", span, format!("{} has no method .{name}()", rt.show()));
+                    if let Ty::Cap(Cap::Db) = &r {
+                        // a member of the `sqlite` package's capability
+                        d = match (crate::official::member_advice("db", &name), crate::official::nearest_member("db", &name)) {
+                            (Some((hint, fix)), _) => d.hint(hint).fix(fix),
+                            (None, Some(near)) => d
+                                .hint(format!("Did you mean `db.{near}`? The methods of `db` are {}; see docs/packages/sqlite.md.", crate::official::members("db").join(", ")))
+                                .fix(format!("db.{near}(...)")),
+                            (None, None) => d
+                                .hint(format!("The methods of `db` are {}; see docs/packages/sqlite.md (made by `marmot add`; `marmot explain sqlite` prints it).", crate::official::members("db").join(", ")))
+                                .fix("db.get(notes, id)"),
+                        };
+                        if name == "table" && explicit.is_empty() && args.len() == 1 {
+                            d = d.edit(Edit::new(span).t("table(").s(args[0].span).t(")"));
+                        }
+                        self.err(d);
+                        return Ty::Unknown;
+                    }
                     d = match kind.and_then(|k| crate::reference::similar(Some(k), &name)) {
                         Some(near) => d
                             .hint(format!("Did you mean `.{near}()`? The methods of {} are in docs/builtins.md.", rt.show()))
@@ -785,7 +829,8 @@ impl Checker {
         let ret = subst(&sig.ret, &s);
         self.last_subst = s;
         if contains_var(&ret) {
-            if !shape_failed {
+            // an argument that already has an error (type unknown) is the cause, not a missing annotation
+            if !shape_failed && !args.iter().any(|a| matches!(a.ty, Ty::Unknown)) {
                 self.err(cannot_infer(span));
             }
             return Ty::Unknown;

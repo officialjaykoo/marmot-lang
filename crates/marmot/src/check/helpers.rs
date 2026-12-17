@@ -541,6 +541,7 @@ impl Checker {
             )
             .hint(format!(
                 "The package gives {gives}. Add it to the project with `marmot add {git}@{tag} --as {name}` (then `marmot fetch`); \
+                 it copies the package reference to docs/packages/{name}.md (`marmot explain {name}` prints it). \
                  docs/rules/10-packages.md says how packages work."
             )),
         );
