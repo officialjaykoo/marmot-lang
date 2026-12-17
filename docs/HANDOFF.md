@@ -25,7 +25,7 @@
 
 ## 끝난 묶음 15: 12-17 시험의 마찰 여덟 가지 (2026-12-17, 사용자 지시)
 
-보고서 `benchmarks/ai-authoring/results/2026-12-17-report.md`의 마찰을 순서대로 고쳤다. 7과제는 다시 재지 않음(소유자가 정함).
+보고서 `benchmarks/ai-authoring/results/2026-12-17-report.md`의 마찰을 순서대로 고쳤다. 7과제는 다시 재지 않음(소유자가 정함). 커밋: `a7f5f24`(1번 Json), `daca3da`(7·8번), `7251d76`(2–6번 + 문서).
 
 1. **버그: 레코드·배열·Map·옵션 안에 든 `Json`이 내부 모양으로 찍힘.** 원인: `json.encode`/`json.toString`/`json.toWriter`가 쓰는 타입 설명(`desc`)에 `Json`이 "레코드 여섯 개의 합집합"으로 들어가, 이미 JSON인 값을 일반 레코드처럼 다시 인코딩했다(최상위 `Json`만 맞았음). 고침: 설명에 코드 `J`를 새로 두고(`native/mod.rs`의 `is_json`, `desc_in`), 런타임 `D::Json`이 인코딩 때 값을 그대로 돌려주고(`json.rs`), 글로 쓸 때 `stringify`로 쓴다(`jsonout.rs`, `entry.rs`), 같은지 비교는 `json_eq`. `json.decode<T>`도 대칭으로 `Json` 자리는 아무 JSON이나 받는다(`check_desc`의 `J`, `jsondecode.rs`). 안 고친 것: 우연히 `Json`과 구조가 같은 사용자 정의 합집합도 `Json`으로 본다(같은 값 배치라 의미가 같음). 시험: golden `tests/native/jsonNested`(toString·toStringPretty·toWriter·Map·Option·decode), Node 대조 `tests/diff/json-nested.marmot.ts`.
 2. **패키지 문서.** `marmot add`/`marmot fetch`가 패키지의 `docs/reference.md`를 프로젝트의 `docs/packages/<이름>.md`로 복사(같은 바이트, 이미 같으면 건드리지 않음), `marmot explain sqlite|http-server|tensor|db|http`가 잠긴 패키지에서 같은 쪽을 찍는다(`packages.rs`의 `sync_docs`, `explain_package`). E305 메시지·`docs/errors/E305.md`·init `AGENTS.md`·`llms.txt`·`docs/rules/10-packages.md`가 가리킨다. 코어 `docs/reference/`에 합치지 않은 이유: 패키지가 코어 밖에서 버전이 달라질 수 있어 잠긴 버전의 문서를 보여 주는 쪽이 맞다. 일반화: 패키지 이름공간(`http.*`)·능력(`db.*`)의 모르는 멤버는 가장 가까운 이름을 제안(`official::members`/`nearest_member`, 철자 2자 차이 또는 글자가 순서대로 든 줄임 `fnd`→`findBy`), `db.table("notes")`는 기계 고치기 `table("notes")`, `Json`을 기대하는 자리에 데이터를 주면(`http.json(200, {…})`) 기계 고치기 `json.encode(…)`(`check/expressions.rs`의 `mismatch`).
